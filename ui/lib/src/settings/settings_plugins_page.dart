@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../adaptive_text.dart';
@@ -972,111 +974,125 @@ class _ImportPluginDialogState extends State<_ImportPluginDialog> {
     final theme = Theme.of(context);
     return AlertDialog(
       title: const Text('导入音源插件'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // 来源三选一: 粘贴正文 / 本机文件绝对路径 / URL(没有文件选择器依赖, 所以收路径)。
-            SegmentedButton<_ImportKind>(
-              segments: const [
-                ButtonSegment(
-                  value: _ImportKind.paste,
-                  label: Text('粘贴文本'),
-                  icon: Icon(Icons.edit_note),
+      content: ConstrainedBox(
+        // 长表单(5 个单行输入 + 6~12 行脚本正文)不封顶时对话框顶出屏幕, 键盘弹出后
+        // 「导入」整行被压在键盘下面(审查 P1-3)。120 = 标题 + 按钮行 + 上下留白的预算,
+        // token-ok: 这是“键盘之上留给正文的高度预算”, 不是间距 token。
+        constraints: BoxConstraints(
+          maxHeight: math.max(
+            160.0,
+            MediaQuery.sizeOf(context).height -
+                MediaQuery.viewInsetsOf(context).bottom -
+                120,
+          ),
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 来源三选一: 粘贴正文 / 本机文件绝对路径 / URL(没有文件选择器依赖, 所以收路径)。
+              SegmentedButton<_ImportKind>(
+                segments: const [
+                  ButtonSegment(
+                    value: _ImportKind.paste,
+                    label: Text('粘贴文本'),
+                    icon: Icon(Icons.edit_note),
+                  ),
+                  ButtonSegment(
+                    value: _ImportKind.file,
+                    label: Text('本机文件'),
+                    icon: Icon(Icons.folder_open),
+                  ),
+                  ButtonSegment(
+                    value: _ImportKind.url,
+                    label: Text('URL'),
+                    icon: Icon(Icons.link),
+                  ),
+                ],
+                selected: {_kind},
+                showSelectedIcon: false,
+                onSelectionChanged: (selection) => setState(() {
+                  _kind = selection.first;
+                  _error = null;
+                }),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _id,
+                decoration: const InputDecoration(
+                  labelText: 'id',
+                  helperText: '小写字母/数字/下划线/短横, 全区唯一',
                 ),
-                ButtonSegment(
-                  value: _ImportKind.file,
-                  label: Text('本机文件'),
-                  icon: Icon(Icons.folder_open),
+              ),
+              TextField(
+                controller: _name,
+                decoration: const InputDecoration(labelText: '名称'),
+              ),
+              TextField(
+                controller: _version,
+                decoration: const InputDecoration(labelText: '版本'),
+              ),
+              TextField(
+                controller: _events,
+                decoration: const InputDecoration(
+                  labelText: '注册事件',
+                  helperText: '逗号分隔(musicUrl / request / search)',
                 ),
-                ButtonSegment(
-                  value: _ImportKind.url,
-                  label: Text('URL'),
-                  icon: Icon(Icons.link),
+              ),
+              TextField(
+                controller: _domains,
+                decoration: const InputDecoration(
+                  labelText: '出站白名单',
+                  helperText:
+                      '逗号分隔(api.example.com / *.example.com); 留空 = 全部拒绝',
+                ),
+              ),
+              if (_kind == _ImportKind.paste)
+                TextField(
+                  controller: _payload,
+                  minLines: 6,
+                  maxLines: 12,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontFamily: 'monospace',
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: '脚本正文',
+                    alignLabelWithHint: true,
+                    helperText: '粘贴 LX 兼容脚本(lx.on / lx.request ...)',
+                  ),
+                )
+              else if (_kind == _ImportKind.file)
+                TextField(
+                  controller: _payload,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontFamily: 'monospace',
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: '文件绝对路径',
+                    helperText: '本机 .js 文件的绝对路径(UTF-8, ≤ 2 MiB)',
+                  ),
+                )
+              else
+                TextField(
+                  controller: _payload,
+                  style: theme.textTheme.bodySmall,
+                  decoration: const InputDecoration(
+                    labelText: '脚本 URL',
+                    helperText: '只接受 https:// 直链(≤ 2 MiB, 最多跟随 3 次重定向)',
+                  ),
+                ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _error!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
                 ),
               ],
-              selected: {_kind},
-              showSelectedIcon: false,
-              onSelectionChanged: (selection) => setState(() {
-                _kind = selection.first;
-                _error = null;
-              }),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _id,
-              decoration: const InputDecoration(
-                labelText: 'id',
-                helperText: '小写字母/数字/下划线/短横, 全区唯一',
-              ),
-            ),
-            TextField(
-              controller: _name,
-              decoration: const InputDecoration(labelText: '名称'),
-            ),
-            TextField(
-              controller: _version,
-              decoration: const InputDecoration(labelText: '版本'),
-            ),
-            TextField(
-              controller: _events,
-              decoration: const InputDecoration(
-                labelText: '注册事件',
-                helperText: '逗号分隔(musicUrl / request / search)',
-              ),
-            ),
-            TextField(
-              controller: _domains,
-              decoration: const InputDecoration(
-                labelText: '出站白名单',
-                helperText: '逗号分隔(api.example.com / *.example.com); 留空 = 全部拒绝',
-              ),
-            ),
-            if (_kind == _ImportKind.paste)
-              TextField(
-                controller: _payload,
-                minLines: 6,
-                maxLines: 12,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontFamily: 'monospace',
-                ),
-                decoration: const InputDecoration(
-                  labelText: '脚本正文',
-                  alignLabelWithHint: true,
-                  helperText: '粘贴 LX 兼容脚本(lx.on / lx.request ...)',
-                ),
-              )
-            else if (_kind == _ImportKind.file)
-              TextField(
-                controller: _payload,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontFamily: 'monospace',
-                ),
-                decoration: const InputDecoration(
-                  labelText: '文件绝对路径',
-                  helperText: '本机 .js 文件的绝对路径(UTF-8, ≤ 2 MiB)',
-                ),
-              )
-            else
-              TextField(
-                controller: _payload,
-                style: theme.textTheme.bodySmall,
-                decoration: const InputDecoration(
-                  labelText: '脚本 URL',
-                  helperText: '只接受 https:// 直链(≤ 2 MiB, 最多跟随 3 次重定向)',
-                ),
-              ),
-            if (_error != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                _error!,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.error,
-                ),
-              ),
             ],
-          ],
+          ),
         ),
       ),
       actions: [

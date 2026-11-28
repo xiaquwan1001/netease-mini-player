@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../app_sheet.dart';
@@ -24,33 +26,50 @@ Future<void> showPrivateChat(
     context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (_) => SafeArea(
-      child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.7,
-        child: Column(
-          children: [
-            SheetHeader(
-              title: session.nickname,
-              leading: CircleCover(
-                url: session.avatarUrl,
-                size: 36,
-                icon: Icons.person_outline,
+    // 键盘避让(审查 P1-4, 2026-11-28): 以前面板定高 0.7 屏且不管键盘, 键盘一弹
+    // 输入框与发送键就沉到键盘底下。现在整块抬到键盘之上, 同时把高度压掉同样的量
+    // (再留 24 的呼吸位); 收起键盘回到 0.7 屏。下限 200 与评论弹层同一口径
+    // (极矮视口/键盘占大半屏时不给负高度)。
+    builder: (sheetContext) {
+      final insets = MediaQuery.viewInsetsOf(sheetContext).bottom;
+      final screen = MediaQuery.sizeOf(sheetContext).height;
+      return Padding(
+        key: const ValueKey('private-chat-sheet'),
+        padding: EdgeInsets.only(bottom: insets),
+        child: SizedBox(
+          height: math.max(200.0, math.min(screen * 0.7, screen - insets - 24)),
+          // 定高容器内包一层面板自己的提示宿主(审查 P1-2 opt-in): 发送失败的提示
+          // 要画在面板里, 而不是被遮罩盖住的底下那个页面(入口默认不包, 原因见
+          // [SheetMessenger] 的注记)。
+          child: SheetMessenger(
+            child: SafeArea(
+              child: Column(
+                children: [
+                  SheetHeader(
+                    title: session.nickname,
+                    leading: CircleCover(
+                      url: session.avatarUrl,
+                      size: 36,
+                      icon: Icons.person_outline,
+                    ),
+                    onClose: () => Navigator.pop(context),
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: _ChatBody(
+                      session: session,
+                      load: load,
+                      send: send,
+                      pageSize: pageSize,
+                    ),
+                  ),
+                ],
               ),
-              onClose: () => Navigator.pop(context),
             ),
-            const Divider(height: 1),
-            Expanded(
-              child: _ChatBody(
-                session: session,
-                load: load,
-                send: send,
-                pageSize: pageSize,
-              ),
-            ),
-          ],
+          ),
         ),
-      ),
-    ),
+      );
+    },
   );
 }
 

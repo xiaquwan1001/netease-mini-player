@@ -1,9 +1,12 @@
 // 窄屏排版专项审计回归: 300dp/大字体下不再竖排、不再溢出。
 // 覆盖矩阵: 逻辑宽 {300,320,360} × textScale {1.0,1.25,1.3,1.625},
 // 全部用假数据, 不联网。断言: ①无 overflow 错误 ②关键文本单行 ③右边界不出屏。
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:minincm/src/album_preview.dart';
 import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/settings_about_page.dart';
 import 'package:minincm/src/settings_appearance_page.dart';
@@ -13,6 +16,7 @@ import 'package:minincm/src/settings_system_page.dart';
 import 'package:minincm/src/artist_page.dart';
 import 'package:minincm/src/artist_sections.dart';
 import 'package:minincm/src/cover_quality_sheet.dart';
+import 'package:minincm/src/cover_art.dart';
 import 'package:minincm/src/digital_album_page.dart';
 import 'package:minincm/src/discover.dart';
 import 'package:minincm/src/marquee_text.dart';
@@ -887,6 +891,71 @@ void main() {
   // 五个二级页(外观与布局 / 通知与系统 / 关于 / 播放与音质 / 数据与诊断)
   // 同样进 300/320/360 × 1.0/1.25/1.3/1.625 的 12 组合矩阵。
   // ─────────────────────────────────────────────────────────────────────
+  // ──────────────────────────────────────────────────────────────────────
+  // 审查 P1-5(2026-11-28): 专辑详情头卡。固定 120 封面在 300dp 上只给正文留 152dp,
+  // 收藏行(图标+「收藏专辑」+行内 spinner)是定宽 Row ⇒ 大字号必横向溢出。现在封面
+  // 边长 = (宽×0.32).clamp(96,120), 收藏行换 Wrap、spinner 叠图标位不额外占宽。
+  // ──────────────────────────────────────────────────────────────────────
+  testWidgets('专辑头卡(封面/收藏行): 9 组合无溢出, 收藏在飞也算', (tester) async {
+    final album = rust.AlbumDetailDto(
+      id: BigInt.from(9),
+      name: _longAlbum,
+      coverUrl: null,
+      artist: _longArtist,
+      description: '一段足够长的专辑简介用来把头部第三行撑到三行上限。' * 4,
+      songs: [song(id: 1), song(id: 2)],
+    );
+    for (final width in const [300.0, 360.0, 420.0]) {
+      for (final scale in const [1.0, 1.3, 1.625]) {
+        final tag = _tag('专辑头卡', width, scale);
+        // 收藏请求停在闸门里: spinner 一直挂在图标位上参与布局
+        final gate = Completer<bool>();
+        final errors = await pumpAudited(
+          tester,
+          AlbumPreviewPage(
+            albumId: BigInt.from(9),
+            albumName: _longAlbum,
+            coverUrl: null,
+            load: (_) async => album,
+            initiallySubscribed: false,
+            setSubscribed: (_, _) async => gate.future,
+          ),
+          width: width,
+          scale: scale,
+          height: 800,
+          after: () async {
+            await tester.tap(find.text('收藏专辑'));
+            // 不 pumpAndSettle: 让 spinner 留在树里
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 80));
+            expect(
+              find.byType(CircularProgressIndicator),
+              findsOneWidget,
+              reason: '收藏在飞时 spinner 必须在上树参与布局(审查 P1-5)',
+            );
+          },
+        );
+        expectNoOverflow(errors, tag);
+
+        // 封面边长跟着宽走(审查 P1-5): 300→96、420→120
+        final cover = tester.getRect(find.byType(CoverArt).first);
+        expect(
+          cover.width,
+          closeTo((width * 0.32).clamp(96.0, 120.0), 0.5),
+          reason: tag,
+        );
+        // 收藏行不出列宽(不压封面、不出屏)
+        final button = tester.getRect(find.text('收藏专辑'));
+        expect(button.right, lessThanOrEqualTo(width - 16), reason: tag);
+
+        gate.complete(true);
+        // 不 pumpAndSettle: 曲目行的 MarqueeText 是常驻动画(本文件其它用例同理),
+        // 直接拆树让在飞的收藏请求自然作废。
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    }
+  });
+
   testWidgets('设置二级页(外观/系统/关于/播放/数据): 12 组合无溢出', (tester) async {
     final pages = <String, Widget>{
       '外观与布局': const AppearanceSettingsPage(),

@@ -617,63 +617,76 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     );
   }
 
-  /// 评论入口的图标: 有评论数时挂数字徽标(详情未到/0 条时不挂)
-  Widget _buildCommentsIcon() {
-    final count = _detail?.commentCount.toInt() ?? 0;
+  /// 评论入口的图标与 tooltip: 有评论数时挂数字徽标(详情未到/0 条时不挂)。
+  ///
+  /// 大字号下退回纯图标(审查 P2-10, 2026-11-28): `Badge.count` 的小标签在 1.3 以上
+  /// 要 ~30dp 宽, 会越过本按钮的 48dp 命中框压到右边「搜索本页」上 —— 计数改进
+  /// tooltip, 信息不丢。阈值 1.3 与 layout.dart 里字号分级同一口径。
+  ({Widget icon, String tooltip}) _commentsEntry() {
     const icon = Icon(Icons.mode_comment_outlined);
-    if (count <= 0) return icon;
-    return Badge.count(count: count, child: icon);
+    final count = _detail?.commentCount.toInt() ?? 0;
+    if (count <= 0) {
+      return (icon: icon, tooltip: '查看评论');
+    }
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    if (scale >= 1.3) {
+      return (icon: icon, tooltip: '查看评论($count)');
+    }
+    return (icon: Badge.count(count: count, child: icon), tooltip: '查看评论');
   }
 
   /// AppBar 动作(内嵌形态里挪到顶部一行): 评论 / 搜索 / 收藏 / 管理 / 分享。
-  List<Widget> _buildActions() => [
-    IconButton(
-      tooltip: '查看评论',
-      icon: _buildCommentsIcon(),
-      onPressed: _scrollToComments,
-    ),
-    IconButton(
-      tooltip: '搜索本页',
-      icon: const Icon(Icons.search),
-      onPressed: _focusFilter,
-    ),
-    // "我喜欢的音乐"不提供收藏按钮; 详情没拉到时也不知道收藏状态
-    if (!widget.special && widget.loggedIn && _detail != null)
+  List<Widget> _buildActions() {
+    final comments = _commentsEntry();
+    return [
       IconButton(
-        tooltip: _subscribed ? '取消收藏' : '收藏歌单',
-        icon: Icon(_subscribed ? Icons.favorite : Icons.favorite_border),
-        onPressed: _subBusy ? null : _toggleSubscribe,
+        tooltip: comments.tooltip,
+        icon: comments.icon,
+        onPressed: _scrollToComments,
       ),
-    // 自己的歌单才能管理(改名/移出曲目/删除)
-    if (_canEdit)
-      PopupMenuButton<String>(
-        tooltip: '歌单管理',
-        icon: const Icon(Icons.more_vert),
-        onSelected: (value) {
-          switch (value) {
-            case 'edit':
-              _showEditSheet();
-            case 'remove':
-              setState(() => _editingTracks = !_editingTracks);
-            case 'delete':
-              _confirmDelete();
-          }
-        },
-        itemBuilder: (_) => [
-          const PopupMenuItem(value: 'edit', child: Text('编辑歌单信息')),
-          PopupMenuItem(
-            value: 'remove',
-            child: Text(_editingTracks ? '结束移出曲目' : '移出曲目'),
-          ),
-          const PopupMenuItem(value: 'delete', child: Text('删除歌单')),
-        ],
+      IconButton(
+        tooltip: '搜索本页',
+        icon: const Icon(Icons.search),
+        onPressed: _focusFilter,
       ),
-    IconButton(
-      tooltip: '分享',
-      icon: const Icon(Icons.share_outlined),
-      onPressed: _showShareSheet,
-    ),
-  ];
+      // "我喜欢的音乐"不提供收藏按钮; 详情没拉到时也不知道收藏状态
+      if (!widget.special && widget.loggedIn && _detail != null)
+        IconButton(
+          tooltip: _subscribed ? '取消收藏' : '收藏歌单',
+          icon: Icon(_subscribed ? Icons.favorite : Icons.favorite_border),
+          onPressed: _subBusy ? null : _toggleSubscribe,
+        ),
+      // 自己的歌单才能管理(改名/移出曲目/删除)
+      if (_canEdit)
+        PopupMenuButton<String>(
+          tooltip: '歌单管理',
+          icon: const Icon(Icons.more_vert),
+          onSelected: (value) {
+            switch (value) {
+              case 'edit':
+                _showEditSheet();
+              case 'remove':
+                setState(() => _editingTracks = !_editingTracks);
+              case 'delete':
+                _confirmDelete();
+            }
+          },
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: 'edit', child: Text('编辑歌单信息')),
+            PopupMenuItem(
+              value: 'remove',
+              child: Text(_editingTracks ? '结束移出曲目' : '移出曲目'),
+            ),
+            const PopupMenuItem(value: 'delete', child: Text('删除歌单')),
+          ],
+        ),
+      IconButton(
+        tooltip: '分享',
+        icon: const Icon(Icons.share_outlined),
+        onPressed: _showShareSheet,
+      ),
+    ];
+  }
 
   /// 单列 body(窄/中档): 与双列改造前**逐像素一致** —— 同一棵 sliver 树、同一顺序,
   /// 双列分支只是把它一分为二, 这里一行几何都没有动。

@@ -309,4 +309,44 @@ void main() {
 
     expect(find.byType(UserPage), findsNothing);
   });
+
+  // 审查 P2-10(2026-11-28): 评论入口的数字徽标在大字号下会越过自己的 48dp 命中框,
+  // 压到右边「搜索本页」上。现在 >=1.3 退回纯图标 + 计数进 tooltip。
+  // 量的是**徽标标签**的右边界(它画在 Badge 盒子外面), 与右邻居的左边界比。
+  testWidgets('评论徽标 1.0: 挂计数, 且不压右边的搜索按钮', (tester) async {
+    await _pumpPage(tester, const Size(360, 800));
+
+    final label = find.descendant(
+      of: find.byTooltip('查看评论'),
+      matching: find.text('88'),
+    );
+    expect(label, findsOneWidget, reason: '常规字号下计数就在徽标里');
+    expect(
+      tester.getRect(label).right,
+      lessThanOrEqualTo(tester.getRect(find.byTooltip('搜索本页')).left),
+      reason: '徽标不许越过评论按钮压到「搜索本页」',
+    );
+  });
+
+  testWidgets('评论徽标 1.3/1.625: 退回纯图标, 计数进 tooltip, 不压邻居', (tester) async {
+    for (final scale in const [1.3, 1.625]) {
+      tester.view.platformDispatcher.textScaleFactorTestValue = scale;
+      await _pumpPage(tester, const Size(360, 800));
+      final tag = '评论徽标 scale=$scale';
+
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: find.byType(Badge)),
+        findsNothing,
+        reason: '$tag 大字号下不再挂徽标',
+      );
+      expect(find.byTooltip('查看评论(88)'), findsOneWidget, reason: '$tag 计数不丢');
+      expect(
+        tester.getRect(find.byTooltip('查看评论(88)')).right,
+        lessThanOrEqualTo(tester.getRect(find.byTooltip('搜索本页')).left),
+        reason: '$tag 评论按钮整块不压邻居',
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
 }

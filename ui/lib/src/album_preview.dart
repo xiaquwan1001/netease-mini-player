@@ -257,6 +257,12 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
   Widget _content(BuildContext context, rust.AlbumDetailDto? album) {
     final cover = album?.coverUrl ?? widget.coverUrl;
     final songs = album?.songs ?? const <rust.SongDto>[];
+    // 封面边长跟着窗口宽走(审查 P1-5): 固定 120 在 300dp 屏上只给正文留 152dp,
+    // 大字号下艺人/计数/收藏行轮流挤。0.32×宽 在 300/360/420 上 = 96/115/120。
+    final coverSide = (MediaQuery.sizeOf(context).width * 0.32).clamp(
+      96.0,
+      120.0,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -265,7 +271,7 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CoverArt(url: cover, size: 120, radius: 10),
+              CoverArt(url: cover, size: coverSide, radius: 10),
               const SizedBox(width: 16),
               Expanded(
                 child: Column(
@@ -304,22 +310,40 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
                       ),
                     ],
                     if (widget.albumId > BigInt.zero)
-                      Row(
+                      // 收藏行: 窄屏 + 大字号下「图标+收藏专辑」本身就接近列宽,
+                      // 同行再挂一个行内 spinner 必把 Row 顶溢出(审查 P1-5)。
+                      // 两条一起收: 行换成 Wrap(将来加按钮也不会挤成溢出),
+                      // spinner 叠在图标位不额外占宽(照 cloud_page 上传按钮的做法)。
+                      Wrap(
+                        spacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           TextButton.icon(
                             onPressed: _subBusy ? null : _toggleSubscribe,
-                            icon: Icon(
-                              _subscribed
-                                  ? Icons.favorite
-                                  : Icons.favorite_border,
-                              size: 18,
-                              color: _subscribed
-                                  ? Theme.of(context).colorScheme.primary
-                                  : null,
+                            icon: _subBusy
+                                ? const SizedBox(
+                                    // token-ok: 行内 spinner 的方形尺寸, 与图标同档 18
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : Icon(
+                                    _subscribed
+                                        ? Icons.favorite
+                                        : Icons.favorite_border,
+                                    size: 18,
+                                    color: _subscribed
+                                        ? Theme.of(context).colorScheme.primary
+                                        : null,
+                                  ),
+                            label: Text(
+                              _subscribed ? '已收藏' : '收藏专辑',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            label: Text(_subscribed ? '已收藏' : '收藏专辑'),
                           ),
-                          if (_subBusy) const LoadingView.inline(size: 14),
                         ],
                       ),
                   ],
