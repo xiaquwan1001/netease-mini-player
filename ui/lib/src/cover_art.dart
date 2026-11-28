@@ -199,6 +199,11 @@ class _FallbackImageState extends State<_FallbackImage> {
   /// (同一个 provider 的 stream 已经失败, 不换 key 不会重发请求)。
   int _attempt = 0;
 
+  /// 瞬时错误的重试定时器: 必须自己持有并在 dispose 里取消 ——
+  /// 否则 widget 销毁后还留一个 pending timer(widget test 会直接判红:
+  /// "A Timer is still pending even after the widget tree was disposed")。
+  Timer? _retryTimer;
+
   /// 会话级记忆:
   /// - `_resolved`: 这组候选里哪个 url 确认能出图(重建时直接用它, 不再从头试错)
   /// - `_dead`: 确认拿不到的 url(403/空 body), 之后直接跳过, 免得每次都重试一遍
@@ -267,10 +272,17 @@ class _FallbackImageState extends State<_FallbackImage> {
     if (_transientRetries >= kTransientImageRetries) return;
     _transientRetries += 1;
     if (!mounted) return;
-    Future<void>.delayed(kTransientImageRetryDelay, () {
+    _retryTimer?.cancel();
+    _retryTimer = Timer(kTransientImageRetryDelay, () {
       if (!mounted) return;
       setState(() => _attempt += 1);
     });
+  }
+
+  @override
+  void dispose() {
+    _retryTimer?.cancel();
+    super.dispose();
   }
 
   static bool _sameList(List<String> a, List<String> b) {
