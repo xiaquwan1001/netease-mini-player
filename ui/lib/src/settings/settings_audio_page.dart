@@ -13,6 +13,7 @@ import '../platform_is.dart' show isAndroidPlatform;
 import '../section_header.dart';
 import '../toast.dart';
 import 'settings_sleep_timer_page.dart';
+import 'settings_tiles.dart';
 
 /// 设置二级页: 播放与音质(R2 / R2b / R5 / R7 的设置 UI 部分).
 ///
@@ -53,125 +54,109 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final settings = AppSettings.instance;
-    return Scaffold(
-      appBar: AppBar(title: const Text('播放与音质')),
+    return SettingsPageList(
+      title: '播放与音质',
       // 本页只显示播放/音质域; 外观/交互域的写入不该重建这张列表。
-      body: AppSettingsScopedBuilder(
-        domains: const {AppSettingsDomain.playback},
-        builder: (context) => ListView(
-          padding: EdgeInsets.fromLTRB(
-            12,
-            8,
-            12,
-            24 + MediaQuery.viewPaddingOf(context).bottom,
-          ),
-          children: [
-            // 播放行为: 定时关闭 / 跳过 VIP / 歌单内点歌原本平铺在设置首页,
-            // 按主题并进「播放与音质」(2026-11 设置页 IA 重组)。
-            const SectionTitle('播放行为', icon: Icons.play_circle_outline),
-            Card(
-              margin: EdgeInsets.zero,
-              child: Column(
-                children: [
-                  // 定时关闭(睡眠定时): 到点停止播放并退出, 可等当前这首播完。
-                  // 状态活在 SleepTimer 单例里, 与播放协调器共用同一份。
-                  ListTile(
-                    leading: const Icon(Icons.bedtime_outlined),
-                    title: const Text('定时关闭'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => showSleepTimerPage(context),
-                  ),
-                  const Divider(height: 1),
-                  // 播放策略(2026-11 用户需求): 不想听会员曲目时, 切歌/续播直接跳过。
-                  SwitchListTile(
-                    title: const Text('播放跳过 VIP 歌曲'),
-                    subtitle: const Text('切歌与自动续播时跳过需要黑胶会员的曲目(列表里仍然显示)'),
-                    value: settings.skipVipSongs,
-                    onChanged: (v) => settings.update(skipVipSongs: v),
-                  ),
-                  const Divider(height: 1),
-                  // 被其他媒体抢占时的行为(2026-11 用户需求): 以前只有系统默认
-                  // (被抢即暂停、短暂失去后自动续播), 没有任何设置项能改。
-                  ListTile(
-                    leading: const Icon(Icons.headphones_outlined),
-                    title: const Text('被其他 App 抢占时'),
-                    subtitle: Text(
-                      '${settings.audioFocus.label} · ${settings.audioFocus.hint}'
-                      // 桌面(Linux/Windows)由系统混音、没有"焦点被抢占"这回事,
-                      // 设置项仍然落盘(换到手机/平板时同一份配置直接带走), 只是不生效。
-                      '${defaultTargetPlatform == TargetPlatform.android ? '' : ' · 桌面端由系统混音, 此项只在 Android 生效'}',
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => showAudioFocusSheet(context),
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    title: const Text('歌单内搜索后点歌'),
-                    subtitle: Text(
-                      '${settings.librarySearchPlayAction.label} · '
-                      '${settings.librarySearchPlayAction.hint}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => showLibrarySearchPlaySheet(context),
-                  ),
-                ],
+      domains: const {AppSettingsDomain.playback},
+      children: (context) => [
+        // 播放行为: 定时关闭 / 跳过 VIP / 歌单内点歌原本平铺在设置首页,
+        // 按主题并进「播放与音质」(2026-11 设置页 IA 重组)。
+        const SectionTitle('播放行为', icon: Icons.play_circle_outline),
+        Card(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: [
+              // 定时关闭(睡眠定时): 到点停止播放并退出, 可等当前这首播完。
+              // 状态活在 SleepTimer 单例里, 与播放协调器共用同一份。
+              ListTile(
+                leading: const Icon(Icons.bedtime_outlined),
+                title: const Text('定时关闭'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => showSleepTimerPage(context),
               ),
-            ),
-            const SizedBox(height: 16),
-            // 取链音质: 请求的音质档位(与本页的音效链路相互独立)。
-            const SectionTitle('音质', icon: Icons.high_quality_outlined),
-            Card(
-              margin: EdgeInsets.zero,
-              child: ListTile(
-                title: const Text('取链音质'),
+              const Divider(height: 1),
+              // 播放策略(2026-11 用户需求): 不想听会员曲目时, 切歌/续播直接跳过。
+              SwitchListTile(
+                title: const Text('播放跳过 VIP 歌曲'),
+                subtitle: const Text('切歌与自动续播时跳过需要黑胶会员的曲目(列表里仍然显示)'),
+                value: settings.skipVipSongs,
+                onChanged: (v) => settings.update(skipVipSongs: v),
+              ),
+              const Divider(height: 1),
+              // 被其他媒体抢占时的行为(2026-11 用户需求): 以前只有系统默认
+              // (被抢即暂停、短暂失去后自动续播), 没有任何设置项能改。
+              ListTile(
+                leading: const Icon(Icons.headphones_outlined),
+                title: const Text('被其他 App 抢占时'),
                 subtitle: Text(
-                  '${AppSettings.audioLevels[settings.audioLevel] ?? settings.audioLevel}'
-                  ' · 需要会员的音质会自动回落到可用档位',
+                  '${settings.audioFocus.label} · ${settings.audioFocus.hint}'
+                  // 桌面(Linux/Windows)由系统混音、没有"焦点被抢占"这回事,
+                  // 设置项仍然落盘(换到手机/平板时同一份配置直接带走), 只是不生效。
+                  '${defaultTargetPlatform == TargetPlatform.android ? '' : ' · 桌面端由系统混音, 此项只在 Android 生效'}',
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                trailing: DropdownButton<String>(
-                  value: settings.audioLevel,
-                  underline: const SizedBox.shrink(),
-                  items: [
-                    for (final entry in AppSettings.audioLevels.entries)
-                      DropdownMenuItem(
-                        value: entry.key,
-                        child: Text(entry.value),
-                      ),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) settings.update(audioLevel: value);
-                  },
-                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => showAudioFocusSheet(context),
               ),
-            ),
-            const SizedBox(height: 16),
-            const SectionTitle('精细音量', icon: Icons.volume_up_outlined),
-            Card(
-              margin: EdgeInsets.zero,
-              child: _volumeCard(context, settings),
-            ),
-            const SizedBox(height: 16),
-            const SectionTitle('响度均衡', icon: Icons.graphic_eq),
-            Card(margin: EdgeInsets.zero, child: _loudnessCard(settings)),
-            const SizedBox(height: 16),
-            const SectionTitle('播放过渡', icon: Icons.waves),
-            Card(margin: EdgeInsets.zero, child: _fadeCard(settings)),
-            const SizedBox(height: 16),
-            const SectionTitle('解码与缓存', icon: Icons.memory),
-            Card(margin: EdgeInsets.zero, child: _decodeCacheCard(settings)),
-            const SizedBox(height: 16),
-            const SectionTitle('歌词来源', icon: Icons.lyrics_outlined),
-            Card(margin: EdgeInsets.zero, child: _lyricSourceCard(settings)),
-            const SizedBox(height: 16),
-            const SectionTitle('自定义响度曲线', icon: Icons.show_chart),
-            Card(margin: EdgeInsets.zero, child: _eqCard(context, settings)),
-          ],
+              const Divider(height: 1),
+              ListTile(
+                title: const Text('歌单内搜索后点歌'),
+                subtitle: Text(
+                  '${settings.librarySearchPlayAction.label} · '
+                  '${settings.librarySearchPlayAction.hint}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => showLibrarySearchPlaySheet(context),
+              ),
+            ],
+          ),
         ),
-      ),
+        const SizedBox(height: 16),
+        // 取链音质: 请求的音质档位(与本页的音效链路相互独立)。
+        const SectionTitle('音质', icon: Icons.high_quality_outlined),
+        Card(
+          margin: EdgeInsets.zero,
+          child: ListTile(
+            title: const Text('取链音质'),
+            subtitle: Text(
+              '${AppSettings.audioLevels[settings.audioLevel] ?? settings.audioLevel}'
+              ' · 需要会员的音质会自动回落到可用档位',
+            ),
+            trailing: DropdownButton<String>(
+              value: settings.audioLevel,
+              underline: const SizedBox.shrink(),
+              items: [
+                for (final entry in AppSettings.audioLevels.entries)
+                  DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+              ],
+              onChanged: (value) {
+                if (value != null) settings.update(audioLevel: value);
+              },
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        const SectionTitle('精细音量', icon: Icons.volume_up_outlined),
+        Card(margin: EdgeInsets.zero, child: _volumeCard(context, settings)),
+        const SizedBox(height: 16),
+        const SectionTitle('响度均衡', icon: Icons.graphic_eq),
+        Card(margin: EdgeInsets.zero, child: _loudnessCard(settings)),
+        const SizedBox(height: 16),
+        const SectionTitle('播放过渡', icon: Icons.waves),
+        Card(margin: EdgeInsets.zero, child: _fadeCard(settings)),
+        const SizedBox(height: 16),
+        const SectionTitle('解码与缓存', icon: Icons.memory),
+        Card(margin: EdgeInsets.zero, child: _decodeCacheCard(settings)),
+        const SizedBox(height: 16),
+        const SectionTitle('歌词来源', icon: Icons.lyrics_outlined),
+        Card(margin: EdgeInsets.zero, child: _lyricSourceCard(settings)),
+        const SizedBox(height: 16),
+        const SectionTitle('自定义响度曲线', icon: Icons.show_chart),
+        Card(margin: EdgeInsets.zero, child: _eqCard(context, settings)),
+      ],
     );
   }
 

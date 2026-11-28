@@ -14,6 +14,7 @@ import '../rust/api_all.dart' as rust;
 import '../section_header.dart';
 import '../state_views.dart';
 import '../toast.dart' show showToast;
+import 'settings_tiles.dart';
 
 /// 诊断与数据二级页(审查 P1-7.9: 原是设置页里的「诊断」+「数据」两个一级分组).
 ///
@@ -50,92 +51,83 @@ class DiagnosticsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('诊断与数据')),
-      body: ListView(
-        // 手势条留白(审查 P1-7.15)
-        padding: EdgeInsets.fromLTRB(
-          12,
-          8,
-          12,
-          24 + MediaQuery.viewPaddingOf(context).bottom,
+    return SettingsPageList(
+      title: '诊断与数据',
+      children: (context) => [
+        const SectionTitle('诊断', icon: Icons.bug_report_outlined),
+        Card(
+          margin: EdgeInsets.zero,
+          child: ChannelSelfCheckTile(ping: ping),
         ),
-        children: [
-          const SectionTitle('诊断', icon: Icons.bug_report_outlined),
-          Card(
-            margin: EdgeInsets.zero,
-            child: ChannelSelfCheckTile(ping: ping),
-          ),
-          const SizedBox(height: 16),
-          const SectionTitle('匿名诊断', icon: Icons.shield_outlined),
-          Card(
-            margin: EdgeInsets.zero,
-            child: Column(
-              children: [
-                // AppSettings 是单例; 本页没有外层 AnimatedBuilder,
-                // 不监听的话点了开关视觉不动(设置值其实已变)。
-                // 只订阅诊断域: 其它域(音量滑块/交互记录)的写入不再重建这一块。
-                AppSettingsScopedBuilder(
-                  domains: const {AppSettingsDomain.diagnostics},
-                  builder: (context) => SwitchListTile(
-                    title: const Text('允许匿名发送 debug 数据'),
-                    subtitle: const Text(
-                      '只收环境与设置(版本/系统/屏幕/开关), 不含昵称、uid、cookie; '
-                      '打开后仍需手动点下面一行才会生成',
-                    ),
-                    value: AppSettings.instance.anonymousDebug,
-                    onChanged: (value) {
-                      AppSettings.instance.update(anonymousDebug: value);
-                    },
+        const SizedBox(height: 16),
+        const SectionTitle('匿名诊断', icon: Icons.shield_outlined),
+        Card(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: [
+              // AppSettings 是单例; 本页没有外层 AnimatedBuilder,
+              // 不监听的话点了开关视觉不动(设置值其实已变)。
+              // 只订阅诊断域: 其它域(音量滑块/交互记录)的写入不再重建这一块。
+              AppSettingsScopedBuilder(
+                domains: const {AppSettingsDomain.diagnostics},
+                builder: (context) => SwitchListTile(
+                  title: const Text('允许匿名发送 debug 数据'),
+                  subtitle: const Text(
+                    '只收环境与设置(版本/系统/屏幕/开关), 不含昵称、uid、cookie; '
+                    '打开后仍需手动点下面一行才会生成',
                   ),
+                  value: AppSettings.instance.anonymousDebug,
+                  onChanged: (value) {
+                    AppSettings.instance.update(anonymousDebug: value);
+                  },
                 ),
-                const Divider(height: 1),
-                _OneClickDiagTile(
-                  dataDir: info?.dataDir,
-                  info: info,
-                  endpoint: diagEndpoint,
-                ),
-                const Divider(height: 1),
-                _AnonymousReportTile(dataDir: info?.dataDir, info: info),
-              ],
-            ),
+              ),
+              const Divider(height: 1),
+              _OneClickDiagTile(
+                dataDir: info?.dataDir,
+                info: info,
+                endpoint: diagEndpoint,
+              ),
+              const Divider(height: 1),
+              _AnonymousReportTile(dataDir: info?.dataDir, info: info),
+            ],
           ),
-          const SizedBox(height: 16),
-          const SectionTitle('数据', icon: Icons.data_object),
-          Card(
-            margin: EdgeInsets.zero,
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.badge_outlined),
-                  title: const Text('设备 ID'),
-                  subtitle: SelectableText(
-                    info?.deviceId ?? '初始化中…',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
+        ),
+        const SizedBox(height: 16),
+        const SectionTitle('数据', icon: Icons.data_object),
+        Card(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.badge_outlined),
+                title: const Text('设备 ID'),
+                subtitle: SelectableText(
+                  info?.deviceId ?? '初始化中…',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.folder_outlined),
-                  title: const Text('数据目录'),
-                  subtitle: SelectableText(
-                    info?.dataDir ?? '-',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.folder_outlined),
+                title: const Text('数据目录'),
+                subtitle: SelectableText(
+                  info?.dataDir ?? '-',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-          const SizedBox(height: 16),
-          // 每日推荐歌单缓存(2026-11 用户需求; 原先平铺在设置首页, IA 重组后
-          // 归「数据与诊断」): 保留天数 + 立即清理 + 上次清理时间。
-          const SectionTitle('缓存', icon: Icons.sd_storage_outlined),
-          Card(
-            margin: EdgeInsets.zero,
-            child: _DailyCacheTile(dataDir: info?.dataDir),
-          ),
-        ],
-      ),
+        ),
+        const SizedBox(height: 16),
+        // 每日推荐歌单缓存(2026-11 用户需求; 原先平铺在设置首页, IA 重组后
+        // 归「数据与诊断」): 保留天数 + 立即清理 + 上次清理时间。
+        const SectionTitle('缓存', icon: Icons.sd_storage_outlined),
+        Card(
+          margin: EdgeInsets.zero,
+          child: _DailyCacheTile(dataDir: info?.dataDir),
+        ),
+      ],
     );
   }
 }

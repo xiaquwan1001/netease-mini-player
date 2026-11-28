@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_sheet.dart';
 import 'cover_art.dart';
+import 'error_views.dart' show InlineError;
 import 'net_retry.dart';
 import 'rust/api_all.dart' as rust;
 import 'sheet_header.dart';
@@ -110,19 +111,10 @@ class _WikiBodyState extends State<_WikiBody> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     if (_error != null) {
+      // 错误行统一走 InlineError(与歌单曲目列表同一份实现)
       return Padding(
         padding: const EdgeInsets.all(16),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                _error!,
-                style: TextStyle(color: scheme.error, fontSize: 12),
-              ),
-            ),
-            TextButton(onPressed: _load, child: const Text('重试')),
-          ],
-        ),
+        child: InlineError(message: _error!, onRetry: _load),
       );
     }
     final facts = _facts;

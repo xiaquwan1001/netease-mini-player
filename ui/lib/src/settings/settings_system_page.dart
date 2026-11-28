@@ -30,75 +30,63 @@ class SystemSettingsPage extends StatelessWidget {
       isLinux: DesktopShell.isSupportedPlatform,
       isAndroid: isAndroidPlatform,
     );
-    return Scaffold(
-      appBar: AppBar(title: const Text('通知与系统')),
+    return SettingsPageList(
+      title: '通知与系统',
       // 本页写的是平台/搜索/更新三个域; 拖动音量或改外观不该重建这张列表。
-      body: AppSettingsScopedBuilder(
-        domains: const {
-          AppSettingsDomain.platform,
-          AppSettingsDomain.search,
-          AppSettingsDomain.update,
-        },
-        builder: (context) => ListTileTheme(
-          // 与其它设置二级页同一口径(页面 12 + 行内 12 = 24)。
-          data: const ListTileThemeData(
-            contentPadding: EdgeInsets.symmetric(horizontal: 12),
+      domains: const {
+        AppSettingsDomain.platform,
+        AppSettingsDomain.search,
+        AppSettingsDomain.update,
+      },
+      tileTheme: const ListTileThemeData(
+        // 与其它设置二级页同一口径(页面 12 + 行内 12 = 24)。
+        contentPadding: EdgeInsets.symmetric(horizontal: 12),
+      ),
+      children: (context) => [
+        if (showCloseBehavior) ...[
+          const SectionTitle('窗口', icon: Icons.desktop_windows_outlined),
+          Card(
+            margin: EdgeInsets.zero,
+            child: _CloseBehaviorTile(settings: settings),
           ),
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(
-              12,
-              8,
-              12,
-              24 + MediaQuery.viewPaddingOf(context).bottom,
-            ),
-            children: [
-              if (showCloseBehavior) ...[
-                const SectionTitle('窗口', icon: Icons.desktop_windows_outlined),
-                Card(
-                  margin: EdgeInsets.zero,
-                  child: _CloseBehaviorTile(settings: settings),
-                ),
-                const SizedBox(height: 16),
-              ],
-              // 通知权限只在 Android 有运行时开关(且 13+ 才需要允许); 其它平台没有
-              // 「通知被拒绝」这个状态, 不给假行。
-              if (isAndroidPlatform) ...[
-                const SectionTitle('通知', icon: Icons.notifications_outlined),
-                const Card(
-                  margin: EdgeInsets.zero,
-                  child: _NotificationPermissionTile(),
-                ),
-                const SizedBox(height: 16),
-              ],
-              const SectionTitle('搜索', icon: Icons.search),
-              Card(
-                margin: EdgeInsets.zero,
-                child: SwitchListTile(
-                  title: const Text('切到搜索时清空上次结果'),
-                  subtitle: const Text('关闭后, 底部切回搜索仍保留上一次的关键词与结果'),
-                  value: settings.clearSearchOnTabSwitch,
-                  onChanged: (value) {
-                    settings.update(clearSearchOnTabSwitch: value);
-                  },
-                ),
-              ),
-              const SizedBox(height: 16),
-              const SectionTitle('更新', icon: Icons.system_update_outlined),
-              Card(
-                margin: EdgeInsets.zero,
-                child: ListTile(
-                  title: const Text('自动检查更新'),
-                  subtitle: Text(
-                    '${settings.updateCheckInterval.label} · 发现新版本时弹窗提示',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => showUpdateIntervalSheet(context),
-                ),
-              ),
-            ],
+          const SizedBox(height: 16),
+        ],
+        // 通知权限只在 Android 有运行时开关(且 13+ 才需要允许); 其它平台没有
+        // 「通知被拒绝」这个状态, 不给假行。
+        if (isAndroidPlatform) ...[
+          const SectionTitle('通知', icon: Icons.notifications_outlined),
+          const Card(
+            margin: EdgeInsets.zero,
+            child: _NotificationPermissionTile(),
+          ),
+          const SizedBox(height: 16),
+        ],
+        const SectionTitle('搜索', icon: Icons.search),
+        Card(
+          margin: EdgeInsets.zero,
+          child: SwitchListTile(
+            title: const Text('切到搜索时清空上次结果'),
+            subtitle: const Text('关闭后, 底部切回搜索仍保留上一次的关键词与结果'),
+            value: settings.clearSearchOnTabSwitch,
+            onChanged: (value) {
+              settings.update(clearSearchOnTabSwitch: value);
+            },
           ),
         ),
-      ),
+        const SizedBox(height: 16),
+        const SectionTitle('更新', icon: Icons.system_update_outlined),
+        Card(
+          margin: EdgeInsets.zero,
+          child: ListTile(
+            title: const Text('自动检查更新'),
+            subtitle: Text(
+              '${settings.updateCheckInterval.label} · 发现新版本时弹窗提示',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => showUpdateIntervalSheet(context),
+          ),
+        ),
+      ],
     );
   }
 }

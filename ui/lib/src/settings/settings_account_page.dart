@@ -5,6 +5,7 @@ import '../net_retry.dart';
 import '../rust/api_all.dart' as rust;
 import '../section_header.dart';
 import '../song_tile.dart' show VipBadge;
+import 'settings_tiles.dart';
 
 /// 账号页 —— 全 App **唯一**的账号面(账号簿/切换/添加/退出登录/清除凭据)。
 ///
@@ -199,154 +200,144 @@ class _AccountPageState extends State<AccountPage> {
     final active = _active;
     final nickname = active?.nickname;
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('账号管理')),
-      body: ListView(
+    return SettingsPageList(
+      title: '账号管理',
+      children: (context) => [
         // 手势条留白(审查 P1-7.15)
-        padding: EdgeInsets.fromLTRB(
-          12,
-          8,
-          12,
-          24 + MediaQuery.viewPaddingOf(context).bottom,
+        Card(
+          margin: EdgeInsets.zero,
+          child: ListTile(
+            leading: CircleAvatar(
+              child: Icon(_loggedIn ? Icons.person : Icons.person_outline),
+            ),
+            title: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    _loggedIn
+                        ? (nickname == null || nickname.isEmpty
+                              ? '已登录'
+                              : nickname)
+                        : '未登录',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                // 未登录时绝不显示账号簿里的会员标识: 那是上一个登录态留下的缓存,
+                // 会被误读成"当前账号是会员"(2026-11-10 用户报的占位泄露问题).
+                if (_loggedIn && active?.vip == true)
+                  const VipBadge(small: true),
+              ],
+            ),
+            subtitle: Text(
+              _loggedIn ? '账号与登录凭据保存在本机, 可随时切换' : '登录后可同步收藏/歌单/推荐',
+              style: theme.textTheme.bodySmall,
+            ),
+            trailing: _loggedIn
+                ? null
+                : FilledButton(
+                    onPressed: widget.onLogin,
+                    child: const Text('登录'),
+                  ),
+          ),
         ),
-        children: [
+        if (!widget.isAndroid && !_loggedIn)
+          const Card(
+            margin: EdgeInsets.only(top: 8),
+            child: ListTile(
+              leading: Icon(Icons.qr_code_2),
+              title: Text('桌面端用官方扫码登录'),
+              subtitle: Text('点「登录」用手机网易云 App 扫码; 也可以导入浏览器里的 MUSIC_U'),
+            ),
+          ),
+        const SizedBox(height: 16),
+        const SectionTitle('账号簿', icon: Icons.switch_account_outlined),
+        Card(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: [
+              if (_accounts.isEmpty)
+                const ListTile(
+                  dense: true,
+                  title: Text('还没有记住的账号'),
+                  subtitle: Text('登录一次后会自动记住, 之后可直接切换'),
+                ),
+              for (final account in _accounts)
+                ListTile(
+                  leading: Icon(
+                    account.active ? Icons.check_circle : Icons.person_outline,
+                  ),
+                  title: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          account.nickname.isEmpty
+                              ? '账号 ${account.userId}'
+                              : account.nickname,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      // 只有"已登录 + 当前账号"才显示会员标, 否则是过期的缓存
+                      if (_loggedIn && account.active && account.vip)
+                        const VipBadge(small: true),
+                    ],
+                  ),
+                  subtitle: Text(
+                    account.active
+                        ? (_loggedIn ? '当前账号' : '上次登录 · 点击重新登录')
+                        : '点击切换',
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    tooltip: '忘记这个账号',
+                    onPressed: () => _remove(account),
+                  ),
+                  // 未登录时"当前账号"这一行也必须可点: 账号簿里存着 MUSIC_U,
+                  // 点一下就能登回去(以前 active 行永远是 null ⇒ 只能重新扫码)。
+                  onTap: (account.active && _loggedIn)
+                      ? null
+                      : () => _switch(account),
+                ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.add),
+                title: const Text('添加账号'),
+                subtitle: const Text('打开官方登录页'),
+                onTap: widget.onLogin,
+              ),
+            ],
+          ),
+        ),
+        if (_loggedIn) ...[
+          const SizedBox(height: 16),
           Card(
             margin: EdgeInsets.zero,
             child: ListTile(
-              leading: CircleAvatar(
-                child: Icon(_loggedIn ? Icons.person : Icons.person_outline),
-              ),
-              title: Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      _loggedIn
-                          ? (nickname == null || nickname.isEmpty
-                                ? '已登录'
-                                : nickname)
-                          : '未登录',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  // 未登录时绝不显示账号簿里的会员标识: 那是上一个登录态留下的缓存,
-                  // 会被误读成"当前账号是会员"(2026-11-10 用户报的占位泄露问题).
-                  if (_loggedIn && active?.vip == true)
-                    const VipBadge(small: true),
-                ],
-              ),
-              subtitle: Text(
-                _loggedIn ? '账号与登录凭据保存在本机, 可随时切换' : '登录后可同步收藏/歌单/推荐',
-                style: theme.textTheme.bodySmall,
-              ),
-              trailing: _loggedIn
-                  ? null
-                  : FilledButton(
-                      onPressed: widget.onLogin,
-                      child: const Text('登录'),
-                    ),
+              leading: const Icon(Icons.logout),
+              title: const Text('退出登录'),
+              subtitle: const Text('账号仍留在账号簿, 下次可一键切回'),
+              onTap: _logout,
             ),
           ),
-          if (!widget.isAndroid && !_loggedIn)
-            const Card(
-              margin: EdgeInsets.only(top: 8),
-              child: ListTile(
-                leading: Icon(Icons.qr_code_2),
-                title: Text('桌面端用官方扫码登录'),
-                subtitle: Text('点「登录」用手机网易云 App 扫码; 也可以导入浏览器里的 MUSIC_U'),
-              ),
-            ),
+        ],
+        if (_accounts.isNotEmpty) ...[
           const SizedBox(height: 16),
-          const SectionTitle('账号簿', icon: Icons.switch_account_outlined),
+          const SectionTitle('隐私', icon: Icons.lock_outline),
           Card(
             margin: EdgeInsets.zero,
-            child: Column(
-              children: [
-                if (_accounts.isEmpty)
-                  const ListTile(
-                    dense: true,
-                    title: Text('还没有记住的账号'),
-                    subtitle: Text('登录一次后会自动记住, 之后可直接切换'),
-                  ),
-                for (final account in _accounts)
-                  ListTile(
-                    leading: Icon(
-                      account.active
-                          ? Icons.check_circle
-                          : Icons.person_outline,
-                    ),
-                    title: Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            account.nickname.isEmpty
-                                ? '账号 ${account.userId}'
-                                : account.nickname,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        // 只有"已登录 + 当前账号"才显示会员标, 否则是过期的缓存
-                        if (_loggedIn && account.active && account.vip)
-                          const VipBadge(small: true),
-                      ],
-                    ),
-                    subtitle: Text(
-                      account.active
-                          ? (_loggedIn ? '当前账号' : '上次登录 · 点击重新登录')
-                          : '点击切换',
-                    ),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline),
-                      tooltip: '忘记这个账号',
-                      onPressed: () => _remove(account),
-                    ),
-                    // 未登录时"当前账号"这一行也必须可点: 账号簿里存着 MUSIC_U,
-                    // 点一下就能登回去(以前 active 行永远是 null ⇒ 只能重新扫码)。
-                    onTap: (account.active && _loggedIn)
-                        ? null
-                        : () => _switch(account),
-                  ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.add),
-                  title: const Text('添加账号'),
-                  subtitle: const Text('打开官方登录页'),
-                  onTap: widget.onLogin,
-                ),
-              ],
+            child: ListTile(
+              leading: Icon(
+                Icons.delete_forever_outlined,
+                color: theme.colorScheme.error,
+              ),
+              title: const Text('清除本机登录凭据'),
+              subtitle: const Text('退出登录并删除本机保存的全部账号凭据, 之后需要重新登录'),
+              onTap: _purge,
             ),
           ),
-          if (_loggedIn) ...[
-            const SizedBox(height: 16),
-            Card(
-              margin: EdgeInsets.zero,
-              child: ListTile(
-                leading: const Icon(Icons.logout),
-                title: const Text('退出登录'),
-                subtitle: const Text('账号仍留在账号簿, 下次可一键切回'),
-                onTap: _logout,
-              ),
-            ),
-          ],
-          if (_accounts.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            const SectionTitle('隐私', icon: Icons.lock_outline),
-            Card(
-              margin: EdgeInsets.zero,
-              child: ListTile(
-                leading: Icon(
-                  Icons.delete_forever_outlined,
-                  color: theme.colorScheme.error,
-                ),
-                title: const Text('清除本机登录凭据'),
-                subtitle: const Text('退出登录并删除本机保存的全部账号凭据, 之后需要重新登录'),
-                onTap: _purge,
-              ),
-            ),
-          ],
         ],
-      ),
+      ],
     );
   }
 }

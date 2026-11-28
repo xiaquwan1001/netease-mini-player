@@ -123,6 +123,31 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     });
+
+    // 可选前缀图标 + 行数上限: 播客单集详情弹层的错误条用这套
+    // (error_outline + 限 2 行省略); 不传时无图标、不限行, 与老调用方一致。
+    testWidgets('icon/maxLines: 传了渲染图标并截断, 不传保持无图标', (tester) async {
+      await tester.pumpWidget(
+        host(
+          Column(
+            children: [
+              InlineError(
+                message: '第一行 第二行 第三行',
+                onRetry: () {},
+                icon: Icons.error_outline,
+                maxLines: 2,
+              ),
+              InlineError(message: '无图标错误', onRetry: () {}),
+            ],
+          ),
+        ),
+      );
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      final truncated = tester.widget<Text>(find.text('第一行 第二行 第三行'));
+      expect(truncated.maxLines, 2);
+      expect(truncated.overflow, TextOverflow.ellipsis);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('FullError', () {

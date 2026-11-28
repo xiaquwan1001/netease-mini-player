@@ -80,140 +80,119 @@ class AppearanceSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final settings = AppSettings.instance;
-    return Scaffold(
-      appBar: AppBar(title: const Text('外观与布局')),
+    return SettingsPageList(
+      title: '外观与布局',
       // 只有外观域的写入才重建本页(播放/搜索等域的写入不重排这张列表)。
-      body: AppSettingsScopedBuilder(
-        domains: const {AppSettingsDomain.appearance},
-        builder: (context) => ListTileTheme(
-          // 页面本身已有 12dp 横向留白; ListTile 默认再吃 16dp → 文字距屏 28dp。
-          // 统一收紧到 12(叠后 24), 与列表类内容的基线一致(2026-11 布局审计 #1)。
-          data: const ListTileThemeData(
-            contentPadding: EdgeInsets.symmetric(horizontal: 12),
-          ),
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(
-              12,
-              8,
-              12,
-              24 + MediaQuery.viewPaddingOf(context).bottom,
-            ),
+      domains: const {AppSettingsDomain.appearance},
+      tileTheme: const ListTileThemeData(
+        // 页面本身已有 12dp 横向留白; ListTile 默认再吃 16dp → 文字距屏 28dp。
+        // 统一收紧到 12(叠后 24), 与列表类内容的基线一致(2026-11 布局审计 #1)。
+        contentPadding: EdgeInsets.symmetric(horizontal: 12),
+      ),
+      children: (context) => [
+        const SectionTitle('主题', icon: Icons.palette_outlined),
+        Card(
+          margin: EdgeInsets.zero,
+          child: Column(
             children: [
-              const SectionTitle('主题', icon: Icons.palette_outlined),
-              Card(
-                margin: EdgeInsets.zero,
-                child: Column(
-                  children: [
-                    // 2026-11 用户需求 1: 主题模式回到三档, 「纯黑 (OLED)」
-                    // 拆成下面的独立开关 —— 「跟随系统 + 纯黑」可以同时成立。
-                    SegmentedSettingTile<ThemeChoice>(
-                      title: '主题模式',
-                      subtitle: themeChoiceLabel(themeChoiceOf(settings)),
-                      segments: const [
-                        ButtonSegment(
-                          value: ThemeChoice.system,
-                          label: Text('跟随'),
-                        ),
-                        ButtonSegment(
-                          value: ThemeChoice.light,
-                          label: Text('浅色'),
-                        ),
-                        ButtonSegment(
-                          value: ThemeChoice.dark,
-                          label: Text('深色'),
-                        ),
-                      ],
-                      selected: themeChoiceOf(settings),
-                      onSelectionChanged: (value) =>
-                          applyThemeChoice(settings, value),
-                    ),
-                    const Divider(height: 1),
-                    // 纯黑是深色基底的底色选项(不是第四个主题档): 与三档正交,
-                    // 浅色/跟随浅色下开关仍可操作, 副标题说明「仅在深色时生效」。
-                    SwitchListTile(
-                      title: const Text('纯黑 (OLED)'),
-                      subtitle: Text(
-                        oledDarkLabel(
-                          effective: isOledDarkEffective(
-                            themeMode: settings.themeMode,
-                            platformBrightness: MediaQuery.platformBrightnessOf(
-                              context,
-                            ),
-                          ),
-                        ),
-                      ),
-                      value: settings.oledDark,
-                      onChanged: (value) => settings.update(oledDark: value),
-                    ),
-                    const Divider(height: 1),
-                    // 视觉风格: 同一色板同时决定浅色/深色两套配色(不是两套独立开关)
-                    _AccentSettingTile(
-                      selected: settings.accent,
-                      onSelected: (value) => settings.update(accent: value),
-                    ),
-                  ],
-                ),
+              // 2026-11 用户需求 1: 主题模式回到三档, 「纯黑 (OLED)」
+              // 拆成下面的独立开关 —— 「跟随系统 + 纯黑」可以同时成立。
+              SegmentedSettingTile<ThemeChoice>(
+                title: '主题模式',
+                subtitle: themeChoiceLabel(themeChoiceOf(settings)),
+                segments: const [
+                  ButtonSegment(value: ThemeChoice.system, label: Text('跟随')),
+                  ButtonSegment(value: ThemeChoice.light, label: Text('浅色')),
+                  ButtonSegment(value: ThemeChoice.dark, label: Text('深色')),
+                ],
+                selected: themeChoiceOf(settings),
+                onSelectionChanged: (value) =>
+                    applyThemeChoice(settings, value),
               ),
-              const SizedBox(height: 16),
-              const SectionTitle('字号', icon: Icons.text_fields),
-              Card(
-                margin: EdgeInsets.zero,
-                child: _TextScaleSetting(settings: settings),
-              ),
-              const SizedBox(height: 16),
-              const SectionTitle('版面与图片', icon: Icons.grid_view_outlined),
-              Card(
-                margin: EdgeInsets.zero,
-                child: Column(
-                  children: [
-                    SegmentedSettingTile<int>(
-                      title: '卡片排列(一排 / 两排)',
-                      // 用户反馈 16: 这一项不只作用于推荐页 —— 我的页与他人主页的
-                      // 歌单/播客/专辑横滑区块同样跟着变(统一走 CoverRow(rows: ...))
-                      subtitle: settings.coverRows == 1
-                          ? '一排: 横向滑动, 推荐/我的/他人主页的歌单播客都用'
-                          : '两排: 网格平铺, 推荐/我的/他人主页的歌单播客都用',
-                      segments: const [
-                        ButtonSegment(value: 1, label: Text('一排')),
-                        ButtonSegment(value: 2, label: Text('两排')),
-                      ],
-                      selected: settings.coverRows,
-                      onSelectionChanged: (value) {
-                        settings.update(coverRows: value);
-                      },
-                    ),
-                    const Divider(height: 1),
-                    SegmentedSettingTile<int>(
-                      title: '方格网格列数',
-                      subtitle: '艺人专辑 / 精选新碟 / 歌单广场每行几张(均分, 不留空隙)',
-                      segments: const [
-                        ButtonSegment(value: 2, label: Text('2')),
-                        ButtonSegment(value: 3, label: Text('3')),
-                        ButtonSegment(value: 4, label: Text('4')),
-                      ],
-                      selected: settings.gridColumns,
-                      onSelectionChanged: (value) {
-                        settings.update(gridColumns: value);
-                      },
-                    ),
-                    const Divider(height: 1),
-                    ListTile(
-                      title: const Text('封面与图片清晰度'),
-                      subtitle: Text(
-                        '${settings.coverQuality.label} · ${settings.coverQuality.hint}',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+              const Divider(height: 1),
+              // 纯黑是深色基底的底色选项(不是第四个主题档): 与三档正交,
+              // 浅色/跟随浅色下开关仍可操作, 副标题说明「仅在深色时生效」。
+              SwitchListTile(
+                title: const Text('纯黑 (OLED)'),
+                subtitle: Text(
+                  oledDarkLabel(
+                    effective: isOledDarkEffective(
+                      themeMode: settings.themeMode,
+                      platformBrightness: MediaQuery.platformBrightnessOf(
+                        context,
                       ),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => showCoverQualitySheet(context),
                     ),
-                  ],
+                  ),
                 ),
+                value: settings.oledDark,
+                onChanged: (value) => settings.update(oledDark: value),
+              ),
+              const Divider(height: 1),
+              // 视觉风格: 同一色板同时决定浅色/深色两套配色(不是两套独立开关)
+              _AccentSettingTile(
+                selected: settings.accent,
+                onSelected: (value) => settings.update(accent: value),
               ),
             ],
           ),
         ),
-      ),
+        const SizedBox(height: 16),
+        const SectionTitle('字号', icon: Icons.text_fields),
+        Card(
+          margin: EdgeInsets.zero,
+          child: _TextScaleSetting(settings: settings),
+        ),
+        const SizedBox(height: 16),
+        const SectionTitle('版面与图片', icon: Icons.grid_view_outlined),
+        Card(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: [
+              SegmentedSettingTile<int>(
+                title: '卡片排列(一排 / 两排)',
+                // 用户反馈 16: 这一项不只作用于推荐页 —— 我的页与他人主页的
+                // 歌单/播客/专辑横滑区块同样跟着变(统一走 CoverRow(rows: ...))
+                subtitle: settings.coverRows == 1
+                    ? '一排: 横向滑动, 推荐/我的/他人主页的歌单播客都用'
+                    : '两排: 网格平铺, 推荐/我的/他人主页的歌单播客都用',
+                segments: const [
+                  ButtonSegment(value: 1, label: Text('一排')),
+                  ButtonSegment(value: 2, label: Text('两排')),
+                ],
+                selected: settings.coverRows,
+                onSelectionChanged: (value) {
+                  settings.update(coverRows: value);
+                },
+              ),
+              const Divider(height: 1),
+              SegmentedSettingTile<int>(
+                title: '方格网格列数',
+                subtitle: '艺人专辑 / 精选新碟 / 歌单广场每行几张(均分, 不留空隙)',
+                segments: const [
+                  ButtonSegment(value: 2, label: Text('2')),
+                  ButtonSegment(value: 3, label: Text('3')),
+                  ButtonSegment(value: 4, label: Text('4')),
+                ],
+                selected: settings.gridColumns,
+                onSelectionChanged: (value) {
+                  settings.update(gridColumns: value);
+                },
+              ),
+              const Divider(height: 1),
+              ListTile(
+                title: const Text('封面与图片清晰度'),
+                subtitle: Text(
+                  '${settings.coverQuality.label} · ${settings.coverQuality.hint}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => showCoverQualitySheet(context),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

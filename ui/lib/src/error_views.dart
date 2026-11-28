@@ -6,18 +6,37 @@ import 'package:flutter/material.dart';
 
 /// 行内错误: 一行错误文案 + 右侧重试按钮(嵌在列表/区块中间时用).
 class InlineError extends StatelessWidget {
-  const InlineError({super.key, required this.message, required this.onRetry});
+  const InlineError({
+    super.key,
+    required this.message,
+    required this.onRetry,
+    this.icon,
+    this.maxLines,
+  });
 
   final String message;
   final VoidCallback onRetry;
+
+  /// 可选前缀图标(error 色)。播客单集详情弹层的错误条带 `error_outline`,
+  /// 其余调用方不传 = 无图标(与原各页实现一致)。
+  final IconData? icon;
+
+  /// 文案行数上限; null = 不限(默认)。详情弹层里限 2 行省略, 列表行保持不限。
+  final int? maxLines;
 
   @override
   Widget build(BuildContext context) {
     return Row(
       children: [
+        if (icon != null) ...[
+          Icon(icon, size: 16, color: Theme.of(context).colorScheme.error),
+          const SizedBox(width: 6),
+        ],
         Expanded(
           child: Text(
             message,
+            maxLines: maxLines,
+            overflow: maxLines == null ? null : TextOverflow.ellipsis,
             style: TextStyle(
               color: Theme.of(context).colorScheme.error,
               fontSize: 12,

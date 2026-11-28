@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'cover_art.dart';
+import 'error_views.dart' show InlineError;
 import 'net_retry.dart';
 import 'rust/api_all.dart' as rust;
 import 'sheet_header.dart';
@@ -100,20 +101,12 @@ class _ProgramDetailSheetState extends State<ProgramDetailSheet> {
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
-                  child: Row(
-                    children: [
-                      Icon(Icons.error_outline, size: 16, color: scheme.error),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          _error!,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, color: scheme.error),
-                        ),
-                      ),
-                      TextButton(onPressed: _load, child: const Text('重试')),
-                    ],
+                  // 错误条统一走 InlineError(带 error_outline 前缀图标, 限 2 行)
+                  child: InlineError(
+                    message: _error!,
+                    onRetry: _load,
+                    icon: Icons.error_outline,
+                    maxLines: 2,
                   ),
                 ),
               Flexible(

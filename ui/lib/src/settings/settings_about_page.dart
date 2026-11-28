@@ -8,6 +8,7 @@ import '../state_views.dart';
 import '../toast.dart';
 import '../update_checker.dart';
 import '../update_dialog.dart';
+import 'settings_tiles.dart';
 
 /// 设置二级页: 关于(版本/许可 / 开源仓库 / 检查更新 / 凭据存储).
 ///
@@ -24,62 +25,54 @@ class AboutSettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('关于')),
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(
-          12,
-          8,
-          12,
-          24 + MediaQuery.viewPaddingOf(context).bottom,
-        ),
-        children: [
-          const SectionTitle('关于', icon: Icons.info_outline),
-          Card(
-            margin: EdgeInsets.zero,
-            child: Column(
-              children: [
-                const ListTile(
-                  leading: Icon(Icons.info_outline),
-                  title: Text('轻音 MiniNCM'),
-                  subtitle: Text(
-                    'Rust core + Flutter UI · 协议/加解密由 vendor 库负责\n'
-                    '登录凭据与设备指纹只保存在本机数据目录',
-                  ),
+    return SettingsPageList(
+      title: '关于',
+      children: (context) => [
+        const SectionTitle('关于', icon: Icons.info_outline),
+        Card(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: [
+              const ListTile(
+                leading: Icon(Icons.info_outline),
+                title: Text('轻音 MiniNCM'),
+                subtitle: Text(
+                  'Rust core + Flutter UI · 协议/加解密由 vendor 库负责\n'
+                  '登录凭据与设备指纹只保存在本机数据目录',
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.code),
-                  title: const Text('开源仓库'),
-                  subtitle: const Text(
-                    kGithubUrl,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: const Icon(Icons.open_in_new),
-                  onTap: () => PlatformBridge.openUrl(kGithubUrl),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.code),
+                title: const Text('开源仓库'),
+                subtitle: const Text(
+                  kGithubUrl,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                const Divider(height: 1),
-                const ListTile(
-                  leading: Icon(Icons.description_outlined),
-                  title: Text('版本与许可'),
-                  subtitle: Text(
-                    'v$kAppVersion · $kLicenseSummary',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                trailing: const Icon(Icons.open_in_new),
+                onTap: () => PlatformBridge.openUrl(kGithubUrl),
+              ),
+              const Divider(height: 1),
+              const ListTile(
+                leading: Icon(Icons.description_outlined),
+                title: Text('版本与许可'),
+                subtitle: Text(
+                  'v$kAppVersion · $kLicenseSummary',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                const Divider(height: 1),
-                const _CheckUpdateTile(),
-                const Divider(height: 1),
-                // 凭据后端(Android Keystore / Windows DPAPI / 明文回退)属于
-                // "这台机器怎么存东西", 从账号页的隐私栏搬到这里展示(2026-11 需求)。
-                const _CredentialStorageTile(),
-              ],
-            ),
+              ),
+              const Divider(height: 1),
+              const _CheckUpdateTile(),
+              const Divider(height: 1),
+              // 凭据后端(Android Keystore / Windows DPAPI / 明文回退)属于
+              // "这台机器怎么存东西", 从账号页的隐私栏搬到这里展示(2026-11 需求)。
+              const _CredentialStorageTile(),
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
