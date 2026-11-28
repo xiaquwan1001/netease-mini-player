@@ -21,7 +21,8 @@
 //!
 //! ## 语义
 //!
-//! - TTL 默认 [`DEFAULT_TTL`](300s): 搜索/详情这类数据变化慢, 5 分钟内复用足够。
+//! - TTL 默认 [`DEFAULT_TTL`](300s): 搜索/详情这类数据变化慢, 5 分钟内复用足够;
+//!   内容更稳定的端点(歌词 / 艺人·专辑·MV·播客详情)在 [`ENDPOINT_TTLS`] 里各自声明更长的 TTL。
 //! - 容量 [`DEFAULT_CAPACITY`](400 条) + **字节上限** [`DEFAULT_MAX_BYTES`](24MB),
 //!   满了按最近最少使用淘汰; 单条超过 [`DEFAULT_MAX_ENTRY_BYTES`](4MB) 的不入池。
 //! - body 以 `Arc<Value>` 存放与返回: 命中只 `Arc::clone`, 不深拷贝(审计 R1)。
@@ -44,7 +45,44 @@ use serde_json::Value;
 use ncm_provider::{ProviderError, ProviderResult};
 
 /// 默认 TTL: 300s。
+///
+/// **未**在 [`ENDPOINT_TTLS`] 里声明的端点一律用它 —— 新增端点不用先想 TTL。
 pub const DEFAULT_TTL: Duration = Duration::from_secs(300);
+/// 歌词类端点的 TTL: 6h。
+///
+/// 歌词内容几乎不变, 却原来和热搜榜共用 300s: 跨进程重启后回听老歌、或同一进程里
+/// 隔 5 分钟回听, 都要重新打 1–3 个上游请求(2026-11-28 缓存审计 C8)。
+pub const LYRIC_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+/// 准静态详情类端点(艺人/专辑/MV/播客)的 TTL: 1h。
+///
+/// 这些是公开只读数据, 只有简介/曲目数这类字段会变; 榜单/新歌/分类仍然走 300s。
+pub const DETAIL_TTL: Duration = Duration::from_secs(60 * 60);
+
+/// 端点的 TTL 覆盖表(端点名 → TTL)。未列出的端点用 [`DEFAULT_TTL`]。
+///
+/// 只按**端点**分档, 不看参数: 同一个端点的所有 key 共用一个 TTL, 语义与旧实现一致,
+/// 只是把"一刀切 300s"拆成按内容变化率的三档。写后失效([`ReadCache::invalidate`])
+/// 仍然优先于 TTL —— 用户自己刚改过的资源不靠过期时间来兜。
+pub const ENDPOINT_TTLS: &[(&str, Duration)] = &[
+    (endpoint::LYRIC, LYRIC_TTL),
+    (endpoint::LYRIC_NEW, LYRIC_TTL),
+    (endpoint::ARTIST_DETAIL, DETAIL_TTL),
+    (endpoint::ALBUM_DETAIL, DETAIL_TTL),
+    (endpoint::MV_DETAIL, DETAIL_TTL),
+    (endpoint::RADIO_DETAIL, DETAIL_TTL),
+];
+
+/// 该端点的 TTL 覆盖(没有覆盖 ⇒ `None`, 调用方回落到缓存实例的默认值)。
+pub fn ttl_for(endpoint: &str) -> Option<Duration> {
+    ENDPOINT_TTLS
+        .iter()
+        .find_map(|(name, ttl)| (*name == endpoint).then_some(*ttl))
+}
+
+/// 从缓存 key 里取端点名: key 的形态是 `接口名` 或 `接口名 \x1f k=v ...`。
+fn endpoint_of_key(key: &str) -> &str {
+    key.split('\u{1f}').next().unwrap_or(key)
+}
 /// 默认容量: 400 条(key 数)。
 ///
 /// 2026-11-28(缓存审计 S1): 一次搜索爆发会占 6–120 个 key(cloudsearch 六类 +
@@ -335,8 +373,15 @@ impl ReadCache {
         }
     }
 
+    /// 该缓存的**默认** TTL(端点若在 [`ENDPOINT_TTLS`] 里声明了就用它自己的, 见
+    /// [`Self::ttl_of`])。
     pub fn ttl(&self) -> Duration {
         self.ttl
+    }
+
+    /// 该 key 实际生效的 TTL: 端点声明优先, 否则用实例默认值。
+    pub fn ttl_of(&self, key: &str) -> Duration {
+        ttl_for(endpoint_of_key(key)).unwrap_or(self.ttl)
     }
 
     pub fn capacity(&self) -> usize {
@@ -424,7 +469,7 @@ impl ReadCache {
         let mut inner = self.lock();
         let expired = {
             let entry = inner.entries.get(key)?;
-            now.saturating_duration_since(entry.stored) >= self.ttl
+            now.saturating_duration_since(entry.stored) >= self.ttl_of(key)
         };
         if expired {
             if let Some(entry) = inner.entries.remove(key) {
@@ -724,6 +769,64 @@ mod tests {
             "满 TTL 必须过期"
         );
         assert_eq!(cache.len(), 0, "过期条目取用时顺手清掉");
+    }
+
+    /// C8(2026-11-28 缓存审计): TTL 分档 —— 歌词/详情的条目在 300s 之后仍命中,
+    /// 热搜类端点仍然 300s 过期, 未声明的端点行为不变(用实例默认值)。
+    #[test]
+    fn ttl_is_per_endpoint() {
+        let cache = ReadCache::default();
+        let now = Instant::now();
+        let lyric = cache_key(endpoint::LYRIC, &[("id", "1".into())]);
+        let lyric_new = cache_key(endpoint::LYRIC_NEW, &[("id", "1".into())]);
+        let album = cache_key(endpoint::ALBUM_DETAIL, &[("id", "1".into())]);
+        let hot = cache_key(endpoint::SEARCH_HOT, &[]);
+        for key in [&lyric, &lyric_new, &album, &hot] {
+            cache.store_at(key, Arc::new(serde_json::json!({ "v": 1 })), now);
+        }
+
+        // 300s(= 旧全局 TTL)之后: 歌词/详情类必须还在, 热搜必须已过期
+        let after_default = now + DEFAULT_TTL + Duration::from_secs(1);
+        assert!(
+            cache.get_at(&lyric, after_default).is_some(),
+            "歌词 300s 后还得命中(修复前这里恒为 None)"
+        );
+        assert!(cache.get_at(&lyric_new, after_default).is_some());
+        assert!(cache.get_at(&album, after_default).is_some());
+        assert!(
+            cache.get_at(&hot, after_default).is_none(),
+            "热搜榜仍按默认 300s 过期"
+        );
+
+        // 各自的 TTL 满了以后仍然过期(不是永不过期)
+        assert!(
+            cache
+                .get_at(&album, now + DETAIL_TTL + Duration::from_secs(1))
+                .is_none(),
+            "1h 之后专辑详情要过期"
+        );
+        assert!(
+            cache
+                .get_at(&lyric, now + LYRIC_TTL + Duration::from_secs(1))
+                .is_none(),
+            "6h 之后歌词要过期"
+        );
+    }
+
+    /// 声明 TTL 的端点必须是可缓存端点: 否则那条声明是死代码(永远走不到)。
+    #[test]
+    fn endpoint_ttls_only_declare_cacheable_endpoints() {
+        for (name, _) in ENDPOINT_TTLS {
+            assert!(is_cacheable(name), "{name} 不在白名单, TTL 声明无效");
+        }
+        assert_eq!(ttl_for(endpoint::LYRIC), Some(LYRIC_TTL));
+        assert_eq!(ttl_for(endpoint::SEARCH_HOT), None, "未声明 ⇒ 用默认 TTL");
+        assert_eq!(ttl_for("no-such-endpoint"), None);
+        // key 去参数后仍能认回端点(缓存 key 带 \x1f 参数时也一样)
+        let cache = ReadCache::default();
+        let key = cache_key(endpoint::LYRIC, &[("id", "7".into())]);
+        assert_eq!(cache.ttl_of(&key), LYRIC_TTL);
+        assert_eq!(cache.ttl_of(endpoint::CHARTS), DEFAULT_TTL);
     }
 
     #[test]

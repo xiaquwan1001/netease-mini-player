@@ -12,6 +12,14 @@ use ncm_domain::TrackLoudness;
 /// 文件名: 与 `fsutil` 的目录归属表一致(见 [crate::fsutil]).
 const FILE: &str = "loudness.json";
 
+/// 条数上限: 2000 条。
+///
+/// 旧实现没有任何上限: `loudness.json` 随听过的曲目线性长, 而 FFI 每次调用都整表读+解析
+/// (`loudness_cached` 每 20s 一次)。2000 首已远超单个用户的常用曲库, 文件保持在 ~200KB 量级;
+/// 超出时按 `measured_at_ms` **最旧淘汰** —— 很久没重测的老曲目就是最不可能再放的
+/// (2026-11-28 缓存审计 C11)。被淘汰的曲目下次播放时会重新测一遍, 只是多一次本地计算。
+pub const MAX_ENTRIES: usize = 2000;
+
 /// 进程内写锁: 把 `open → 改一条 → 整表写回` 圈成一个原子段.
 ///
 /// 为什么必须在 store 内部而不是调用方: FFI 的形态是**每次调用都新建一个 store**
@@ -97,7 +105,11 @@ impl LoudnessStore {
     }
 
     /// 整表写盘. **调用方必须已持 [`WRITE_LOCK`]**(唯一调用点是 put/remove).
-    fn save(&self) -> Result<(), String> {
+    ///
+    /// 落盘前先按 [`MAX_ENTRIES`] 裁剪(`self.entries` 一起裁, 让调用方读到的 `len()`
+    /// 与磁盘一致), 所以文件永远不会长到无上限。
+    fn save(&mut self) -> Result<(), String> {
+        self.trim_to_cap();
         let raw: BTreeMap<String, &TrackLoudness> = self
             .entries
             .iter()
@@ -106,6 +118,24 @@ impl LoudnessStore {
         let text = serde_json::to_string_pretty(&raw).map_err(|e| e.to_string())?;
         let dir = self.path.parent().unwrap_or(Path::new("."));
         crate::fsutil::write_atomic(dir, FILE, text.as_bytes()).map_err(|e| e.to_string())
+    }
+
+    /// 超出 [`MAX_ENTRIES`] 时按 `measured_at_ms` 升序淘汰最旧的几条。
+    fn trim_to_cap(&mut self) {
+        if self.entries.len() <= MAX_ENTRIES {
+            return;
+        }
+        let mut by_age: Vec<(u64, u64)> = self
+            .entries
+            .iter()
+            .map(|(id, loudness)| (*id, loudness.measured_at_ms))
+            .collect();
+        // 测量时刻相同的(测试里常见)按 track id 定序, 保证裁剪结果可预测。
+        by_age.sort_unstable();
+        let excess = self.entries.len() - MAX_ENTRIES;
+        for (track_id, _) in by_age.into_iter().take(excess) {
+            self.entries.remove(&track_id);
+        }
     }
 }
 
@@ -167,6 +197,52 @@ mod tests {
         store.put(1, entry(-14.0)).unwrap();
         store.remove(1).unwrap();
         assert!(store.get(1).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// C11(2026-11-28 缓存审计): 表不能无上限长。写入第 2001 条时按 `measured_at_ms` 最旧淘汰,
+    /// 落盘文件与内存快照都只有 [`MAX_ENTRIES`] 条。
+    #[test]
+    fn caps_entries_by_measured_at() {
+        let dir = temp_dir("cap");
+        // 直接写一份已有的超限大表(比逐条 put 快 2000 倍): id 1..=2001, 测量时刻随 id 递增
+        let mut raw = String::from("{");
+        for id in 1..=(MAX_ENTRIES + 1) {
+            if id > 1 {
+                raw.push(',');
+            }
+            raw.push_str(&format!(
+                "\"{id}\":{{\"lufs\":-10.0,\"sample_peak\":0.9,\"measured_at_ms\":{}}}",
+                1_700_000_000_000u64 + id as u64
+            ));
+        }
+        raw.push('}');
+        std::fs::write(dir.join("loudness.json"), raw).unwrap();
+
+        let mut store = LoudnessStore::open(&dir);
+        assert_eq!(store.len(), MAX_ENTRIES + 1, "open 不改语义: 现有条目照读");
+        store
+            .put(
+                MAX_ENTRIES as u64 + 100,
+                TrackLoudness {
+                    lufs: -9.0,
+                    sample_peak: 0.98,
+                    measured_at_ms: 1_800_000_000_000,
+                },
+            )
+            .unwrap();
+
+        assert_eq!(store.len(), MAX_ENTRIES, "落盘前必须裁到上限");
+        assert!(store.get(1).is_none(), "最旧的 id=1 应被淘汰");
+        assert!(store.get(2).is_none(), "第 2 旧的 id=2 也应被淘汰");
+        assert!(
+            store.get(MAX_ENTRIES as u64 + 100).is_some(),
+            "刚写入的那条必须在"
+        );
+
+        let reloaded = LoudnessStore::open(&dir);
+        assert_eq!(reloaded.len(), MAX_ENTRIES, "磁盘上也必须是裁剪后的表");
+        assert!(reloaded.get(1).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

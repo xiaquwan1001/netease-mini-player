@@ -46,6 +46,19 @@ const FIRST_CHUNK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 /// `pub(crate)`: 插件出站的重试档位抄这一个数(`plugins::TRANSPORT_RETRIES`), 不另定.
 pub(crate) const DOWNLOAD_RETRIES: u32 = 1;
 
+/// 桌面缓存文件可能的后缀(见 [`AudioCache::ext_for`])—— 不看直链猜路径时按它枚举。
+const CACHE_EXTS: &[&str] = &["flac", "m4a", "mp3"];
+
+/// 带音质的缓存键里可能出现的全部档位(`ncm_provider::AudioLevel::as_str` 的全集).
+///
+/// 写入侧只会用 `AudioLevel` 的字符串打标(`ncm-ffi` 取链时 `remember_level`), 所以
+/// 按这张表枚举就能覆盖所有真实存在的文件名; 新增档位时要同步这里(有单测守着)。
+const LEVEL_TAGS: &[&str] = &["standard", "higher", "exhigh", "lossless", "hires"];
+
+/// `#[cfg(test)]` 的目录扫描计数: `cached_path` 不扫目录的判据(见单测)。
+#[cfg(test)]
+static DIRECTORY_SCANS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 pub struct AudioCache {
     dir: PathBuf,
 }
@@ -712,6 +725,8 @@ impl AudioCache {
     /// - `include_partial == true`(配额口径): `.part` 也算。下载中的数据同样是磁盘占用,
     ///   以前把它们全部豁免, 连点切歌时几百 MB 在飞下载等于完全不进配额。
     fn entries(&self, include_partial: bool) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+        #[cfg(test)]
+        DIRECTORY_SCANS.fetch_add(1, Ordering::Relaxed);
         let mut out = Vec::new();
         let Ok(dir) = std::fs::read_dir(&self.dir) else {
             return out;
@@ -732,18 +747,54 @@ impl AudioCache {
         out
     }
 
-    /// 不看直链, 直接按曲目 id 找已缓存文件(响度测量等后台任务用)
+    /// 不看直链, 直接按曲目 id 找已缓存文件(响度测量等后台任务用).
+    ///
+    /// 命名规则是确定的([`Self::path_for_level`] / [`Self::legacy_path_for`]), 所以直接拼出
+    /// 候选路径逐个 `stat`, **不扫目录**: 旧实现是一次 `read_dir` + 全目录逐文件 `metadata`,
+    /// 而它的调用点在切歌时必调、未测到响度时每 20s 再来一次, 目录里几百个文件全是白跑
+    /// (2026-11-28 缓存审计 C11)。候选顺序: 进程内记过的音质(那正是本次下载实际用的档) →
+    /// 旧键(全局唯一, 不含音质) → 全部已知音质档。同一曲目有多份缓存文件时取第一个命中的。
     pub fn cached_path(&self, track_id: u64) -> Option<PathBuf> {
-        let prefix = format!("{track_id}.");
-        self.entries(false)
-            .into_iter()
-            .find(|(p, _, _)| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .map(|n| n.starts_with(prefix.as_str()))
-                    .unwrap_or(false)
-            })
-            .map(|(p, _, _)| p)
+        if let Some(level) = level_hint(track_id) {
+            for ext in CACHE_EXTS {
+                if let Some(hit) = Self::valid_audio_file(&self.leveled_path(track_id, &level, ext))
+                {
+                    return Some(hit);
+                }
+            }
+        }
+        for ext in CACHE_EXTS {
+            // 旧键与 `path_for_level(.., None)` 同一个命名规则
+            if let Some(hit) = Self::valid_audio_file(&self.dir.join(format!("{track_id}.{ext}"))) {
+                return Some(hit);
+            }
+        }
+        for level in LEVEL_TAGS {
+            for ext in CACHE_EXTS {
+                if let Some(hit) = Self::valid_audio_file(&self.leveled_path(track_id, level, ext))
+                {
+                    return Some(hit);
+                }
+            }
+        }
+        None
+    }
+
+    /// `{track_id}.{level}.{ext}`(`path_for_level` 的命名规则, 不依赖直链).
+    fn leveled_path(&self, track_id: u64, level: &str, ext: &str) -> PathBuf {
+        self.dir.join(format!("{track_id}.{level}.{ext}"))
+    }
+
+    /// 该路径是不是"能播的完整缓存文件"。
+    ///
+    /// 与 [`Self::entries`] 的过滤口径一致: 普通文件且不小于 [`MIN_VALID_AUDIO_BYTES`]
+    /// (旧 [cached_path] 就是靠这个口径滤掉残片的)。不做 mtime 刷新 —— 这里只判存在。
+    fn valid_audio_file(path: &Path) -> Option<PathBuf> {
+        let meta = std::fs::metadata(path).ok()?;
+        if !meta.is_file() || meta.len() < MIN_VALID_AUDIO_BYTES {
+            return None;
+        }
+        Some(path.to_path_buf())
     }
 
     /// 已完成缓存文件的数量(不含 .part)
@@ -1147,6 +1198,99 @@ mod tests {
             "无音质的查询也不该乱命中新键"
         );
         assert!(cache.cached_with_level(42, url, Some("exhigh")).is_some());
+    }
+
+    // ---------------- C11: `cached_path` 不扫目录 ----------------
+
+    /// C11(2026-11-28 缓存审计)的等价性判据: 不看直链找已缓存文件必须与旧的全目录扫描
+    /// 结果一致 —— 旧键/带音质键都认得, 残片(小于门槛)与 `.part` 都不算。
+    #[test]
+    fn cached_path_matches_directory_scan_result() {
+        let tmp = TempDir::new("cached-path");
+        let cache = AudioCache::open(&tmp.0).unwrap();
+
+        // 旧键(无音质)
+        write_track(&tmp.0, "1.mp3", 100);
+        assert_eq!(
+            cache.cached_path(1).as_deref(),
+            Some(tmp.0.join("1.mp3").as_path())
+        );
+        // 带音质键(后缀与档位都不看直链也能猜中)
+        write_track(&tmp.0, "2.lossless.flac", 100);
+        assert_eq!(
+            cache.cached_path(2).as_deref(),
+            Some(tmp.0.join("2.lossless.flac").as_path())
+        );
+        write_track(&tmp.0, "3.standard.m4a", 100);
+        assert_eq!(
+            cache.cached_path(3).as_deref(),
+            Some(tmp.0.join("3.standard.m4a").as_path())
+        );
+
+        // 残片(小于 MIN_VALID_AUDIO_BYTES)与下载中的 `.part` 都不算命中(与 entries 口径一致)
+        write_track(&tmp.0, "4.mp3", 1);
+        assert!(
+            cache.cached_path(4).is_none(),
+            "太小 = 被劫持成 HTML 的残片"
+        );
+        write_track(&tmp.0, "5.exhigh.mp3.part", 100);
+        assert!(
+            cache.cached_path(5).is_none(),
+            "下载中的 .part 不是完整缓存"
+        );
+
+        // 不同曲目的文件不能互相命中
+        write_track(&tmp.0, "12.mp3", 100);
+        assert!(cache.cached_path(6).is_none());
+        assert_eq!(
+            cache.cached_path(12).as_deref(),
+            Some(tmp.0.join("12.mp3").as_path())
+        );
+    }
+
+    /// C11 的主判据: `cached_path` 不再做全目录扫描(_read_dir + 每文件 metadata)。
+    /// 切歌必调、未测到响度时每 20s 再来一次, 目录里有几百个文件时就是几百次白跑。
+    #[test]
+    fn cached_path_does_not_scan_directory() {
+        let tmp = TempDir::new("cached-path-noscan");
+        let cache = AudioCache::open(&tmp.0).unwrap();
+        write_track(&tmp.0, "7.exhigh.mp3", 100);
+        for id in 100..200 {
+            write_track(&tmp.0, &format!("{id}.mp3"), 100);
+        }
+
+        let before = DIRECTORY_SCANS.load(Ordering::Relaxed);
+        assert!(cache.cached_path(7).is_some(), "应该按路径直接命中");
+        assert!(cache.cached_path(9999).is_none());
+        assert_eq!(
+            DIRECTORY_SCANS.load(Ordering::Relaxed),
+            before,
+            "cached_path 不能扫目录(修复前这里至少 +2)"
+        );
+    }
+
+    /// 缓存键音质标签表必须覆盖 `AudioLevel` 的全部取值 —— 否则某个档位的文件会对不上。
+    #[test]
+    fn level_tags_cover_all_audio_levels() {
+        for level in [
+            ncm_provider::AudioLevel::Standard,
+            ncm_provider::AudioLevel::Higher,
+            ncm_provider::AudioLevel::Exhigh,
+            ncm_provider::AudioLevel::Lossless,
+            ncm_provider::AudioLevel::Hires,
+        ] {
+            assert!(
+                LEVEL_TAGS.contains(&level.as_str()),
+                "LEVEL_TAGS 缺少音质档 {}: 该档的缓存文件会被 cached_path 漏掉",
+                level.as_str()
+            );
+        }
+        for ext in CACHE_EXTS {
+            assert!(
+                matches!(*ext, "flac" | "m4a" | "mp3"),
+                "未知后缀 {ext}: 新增格式时 cached_path 的候选枚举要同步"
+            );
+        }
     }
 
     // ---------------- R3/R4: 同 key 单飞 + 收尾 ----------------
