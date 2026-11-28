@@ -70,3 +70,19 @@
 | docs/melodia-pr-workflow.md | [melodia-pr-workflow.md](melodia-pr-workflow.md) | 外部项目流程, 与本仓重启后的工程无关, **加作废 banner** |
 | `.pi/plans/*.md`(31 份, gitignore) | [plans-2026-11/](plans-2026-11/README.md) | 车道任务书全部已落地, 整批留档 + 落地提交索引表 |
 | docs/{b4,b5,b7,b10,b12,b13,c1,c2,c3,wave9}-*.md(10 份 908 行) | → [../api-notes-snapshot-20261119.md](../api-notes-snapshot-20261119.md) | 同体裁批次笔记合并成一份快照(原文零删改, 原文件删除) |
+
+## 2026-11-28 归档批次(目录收口)
+
+三个「留档」目录(`audits/` `reports/` `spikes/`)与 `b8-dumps/` 一并收口: 审计统一到 `docs/audit/`(单数,
+48 处代码引用都指向它, `docs/audits/` 是 0 处), 调研/spike/dump 进本目录。同时删掉 `docs/audit/2026-11-24-arch-boundary.md`
+(2 行空壳, 正文从未落盘, 结论已无从查证)。
+
+| 旧路径 | 新路径 | 归档理由 |
+|---|---|---|
+| docs/audits/2026-11-12-code-audit.md | [../audit/2026-11-12-code-audit.md](../audit/2026-11-12-code-audit.md) | 冗余/死码审计, 条目已落地; 目录统一到 `audit/`(代码 0 处引用 `docs/audits/`) |
+| docs/audits/2026-11-12-ui-alignment.md | [../audit/2026-11-12-ui-alignment.md](../audit/2026-11-12-ui-alignment.md) | UI 对齐审计(leading 槽宽/缩进归因), 结论=统一 12dp 栅格, 已落地; 目录统一 |
+| docs/audits/2026-11-12-ui-layout.md | [../audit/2026-11-12-ui-layout.md](../audit/2026-11-12-ui-layout.md) | 页面/行级水平留白审计, 同批结论; 目录统一 |
+| docs/audits/2026-11-13-asset-docs-audit.md | [../audit/2026-11-13-asset-docs-audit.md](../audit/2026-11-13-asset-docs-audit.md) | 资产/文档/死码审计(历史快照), 结构性结论已执行(批次清单/§11 重写等); 目录统一 |
+| docs/reports/login-risk-analysis-2026-11-17.md | [login-risk-analysis-2026-11-17.md](login-risk-analysis-2026-11-17.md) | PC 网页登录风控的静态分析; 结论层在 `.pi/memory/notes-api.md`(8821 / -462 段), 这里只留推理链 |
+| docs/spikes/2026-11-09-netease-music-spike.md | [ncm-crate-spike-2026-11-09.md](ncm-crate-spike-2026-11-09.md) | 「换 vendor crate」spike, 结论=不切(已执行, vendor 锁定 commit) |
+| docs/b8-dumps/ | [b8-dumps/](b8-dumps/README.md) | B8 等级/勋章接口原始 dump(无测试引用), 只留痕 |
