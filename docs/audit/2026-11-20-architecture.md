@@ -120,9 +120,9 @@
 ### 4.2 死码
 
 - FFI：见 §3.3 的 6 个无调用点函数。
-- `legacy/`：代码引用 0 处（`grep -rn 'legacy/' --include=*.dart --include=*.rs` 只命中注释/文档）。符合 AGENTS.md 定位，**不是问题**，但 540K 目录仍在仓库里（既往 `docs/audits/2026-11-13-asset-docs-audit.md:76` 已讨论过）。
+- `legacy/`：代码引用 0 处（`grep -rn 'legacy/' --include=*.dart --include=*.rs` 只命中注释/文档）。符合 AGENTS.md 定位，**不是问题**，但 540K 目录仍在仓库里（既往 `docs/audit/2026-11-13-asset-docs-audit.md:76` 已讨论过）。
 - `ncm-plugin`：无 crate 依赖它（§2.3），属"未接入的切片 1"。
-- 历史审计项复核（`docs/audits/2026-11-12-code-audit.md`）：
+- 历史审计项复核（`docs/audit/2026-11-12-code-audit.md`）：
   - A3 `_CoverCard` 三处逐字节重复 → **已消**（`grep 'class _CoverCard' ui/lib/src` 0 命中）。
   - A4 `radio_subscribers_page` 手写分页 → **已收敛**到 `PagedListView`（`radio_subscribers_page.dart` 在 14 个调用方内）。
   - A5 手写 SnackBar → **剩 1 处**：`home/home_page.dart:950`（其余 2 处在 `toast.dart:63,88` 实现内部，正常）。

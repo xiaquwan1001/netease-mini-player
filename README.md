@@ -94,7 +94,7 @@ Rust core(协议/身份/缓存/播放) + Flutter UI(一份代码跑三端) + 平
 | 可扩展性 | 音源插件宿主切片 1(`ncm-plugin`:rquickjs 宿主 + lx 兼容层 + 沙箱预算),仅在 crate 内落地——未注册路由、不进 `ncm_ffi`/APK |
 | 音质 | 响度均衡(EBU R128 + ReplayGain 2.0)、AutoEQ 曲线导入(PK·LS·HS)、淡入淡出、硬解/软解、封面清晰度三档 |
 
-> 会员/签到/评论等写操作均只做经实测验证的子集, 支付与兑换明确不做(见 `docs/remaining-batches.md` §11 E)。
+> 会员/签到/评论等写操作均只做经实测验证的子集, 支付与兑换明确不做(「明确不做」清单见 `docs/archive/remaining-batches-2026-11-26.md` §11.D)。
 
 ## 架构
 
@@ -226,19 +226,13 @@ cargo run -p ncm-cli -- lyric 186016
 
 ## 文档
 
+全部文档的索引、归档规则与目录留痕只看 [`docs/README.md`](docs/README.md)(唯一入口)。常看的三个:
+
 | 文档 | 内容 |
 |---|---|
-| [`docs/README.md`](docs/README.md) | **文档总索引**(每个文件一行用途与状态) |
-| [`docs/PROGRESS.md`](docs/PROGRESS.md) | 进度记录(版本时间线 + 按日期批次, 只保留 v0.20.0 起; v1 / 2026-11-03~11-12 / v0.8.0~v0.19.0 批次在 `docs/archive/`) |
-| [`docs/archive/architecture-restart.md`](docs/archive/architecture-restart.md) | 架构选型、决策记录、插件边界(已归档) |
-| [`docs/archive/ui-song-detail-share.md`](docs/archive/ui-song-detail-share.md) | 播放条合并 / 歌曲详情页 / 分享卡片与通道契约(已归档) |
-| [`docs/archive/`](docs/archive/README.md) | 已完工车道的执行记录(索引见该目录 README) |
-| [`docs/testing.md`](docs/testing.md) | 多端测试指南: 上篇日常自测流程(Android/Linux/Windows, 语义驱动)+ 踩坑速查, 下篇桌面发版前 31 条冒烟清单 |
-| [`docs/archive/api-channel.md`](docs/archive/api-channel.md) | 接口通道(interface / interface3)实测(已归档) |
-| [`docs/remaining-batches.md`](docs/remaining-batches.md) | **待办与分批规划(最新在 §11)** |
-| [`docs/api-notes-snapshot-20261119.md`](docs/api-notes-snapshot-20261119.md) | 批次接口实测笔记合并快照(B4 搜索 / B5·B13 逐字歌词 / B7 歌单写 / B10 电台 / B12 数字专辑 / C1 歌手页 / C2 歌词来源 / C3 MV / Wave9), 只读参考 |
-| [`packaging/`](packaging/) | deb / AppImage / Windows 安装包的打包脚本 |
-| [`tools/devui/`](tools/devui/README.md) | 无窗口模拟器自测脚本(按语义树点击/截图/像素核对) |
+| [`docs/PROGRESS.md`](docs/PROGRESS.md) | 进度总账: 门禁基线(唯一权威口径) + 版本时间线 + 按日期批次 |
+| [`docs/remaining-batches.md`](docs/remaining-batches.md) | **待办与派发: §11 = 8 条活项, §2 = 并行矩阵/七步/工单模板** |
+| [`docs/testing.md`](docs/testing.md) | 三端测试指南: 日常自测流程 + 发布前桌面 31 条冒烟清单 |
 
 ## 许可
 

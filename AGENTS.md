@@ -31,6 +31,7 @@
 - 第二份工作副本 `ncm-wt/ldata`（分支 `lane/data-profile`）**已不在盘**；重建就在该分支 checkout，**记忆唯一权威仍是本仓 `.pi/memory/`**（worktree 里的 `AGENTS.md` 随分支落后属正常）。
 - 项目记忆 `.pi/memory/`（`mem -t project` 自动搜；`history/` 被跳过）：`FAILURES.md` 失败教训｜`notes-build.md` 构建/工具链/CI/体积基线｜`notes-api.md` 登录/取链/歌词/评论协议｜`notes-ui-rules.md` UI 规则层｜`notes-credentials.md` 凭据存储决策｜`notes-wip.md` 在飞状态与门禁基线｜`media-notification-custom-buttons.md` Media3 通知/按钮槽位｜`USER.md` 项目专属口径｜`history/HINDSIGHT.md` 2026-10~11-04 历史 hindsight（存量事实，按需查）。项目技能 `.pi/skills/`。
   **`.pi/` 只在本地工作区, 已在 `.gitignore` 排除、不进公开仓库**(2026-11-10 起)。
+- **docs/ 根只留 7 篇**(索引见 `docs/README.md`); **新内容不新开文件** —— 进 `docs/PROGRESS.md` 或 `.pi/memory/`。
 
 ## 四条硬纪律（其余细节都在上面那些 memory 文件里）
 

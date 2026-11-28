@@ -69,7 +69,7 @@
 | docs/lx-plugin.md | [lx-plugin.md](lx-plugin.md) | 未落地设计稿 + 面向外部项目 Melodia, **加作废 banner** |
 | docs/melodia-pr-workflow.md | [melodia-pr-workflow.md](melodia-pr-workflow.md) | 外部项目流程, 与本仓重启后的工程无关, **加作废 banner** |
 | `.pi/plans/*.md`(31 份, gitignore) | [plans-2026-11/](plans-2026-11/README.md) | 车道任务书全部已落地, 整批留档 + 落地提交索引表 |
-| docs/{b4,b5,b7,b10,b12,b13,c1,c2,c3,wave9}-*.md(10 份 908 行) | → [../api-notes-snapshot-20261119.md](../api-notes-snapshot-20261119.md) | 同体裁批次笔记合并成一份快照(原文零删改, 原文件删除) |
+| docs/{b4,b5,b7,b10,b12,b13,c1,c2,c3,wave9}-*.md(10 份 908 行) | → [api-notes-full-20261119.md](api-notes-full-20261119.md)(2026-11-28 起在本目录) | 同体裁批次笔记合并成一份快照(原文零删改, 原文件删除) |
 
 ## 2026-11-28 归档批次(目录收口)
 
@@ -86,3 +86,7 @@
 | docs/reports/login-risk-analysis-2026-11-17.md | [login-risk-analysis-2026-11-17.md](login-risk-analysis-2026-11-17.md) | PC 网页登录风控的静态分析; 结论层在 `.pi/memory/notes-api.md`(8821 / -462 段), 这里只留推理链 |
 | docs/spikes/2026-11-09-netease-music-spike.md | [ncm-crate-spike-2026-11-09.md](ncm-crate-spike-2026-11-09.md) | 「换 vendor crate」spike, 结论=不切(已执行, vendor 锁定 commit) |
 | docs/b8-dumps/ | [b8-dumps/](b8-dumps/README.md) | B8 等级/勋章接口原始 dump(无测试引用), 只留痕 |
+| docs/api-notes-snapshot-20261119.md | [api-notes-full-20261119.md](api-notes-full-20261119.md) | 983 行批次笔记全文(原文零删改, 仅加只读 banner); 6 段独有结论已并入 `.pi/memory/notes-api.md`, 根目录不再留第二份协议 SSOT |
+| docs/remaining-batches.md(瘦身前全文) | [remaining-batches-2026-11-26.md](remaining-batches-2026-11-26.md) | 479 → 109 行: 批次清单 B1–B18 / §11.A–D 历史明细 / §12–§15 全部过程记录留档; 现行版只留 8 条活项 + 派发流程(路径/文件名不变 ⇒ 17 处引用零改动) |
+| docs/testing.md §3 验证项与结果 / §4 本轮发现并修复的问题 | [testing-2026-11-08-snapshot.md](testing-2026-11-08-snapshot.md) | 2026-11-08 的验证表与修复清单, 随版本过期会误导「现状」; 主文件只留可复用的流程与踩坑 |
+| docs/api-coverage.md(精简前全文) | [api-coverage-full-2026-11-19.md](api-coverage-full-2026-11-19.md) | 241 → 28 行: 静态清单(22 项 UI 能力对账 / 294 个未接入 endpoint / 明确不建议实现)留档; 主文件只留脚本现算数字 + 5 个无 UI 入口的去留(数字层由 `tools/api-coverage.sh` 覆盖) |

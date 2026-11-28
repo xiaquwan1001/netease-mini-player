@@ -207,7 +207,7 @@
 | **U2 时长回传** | 通道回传 DTO 时长要改 codegen(公共签名), 本批红线不允许 | 按 AGENTS「改 Rust API 三步」单独立项 |
 | **U3 / U7 Kotlin 焦点语义** | MV 与歌曲淡出重叠、每次 `configure` 重抢焦点 | 见 `remaining-batches.md` §11 同名条目 |
 | **D16** 设置 setter 校验收口 | 生产只走 `update()`, 纯设计债 | 顺手批带过即可 |
-| **-462 人机验证的 App 内闭环** | 要先拿到一次真实 -462 的完整回包(字段名 / 是否需要 `event_id`+`sign`) | 见 [`../remaining-batches.md`](../remaining-batches.md) §11.A-8 |
+| **-462 人机验证的 App 内闭环** | 要先拿到一次真实 -462 的完整回包(字段名 / 是否需要 `event_id`+`sign`) | 见 [`../remaining-batches.md`](../remaining-batches.md) **§11 a3** |
 
 ## 七、门禁与复跑
 

@@ -4,7 +4,7 @@
 > `docs/smoke-desktop.md`(桌面发布前 31 条冒烟清单)合并而来, **原文零删改**: 上篇=日常自测流程,
 > 下篇=桌面发布前冒烟清单。旧的两条路径已删除, 代码注释/脚本里的旧路径按本文件解析。
 >
-> 分工: **日常回归**用上篇(Android 模拟器 + Linux, 语义树驱动, 可 agent 自测); **发版前**再走上篇 §6.5
+> 分工: **日常回归**用上篇(Android 模拟器 + Linux, 语义树驱动, 可 agent 自测); **发版前**再走上篇 §1–§4
 > 起底 + 下篇 31 条人工清单(每条都写了通过判据, 不写"检查一下")。
 
 ---
@@ -15,7 +15,7 @@
 > Windows 侧的验证口径只有两条: ①`.github/workflows/windows.yml` 在 `windows-latest` 上编出 zip 并成功(实测 ~17 MB);
 > ②用户在有 Windows 的机器上解压运行冒烟。本文件其余流程仍以 Android 模拟器 + Linux 为主。
 
-> 最近验证: **2026-11-08**(播放条合并 / 歌曲详情页 / 分享, 详见 `docs/archive/ui-song-detail-share.md`)。
+> 最近验证: **2026-11-28**(上篇旧的验证项表已迁出, 见 `docs/archive/testing-2026-11-08-snapshot.md`)。
 > 日常功能回归优先 Android 模拟器(**本项目默认 a34; a36 常被另一项目借走**);
 > Linux 验证 UI 布局 + 真实网络/播放链路。真机只在打包发布时做冒烟。
 
@@ -93,7 +93,7 @@ echo "DEV=$DEV"
 
 ```bash
 adb -s "$DEV" shell pm grant com.minincm.minincm android.permission.POST_NOTIFICATIONS
-# debug APK 现在 ~213MB(双 ABI): 必须 --no-streaming, 否则报
+# debug APK 现在 111 MB(arm64 单 ABI 拆分产物, 2026-11-28 实测): 必须 --no-streaming, 否则报
 # INSTALL_PARSE_FAILED_NO_CERTIFICATES (SHA-256 digest did not verify)
 adb -s "$DEV" install --no-streaming -r -t ui/build/app/outputs/flutter-apk/app-debug.apk
 adb -s "$DEV" shell monkey -p com.minincm.minincm -c android.intent.category.LAUNCHER 1
@@ -146,34 +146,7 @@ NCM_DATA_DIR=/tmp/ncm-a36 ./core/target/debug/ncm whoami
 - Linux 的 `Playback.dataDir()` 返回 null,Rust 会回落到 `NCM_DATA_DIR`,所以这样能
   在桌面端用同一账号测试,而不覆盖 `~/.local/share/ncm`。
 
-## 3. 验证项与结果
-
-| 功能 | Android(a34/a36 模拟器) | Linux Xvfb |
-|---|---|---|
-| 底部四栏(搜索/推荐/我的/设置) | ✅ | ✅ |
-| 搜索历史 + 猜你想搜 + 热词榜 | ✅ 真实数据 | ✅ 真实数据 |
-| 热词点击 → 搜索结果 | ✅ | ✅ |
-| 每日推荐歌曲/歌单 | ✅ | ✅(含真实封面) |
-| 推荐播客 | ✅ | ✅ |
-| 每日私人 FM 播放 | ✅ MediaSession `PLAYING` | 未单独点 FM;普通歌曲播放通过 |
-| 心动模式入口 | ✅ | ✅ |
-| 我的: 我喜欢/歌单/播客/关注艺人/关注动态 | ✅ | ✅(我喜欢/歌单已验) |
-| 关注动态内容(艺人分享单曲/配文/时间) | ✅ | — |
-| 设置: 账号昵称/VIP/账号管理 | ✅ | ✅(无账号簿时显示"已登录") |
-| 设置: 主题即时切换/字号/音质 | ✅ | ✅ |
-| 播放条 + 队列 | ✅ | ✅ 00:10/02:40, 1/34 |
-
-## 4. 本轮发现并修复的问题
-
-1. **私人 FM 报 `no provider supports personalFm`**
-   `Capability::PersonalFm` 枚举存在,但 `NeteaseProvider::CAPABILITIES` 漏声明。
-   修复: 补能力声明 + `capabilities_include_personal_fm` 单测。
-2. **关注动态一直为空**
-   - 线上 `/api/v1/event/get` 顶层字段是 `event`(单数),不是 `events`。
-   - 事件类型字段是 `type`,不是 `eventType`;`type=35` 是文字动态,`18` 是分享单曲。
-   - 修复: 两种字段名都兼容;用真实响应验证并通过单测。
-
-## 5. 踩坑速查
+## 3. 踩坑速查
 
 - **HTTPS_PROXY 会毒化 Rust 请求**:宿主代理进程没起时,reqwest 报
   `error sending request for url (...)`,GUI 上表现为热词/推荐一直转圈。
@@ -188,7 +161,7 @@ NCM_DATA_DIR=/tmp/ncm-a36 ./core/target/debug/ncm whoami
 - **杀进程不要用 `pkill -f bundle/minincm`**(会匹配到发起命令的 shell);用具体 PID 或
   `pkill -x minincm`。
 
-## 6. 收尾
+## 4. 收尾
 
 测试结束后:
 
