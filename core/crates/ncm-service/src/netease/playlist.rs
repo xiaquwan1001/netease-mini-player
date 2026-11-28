@@ -113,6 +113,17 @@ impl NeteaseProvider {
         })
     }
 
+    /// 歌单类写操作成功后的缓存作废(2026-11-28 缓存审计 C1)。
+    ///
+    /// 歌单的曲目/名字/简介/收藏状态都在 `playlist_track_all` 与 `playlist_detail` 的
+    /// body 里, 而这两条走只读缓存: 用户刚加完一首歌就打开歌单, TTL 内会拿到写之前
+    /// 的列表, 与 UI 的乐观更新打架。**写完再调**(失败不调)。
+    fn invalidate_playlist_reads(&self) {
+        let cache = self.read_cache();
+        cache.invalidate(endpoint::PLAYLIST_TRACK_ALL);
+        cache.invalidate(endpoint::PLAYLIST_DETAIL);
+    }
+
     /// 批量把曲目加入歌单(op=add). vendor 把逗号分隔 id 序列化成字符串数组进 trackIds;
     /// 响应 {"code":200,"count":N,...}, count 可小于提交数(重复曲目服务端跳过).
     pub(super) fn playlist_tracks_add<'a>(
@@ -143,7 +154,11 @@ impl NeteaseProvider {
                 .param("imme", "true");
             let resp = client.playlist_tracks(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
-            Ok(parse_playlist_edit_result(&resp.body).ok)
+            let ok = parse_playlist_edit_result(&resp.body).ok;
+            if ok {
+                self.invalidate_playlist_reads();
+            }
+            Ok(ok)
         })
     }
 
@@ -183,6 +198,7 @@ impl NeteaseProvider {
                 .param("name", name);
             let resp = client.playlist_name_update(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
+            self.invalidate_playlist_reads();
             Ok(true)
         })
     }
@@ -202,6 +218,7 @@ impl NeteaseProvider {
                 .param("desc", desc);
             let resp = client.playlist_desc_update(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
+            self.invalidate_playlist_reads();
             Ok(true)
         })
     }
@@ -222,6 +239,7 @@ impl NeteaseProvider {
                 .param("ids", &track.to_string());
             let resp = client.playlist_track_delete(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
+            self.invalidate_playlist_reads();
             Ok(true)
         })
     }
@@ -363,6 +381,8 @@ impl NeteaseProvider {
                 .param("t", if subscribed { "1" } else { "2" });
             let resp = client.playlist_subscribe(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
+            // `subscribed` 就是 playlist_detail body 里的字段
+            self.invalidate_playlist_reads();
             Ok(true)
         })
     }
@@ -414,6 +434,7 @@ impl NeteaseProvider {
                 .param("tracks", &track.to_string());
             let resp = client.playlist_tracks(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
+            self.invalidate_playlist_reads();
             Ok(true)
         })
     }

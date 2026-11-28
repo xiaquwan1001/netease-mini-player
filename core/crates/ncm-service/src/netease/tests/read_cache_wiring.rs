@@ -120,3 +120,40 @@ async fn artist_songs_page_is_cached_end_to_end() {
     assert_eq!(http.hits(), 1, "同参两次调用只能打 1 次上游");
     assert_eq!(http.finish(), 1);
 }
+
+/// C1(2026-11-28 缓存审计)的接线判据: 写操作成功后的作废必须**真的**落到 provider 上。
+///
+/// 两次 `playlist_songs` 之间作废一次 ⇒ 上游从 1 次变 2 次。修复前没有作废通道:
+/// 加/删歌单曲、改名、收藏之后, TTL 内再进页面还是写之前的列表。
+#[tokio::test]
+async fn mutation_invalidates_playlist_track_all() {
+    // 假服务回的 body 里没有 `playlist.trackIds`, 所以 vendor 的第二步 song/detail
+    // 不会发生 ⇒ 一次未命中的 `playlist_songs` 恰好是 1 次上游, 计数才是干净的判据。
+    let http = CountingHttp::start(200, r#"{"code":200,"songs":[]}"#);
+    let base = http.base();
+    let p = NeteaseProvider::with_domain_for_test(Session::default(), base);
+
+    for round in 0..2 {
+        let songs = tokio::time::timeout(std::time::Duration::from_secs(10), p.playlist_songs(1))
+            .await
+            .expect("假服务应在超时内回包")
+            .unwrap_or_else(|e| panic!("第 {round} 次应成功: {e:?}"));
+        assert!(songs.is_empty());
+        assert_eq!(http.hits(), 1, "同参两次调用只能打 1 次上游(第 {round} 次)");
+    }
+
+    // 模拟"用户刚改了这个歌单": add/remove/rename/desc/subscribe 成功后都会走到这一步。
+    p.read_cache().invalidate(endpoint::PLAYLIST_TRACK_ALL);
+
+    let songs = tokio::time::timeout(std::time::Duration::from_secs(10), p.playlist_songs(1))
+        .await
+        .expect("假服务应在超时内回包")
+        .expect("作废后应重新取并成功");
+    assert!(songs.is_empty());
+    assert_eq!(
+        http.hits(),
+        2,
+        "写后作废必须让下一次读重新打上游(修复前这里恒为 1)"
+    );
+    assert_eq!(http.finish(), 2);
+}

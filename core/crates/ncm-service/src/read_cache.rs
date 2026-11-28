@@ -30,6 +30,8 @@
 //!   (靠每 key 一把 `tokio::sync::Mutex`; 不引入额外依赖)。
 //! - 同 key 并发时 leader **失败**也共享: 等待者拿到同一份错误直接返回, 不会逐个变 leader
 //!   串行重打上游(那是 405 的最坏情形, 2026-11-28 Rust 审计 R6)。
+//! - 写后失效: 用户自己能改的歌单类数据, 写操作**成功后**调 [`ReadCache::invalidate`]
+//!   摘掉对应端点, 不等 TTL 过期(2026-11-28 缓存审计 C1)。
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -134,8 +136,8 @@ pub mod endpoint {
 /// - playlist_detail: 公开歌单数据(封面/曲目/播放量), 匿名可取; 用户点开歌单再返回
 ///   反复触发, 缓存收益大。body 里的 `subscribed` 属账号侧字段, 由会话变更清空兜住。
 /// - playlist_track_all: 歌单曲目列表(点开歌单/回到列表/「我喜欢的音乐」
-///   都会重取)。曲目本身的增删走用户主动操作, 5 分钟 TTL 不会让用户看到
-///   "刚删掉的歌还在"(会话变更/主动刷新都会清)。
+///   都会重取)。曲目本身的增删走用户主动操作, 写成功后由 [`ReadCache::invalidate`]
+///   立刻摘掉(不等 TTL), 所以不会出现"刚删掉的歌还在"。
 /// - album_detail: 同 playlist_detail, 专辑详情是纯公开数据。
 /// - lyric / lyric_new: 歌词内容几乎不变, 播放页/滚动/切歌会反复取。
 /// - **R5 扩容(艺人/播客/MV/榜单/新歌/分类, 2026-11-28)**: artist_songs / artist_albums /
@@ -190,6 +192,16 @@ pub const CACHEABLE_ENDPOINTS: &[&str] = &[
 /// 该接口是否允许缓存(白名单命中)。
 pub fn is_cacheable(endpoint: &str) -> bool {
     CACHEABLE_ENDPOINTS.contains(&endpoint)
+}
+
+/// key 是否属于该接口。
+///
+/// `cache_key` 的形态是 `接口名` 或 `接口名 \x1f k=v ...`: **必须**带分隔符比对, 否则
+/// `lyric` 作废会把 `lyric_new` 的条目一起清掉; 反过来"无参数端点"(如 `search_hot`)
+/// 的 key 就是裸接口名, 也得算命中 —— 两种形态都要覆盖。
+fn key_belongs_to(key: &str, endpoint: &str) -> bool {
+    key.strip_prefix(endpoint)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('\u{1f}'))
 }
 
 /// 规范化缓存 key: `接口名 \x1f k=v \x1f k=v ...`, 参数按键名排序,
@@ -353,6 +365,45 @@ impl ReadCache {
         inner.entries.clear();
         inner.bytes = 0;
         inner.inflight.clear();
+    }
+
+    /// 作废某个接口的**全部**条目, 返回摘掉的条数。
+    ///
+    /// 用途(缓存审计 C1): 用户自己刚做完的写操作(加/删歌单曲、改名、改简介、收藏歌单、
+    /// 红心)成功后清掉该资源的只读缓存 —— 否则 TTL 内再进页面还是写之前的 body, 与 UI 的
+    /// 乐观更新打架。**只在写成功后调**: 失败也作废等于把缓存当错误放大器。
+    ///
+    /// 在飞条目不动: 请求已经发出去了, 它的收尾会把"写之前"的 body 写回缓存; 这种条目
+    /// 由 TTL 兜住, 强行取消会牵连在排队的等待者(见 `Inflight` 的纪律)。
+    pub fn invalidate(&self, endpoint: &str) -> usize {
+        let mut inner = self.lock();
+        let before = inner.entries.len();
+        let mut freed = 0usize;
+        inner.entries.retain(|key, entry| {
+            let matched = key_belongs_to(key, endpoint);
+            if matched {
+                freed += entry.bytes;
+            }
+            !matched
+        });
+        inner.bytes = inner.bytes.saturating_sub(freed);
+        before - inner.entries.len()
+    }
+
+    /// 作废该接口下**指定参数**的那一条, 返回是否真的摘掉了。
+    ///
+    /// 与 [`Self::invalidate`] 同一手法, 只是范围收到单个 key; 用于"只改了一个资源"
+    /// 的写操作。
+    pub fn invalidate_key(&self, endpoint: &str, params: &[(&str, String)]) -> bool {
+        let key = cache_key(endpoint, params);
+        let mut inner = self.lock();
+        match inner.entries.remove(&key) {
+            Some(entry) => {
+                inner.bytes = inner.bytes.saturating_sub(entry.bytes);
+                true
+            }
+            None => false,
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -877,6 +928,72 @@ mod tests {
         cache.store("b", Arc::new(serde_json::json!(2)));
         cache.clear();
         assert!(cache.is_empty());
+    }
+
+    /// C1(2026-11-28 缓存审计): 写操作成功后的作废只能摘该接口的条目, 且同步减 `bytes`。
+    ///
+    /// 两个坑都有用例枷住:
+    /// - 接口名是前缀关系(`lyric` / `lyric_new`)⇒ 必须按 `\x1f` 分隔符判归属;
+    /// - 无参数端点的 key 是裸接口名(`search_hot`)⇒ 也要被 `invalidate` 命中。
+    #[test]
+    fn invalidate_drops_only_that_endpoint() {
+        let cache = ReadCache::default();
+        let track_all = cache_key(endpoint::PLAYLIST_TRACK_ALL, &[("id", "1".into())]);
+        let detail = cache_key(endpoint::PLAYLIST_DETAIL, &[("id", "1".into())]);
+        let detail_liked = cache_key(
+            endpoint::PLAYLIST_DETAIL,
+            &[("id", "1".into()), ("s", "8".into())],
+        );
+        let lyric = cache_key(endpoint::LYRIC, &[("id", "1".into())]);
+        let lyric_new = cache_key(endpoint::LYRIC_NEW, &[("id", "1".into())]);
+        let hot = cache_key(endpoint::SEARCH_HOT, &[]);
+        for key in [&track_all, &detail, &detail_liked, &lyric, &lyric_new, &hot] {
+            cache.store(
+                key,
+                Arc::new(serde_json::json!({"code": 200, "payload": key})),
+            );
+        }
+        let bytes_before = cache.bytes();
+        assert!(bytes_before > 0, "字节账要真的记");
+
+        assert_eq!(
+            cache.invalidate(endpoint::PLAYLIST_TRACK_ALL),
+            1,
+            "只摘该接口的那一条"
+        );
+        assert!(cache.get(&track_all).is_none());
+        assert!(cache.get(&detail).is_some(), "其它接口必须原封不动");
+        assert!(cache.bytes() < bytes_before, "作废必须同步减 bytes");
+
+        // 红心/收藏只作废 `playlist_detail`: 普通详情与「我喜欢的音乐」的 `s=8` 那份一起走
+        assert_eq!(cache.invalidate(endpoint::PLAYLIST_DETAIL), 2);
+        assert!(cache.get(&detail).is_none());
+        assert!(cache.get(&detail_liked).is_none());
+
+        // 前缀关系不能被误伤: 摘 `lyric` 只掉 1 条, `lyric_new` 还在
+        assert_eq!(cache.invalidate(endpoint::LYRIC), 1);
+        assert!(cache.get(&lyric_new).is_some());
+
+        // 无参数端点(裸接口名作 key)也要能作废
+        assert_eq!(cache.invalidate(endpoint::SEARCH_HOT), 1);
+        assert!(cache.get(&hot).is_none());
+
+        // 单个 key 粒度: 只摘指定参数那一条
+        cache.store(&detail, Arc::new(serde_json::json!({"code": 200})));
+        assert!(
+            cache.invalidate_key(endpoint::PLAYLIST_DETAIL, &[("id", "1".into())]),
+            "key 对得上就该摘掉"
+        );
+        assert!(cache.get(&detail).is_none());
+        assert!(
+            !cache.invalidate_key(endpoint::PLAYLIST_DETAIL, &[("id", "1".into())]),
+            "已经不在了就该返回 false"
+        );
+
+        // 全摘光后字节账必须归零(否则 bytes 只增不减, 字节预算及其淘汰跟着失灵)
+        cache.invalidate(endpoint::LYRIC_NEW);
+        assert!(cache.is_empty());
+        assert_eq!(cache.bytes(), 0, "作废必须把 bytes 减干净");
     }
 
     /// R6 判据: leader 的 future 被取消(超时/drop)时, `inflight` 里的登记必须一起消失。

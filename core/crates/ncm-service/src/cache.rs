@@ -21,6 +21,14 @@ use ncm_provider::ProviderError;
 /// 两处口径都靠它: ① 命中缓存(`cached_with_level`)与容量统计的门槛; ② 下载完判"够不够大".
 const MIN_VALID_AUDIO_BYTES: u64 = 64 * 1024;
 
+/// 命中缓存时刷新 mtime 的节流窗口: 1 小时内不重复写 inode。
+///
+/// 淘汰按 mtime 升序([`AudioCache::enforce_limit`]), 而 mtime 原本只有"下载完成时间"
+/// 一个来源 ⇒ 实际是 FIFO: "每天听"的那几首(当初最早下载、之后只读)反而先被删。
+/// 命中时把 mtime 刷成"现在"就是 LRU 的全部实现(不另存访问表——那是第二份要同步、
+/// 要写、会崩的元数据, 收益一样; 2026-11-28 缓存审计 C2)。
+const MTIME_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3600);
+
 /// 桌面下载的 Referer: 与 Android 侧 `DefaultHttpDataSource` 的默认请求头保持一致.
 pub const DOWNLOAD_REFERER: &str = "https://music.163.com/";
 /// 建连上限(跨境链路上 TLS 握手可能慢, 但 10s 还没连上就是真的不通).
@@ -303,17 +311,11 @@ impl AudioCache {
     ) -> Option<PathBuf> {
         let tagged = self.path_for_level(track_id, url, level);
         let legacy = self.legacy_path_for(track_id, url);
-        let tagged_hit = std::fs::metadata(&tagged)
-            .ok()
-            .filter(|m| m.len() >= MIN_VALID_AUDIO_BYTES)
-            .map(|_| tagged.clone());
+        let tagged_hit = Self::hit_path(&tagged);
         if tagged_hit.is_some() || tagged == legacy {
             return tagged_hit;
         }
-        let legacy_hit = std::fs::metadata(&legacy)
-            .ok()
-            .filter(|m| m.len() >= MIN_VALID_AUDIO_BYTES)
-            .map(|_| legacy.clone());
+        let legacy_hit = Self::hit_path(&legacy);
         if legacy_hit.is_some() && level.is_some() {
             eprintln!(
                 "[cache] hit legacy key {} (no level tag); 可能不是当前音质, 淘汰后会写成新键",
@@ -325,6 +327,29 @@ impl AudioCache {
 
     pub fn cached(&self, track_id: u64, url: &str) -> Option<PathBuf> {
         self.cached_with_level(track_id, url, None)
+    }
+
+    /// 命中判据(文件存在且大于 [`MIN_VALID_AUDIO_BYTES`]), 命中时顺手把 mtime 刷成
+    /// "现在"(节流 [`MTIME_REFRESH_INTERVAL`]), 让淘汰真的按"最近播放"而不是"下载时间"走。
+    ///
+    /// 刷新失败(只读挂载/权限/写完就被删)静默忽略: 能不能命中与 mtime 无关。
+    fn hit_path(path: &Path) -> Option<PathBuf> {
+        let meta = std::fs::metadata(path).ok()?;
+        if meta.len() < MIN_VALID_AUDIO_BYTES {
+            return None;
+        }
+        let recently_touched = meta
+            .modified()
+            .ok()
+            .and_then(|m| m.elapsed().ok())
+            .is_some_and(|age| age <= MTIME_REFRESH_INTERVAL);
+        if !recently_touched {
+            let _ = std::fs::File::options()
+                .write(true)
+                .open(path)
+                .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        }
+        Some(path.to_path_buf())
     }
 
     /// 建出(或清空)下载用的 `.part`.
@@ -853,6 +878,50 @@ mod tests {
         assert_eq!(r.total_bytes, 200 * 1024);
         assert!(!tmp.0.join("1.mp3").exists());
         assert!(tmp.0.join("2.mp3").exists() && tmp.0.join("3.mp3").exists());
+    }
+
+    /// C2(2026-11-28 缓存审计): 淘汰必须按"最近播放"走, 不能按"下载时间"(FIFO)。
+    ///
+    /// 场景: A = 3 天前下载的常听曲, B = 2 天前下载的一次性曲。播放 A(缓存命中)之后
+    /// 只装得下一个文件时, 应该留 A、删 B。修复前命中不刷 mtime ⇒ 必然先删 A(最讽刺的
+    /// "最常听的先删")。
+    #[test]
+    fn cache_hit_refreshes_mtime_so_recent_plays_survive() {
+        let tmp = TempDir::new("hit-mtime");
+        write_track(&tmp.0, "1.mp3", 100);
+        write_track(&tmp.0, "2.mp3", 100);
+        touch(&tmp.0, "1.mp3", 3 * 24 * 3600);
+        touch(&tmp.0, "2.mp3", 2 * 24 * 3600);
+        let cache = AudioCache::open(&tmp.0).unwrap();
+
+        let hit = cache.cached(1, "http://m701.music.126.net/1.mp3");
+        assert_eq!(hit.as_deref(), Some(tmp.0.join("1.mp3").as_path()));
+
+        let r = cache.enforce_limit(150 * 1024, None).unwrap();
+        assert_eq!(r.removed, 1);
+        assert!(
+            tmp.0.join("1.mp3").exists(),
+            "刚播放过的常听曲不能被当成最旧的删掉"
+        );
+        assert!(!tmp.0.join("2.mp3").exists(), "最久没播放的 2.mp3 该走");
+    }
+
+    /// 反向判据: 1 小时内已经刷过的 mtime 不重复写 —— 每次播放/seek 都写一次 inode 是白费。
+    #[test]
+    fn hit_touch_is_rate_limited() {
+        let tmp = TempDir::new("hit-throttle");
+        write_track(&tmp.0, "1.mp3", 100);
+        touch(&tmp.0, "1.mp3", 1800); // 30 分钟前: 落在 1 小时节流窗口内
+        let mtime = |p: &Path| std::fs::metadata(p).unwrap().modified().unwrap();
+        let before = mtime(&tmp.0.join("1.mp3"));
+        let cache = AudioCache::open(&tmp.0).unwrap();
+
+        assert!(cache.cached(1, "http://m701.music.126.net/1.mp3").is_some());
+        assert_eq!(
+            mtime(&tmp.0.join("1.mp3")),
+            before,
+            "1 小时内已刷过就不该再写 inode"
+        );
     }
 
     #[test]

@@ -358,6 +358,9 @@ impl NeteaseProvider {
                 .param("like", if liked { "true" } else { "false" });
             let resp = client.like(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
+            // 红心列表的 ids 来自被缓存的 `playlist_detail`(`liked_songs_ordered` 的 `s=8`
+            // 那份也在这个端点下): 写完不摘, 回「我喜欢的音乐」就看不到刚红心的那首(审计 C1).
+            self.read_cache().invalidate(endpoint::PLAYLIST_DETAIL);
             Ok(true)
         })
     }

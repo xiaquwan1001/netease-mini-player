@@ -9,6 +9,7 @@
 //!   避免反复打 API; 探测经 TtmlProbe trait 走, 测试可注入假实现(不联网).
 use std::error::Error as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 use ncm_domain::{parse_ttml, TrackId, TtmlLine, WordItem, WordLyric, WordLyricLine};
@@ -340,6 +341,44 @@ fn ttml_none_path(data_dir: &Path, id: u64) -> PathBuf {
     ttml_dir(data_dir).join(format!("{id}.none"))
 }
 
+/// 命中缓存时刷新 mtime 的节流窗口: 1 小时内不重复写 inode(与音频缓存同一口径)。
+///
+/// 裁剪按 mtime 从旧到新删, 而 mtime 原本只有"写入时间"一个来源 ⇒ 实际是 FIFO:
+/// 最常听的那几首因为"当初写得早"先被删, 下次播放要重新打一次公益 API。
+const MTIME_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// 每写多少条才做一次全目录裁剪扫描。
+///
+/// 旧行为是"每写一条就 read_dir + 逐文件 metadata()": 2000 条时每次写 = ~2000 次 stat,
+/// 而两次扫描之间多出几十条对 2000 的"上限"毫无意义(2026-11-28 缓存审计 C4)。
+const PRUNE_EVERY_WRITES: usize = 50;
+
+/// 写计数节流器: 每个写路径落盘成功后调用, 返回本次是否轮到扫描。
+fn ttml_write_due_for_prune() -> bool {
+    static WRITES: AtomicUsize = AtomicUsize::new(0);
+    WRITES
+        .fetch_add(1, Ordering::Relaxed)
+        .is_multiple_of(PRUNE_EVERY_WRITES)
+}
+
+/// 命中 `.ttml` 时把 mtime 刷成"现在"(节流 [`MTIME_REFRESH_INTERVAL`]), 失败静默。
+///
+/// 刷不动(只读挂载/权限/读到一半被删)不影响本次命中, 只是这一条下次可能先被裁掉。
+async fn refresh_hit_mtime(path: &Path, meta: &std::fs::Metadata) {
+    let recently_touched = meta
+        .modified()
+        .ok()
+        .and_then(|m| m.elapsed().ok())
+        .is_some_and(|age| age <= MTIME_REFRESH_INTERVAL);
+    if recently_touched {
+        return;
+    }
+    let Ok(file) = tokio::fs::OpenOptions::new().write(true).open(path).await else {
+        return;
+    };
+    let _ = file.set_modified(std::time::SystemTime::now()).await;
+}
+
 /// 逐字行覆盖率: 有词级时间(任一词 end > start)的行 / 总行数. 无行时 0.
 pub fn yrc_word_coverage(wl: &WordLyric) -> f64 {
     if wl.lines.is_empty() {
@@ -385,6 +424,14 @@ fn http_client() -> Result<&'static reqwest::Client, String> {
 /// 写「这首歌没有 TTML」的标记(尽力而为: 写不进去只是下次再问一次 API).
 async fn mark_no_ttml(data_dir: &Path, ncm_music_id: u64) {
     let _ = tokio::fs::write(ttml_none_path(data_dir, ncm_music_id), "").await;
+    // `.none` 与 `.ttml` 同样占目录里的一个条目, 必须一起参与裁剪(C4):
+    // 以前只有写 `.ttml` 那一支裁剪, 而大多数冷门歌**没有**逐字歌词 ⇒ `.none` 是目录里的
+    // 多数派, "2000 条上限"形同虚设。扫目录是同步 IO, 要放到阻塞池上 —— 占着 tokio worker 就是白等。
+    if ttml_write_due_for_prune() {
+        let dir = ttml_dir(data_dir);
+        let _ =
+            tokio::task::spawn_blocking(move || prune_ttml_cache(&dir, TTML_CACHE_MAX_FILES)).await;
+    }
 }
 
 /// 抓取 AMLL TTML(带磁盘缓存). 404/空/解析失败/网络错误一律不致命:
@@ -395,6 +442,10 @@ async fn mark_no_ttml(data_dir: &Path, ncm_music_id: u64) {
 pub async fn fetch_ttml(data_dir: &Path, ncm_music_id: u64) -> Result<Option<TtmlDoc>, String> {
     let cache = ttml_cache_path(data_dir, ncm_music_id);
     if let Ok(text) = tokio::fs::read_to_string(&cache).await {
+        // 命中: 刷 mtime(节流 1 小时), 让"最近听过"的条目不被当作最旧的裁掉(C4)
+        if let Ok(meta) = tokio::fs::metadata(&cache).await {
+            refresh_hit_mtime(&cache, &meta).await;
+        }
         return match TtmlDoc::parse(&text) {
             Ok(doc) if !doc.is_empty() => Ok(Some(doc)),
             _ => {
@@ -451,8 +502,8 @@ pub async fn fetch_ttml(data_dir: &Path, ncm_music_id: u64) -> Result<Option<Ttm
     let bytes = ttml_text.as_bytes().to_vec();
     if let Err(e) = tokio::task::spawn_blocking(move || {
         let r = crate::fsutil::write_atomic(&dir, &name, &bytes);
-        // 写成功后顺手裁剪(P2-8: 目录以前只增不减). 失败安静: 下次播放再裁.
-        if r.is_ok() {
+        // 写成功后顺手裁剪(P2-8: 目录以前只增不减). 节流到每 50 次写扫一次(C4).
+        if r.is_ok() && ttml_write_due_for_prune() {
             prune_ttml_cache(&dir, TTML_CACHE_MAX_FILES);
         }
         r
@@ -470,8 +521,11 @@ pub async fn fetch_ttml(data_dir: &Path, ncm_music_id: u64) -> Result<Option<Ttm
 /// 返回删掉的条数。尽力而为: 读目录失败/删失败都不上抛(缓存清理不该让播放页报错)。
 ///
 /// 为什么按 mtime 而不是文件名: 曲目 id 与"最近听过"没有关系; "最久没播放过"才是
-/// 该走的那个。`max * 9 / 10` 是给批量删除留出余量 —— 每写一条就跑一次目录遍历,
-/// 若每次只删到刚好 `max`, 下一秒又超, 就变成每条都全目录扫描。
+/// 该走的那个(读命中会刷 mtime, 见 [`refresh_hit_mtime`])。`max * 9 / 10` 是给批量删除留出
+/// 余量 —— 若每次只删到刚好 `max`, 下一次写就又超, 会把裁剪变成常态。
+///
+/// 调用点都经过 [`ttml_write_due_for_prune`] 节流(每 [`PRUNE_EVERY_WRITES`] 次写扫一次),
+/// 单测可以直接调本函数验证裁剪口径。
 fn prune_ttml_cache(dir: &Path, max: usize) -> usize {
     if max == 0 {
         return 0;
@@ -1270,6 +1324,73 @@ mod tests {
         }
         // 没超上限时不动
         assert_eq!(prune_ttml_cache(&dir, 10), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// C4(2026-11-28 缓存审计): `.none` 标记必须与 `.ttml` 一起受条数上限约束。
+    ///
+    /// 大多数冷门歌没有逐字歌词 ⇒ `.none` 是目录里的多数派。修复前只有写 `.ttml` 那一支
+    /// 裁剪, 听 2100 首冷门歌就是 2100 个标记, "2000 条上限"形同虚设。
+    #[test]
+    fn none_marker_writes_are_capped() {
+        let dir = tmpdir("none-capped");
+        let ttdir = ttml_dir(&dir);
+        std::fs::create_dir_all(&ttdir).unwrap();
+        let n = TTML_CACHE_MAX_FILES + 100;
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            for id in 0..n as u64 {
+                mark_no_ttml(&dir, id).await;
+            }
+        });
+        let count = std::fs::read_dir(&ttdir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .count();
+        assert!(
+            count <= TTML_CACHE_MAX_FILES,
+            "写 {n} 条后目录里还有 {count} 条, 超过上限 {TTML_CACHE_MAX_FILES}"
+        );
+        assert!(count > 0, "裁剪不能把目录清空(那等于每条都重打一次 API)");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// C4 的另一半: TTML 命中要刷 mtime。裁剪按 mtime 走, 不刷就是 FIFO ——
+    /// 常听曲的逐字歌词因为"当初写得早"先被删, 下次播放要重打一次公益 API。
+    #[test]
+    fn ttml_cache_hit_refreshes_mtime() {
+        let dir = tmpdir("hit-mtime");
+        let ttdir = ttml_dir(&dir);
+        std::fs::create_dir_all(&ttdir).unwrap();
+        std::fs::write(ttdir.join("1.ttml"), TTML).unwrap();
+        std::fs::write(ttdir.join("2.ttml"), TTML).unwrap();
+        std::fs::write(ttdir.join("3.ttml"), TTML).unwrap();
+        // 1.ttml = 3 小时前写的(最旧), 2.ttml = 2 小时前, 3.ttml = 1 小时前
+        let set_mtime = |name: &str, secs_ago: u64| {
+            let p = ttdir.join(name);
+            let when = std::time::SystemTime::now() - std::time::Duration::from_secs(secs_ago);
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&p)
+                .unwrap()
+                .set_modified(when)
+                .unwrap();
+        };
+        set_mtime("1.ttml", 3 * 3600);
+        set_mtime("2.ttml", 2 * 3600);
+        set_mtime("3.ttml", 3600);
+
+        let doc = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(fetch_ttml(&dir, 1))
+            .unwrap()
+            .expect("1.ttml 应命中");
+        assert_eq!(doc.lines.len(), 1);
+
+        // 上限 2 条只留 90% = 1 条 ⇒ 删最旧的两条。命中已把 1.ttml 刷成最新
+        assert_eq!(prune_ttml_cache(&ttdir, 2), 2);
+        assert!(ttdir.join("1.ttml").exists(), "刚命中过的条目不能被裁掉");
+        assert!(!ttdir.join("2.ttml").exists(), "最久没命中的 2.ttml 该走");
+        assert!(!ttdir.join("3.ttml").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
