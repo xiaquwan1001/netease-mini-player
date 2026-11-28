@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_sheet.dart';
 import 'cover_art.dart';
+import 'layout.dart' show coverCardStripHeight;
 import 'net_retry.dart';
 import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
@@ -163,8 +164,14 @@ class _SimilarSheetState extends State<_SimilarSheet> {
                       ),
                     ),
                   ),
+                  // 条高 = 封面 100 + 间距 4 + 两行 11sp 标签(labelSmall)+ 2 余量,
+                  // 不再写死 150(1.625 字号下两行标签要 51.9, 卡片会竖溢 6dp)。
                   SizedBox(
-                    height: 150,
+                    height: coverCardStripHeight(
+                      context,
+                      cover: 100,
+                      lines: const [(11, 2)],
+                    ),
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.symmetric(horizontal: 16),

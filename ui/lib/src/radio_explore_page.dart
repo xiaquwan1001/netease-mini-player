@@ -16,6 +16,7 @@ import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
 import 'state_views.dart';
 import 'format.dart' show formatDurationMs;
+import 'layout.dart';
 
 /// 可注入加载器(测试用 mock)
 typedef LoadRadioHome = Future<rust.RadioExploreHome?> Function();
@@ -299,8 +300,10 @@ class _CategoryChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // chip 条高度由标签实测高决定(见 layout.dart 的 chipStripHeightFor):
+    // 写死 40 时 1.625 字号下 chip 被纵向压扁。
     return SizedBox(
-      height: 40,
+      height: chipStripHeightFor(context),
       child: ListView(
         scrollDirection: Axis.horizontal,
         children: [
@@ -394,7 +397,7 @@ class _ToplistTabs extends StatelessWidget {
         Text('播客榜单', style: Theme.of(context).textTheme.titleSmall),
         const SizedBox(height: 4),
         SizedBox(
-          height: 40,
+          height: chipStripHeightFor(context),
           child: ListView(
             scrollDirection: Axis.horizontal,
             children: [

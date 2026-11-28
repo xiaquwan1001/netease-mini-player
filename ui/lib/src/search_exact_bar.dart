@@ -275,7 +275,7 @@ class SearchExactBar extends StatelessWidget {
 
   Widget _buildArtists(BuildContext context, ThemeData theme) {
     return SizedBox(
-      height: _kArtistStripHeight,
+      height: _stripHeight(context),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(
@@ -301,7 +301,7 @@ class SearchExactBar extends StatelessWidget {
 
   Widget _buildPlaylists(BuildContext context, ThemeData theme) {
     return SizedBox(
-      height: _kCardStripHeight,
+      height: _stripHeight(context),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(
@@ -327,7 +327,7 @@ class SearchExactBar extends StatelessWidget {
 
   Widget _buildPodcasts(BuildContext context, ThemeData theme) {
     return SizedBox(
-      height: _kCardStripHeight,
+      height: _stripHeight(context),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(
@@ -372,11 +372,25 @@ class SearchExactBar extends StatelessWidget {
 const double _kCardWidth = 96;
 const double _kCoverSize = 72;
 
-// 卡片高度 = 封面 + 间距 + 两行文本(单行省略, 但字号放大时行高会涨).
-// 这里给足余量并在卡片内部用 Flexible 吞掉溢出, 保证 1.25 字号下也不报错.
-const double _kCardTextHeight = 56;
-const double _kCardStripHeight = _kCoverSize + 8 + _kCardTextHeight + 6;
-const double _kArtistStripHeight = _kCardStripHeight;
+/// 条内 ListView 自己的上下留白(三处 `padding: ... vertical: 2` 的 2)。
+const double _kStripVPad = 2;
+
+/// 实体卡片条的高度 —— 从这里算, 不再写死:
+///
+///     条高 = coverCardStripHeight(封面 72 + 间距 4 + 12sp/11sp 各一行 + 2 余量)
+///            + 2 × _kStripVPad
+///
+/// 后面那 4dp 是条内 ListView 的 vertical padding: 卡片拿到的高度是
+/// 「条高 - 4」, 把它算进卡片内容就会在 1.25 字号起压到标题行。
+/// 旧口径是写死的 142(= 72 + 8 + 拍的文本 56 + 6): 1.0 字号下比实测多留 25.5dp
+/// (条里一截死白), 2.0 字号下反而不够(要 143.8, 卡片竖溢)。
+double _stripHeight(BuildContext context) =>
+    coverCardStripHeight(
+      context,
+      cover: _kCoverSize,
+      lines: const [(12, 1), (11, 1)],
+    ) +
+    2 * _kStripVPad;
 
 /// 单张实体卡片: 圆形/方形封面由调用方决定, 文本一律单行省略.
 class _ExactCard extends StatelessWidget {

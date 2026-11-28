@@ -129,8 +129,10 @@ class _AreaChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 条高 = chip 标签实测高 + 上下各 4(条内 ListView 的 vertical padding),
+    // 写死 44 时 1.625 字号下 chip 被压扁、条内文字贴边(见 chipStripHeightFor)。
     return SizedBox(
-      height: 44,
+      height: chipStripHeightFor(context, verticalPadding: 4),
       child: ListView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),

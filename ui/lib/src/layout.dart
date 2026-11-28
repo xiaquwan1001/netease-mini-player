@@ -238,6 +238,70 @@ double avatarStripHeightFor(BuildContext context) {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
+// 定高横滑条: chip 条 / 封面卡片条(2026-11-28 · 定高横滑条几何收敛)
+//
+// 这两类条都是「SizedBox(height: 写死数字) + 横滑 ListView」, 写死的高度只在
+// 1.0 字号下成立:
+//   · chip 条 40: 1.625 字号下标签行 32.5 + chip 内边距 16 = 48.5, 条高不够时
+//     chip **不抛** overflow, 只是被压扁(纵向 padding 被吃掉) —— 只能靠 rect 量;
+//   · 卡片条 150/176: 1.625 字号下「封面 + 两行文字」实测 156 / 180.5, 卡片里的
+//     Column 直接竖溢(黄黑条)。
+// 所以两类条的高度都由「内容实测高 × 系统字号」算出来, 页面只传内容参数。
+// ───────────────────────────────────────────────────────────────────────────
+
+/// chip 标签的字号(Material 3 `labelLarge`, chip 只允许这一个字号)。
+const double kChipLabelFontSize = 14;
+
+/// chip 标签的行高系数(Material 3 `labelLarge` 的 height = 1.43)。
+const double kChipLabelLineHeight = 1.43;
+
+/// chip 自身的上下内边距之和(Material 3 chip 内容 padding 8 + 8)。
+const double kChipVerticalPadding = 16;
+
+/// chip 的视觉高度下限(Material 3 chip 40dp)。
+const double kChipMinHeight = 40;
+
+/// chip 条(SizedBox + 横滑 ListView + FilterChip/ChoiceChip)的高度:
+///
+///     条高 = max([kChipMinHeight], scale(14) × 1.43 + 16) + verticalPadding × 2
+///
+/// `scale(14) × 1.43` = 标签行高, `16` = chip 上下内边距, [verticalPadding] 传条内
+/// ListView 自己的 vertical padding(没有就传 0, 不能把它藏进常数里 ——
+/// 新碟页地区胶囊是 4, 电台页胶囊条是 0)。
+/// 1.0 下仍是 40(既有几何不动), 1.625 下 48.5(= 32.5 + 16): 此前写死 40 时
+/// chip 的上下内边距被吃掉 8.5dp。
+double chipStripHeightFor(BuildContext context, {double verticalPadding = 0}) {
+  final label =
+      MediaQuery.textScalerOf(context).scale(kChipLabelFontSize) *
+      kChipLabelLineHeight;
+  final chip = math.max(kChipMinHeight, label + kChipVerticalPadding);
+  return chip + verticalPadding * 2;
+}
+
+/// 封面卡片条(封面 + 若干行文字)的高度:
+///
+///     条高 = cover + gap + Σ(scale(字号) × 1.5 × 行数) + slack
+///
+/// [lines] 按卡片里从上到下的文字顺序传 `(字号, 行数)`; 行高系数 1.5 与
+/// [coverGridDelegate] 同一口径(宁可多留 1~2dp, 也不要竖直溢出); [slack] 是
+/// 「行高不是整 dp」的余量(同上)。条内 ListView 若自带 vertical padding, 由调用方
+/// 加在返回值上(见 search_exact_bar.dart 的算式)。
+double coverCardStripHeight(
+  BuildContext context, {
+  required double cover,
+  required List<(double, int)> lines,
+  double gap = 4,
+  double slack = 2,
+}) {
+  final scaler = MediaQuery.textScalerOf(context);
+  var height = cover + gap + slack;
+  for (final (size, count) in lines) {
+    height += scaler.scale(size) * 1.5 * count;
+  }
+  return height;
+}
+
+// ───────────────────────────────────────────────────────────────────────────
 // 方格网格(专辑 / 猜你喜欢 / 新碟 / 歌单广场)统一 delegate
 //
 // 之前三处各写一份 `SliverGridDelegateWithMaxCrossAxisExtent(max:160/180,

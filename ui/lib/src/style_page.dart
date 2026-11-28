@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'async_view.dart';
 import 'cover_art.dart';
-import 'layout.dart' show kCardRowPadding;
+import 'layout.dart' show coverCardStripHeight, kCardRowPadding;
 import 'net_retry.dart';
 import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
@@ -203,8 +203,14 @@ class _PlaylistRow extends StatelessWidget {
       onRetry: onRetry,
       emptyText: '这个风格暂时没有歌单',
       builder: (context, lists, _) {
+        // 条高 = 封面 118 + 间距 4 + 14sp/12sp 各一行 + 2 余量, 不写死 176
+        // (1.625 字号下两行文字 + 封面要 180.5, 卡片会竖溢 4.5dp)。
         return SizedBox(
-          height: 176,
+          height: coverCardStripHeight(
+            context,
+            cover: 118,
+            lines: const [(14, 1), (12, 1)],
+          ),
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: lists.length,

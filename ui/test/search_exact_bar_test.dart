@@ -244,6 +244,52 @@ void main() {
     }
   });
 
+  testWidgets('2.0 字号: 卡片仍落在条内(条高按字号实测)', (tester) async {
+    // 旧口径把条高写死成 142(= 封面 72 + 8 + 拍的文本 56 + 6): 计算一下就知道
+    // 「封面 72 + 间距 4 + 12sp/11sp 各一行(2.0 字号下各 31.9)+ 条内 padding 4」
+    // = 143.8 > 142, 写字号的数字撑不住。
+    await tester.pumpWidget(
+      // 三个分区在 2.0 字号下超过默认 600dp 视口, 这里套一层滚动容器
+      // 只为了让「条高不够」的失败点只剩条自己, 不掺进视口高度。
+      host(
+        SingleChildScrollView(
+          child: SearchExactBar(
+            view: view(
+              orders: const ['artist', 'playlist', 'voice'],
+              artists: const [
+                SearchExactArtist(id: 1, name: '周杰伦', subtitle: '华语男艺人'),
+              ],
+              playlists: const [
+                SearchExactPlaylist(id: 2, name: '周杰伦歌单', trackCount: 30),
+              ],
+              podcasts: const [
+                SearchExactRadio(id: 3, name: '周杰伦电台', programCount: 24),
+              ],
+            ),
+          ),
+        ),
+        width: 360,
+        scale: 2.0,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    // 每张卡片的最后一行文案都必须落在自己那条 ListView 内(不能被条底裁掉)
+    for (final line in ['华语男艺人', '30首', '24期']) {
+      final label = find.text(line);
+      expect(label, findsOneWidget);
+      final strip = find
+          .ancestor(of: label, matching: find.byType(ListView))
+          .first;
+      expect(
+        tester.getRect(label).bottom,
+        lessThanOrEqualTo(tester.getRect(strip).bottom + 0.5),
+        reason: '2.0 字号下「$line」出条了',
+      );
+    }
+  });
+
   testWidgets('关键词兜底条: 空列表不渲染, 点击回传关键词', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
