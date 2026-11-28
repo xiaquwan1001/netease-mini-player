@@ -423,12 +423,15 @@ fn http_client() -> Result<&'static reqwest::Client, String> {
 
 /// 写「这首歌没有 TTML」的标记(尽力而为: 写不进去只是下次再问一次 API).
 async fn mark_no_ttml(data_dir: &Path, ncm_music_id: u64) {
+    // 目录可能还不存在(从没成功写过 `.ttml` 的冷启动): 不建目录的话下面的 write 会静默
+    // 失败 ⇒ 标记写不进去 ⇒ 老歌每首都重复打一次 AMLL 公益 API。create_dir_all 是幂等的。
+    let dir = ttml_dir(data_dir);
+    let _ = tokio::fs::create_dir_all(&dir).await;
     let _ = tokio::fs::write(ttml_none_path(data_dir, ncm_music_id), "").await;
     // `.none` 与 `.ttml` 同样占目录里的一个条目, 必须一起参与裁剪(C4):
     // 以前只有写 `.ttml` 那一支裁剪, 而大多数冷门歌**没有**逐字歌词 ⇒ `.none` 是目录里的
     // 多数派, "2000 条上限"形同虚设。扫目录是同步 IO, 要放到阻塞池上 —— 占着 tokio worker 就是白等。
     if ttml_write_due_for_prune() {
-        let dir = ttml_dir(data_dir);
         let _ =
             tokio::task::spawn_blocking(move || prune_ttml_cache(&dir, TTML_CACHE_MAX_FILES)).await;
     }
@@ -826,6 +829,18 @@ mod tests {
         assert_eq!(doc.lines.len(), 1);
         assert_eq!(doc.lines[0].words[0].text, "你");
         assert_eq!(doc.lines[0].words[1].text, "好");
+    }
+
+    #[test]
+    fn mark_no_ttml_creates_missing_dir() {
+        // 冷启动(从没写过 .ttml)时 <data>/ttml 不存在: 不建目录就写标记 = 静默失败,
+        // 老歌每首都重打一次 AMLL。见 mark_no_ttml 的 create_dir_all。
+        let dir = tmpdir("mkdir");
+        assert!(!dir.join("ttml").exists());
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(mark_no_ttml(&dir, 11));
+        assert!(dir.join("ttml/11.none").exists());
     }
 
     #[test]
