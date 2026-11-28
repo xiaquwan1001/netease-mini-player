@@ -30,7 +30,8 @@ class SleepTimerPage extends StatelessWidget {
       body: AnimatedBuilder(
         animation: state,
         builder: (context, _) => ListView(
-          padding: kPageInsets,
+          // 底部 = 呼吸量 + 还没被底部条吃掉的手势区(见 listBottomPadding)
+          padding: kPageInsets.copyWith(bottom: listBottomPadding(context)),
           children: [
             const SectionTitle('停法', icon: Icons.pause_circle_outline),
             Card(margin: kCardMargin, child: _modeCard(context, state)),

@@ -7,6 +7,7 @@ import '../error_views.dart' show InlineError;
 import '../expandable_text.dart';
 import '../layout.dart'
     show
+        kCardRowPadding,
         kPagePadding,
         kTwoColumnGap,
         kTwoColumnListWidth,
@@ -19,13 +20,17 @@ import '../radio_subscribers_page.dart';
 import '../rust/api_all.dart' as rust;
 import '../toast.dart' show showToast, showUndoToast;
 import '../user/user_page.dart' show showUserPage;
+import '../detail_pane.dart' show openDetail;
 import 'detail_shared.dart' show DetailSkeletonList, showResourceShareSheet;
 import 'podcast_program_row.dart' show PodcastProgramRow;
 
 /// 播客详情(拉完整详情): 测试可注入; 缺省走 FFI `podcastRadio`
 typedef PodcastRadioLoader = Future<rust.PodcastRadio> Function(BigInt radioId);
 
-/// 打开播客/电台详情页(全屏路由)。
+/// 打开播客/电台详情(主从分栏的右栏 **或** 全屏路由)。
+///
+/// 走向由 [openDetail] 统一决定(与歌单详情同一个入口形状): 宽档 + 根路由 + 有右栏
+/// 宿主 ⇒ 填右栏(此时用 [embedded] 形态); 否则照旧 push 一整页(几何零变化)。
 ///
 /// [loggedIn] 只用于「未登录先提示」; null = 不知道, 由 FFI 的 auth 错误兼管。
 /// [loadRadioDetail] 用于补齐列表通道没有的收藏态/主播 uid/收藏数(F5)。
@@ -35,18 +40,21 @@ Future<void> showPodcastDetail(
   ProgramDetailLoader? loadProgramDetail,
   PodcastRadioLoader? loadRadioDetail,
   bool? loggedIn,
-}) async {
-  await Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => _PodcastDetailPage(
-        radio: radio,
-        loadProgramDetail:
-            loadProgramDetail ?? (id) => rust.podcastProgram(programId: id),
-        loadRadioDetail:
-            loadRadioDetail ?? (id) => rust.podcastRadio(radioId: id),
-        loggedIn: loggedIn,
-      ),
-    ),
+}) {
+  Widget build({required bool embedded}) => _PodcastDetailPage(
+    radio: radio,
+    loadProgramDetail:
+        loadProgramDetail ?? (id) => rust.podcastProgram(programId: id),
+    loadRadioDetail: loadRadioDetail ?? (id) => rust.podcastRadio(radioId: id),
+    loggedIn: loggedIn,
+    embedded: embedded,
+  );
+  return openDetail(
+    context,
+    key: radio.id,
+    pane: (_) => build(embedded: true),
+    route: () =>
+        MaterialPageRoute<void>(builder: (_) => build(embedded: false)),
   );
 }
 
@@ -56,9 +64,16 @@ class _PodcastDetailPage extends StatefulWidget {
     required this.loadProgramDetail,
     required this.loadRadioDetail,
     this.loggedIn,
+    this.embedded = false,
   });
 
   final rust.PodcastRadio radio;
+
+  /// 内嵌形态(主从分栏右栏): 没有 AppBar、没有返回箭头, 双列判据让位 ——
+  /// 右栏只有 420 宽(kDetailPaneWidth), 按窗口尺寸(1280)判双列会切出
+  /// 300 + 12 + 108, 节目列被压成 108dp。与歌单详情的 `embedded` 同口径:
+  /// 强制单列, 动作(评论/搜索/收藏/分享)从 AppBar 挪到顶部一行。
+  final bool embedded;
 
   /// 单集详情(podcast_program), 测试可注入 mock
   final ProgramDetailLoader loadProgramDetail;
@@ -266,48 +281,70 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
   @override
   Widget build(BuildContext context) {
     final radio = _radio;
+    final actions = _buildActions();
+    // 内嵌形态(主从分栏右栏): 没有 AppBar/返回箭头 —— 否则右栏里会出现一条
+    // "返回箭头退整页"的错语义。动作一个不少, 挪到顶部一行; 双列判据必须让位
+    // (右栏 420 宽按窗口判会切出 300 + 12 + 108)。与歌单详情同形状。
+    if (widget.embedded) {
+      return Scaffold(
+        body: Column(
+          children: [
+            if (actions.isNotEmpty)
+              Padding(
+                padding: kCardRowPadding,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: actions,
+                ),
+              ),
+            Expanded(child: _buildSingleColumnBody(radio)),
+          ],
+        ),
+      );
+    }
     return Scaffold(
-      appBar: AppBar(
-        // 电台名只在头部卡片里(用户反馈 F5-F3: 固定栏里的长名挤成两个字); 固定栏只放动作。
-        actions: [
-          IconButton(
-            tooltip: '查看评论',
-            icon: const Icon(Icons.mode_comment_outlined),
-            onPressed: _scrollToComments,
-          ),
-          IconButton(
-            tooltip: '搜索本页',
-            icon: const Icon(Icons.search),
-            onPressed: _focusFilter,
-          ),
-          // 用户反馈 F5: 顶部那个「听众」icon 换成「收藏」; 听众入口挪进头部卡片的
-          // 「N 人收藏」(同一个集合, 可点看列表)。
-          IconButton(
-            tooltip: (_subed ?? false) ? '取消收藏' : '收藏播客',
-            icon: Icon(
-              (_subed ?? false) ? Icons.favorite : Icons.favorite_border,
-              color: (_subed ?? false)
-                  ? Theme.of(context).colorScheme.primary
-                  : null,
-            ),
-            onPressed: _subBusy ? null : _toggleSubscribe,
-          ),
-          IconButton(
-            tooltip: '分享',
-            icon: const Icon(Icons.share_outlined),
-            onPressed: _showShareSheet,
-          ),
-        ],
-      ),
+      appBar: AppBar(actions: actions),
       // 双列判据用**窗口逻辑尺寸**(MediaQuery.sizeOf), 不是 body 的实测宽:
       // 壳层 ContentWidthLimit 把 body 限到 840, 拿它比 900 永远为假。
       // 窗口 >= 900 时 body 恰好 840 = 300 + 12 + 528, 两栏不挤压。
+      // 内嵌形态(右栏)已在上面拦下, 不走这个判据。
       // 与歌单详情(detail/playlist_detail_page.dart)共用同一个判据与切分口径。
       body: twoColumnFor(MediaQuery.sizeOf(context))
           ? _buildTwoColumnBody(radio)
           : _buildSingleColumnBody(radio),
     );
   }
+
+  /// AppBar(内嵌形态里是顶部动作行)的动作: 评论 / 搜索本页 / 收藏 / 分享。
+  ///
+  /// 电台名只在头部卡片里(用户反馈 F5-F3: 固定栏里的长名挤成两个字); 固定栏只放动作。
+  List<Widget> _buildActions() => [
+    IconButton(
+      tooltip: '查看评论',
+      icon: const Icon(Icons.mode_comment_outlined),
+      onPressed: _scrollToComments,
+    ),
+    IconButton(
+      tooltip: '搜索本页',
+      icon: const Icon(Icons.search),
+      onPressed: _focusFilter,
+    ),
+    // 用户反馈 F5: 顶部那个「听众」icon 换成「收藏」; 听众入口挪进头部卡片的
+    // 「N 人收藏」(同一个集合, 可点看列表)。
+    IconButton(
+      tooltip: (_subed ?? false) ? '取消收藏' : '收藏播客',
+      icon: Icon(
+        (_subed ?? false) ? Icons.favorite : Icons.favorite_border,
+        color: (_subed ?? false) ? Theme.of(context).colorScheme.primary : null,
+      ),
+      onPressed: _subBusy ? null : _toggleSubscribe,
+    ),
+    IconButton(
+      tooltip: '分享',
+      icon: const Icon(Icons.share_outlined),
+      onPressed: _showShareSheet,
+    ),
+  ];
 
   /// 单列 body(窄/中档): 与双列改造前**逐像素一致** —— 同一棵 sliver 树、同一顺序。
   Widget _buildSingleColumnBody(rust.PodcastRadio radio) => CustomScrollView(

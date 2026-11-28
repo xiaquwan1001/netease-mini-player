@@ -346,7 +346,9 @@ class _SearchResultsViewState extends State<SearchResultsView> {
   ) {
     return CoverGrid(
       itemCount: items.length,
-      padding: kGridInsets,
+      // 底部 = 呼吸量 + 还没被底部条吃掉的系统手势区(见 layout.dart 的
+      // listBottomPadding)。
+      padding: kGridInsets.copyWith(bottom: listBottomPadding(context)),
       itemBuilder: (context, i, tileWidth) => builder(items[i], tileWidth),
     );
   }

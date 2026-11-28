@@ -99,6 +99,7 @@ class _FakeApi implements RustLibApi {
     lines: <rust.WordLyricLineDto>[],
     translationLines: <String?>[],
     hasWordTiming: false,
+    lineLevel: <rust.LyricLineDto>[],
   );
 
   @override

@@ -77,6 +77,7 @@ pub async fn word_lyric_lines(track_id: u64) -> Result<WordLyricDto, FfiError> {
             .collect(),
         translation_lines: wl.translation_lines,
         has_word_timing: wl.has_word_timing,
+        line_level: lyric_line_dtos(wl.line_level),
     })
 }
 
@@ -85,6 +86,20 @@ pub struct WordLyricDto {
     pub lines: Vec<WordLyricLineDto>,
     pub translation_lines: Vec<Option<String>>,
     pub has_word_timing: bool,
+    /// 同一响应里内嵌的行级 LRC(带翻译): lines 为空(无逐字)时直接用它,
+    /// 不必再请求 `lyric_lines_i18n`。
+    pub line_level: Vec<LyricLineDto>,
+}
+
+fn lyric_line_dtos(lines: Vec<ncm_domain::LyricLine>) -> Vec<LyricLineDto> {
+    lines
+        .into_iter()
+        .map(|l| LyricLineDto {
+            time_ms: l.time_ms,
+            text: l.text,
+            sub: l.sub,
+        })
+        .collect()
 }
 
 /// WordLyric -> DTO(聚合导出与 TTML 单独导出共用).
@@ -110,6 +125,7 @@ fn word_lyric_dto(wl: ncm_domain::WordLyric) -> WordLyricDto {
             .collect(),
         translation_lines: wl.translation_lines,
         has_word_timing: wl.has_word_timing,
+        line_level: lyric_line_dtos(wl.line_level),
     }
 }
 
@@ -167,6 +183,15 @@ fn dto_to_word_lyric(dto: WordLyricDto) -> ncm_domain::WordLyric {
         translation_lines: dto.translation_lines,
         has_word_timing: dto.has_word_timing,
         raw: None,
+        line_level: dto
+            .line_level
+            .into_iter()
+            .map(|l| ncm_domain::LyricLine {
+                time_ms: l.time_ms,
+                text: l.text,
+                sub: l.sub,
+            })
+            .collect(),
     }
 }
 

@@ -331,7 +331,8 @@ class _PluginsPageState extends State<PluginsPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('插件')),
       body: ListView(
-        padding: kPageInsets,
+        // 底部 = 呼吸量 + 还没被底部条吃掉的手势区(见 listBottomPadding)
+        padding: kPageInsets.copyWith(bottom: listBottomPadding(context)),
         children: [
           AsyncView<_HostSnapshot>(
             future: _future,

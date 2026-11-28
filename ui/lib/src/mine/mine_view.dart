@@ -266,7 +266,8 @@ class _MineViewState extends State<MineView> {
           horizontalTitleGap: kRowTitleGap,
         ),
         child: ListView(
-          padding: kPageInsets,
+          // 底部 = 呼吸量 + 还没被底部条吃掉的手势区(见 listBottomPadding)
+          padding: kPageInsets.copyWith(bottom: listBottomPadding(context)),
           children: [
             ProfileHeader(
               detail: _headerDetail,

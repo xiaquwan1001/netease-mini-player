@@ -349,14 +349,27 @@ class _PlayerBarChrome extends StatelessWidget {
               // 内容居中限宽, 两侧留出与 Scaffold 同色的空白。窄屏/中屏完全不插入
               // widget(几何零变化) —— 见 layout.dart 的 ContentWidthLimit。
               // 只包 body(Navigator), 播放条与导航栏保持通栏。
-              final content = Expanded(
-                child: ContentWidthLimit(
-                  // 弹层在场时两侧留白跟着遮罩压暗(见 layout.dart 的
-                  // kContentGapBarrierColor 与该文件的「已知边界」)
-                  dimmedGaps: modalRouteOpen,
-                  child: body,
-                ),
+              Widget limited = ContentWidthLimit(
+                // 弹层在场时两侧留白跟着遮罩压暗(见 layout.dart 的
+                // kContentGapBarrierColor 与该文件的「已知边界」)
+                dimmedGaps: modalRouteOpen,
+                child: body,
               );
+              // 底部 inset 的归属(2026-11-28 页面内相互作用审计 P2-7):
+              // 常驻底部条(播放条 / 底部导航)只要在渲染, 屏幕底边就已经被它占了 ——
+              // 播放条在 absorbBottomInset 时自己吃掉系统手势区, 导航栏也压在屏幕底边。
+              // 页面里再按 MediaQuery.viewPaddingOf().bottom 留一次就是双算(用户主页/
+              // 播客广场列表底部白多一条), 所以这里把 body 的底部 inset 剥掉:
+              // 页面只剩「(通信量 + 自己还得留的那部分)」, 判据就是 layout.dart 的
+              // listBottomPadding(context) —— 底部条不在场时它照样读得到手势区。
+              if (bar != null || nav != null) {
+                limited = MediaQuery.removePadding(
+                  context: context,
+                  removeBottom: true,
+                  child: limited,
+                );
+              }
+              final content = Expanded(child: limited);
               final column = Column(children: [content, ?bar, ?nav]);
               if (rail == null || keyboardUp) return column;
               // 宽档: 左侧导航栏占满整列高度(含播放条那一行), 内容/播放条在右侧列。

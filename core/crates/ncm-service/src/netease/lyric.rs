@@ -49,45 +49,42 @@ impl NeteaseProvider {
     }
 }
 
+/// 取 `<section>.lyric` 文本(空串/null 都当没有).
+fn section_lyric(body: &Value, section: &str) -> Option<String> {
+    body.get(section)
+        .and_then(|x| x.get("lyric"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 pub fn parse_lyric(body: &Value) -> ProviderResult<Lyric> {
-    let part = |key: &str| {
-        body.get(key)
-            .and_then(|x| x.get("lyric"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-    };
     Ok(Lyric {
-        lrc: part("lrc"),
-        translated: part("tlyric"),
-        romaji: part("romalrc"),
+        lrc: section_lyric(body, "lrc"),
+        translated: section_lyric(body, "tlyric"),
+        romaji: section_lyric(body, "romalrc"),
     })
 }
 
-/// 从 lyric_new 响应解析逐字歌词; 无 yrc 时返回空 WordLyric(不报错, 由调用方退化).
+/// 从 lyric_new 响应解析逐字歌词; 无 yrc 时 lines 为空(不报错, 由调用方退化),
+/// 但同一 body 里的行级 `lrc`/`tlyric` 一并带回 `line_level` ——
+/// 老歌(无逐字)本来就要靠它显示歌词, 不该再去 `/api/song/lyric` 打第二次。
 pub fn parse_word_lyric_body(body: &Value) -> ProviderResult<WordLyric> {
-    let yrc = body
-        .get("yrc")
-        .and_then(|x| x.get("lyric"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let Some(yrc) = yrc else {
-        return Ok(WordLyric::default());
+    let lrc = section_lyric(body, "lrc");
+    let tlyric = section_lyric(body, "tlyric");
+    let line_level = ncm_domain::parse_lrc_with_translation(
+        lrc.as_deref().unwrap_or_default(),
+        tlyric.as_deref(),
+    );
+    let Some(yrc) = section_lyric(body, "yrc") else {
+        return Ok(WordLyric {
+            line_level,
+            ..WordLyric::default()
+        });
     };
     // ytlrc 实测恒空; 翻译兜底用 tlyric(行级 LRC, 按行首对齐)
-    let translated = body
-        .get("ytlrc")
-        .and_then(|x| x.get("lyric"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            body.get("tlyric")
-                .and_then(|x| x.get("lyric"))
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-        });
-    Ok(ncm_domain::parse_word_lyric_with_translation(
-        &yrc, translated,
-    ))
+    let translated = section_lyric(body, "ytlrc").or(tlyric);
+    let mut word_lyric = ncm_domain::parse_word_lyric_with_translation(&yrc, translated.as_deref());
+    word_lyric.line_level = line_level;
+    Ok(word_lyric)
 }

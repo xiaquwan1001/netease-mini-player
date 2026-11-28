@@ -15,7 +15,7 @@
 
 | 约束 | 影响 |
 |---|---|
-| provider 实现按能力域分模块: `core/crates/ncm-service/src/netease/{song,playlist,comment,…}.rs`(2026-11-28 `wc -l` 实测最大 `song.rs` **1230 行**) | 同一能力域的两批同时加接口 = 同文件冲突 |
+| provider 实现按能力域分模块: `core/crates/ncm-service/src/netease/{song,playlist,comment,…}.rs`(2026-11-29 `wc -l` 实测最大 `search.rs` **1270 行**, `song.rs` 1201) | 同一能力域的两批同时加接口 = 同文件冲突 |
 | `Provider` trait 在 `core/crates/ncm-provider/src/trait.rs`(+ `caps/` **13** 个能力 trait); FFI 在 `core/crates/ncm-ffi/src/api/`(**18** 个域文件, 原单文件 `api.rs` 已按域拆) | 同上, 且 trait 与 FFI 必须成对改 |
 | `flutter_rust_bridge_codegen` 一次重写 `ui/lib/src/rust/*` + `core/crates/ncm-ffi/src/frb_generated.rs` | **codegen 是全局串行点**, 同一时刻只能有一个批次跑它 |
 | `cargo` 共用 `core/target`, Gradle/Flutter 共用 `ui/build` | 两个批次同时 `cargo test`/`flutter build` 会互相排队或锁死 |
@@ -71,11 +71,15 @@
 
 **风险(原 §8 摘要)**: 同文件冲突是主要成本(默认串行) · codegen 产物冲突只能由当前窗口的批次重新生成 · 接口形状不可信文档(必须 dump) · 写操作先小样本 · 只跑 debug 包 · 长跑任务设时间盒(15 分钟无进展就落盘换直连重派)。
 
-## 11. 待办(唯一入口 · 2026-11-28 去重后 8 条)
+## 11. 待办(唯一入口 · 2026-11-29 去重后 10 条)
 
 > 只剩**待人测试**与**待决策/待前置**两类; 已完工的整段外迁。状态**以代码为准**(修好那条就删那一行)。
 > 旧锚点已作废(这张表重编号过 3 次): 原 §11.A / §11.A0 / §11.B / §11.C / §11.D 的已完成项与明细在
-> [`archive/remaining-batches-2026-11-26.md`](archive/remaining-batches-2026-11-26.md) §11; 仍在做/待决策的 8 条已全搬到本表。
+> [`archive/remaining-batches-2026-11-26.md`](archive/remaining-batches-2026-11-26.md) §11; 仍在做/待决策的 10 条已全搬到本表
+> (a1–a8 = 2026-11-25 全仓审计与前几轮的尾巴; a9–a10 = 2026-11-28 缓存审计剩下 2 条, **都有前置阻塞**)。
+> 2026-11-29 已落地并从本表移除: C7② `lyric_new` 内嵌 `lrc` 复用(`WordLyric.line_level`, 老歌不再打第二次 `/api/song/lyric`)、
+> P2-7 底部 inset 归属(`listBottomPadding` + `app_shell` 的 `removePadding`)、P2-11 播客详情 `embedded` 闸门; 判据用例在
+> `core/crates/ncm-service/src/netease/tests/song.rs`、`ui/test/list_bottom_inset_test.dart`、`ui/test/podcast_detail_two_column_test.dart`。
 
 | # | 项 | 需要的动作 / 先决条件 | 来源 |
 |---|---|---|---|
@@ -87,6 +91,8 @@
 | a6 | 桌面听感 / P-10 微调 | 真机听一遍缓冲与切歌听感(`SWAP_FADE` 是否有可闻接缝); 需用户 | 原 §11.A0 H6 · §13 P-10 |
 | a7 | Windows 侧 | **issue 驱动**: 收不到 issue 不主动处理(本机无 Windows 桌面, 产物由 CI 出) | 原 §11.A0 H7 · §11.A #4 |
 | a8 | 插件宿主 App 内走查 | 设置→插件 开总开关→放插件→取一次链的人眼一遍(引擎级 `android_smoke` = `SMOKE_PASS`) | 原 §11.A0 H8 |
+| a9 | C5「我喜欢的音乐」曲目层去重/缓存 | **阻塞: 需先量**。`liked_songs_ordered` 的曲目详情仍直连上游(`song.rs` 原地注释「body 带按账号算的 `privileges`, 不进缓存」), 非白名单端点也没有单飞 ⇒ 每 500 首一次请求; 先量真实请求数再决定「只合并并发」还是换缓存口径(不可进 `read_cache`, 切号会串) | 2026-11-28 缓存审计 C5 |
+| a10 | C6 下载 `Range` 续传 | **阻塞: 需确认服务端支持 `Range`**。取消与失败同路删残片(`finish_part`), `grep -c Range cache.rs` = 0, 且单飞只在下载在飞时复用 ⇒ 跳歌后回头整首重下 | 2026-11-28 缓存审计 C6 |
 
 ## 12. 结构性债务
 

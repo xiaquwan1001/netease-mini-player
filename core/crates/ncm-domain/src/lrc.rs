@@ -8,10 +8,13 @@
 //! 解析不了的行直接丢弃, 不报错: 歌词是"有则更好"的数据。
 
 /// 一行歌词. `sub` 是翻译(网易云 `tlyric`), 按时间戳对齐。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+///
+/// serde 派生只因 [`crate::WordLyric::line_level`] 内嵌它(逐字歌词 body 里的 lrc)。
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct LyricLine {
     pub time_ms: u64,
     pub text: String,
+    #[serde(default)]
     pub sub: Option<String>,
 }
 

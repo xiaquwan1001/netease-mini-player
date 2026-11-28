@@ -29,6 +29,7 @@ rust.WordLyricDto _good(int lines) => rust.WordLyricDto(
   ],
   translationLines: const [],
   hasWordTiming: true,
+  lineLevel: const [],
 );
 
 void main() {

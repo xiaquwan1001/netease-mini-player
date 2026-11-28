@@ -3,7 +3,7 @@
 > 最近更新: **2026-11-28** 现算(`bash tools/api-coverage.sh`): vendor endpoint 模块 **137** / service 已调用 **136**(99%)/ 未接入 **1**(`vip_sign_info`, 有意弃用); FFI 导出 **185** 个里 **5** 个无 UI 入口。
 > 那 5 个**全都是有意保留的宿主口/备用口**(见下表), 没有「待产品决策」项了(`user_play_ranking` 已随 v0.37.0 接进他人主页)。
 > 口径: 「已接入」= `core/crates/ncm-service/src/netease/**` 里出现 `client.<method>(`(跨行匹配);「UI 有没有入口」= `ui/lib/src`(排除 `src/rust/`)里出现 `rust.<camelCase>`, **匹配大小写不敏感**(frb 生成名不总是严格 camelCase, 如 `lyric_lines_i18n` → `lyricLinesI18N`)。
-> 剩余待办怎么分批、哪些能并行、怎么派工: [`docs/remaining-batches.md`](remaining-batches.md) §2(流程)+ §11(8 条活项)。
+> 剩余待办怎么分批、哪些能并行、怎么派工: [`docs/remaining-batches.md`](remaining-batches.md) §2(流程)+ §11(13 条活项)。
 
 复算(数字只信脚本, 本文件不维护第二套):
 

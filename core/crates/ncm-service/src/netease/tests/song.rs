@@ -257,11 +257,65 @@ fn word_lyric_real_shape() {
 }
 
 #[test]
-fn word_lyric_missing_yrc_is_empty() {
-    // 老歌(晴天)实测: 只有 lrc/tlyric, 无 yrc
-    let body = json!({"code": 200, "lrc": {"version": 70, "lyric": "[00:01.00]hi"}, "tlyric": {"lyric": ""}});
+fn word_lyric_missing_yrc_keeps_line_level() {
+    // 老歌(晴天)实测: 只有 lrc/tlyric, 无 yrc —— 行级歌词要在**这一次**响应里带回,
+    // 否则调用方还得再打一次 /api/song/lyric(老歌首次 3 次上游 -> 1 次)。
+    let body = json!({
+        "code": 200,
+        "lrc": {"version": 70, "lyric": "[00:01.00]hi\n[00:05.00]there"},
+        "tlyric": {"lyric": "[00:01.00]嗨"}
+    });
     let wl = parse_word_lyric_body(&body).unwrap();
-    assert!(wl.is_empty());
+    assert!(wl.is_empty(), "无 yrc 时不含逐字行");
+    assert_eq!(wl.line_level.len(), 2);
+    assert_eq!(wl.line_level[0].time_ms, 1000);
+    assert_eq!(wl.line_level[0].text, "hi");
+    assert_eq!(wl.line_level[0].sub.as_deref(), Some("嗨"));
+    assert_eq!(wl.line_level[1].sub, None);
+}
+
+#[test]
+fn word_lyric_with_yrc_also_carries_line_level() {
+    // 有逐字时 lrc 仍一并带回(翻译/纯文本回退不必再请求)。
+    let body = json!({
+        "code": 200,
+        "yrc": {"version": 1, "lyric": "[1000,500](1000,500,0)hello"},
+        "lrc": {"version": 70, "lyric": "[00:01.00]hello"},
+        "tlyric": {"lyric": "[00:01.00]你好"}
+    });
+    let wl = parse_word_lyric_body(&body).unwrap();
+    assert_eq!(wl.lines.len(), 1);
+    assert_eq!(wl.line_level.len(), 1);
+    assert_eq!(wl.line_level[0].text, "hello");
+    assert_eq!(wl.line_level[0].sub.as_deref(), Some("你好"));
+}
+
+/// C7②: 老歌首次只要 **1 次上游**就能拿到歌词。
+///
+/// 以前 `parse_word_lyric_body` 丢掉 body 里的 `lrc` ⇒ 无 yrc 时返回空,
+/// 调用方只能再打 `/api/song/lyric`(默认 amll 偏好下还有一次 TTML 探测)。
+#[tokio::test]
+async fn word_lyric_old_song_costs_one_upstream_request() {
+    use crate::netease::tests::cloud::CountingHttp;
+    let http = CountingHttp::start(
+        200,
+        r#"{"code":200,"lrc":{"version":70,"lyric":"[00:01.00]hi"},"tlyric":{"lyric":"[00:01.00]\u55e8"}}"#,
+    );
+    let p = NeteaseProvider::with_domain_for_test(Session::default(), http.base());
+    let wl = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        p.word_lyric(ncm_domain::TrackId::new(5264842)),
+    )
+    .await
+    .expect("假服务应在超时内回包")
+    .expect("逐字歌词应成功");
+    assert_eq!(wl.line_level.len(), 1, "内嵌 lrc 要跟着响应一起回来");
+    assert_eq!(wl.line_level[0].sub.as_deref(), Some("嗨"));
+    let hits = http.finish();
+    assert_eq!(
+        hits, 1,
+        "一次 word_lyric 只能打 1 次上游(以前还得再打 lyric)"
+    );
 }
 
 #[test]

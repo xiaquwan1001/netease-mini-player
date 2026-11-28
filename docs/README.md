@@ -8,8 +8,8 @@
 
 | 文件 | 用途 | 最后更新 |
 |---|---|---|
-| [PROGRESS.md](PROGRESS.md) | 进度总账: **门禁基线(唯一权威口径)** + 版本时间线 + 未发版在飞状态; 更早的按日批次已归档(`archive/PROGRESS-v1.md` / `-2026-11-03-11-12.md` / `-2026-11-13-11-19.md`)。**活跃** | 2026-11-28 |
-| [remaining-batches.md](remaining-batches.md) | 待办与派发: **§11 = 8 条活项(唯一入口)** + §2 派发流程(并行矩阵/单批七步/工单模板) + §12–§15 一行 stub 指归档。**活跃** | 2026-11-28 |
+| [PROGRESS.md](PROGRESS.md) | 进度总账: **门禁基线(唯一权威口径)** + 版本时间线 + 未发版在飞状态; 更早的按日批次已归档(`archive/PROGRESS-v1.md` / `-2026-11-03-11-12.md` / `-2026-11-13-11-19.md`)。**活跃** | 2026-11-29 |
+| [remaining-batches.md](remaining-batches.md) | 待办与派发: **§11 = 10 条活项(唯一入口; a9–a10 带前置阻塞)** + §2 派发流程(并行矩阵/单批七步/工单模板) + §12–§15 一行 stub 指归档。**活跃** | 2026-11-29 |
 | [api-coverage.md](api-coverage.md) | 接口覆盖: 脚本现算(vendor 137 / 已调用 136 / 未接入 1 · FFI 185 · 无 UI 入口 5)+ 那 5 个的去留。**活跃** | 2026-11-28 |
 | [README.md](README.md) | 本文件: 文档索引(唯一入口)+ 归档规则。**活跃** | 2026-11-28 |
 
@@ -26,7 +26,7 @@
 | 路径 | 用途 |
 |---|---|
 | [archive/](archive/README.md) | 已完工/已决策的专题、调研/spike/原始 dump、三段 PROGRESS 归档、`plans-2026-11/`(31 份车道记录)、`remaining-batches-history.md`; 每份都有「旧路径 → 新路径 + 理由」 |
-| [audit/](audit/) | 只读审计报告, 命名 `YYYY-MM-DD-<topic>.md`, 一份审计一份文件、结论落地后不加新版本号; 最新 `2026-11-25-full-audit.md`(13 条 P1 全落地, 遗留进 `remaining-batches.md` §11) |
+| [audit/](audit/) | 只读审计报告, 命名 `YYYY-MM-DD-<topic>.md`, 一份审计一份文件、结论落地后不加新版本号; 最新 `2026-11-25-full-audit.md`(13 条 P1 全落地, 遗留进 `remaining-batches.md` §11 a1/a2) |
 | images/ | README 截图素材(hero / 手机截图 / 分享卡片) |
 | [../tools/diag-worker/README.md](../tools/diag-worker/README.md) | 匿名诊断「一键提交」Worker 部署说明(8 步, 含 fine-grained PAT、自定义域、限流/幂等) |
 

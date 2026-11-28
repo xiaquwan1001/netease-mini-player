@@ -151,7 +151,7 @@ Future<ResolvedLyric?> resolveLyricSource(
     if (ttml != null) return ResolvedLyric.ttml_(ttml);
     final yrc = await yrcFuture;
     if (yrc != null && yrc.lines.isNotEmpty) return ResolvedLyric.word_(yrc);
-    return _lineLevel(trackId, loaders);
+    return _lineLevel(trackId, loaders, embedded: yrc?.lineLevel);
   }
 
   final yrc = await loadYrc();
@@ -161,7 +161,7 @@ Future<ResolvedLyric?> resolveLyricSource(
     final ttml = await loadTtml();
     if (ttml != null) return ResolvedLyric.ttml_(ttml);
     if (yrc != null && yrc.lines.isNotEmpty) return ResolvedLyric.word_(yrc);
-    return _lineLevel(trackId, loaders);
+    return _lineLevel(trackId, loaders, embedded: yrc?.lineLevel);
   }
 
   // auto: 打分择优; yrc 得分已很高就不必请求 TTML(避免无谓网络)
@@ -171,14 +171,20 @@ Future<ResolvedLyric?> resolveLyricSource(
   final ttml = await loadTtml();
   if (yrc != null || ttml != null) {
     List<int>? lineStarts;
-    // 得分接近时才取行级 LRC 起始时间做一致性加分(可注入 loader, 不额外打无谓网络)
+    // 得分接近时才取行级 LRC 起始时间做一致性加分。逐字响应内嵌了 lrc
+    // (`WordLyricDto.lineLevel`)就用它, 不再为同一首歌多打一次 `/lyric`。
     if (yrc != null &&
         ttml != null &&
         rust.lyricScoresClose(yrc: yrc, ttml: ttml)) {
-      try {
-        final line = await loaders.lineLevel(trackId);
-        lineStarts = line?.map((l) => l.timeMs.toInt()).toList();
-      } catch (_) {}
+      final embedded = yrc.lineLevel;
+      if (embedded.isNotEmpty) {
+        lineStarts = embedded.map((l) => l.timeMs.toInt()).toList();
+      } else {
+        try {
+          final line = await loaders.lineLevel(trackId);
+          lineStarts = line?.map((l) => l.timeMs.toInt()).toList();
+        } catch (_) {}
+      }
     }
     final choice = chooseWordSource(yrc, ttml, lineStarts: lineStarts);
     if (choice.source == 'ttml' && ttml != null) {
@@ -190,13 +196,18 @@ Future<ResolvedLyric?> resolveLyricSource(
   }
   // yrc 差但非空且 TTML 没有: 仍比行级好
   if (yrc != null && yrc.lines.isNotEmpty) return ResolvedLyric.word_(yrc);
-  return _lineLevel(trackId, loaders);
+  return _lineLevel(trackId, loaders, embedded: yrc?.lineLevel);
 }
 
+/// 行级兜底: 逐字响应里内嵌的 `lrc` 优先(同一首歌只打那一次上游), 没有才真正取行级歌词。
 Future<ResolvedLyric?> _lineLevel(
   BigInt trackId,
-  LyricSourceLoaders loaders,
-) async {
+  LyricSourceLoaders loaders, {
+  List<rust.LyricLineDto>? embedded,
+}) async {
+  if (embedded != null && embedded.isNotEmpty) {
+    return ResolvedLyric.line_(embedded);
+  }
   try {
     final line = await loaders.lineLevel(trackId);
     if (line != null && line.isNotEmpty) return ResolvedLyric.line_(line);

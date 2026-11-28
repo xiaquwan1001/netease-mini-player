@@ -603,6 +603,7 @@ pub fn ttml_to_word_lyric(doc: &TtmlDoc) -> WordLyric {
         lines,
         translation_lines,
         raw: None,
+        line_level: Vec::new(),
     }
 }
 
@@ -796,6 +797,7 @@ async fn line_level_fallback(
             translation_lines,
             has_word_timing: false,
             raw: None,
+            line_level: Vec::new(),
         },
         source: LyricSource::LineLevel,
         reason: None,
@@ -906,6 +908,7 @@ mod tests {
             translation_lines: vec![],
             has_word_timing: true,
             raw: None,
+            line_level: Vec::new(),
         };
         assert!((yrc_word_coverage(&wl) - 0.5).abs() < 1e-9);
         assert!(!yrc_good_enough(&wl));
@@ -1007,6 +1010,7 @@ mod tests {
             translation_lines: vec![],
             has_word_timing: true,
             raw: None,
+            line_level: Vec::new(),
         }
     }
 
@@ -1026,6 +1030,7 @@ mod tests {
             translation_lines: vec![],
             has_word_timing: false,
             raw: None,
+            line_level: Vec::new(),
         }
     }
 

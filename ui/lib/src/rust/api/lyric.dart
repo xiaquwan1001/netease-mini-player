@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `dto_to_word_lyric`, `word_lyric_dto`
+// These functions are ignored because they are not marked as `pub`: `dto_to_word_lyric`, `lyric_line_dtos`, `word_lyric_dto`
 
 /// 带翻译的歌词时间轴(网易云 tlyric). UI 只需要按 position 找当前行, 不再自己啃 LRC.
 Future<List<LyricLineDto>> lyricLinesI18N({required BigInt trackId}) =>
@@ -134,15 +134,23 @@ class WordLyricDto {
   final List<String?> translationLines;
   final bool hasWordTiming;
 
+  /// 同一响应里内嵌的行级 LRC(带翻译): lines 为空(无逐字)时直接用它,
+  /// 不必再请求 `lyric_lines_i18n`。
+  final List<LyricLineDto> lineLevel;
+
   const WordLyricDto({
     required this.lines,
     required this.translationLines,
     required this.hasWordTiming,
+    required this.lineLevel,
   });
 
   @override
   int get hashCode =>
-      lines.hashCode ^ translationLines.hashCode ^ hasWordTiming.hashCode;
+      lines.hashCode ^
+      translationLines.hashCode ^
+      hasWordTiming.hashCode ^
+      lineLevel.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -151,7 +159,8 @@ class WordLyricDto {
           runtimeType == other.runtimeType &&
           lines == other.lines &&
           translationLines == other.translationLines &&
-          hasWordTiming == other.hasWordTiming;
+          hasWordTiming == other.hasWordTiming &&
+          lineLevel == other.lineLevel;
 }
 
 /// 一行逐字歌词; words 为空或单词 = 无词级时间(退化行)

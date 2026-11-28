@@ -8583,12 +8583,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   WordLyricDto dco_decode_word_lyric_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return WordLyricDto(
       lines: dco_decode_list_word_lyric_line_dto(arr[0]),
       translationLines: dco_decode_list_opt_String(arr[1]),
       hasWordTiming: dco_decode_bool(arr[2]),
+      lineLevel: dco_decode_list_lyric_line_dto(arr[3]),
     );
   }
 
@@ -11496,10 +11497,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_lines = sse_decode_list_word_lyric_line_dto(deserializer);
     var var_translationLines = sse_decode_list_opt_String(deserializer);
     var var_hasWordTiming = sse_decode_bool(deserializer);
+    var var_lineLevel = sse_decode_list_lyric_line_dto(deserializer);
     return WordLyricDto(
       lines: var_lines,
       translationLines: var_translationLines,
       hasWordTiming: var_hasWordTiming,
+      lineLevel: var_lineLevel,
     );
   }
 
@@ -13756,6 +13759,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_word_lyric_line_dto(self.lines, serializer);
     sse_encode_list_opt_String(self.translationLines, serializer);
     sse_encode_bool(self.hasWordTiming, serializer);
+    sse_encode_list_lyric_line_dto(self.lineLevel, serializer);
   }
 
   @protected

@@ -324,7 +324,8 @@ class _CloudPageState extends State<CloudPage> {
     return ListView.builder(
       // 内容不足一屏时也要能下拉刷新
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: kPageInsets,
+      // 底部 = 呼吸量 + 还没被底部条吃掉的手势区(见 listBottomPadding)
+      padding: kPageInsets.copyWith(bottom: listBottomPadding(context)),
       itemCount: songs.length + 2,
       itemBuilder: (context, index) {
         if (index == 0) return _capacityLine(context, bodySmall);

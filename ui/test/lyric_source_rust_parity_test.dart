@@ -47,6 +47,7 @@ rust.WordLyricDto _good(
   ],
   translationLines: const [],
   hasWordTiming: true,
+  lineLevel: const [],
 );
 
 /// 行首时间错乱的 yrc(覆盖率高但单调性塌了)。
@@ -69,6 +70,7 @@ rust.WordLyricDto _scrambled(int lines) {
     ],
     translationLines: const [],
     hasWordTiming: true,
+    lineLevel: const [],
   );
 }
 
@@ -83,6 +85,7 @@ rust.WordLyricDto _degenerate(int lines) => rust.WordLyricDto(
   ],
   translationLines: const [],
   hasWordTiming: false,
+  lineLevel: const [],
 );
 
 /// 缺 cdylib 时整组 skip（`skip` 必须落在 test 上，光在 setUpAll 里 return 不够：
@@ -110,6 +113,7 @@ void main() {
         lines: const [],
         translationLines: const [],
         hasWordTiming: false,
+        lineLevel: const [],
       ),
     );
     expect(empty.score, 0.0);
@@ -138,6 +142,7 @@ void main() {
       lines: [],
       translationLines: [],
       hasWordTiming: false,
+      lineLevel: [],
     );
     final emptyYrc = chooseWordSource(emptyYrcDto, _good(2));
     expect(emptyYrc.source, 'ttml');

@@ -16,6 +16,7 @@ rust.WordLyricDto _wordLyric({
   required int lines,
   required bool wordTiming,
   List<bool>? perLineTimed,
+  List<rust.LyricLineDto> lineLevel = const [],
 }) => rust.WordLyricDto(
   lines: [
     for (var i = 0; i < lines; i++)
@@ -36,6 +37,7 @@ rust.WordLyricDto _wordLyric({
   ],
   translationLines: const [],
   hasWordTiming: wordTiming || (perLineTimed?.any((t) => t) ?? false),
+  lineLevel: lineLevel,
 );
 
 void main() {
@@ -156,6 +158,80 @@ void main() {
       ),
     );
     expect(r, isNull);
+  });
+
+  // C7②: 逐字接口的 body 里本来就带 lrc(`WordLyricDto.lineLevel`),
+  // 拿它做行级回退 = 同一首歌**不再多打一次** `/api/song/lyric`。
+  test('老歌(无 yrc)用内嵌 lrc 回退, 不再请求行级歌词', () async {
+    final r = await resolveLyricSource(
+      BigInt.from(7),
+      LyricSourceLoaders(
+        yrc: (_) async => _wordLyric(
+          lines: 0,
+          wordTiming: false,
+          lineLevel: [
+            rust.LyricLineDto(
+              timeMs: BigInt.from(1000),
+              text: '内嵌 1',
+              sub: 'e1',
+            ),
+            rust.LyricLineDto(
+              timeMs: BigInt.from(5000),
+              text: '内嵌 2',
+              sub: null,
+            ),
+          ],
+        ),
+        ttml: (_) async => null,
+        lineLevel: (_) async => throw StateError('内嵌 lrc 在, 不该再请求行级'),
+      ),
+    );
+    expect(r?.source, 'line');
+    expect(r?.line?.map((l) => l.text), ['内嵌 1', '内嵌 2']);
+    expect(r?.line?.first.sub, 'e1');
+  });
+
+  test('amll 偏好下老歌同样直接用内嵌 lrc(省掉第三次请求)', () async {
+    final r = await resolveLyricSource(
+      BigInt.from(8),
+      LyricSourceLoaders(
+        yrc: (_) async => _wordLyric(
+          lines: 0,
+          wordTiming: false,
+          lineLevel: [
+            rust.LyricLineDto(timeMs: BigInt.zero, text: '内嵌', sub: null),
+          ],
+        ),
+        ttml: (_) async => null,
+        lineLevel: (_) async => throw StateError('内嵌 lrc 在, 不该再请求行级'),
+      ),
+      preference: 'amll',
+    );
+    expect(r?.source, 'line');
+    expect(r?.line?.single.text, '内嵌');
+  });
+
+  test('auto: 分数接近时内嵌 lrc 起始时间直接喂择优, 不再取行级', () async {
+    policy.scoresClose = true;
+    policy.choiceSource = 'ttml';
+    final r = await resolveLyricSource(
+      BigInt.from(9),
+      LyricSourceLoaders(
+        yrc: (_) async => _wordLyric(
+          lines: 2,
+          wordTiming: true,
+          lineLevel: [
+            rust.LyricLineDto(timeMs: BigInt.from(300), text: 'a', sub: null),
+            rust.LyricLineDto(timeMs: BigInt.from(1300), text: 'b', sub: null),
+          ],
+        ),
+        ttml: (_) async => _wordLyric(lines: 2, wordTiming: true),
+        lineLevel: (_) async => throw StateError('内嵌 lrc 在, 不该再请求行级'),
+      ),
+    );
+    expect(policy.closeCalls, 1);
+    expect(policy.lastLineStarts, equals(<int>[300, 1300]));
+    expect(r?.source, 'ttml');
   });
 
   test('yrcWordGoodEnough 只把结论转发给 Rust(null 直接 false, 不调 FFI)', () {

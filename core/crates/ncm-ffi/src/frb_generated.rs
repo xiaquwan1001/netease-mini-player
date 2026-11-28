@@ -10159,10 +10159,12 @@ impl SseDecode for crate::api::lyric::WordLyricDto {
         let mut var_lines = <Vec<crate::api::lyric::WordLyricLineDto>>::sse_decode(deserializer);
         let mut var_translationLines = <Vec<Option<String>>>::sse_decode(deserializer);
         let mut var_hasWordTiming = <bool>::sse_decode(deserializer);
+        let mut var_lineLevel = <Vec<crate::api::lyric::LyricLineDto>>::sse_decode(deserializer);
         return crate::api::lyric::WordLyricDto {
             lines: var_lines,
             translation_lines: var_translationLines,
             has_word_timing: var_hasWordTiming,
+            line_level: var_lineLevel,
         };
     }
 }
@@ -13049,6 +13051,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::lyric::WordLyricDto {
             self.lines.into_into_dart().into_dart(),
             self.translation_lines.into_into_dart().into_dart(),
             self.has_word_timing.into_into_dart().into_dart(),
+            self.line_level.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -15116,6 +15119,7 @@ impl SseEncode for crate::api::lyric::WordLyricDto {
         <Vec<crate::api::lyric::WordLyricLineDto>>::sse_encode(self.lines, serializer);
         <Vec<Option<String>>>::sse_encode(self.translation_lines, serializer);
         <bool>::sse_encode(self.has_word_timing, serializer);
+        <Vec<crate::api::lyric::LyricLineDto>>::sse_encode(self.line_level, serializer);
     }
 }
 

@@ -30,13 +30,36 @@ import 'app_settings.dart';
 /// 页面级水平留白(卡片、区块、区块标题的外边缘都对齐这条线)。
 const double kPagePadding = 12;
 
-/// 可滚动页面的标准 padding: 左 12 / 右 12, 顶部 8, 底部 24(给底部播放条留量)。
+/// 整页滚动列表底部的呼吸量(不含系统手势区, 见 [listBottomPadding])。
+const double kListBottomBreathing = 24;
+
+/// 可滚动页面的标准 padding: 左 12 / 右 12, 顶部 8, 底部 [kListBottomBreathing]。
+///
+/// 底部的 24 **只是呼吸量**, 不含系统手势区 —— 手势区由根布局的常驻底部条吃
+/// (见 [listBottomPadding])。页面自己的 `ListView` 用它时要改成
+/// `kPageInsets.copyWith(bottom: listBottomPadding(context))`。
 const EdgeInsets kPageInsets = EdgeInsets.fromLTRB(
   kPagePadding,
   8,
   kPagePadding,
-  24,
+  kListBottomBreathing,
 );
+
+/// 整页滚动列表的底部留白: 呼吸量 + **本页还没被吃掉的**系统手势区。
+///
+/// 底部 inset 的归属只有一处(2026-11-28 页面内相互作用审计 P2-7): 屏幕底边的系统
+/// 手势区由根布局的常驻底部条(播放条 / 底部导航)吃 —— `app_shell.dart` 的
+/// `_PlayerBarChrome` 在底部条在场时把 body 的底部 inset 剥掉(`MediaQuery`
+/// removePadding), 于是这里读到的 `viewPaddingOf().bottom` 就是「页面还得自己留
+/// 多少」:
+///   · 底部条在场(= 有歌在播) ⇒ 0 ⇒ 留 [kListBottomBreathing] 的呼吸量;
+///   · 没有底部条(冷启动没播歌 / 键盘弹起 / 宽档只有左侧 Rail) ⇒ 手势区高度,
+///     三键导航(48)下最后一行也不会被系统按钮压住。
+///
+/// 不要再往页面里散写 `24 + MediaQuery.viewPaddingOf(context).bottom`(本函数出现前
+/// 手抄了 13 处): 底部条在场时它与播放条自己吃掉的那份双算, 列表底部白多一条。
+double listBottomPadding(BuildContext context) =>
+    kListBottomBreathing + MediaQuery.viewPaddingOf(context).bottom;
 
 /// 卡片内的行相对卡片边缘再内缩的量。
 /// 目标距屏 = [kPagePadding] + 本值 = 16; 取 4 而不是 0 是为了不被卡片圆角切到。
@@ -321,12 +344,13 @@ const double kGridCrossSpacing = 10;
 const double kGridMainSpacing = 12;
 
 /// 搜索结果 / 收藏 / 网格页的统一内边距: 左 [kPagePadding] / 右 [kPagePadding],
-/// 顶部 4(紧接分类条), 底部 24(给底部播放条与安全区留量)。
+/// 顶部 4(紧接分类条), 底部 [kListBottomBreathing] 的呼吸量(手势区归属见
+/// [listBottomPadding]: 页面自己滚到底时要把它叠加进来)。
 const EdgeInsets kGridInsets = EdgeInsets.fromLTRB(
   kPagePadding,
   4,
   kPagePadding,
-  24,
+  kListBottomBreathing,
 );
 
 /// 单个网格格子的宽度。

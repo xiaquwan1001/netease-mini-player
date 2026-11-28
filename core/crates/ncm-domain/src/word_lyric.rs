@@ -5,6 +5,8 @@
 //! - 逐字行: `[start,dur](wStart,wDur,0)字(wStart,wDur,0)字...`, 词文本可含空格。
 //!
 //! 退化策略: 解析不了的行保留为 "单整词" 行(start/end=0), 绝不 panic、绝不丢行。
+
+use crate::LyricLine;
 use serde::{Deserialize, Serialize};
 
 /// 一个词(字)的时间与文本.
@@ -45,6 +47,10 @@ pub struct WordLyric {
     /// 原始 yrc 文本
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw: Option<String>,
+    /// 同一响应里内嵌的行级 LRC(带翻译): 逐字接口无 yrc 时 body 里仍有 `lrc`,
+    /// 调用方据此不必再取一次行级歌词(老歌 3 次上游 -> 1 次).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub line_level: Vec<LyricLine>,
 }
 
 impl WordLyric {
@@ -88,6 +94,7 @@ pub fn parse_word_lyric_with_translation(yrc: &str, translated: Option<&str>) ->
         translation_lines,
         has_word_timing,
         raw: Some(yrc.to_string()),
+        line_level: Vec::new(),
     }
 }
 

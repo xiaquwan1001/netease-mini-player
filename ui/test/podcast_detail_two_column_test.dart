@@ -13,6 +13,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/detail/podcast_detail_page.dart';
+import 'package:minincm/src/detail_pane.dart';
 import 'package:minincm/src/layout.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/rust/frb_generated.dart' show RustLib, RustLibApi;
@@ -91,7 +92,10 @@ class _FakeRustApi implements RustLibApi {
 
 /// 首帧后 push 播客详情(与真实入口一致: 页面画在 Navigator 里)。
 class _RouteHost extends StatefulWidget {
-  const _RouteHost();
+  const _RouteHost({this.registerHost = false});
+
+  /// true = 有右栏宿主(HomePage 那层): 宽档下 [openDetail] 会填右栏而不是 push。
+  final bool registerHost;
 
   @override
   State<_RouteHost> createState() => _RouteHostState();
@@ -101,6 +105,7 @@ class _RouteHostState extends State<_RouteHost> {
   @override
   void initState() {
     super.initState();
+    if (widget.registerHost) attachDetailPaneHost();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(showPodcastDetail(context, radio: _radio));
@@ -108,7 +113,19 @@ class _RouteHostState extends State<_RouteHost> {
   }
 
   @override
-  Widget build(BuildContext context) => const Scaffold(body: SizedBox.shrink());
+  void dispose() {
+    if (widget.registerHost) detachDetailPaneHost();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.registerHost
+      ? Scaffold(
+          body: DetailPaneSplit(
+            master: (context, _) => const SizedBox.expand(),
+          ),
+        )
+      : const Scaffold(body: SizedBox.shrink());
 }
 
 /// 按给定窗口尺寸渲染: 外面套真实壳层的 ContentWidthLimit(宽档把 body 限到 840)。
@@ -116,6 +133,7 @@ Future<void> _pumpPage(
   WidgetTester tester,
   Size size, {
   double textScale = 1.0,
+  bool registerHost = false,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
@@ -134,7 +152,7 @@ Future<void> _pumpPage(
           child: limited,
         );
       },
-      home: const _RouteHost(),
+      home: _RouteHost(registerHost: registerHost),
     ),
   );
   // 路由转场 300ms + 节目/评论两次假 future 落位
@@ -152,6 +170,10 @@ Rect _singleScrollRect(WidgetTester tester) {
 
 void main() {
   setUpAll(() => RustLib.initMock(api: _FakeRustApi()));
+
+  setUp(() {
+    detailPaneSlot.value = null;
+  });
 
   testWidgets('1280x720: 左 300 / 间距 12 / 右 528, 且整体落在居中 840 内容区', (
     tester,
@@ -222,5 +244,43 @@ void main() {
     final rect = _singleScrollRect(tester);
     expect(rect.width, 300);
     expect(tester.takeException(), isNull);
+  });
+
+  // ── embedded 闸门(2026-11-28 页面内相互作用审计 P2-11)─────────────────────
+  // 内嵌形态(主从分栏右栏, 只 420 宽)与独立页的差别:
+  //   · 不做双列切分: 按窗口 1280 判双列会切出 300 + 12 + 108, 节目列被压成 108;
+  //   · 不做 AppBar: 右栏里一条“返回箭头退整页”是错语义, 动作挪到顶部一行;
+  //   · 页面内容(头部卡片/筛选/节目/评论)一个不少。
+  testWidgets('嵌入(宽档 + 有右栏宿主): 不双列、不 AppBar, 内容照旧', (tester) async {
+    await _pumpPage(tester, const Size(1280, 720), registerHost: true);
+
+    expect(detailPaneSlot.value, isNotNull, reason: '宽档 + 宿主 ⇒ 应该填右栏');
+    expect(find.byType(DetailPaneSurface), findsOneWidget);
+    expect(find.byType(AppBar), findsNothing, reason: '右栏不应有 AppBar');
+    expect(find.byType(BackButton), findsNothing, reason: '右栏里不能出现返回箭头');
+    expect(find.byKey(_infoColumn), findsNothing, reason: '嵌入形态强制单列');
+    expect(find.byKey(_programsColumn), findsNothing, reason: '嵌入形态强制单列');
+    // 内容与动作都在
+    expect(find.text('硬地电台'), findsOneWidget);
+    expect(find.text('第 1 期 · 独立音乐现场'), findsOneWidget);
+    expect(find.text('筛选节目'), findsOneWidget);
+    expect(find.byTooltip('分享'), findsOneWidget);
+    expect(find.byTooltip('收藏播客'), findsOneWidget);
+    // 单列滚动区落在右栏之内
+    final pane = tester.getRect(find.byType(DetailPaneSurface));
+    expect(pane.width, kDetailPaneWidth);
+    final scroll = _singleScrollRect(tester);
+    expect(scroll.left, greaterThanOrEqualTo(pane.left));
+    expect(scroll.right, lessThanOrEqualTo(pane.right + 0.01));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('独立页(宽档 + 无右栏宿主): 仍双列 + AppBar, 几何零变化', (tester) async {
+    await _pumpPage(tester, const Size(1280, 720));
+
+    expect(find.byType(AppBar), findsOneWidget);
+    expect(find.byKey(_infoColumn), findsOneWidget, reason: '独立页才走双列');
+    expect(find.byKey(_programsColumn), findsOneWidget);
+    expect(tester.getRect(find.byKey(_infoColumn)).width, kTwoColumnListWidth);
   });
 }
