@@ -62,18 +62,43 @@ class _UaNetworkImage extends ImageProvider<_UaNetworkImage> {
     ..maxConnectionsPerHost = 6
     ..connectionTimeout = const Duration(seconds: 15);
 
-  /// 已下载的原始字节(LRU: 200 张 / **16MB** 双上限): 避免 provider 重建时重复拉图.
+  /// 已下载的**缩略图**字节(LRU: 200 张 / **16MB** 双上限): 避免 provider 重建时重复拉图.
   ///
   /// 只按条数的旧实现在"条目大小差两个数量级"时完全失控: 200 条里既有 20KB 的
-  /// 列表缩略图也有 1–2MB 的原图(详情页大图/取色原图), 上界就是 400MB;
-  /// 16MB 能把"一屏缩略图 + 当前歌的大图"完整盖住, 又不至于和 Flutter 自己的
-  /// ImageCache 叠出上百 MB 峰值(2026-11-28 缓存审计 P1-2)。
+  /// 列表缩略图也有 1–2MB 的原图, 上界就是 400MB; 16MB 能把一屏缩略图完整盖住,
+  /// 又不至于和 Flutter 自己的 ImageCache 叠出上百 MB 峰值(2026-11-28 缓存审计 P1-2)。
+  ///
+  /// 原图已分出去(见 [_bigBytes]): 这个 16MB 现在**只装缩略图**, 一张也挤不掉。
   static const int kBytesCacheMaxBytes = 16 << 20;
   static final LruMap<String, Uint8List> _bytes = LruMap<String, Uint8List>(
     maxEntries: 200,
     maxBytes: kBytesCacheMaxBytes,
     sizeOf: (bytes) => bytes.lengthInBytes,
   );
+
+  /// **原图**(不带 `?param=` 的 CDN 直链: 详情大图 / 全屏看图 / 降级链末档)
+  /// 单独一个小池(2026-11-28 缓存审计 C9)。
+  ///
+  /// 以前它和缩略图共用 16MB 池: 一张 300–800KB 的原图占掉 2–5%, 按 15KB/张算
+  /// 就是挤掉 20–50 张缩略图 ⇒ 回滚列表时重新下载。原图的复用率又极低(详情页自己
+  /// 还留着当前歌的那一份, 换歌就换图), 所以给它一个 4MB/4 条的小池:
+  /// 够盖住"同一张图连续取两次"(看图→保存原图就靠这个), 不会再把缩略图挤掉。
+  static const int kBigBytesCacheMaxBytes = 4 << 20;
+  static final LruMap<String, Uint8List> _bigBytes = LruMap<String, Uint8List>(
+    maxEntries: 4,
+    maxBytes: kBigBytesCacheMaxBytes,
+    sizeOf: (bytes) => bytes.lengthInBytes,
+  );
+
+  /// 这个 URL 的字节该进哪个池: 带 `param=` 的是 CDN 缩略图(小), 不带的是原图。
+  ///
+  /// 按 URL 自身判而不是靠调用方传 flag: 调用点分散在 `detail_faces` / 全屏看图 /
+  /// 取色里, 传 flag 总会漏; 而 `param=` 的有无就是"这张图是不是原图"的定义。
+  static LruMap<String, Uint8List> _poolFor(String url) {
+    final query = Uri.tryParse(url)?.queryParameters;
+    final sized = query != null && query.containsKey('param');
+    return sized ? _bytes : _bigBytes;
+  }
 
   /// 同 URL 的在途请求(合并并发调用)。
   ///
@@ -86,20 +111,25 @@ class _UaNetworkImage extends ImageProvider<_UaNetworkImage> {
 
   /// 取字节(缓存 → 在途合并 → 真下载)
   static Future<Uint8List> _fetch(String url) {
-    final cached = _bytes[url];
+    final pool = _poolFor(url);
+    final cached = pool[url];
     // 已缓存: 保持"异步完成"的心智模型(旧实现是 async 函数), 不改调用方的重入假设
     if (cached != null) return Future<Uint8List>.value(cached);
+    // 在途合并与原图/缩略图无关(同一 URL 只会走一个池), 仍按 URL 键
     final pending = _inflight[url];
     if (pending != null) return pending;
     // whenComplete 在完成时把在途条目摘掉(成功时字节已进 LRU; 失败时下次可以重试)
-    final merged = _download(url).whenComplete(() {
+    final merged = _download(url, pool).whenComplete(() {
       _inflight.remove(url);
     });
     _inflight[url] = merged;
     return merged;
   }
 
-  static Future<Uint8List> _download(String url) async {
+  static Future<Uint8List> _download(
+    String url,
+    LruMap<String, Uint8List> pool,
+  ) async {
     final client = debugImageHttpClient ?? _client;
     final req = await client.getUrl(Uri.parse(url));
     req.headers.set(HttpHeaders.refererHeader, 'https://music.163.com/');
@@ -113,7 +143,7 @@ class _UaNetworkImage extends ImageProvider<_UaNetworkImage> {
       );
     }
     final bytes = await consolidateHttpClientResponseBytes(resp);
-    _bytes.put(url, bytes);
+    pool.put(url, bytes);
     return bytes;
   }
 
@@ -165,8 +195,28 @@ class _UaNetworkImage extends ImageProvider<_UaNetworkImage> {
 
 /// 取一张图的**原始字节**(带正确的 UA/Referer, 走同一个 HttpClient 与 LRU 缓存).
 /// 给"看大图 -> 保存原图"用: 保存的必须是 CDN 原图, 不是屏幕上的缩略图.
+///
+/// 缓存池按 URL 自动分(2026-11-28 缓存审计 C9): 原图(不带 `param=`)进 4MB 小池,
+/// 带 `param=` 的缩略图进 16MB 主池 —— 调用方不用关心, 也不会互相挤掉。
 Future<Uint8List> fetchImageBytes(String url) =>
     _UaNetworkImage._fetch(httpsImageUrl(url));
+
+/// 测试用: 主字节池(缩略图)的 key 列表, 从最久未用到最新。
+@visibleForTesting
+List<String> debugByteCacheKeys() =>
+    _UaNetworkImage._bytes.keys.toList(growable: false);
+
+/// 测试用: 原图字节池的 key 列表, 从最久未用到最新。
+@visibleForTesting
+List<String> debugBigByteCacheKeys() =>
+    _UaNetworkImage._bigBytes.keys.toList(growable: false);
+
+/// 测试用: 清空两层字节缓存(static, 会跨同一测试文件内的用例泄漏)。
+@visibleForTesting
+void debugResetImageByteCaches() {
+  _UaNetworkImage._bytes.clear();
+  _UaNetworkImage._bigBytes.clear();
+}
 
 /// 带降级的网络图片: 候选依次尝试, 全失败才显示占位.
 class _FallbackImage extends StatefulWidget {

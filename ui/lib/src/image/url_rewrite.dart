@@ -11,13 +11,47 @@ String httpsImageUrl(String? url) {
   return uri.replace(scheme: 'https').toString();
 }
 
+/// 封面请求像素的**固定档位**(向上吸附, 见 [snapCoverRequestPx]).
+///
+/// 为什么要有档位(2026-11-28 缓存审计 C9 / P1-6): 调用点的逻辑尺寸有 13/14/16/…/
+/// 118/120 二十几种, 再乘上 DPR(2.75/3.0…)× 三档清晰度, 同一张封面在不同截面
+/// 会算出十几种相近的像素值 —— 每种都是一个**独立 URL**, 于是字节缓存、ImageCache、
+/// CDN 边缓存全部各存一份, 同一首歌一屏能下/解 4 次。吸附到档位后, 相近的显示
+/// 尺寸共用同一份下载与解码。
+///
+/// 档位选取: 64 起(再小 CDN 出来就是糊块), 相邻档位比值 ≤ 1.5(向上吸附最多把图
+/// 放大 1.5 倍显示, 封面这个尺度上看不出糊), 末档 1600 = 网易最大原图档。
+const List<double> kCoverRequestTiers = <double>[
+  64,
+  96,
+  128,
+  192,
+  256,
+  384,
+  512,
+  768,
+  1080,
+  1600,
+];
+
+/// 把"需要多少像素"向上吸附到 [kCoverRequestTiers] 的最近一档(永远**不小于**所需像素).
+///
+/// 非有限值返回 0(调用方据此放弃加 `param`); 小于最小档/负数的取最小档。
+@visibleForTesting
+double snapCoverRequestPx(double px) {
+  if (!px.isFinite) return 0;
+  for (final tier in kCoverRequestTiers) {
+    if (tier >= px) return tier;
+  }
+  return kCoverRequestTiers.last;
+}
+
 /// 按「显示尺寸 x 设备像素比 x 用户档位」算要向 CDN 请求的像素边长.
 ///
 /// 之前直接用逻辑尺寸当像素数(44dp 的封面就要 44px 的图), 在高 DPR 的手机上被放大
 /// 2~3 倍显示 ⇒ 肉眼可见的糊。现在按真实像素取, 默认档位([CoverQuality.standard])
-/// 就是"屏幕 1:1", 用户可以在设置里换省流/超清。
-///
-/// 下限 60(再小 CDN 出来就是糊块), 上限 1600(网易最大原图档, 再大没有意义).
+/// 就是"屏幕 1:1", 用户可以在设置里换省流/超清; 算完再吸附到 [kCoverRequestTiers]
+/// 的固定档位(不小于所需像素), 让相近尺寸共用同一份图。
 double coverRequestPx(
   BuildContext context,
   double logicalSize, {
@@ -25,9 +59,7 @@ double coverRequestPx(
 }) {
   final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
   final mult = (quality ?? AppSettings.instance.coverQuality).multiplier;
-  final px = logicalSize * dpr * mult;
-  if (!px.isFinite) return 0;
-  return px.clamp(60, 1600).roundToDouble();
+  return snapCoverRequestPx(logicalSize * dpr * mult);
 }
 
 /// 按**真实像素矩形**请求: 输出 `?param=WxH`(不是 [neteaseThumbUrl] 的方图).
@@ -53,7 +85,9 @@ String neteaseSizedUrl(String url, {num? widthPx, num? heightPx}) {
   return '$url${sep}param=${pw}y$ph';
 }
 
-/// 降级链里的"次一档": 单边一半像素, 但不少于 60(与 [coverRequestPx] 的下限一致).
+/// 降级链里的"次一档": 单边一半像素, 但不少于 60(低于这个值 CDN 出图就是糊块).
+/// 这里**不**吸附 [kCoverRequestTiers]: 降级档只求"比上一档小且还能看", 值小一档
+/// 不构成额外的缓存条目压力(它是失败路径才走一次).
 /// 无效边长返回 null(交给 [neteaseThumbUrl]/[neteaseSizedUrl] 忽略)。
 num? _halfEdge(num? v) {
   if (v == null || !v.isFinite || v <= 0) return null;
@@ -89,7 +123,8 @@ String neteaseThumbUrl(String url, {num? width, num? height}) {
 
 /// 背景横幅/大图要按"显示区域 x DPR x 档位"取图, 而不是按逻辑尺寸当像素数.
 ///
-/// 与 [coverRequestPx] 同一套档位算子, 区别只在:
+/// 与 [coverRequestPx] 同一套"DPR × 档位"算子(但**不**吸附固定档位: 横幅的宽高比
+/// 要跟控件一致, 吸附到方图档位就把比例弄丢了), 区别只在:
 /// - 返回**矩形**(宽高分别算), 宽高比跟控件一致;
 /// - 上限 1080: 背景图铺满屏宽, CDN 再大也没意义(手机屏物理宽通常 < 1080).
 ({int widthPx, int heightPx}) bannerRequestPx(
@@ -136,7 +171,7 @@ List<String> imageCandidates(String? url, {num? width, num? height}) {
   }
 
   add(neteaseThumbUrl(src, width: width, height: height));
-  // 次一档缩略(一半像素, 下限 60 与 coverRequestPx 一致): 403 时先降档再退原图
+  // 次一档缩略(一半像素, 下限 60): 403 时先降档再退原图
   final half = _halfPx(width, height);
   add(neteaseThumbUrl(src, width: half, height: half));
   add(src);

@@ -93,6 +93,90 @@ void main() {
       expect(client.calls, tried);
     });
   });
+
+  // C9(2026-11-28 缓存审计): 详情大图的**原图**以前和缩略图共用一个 16MB 池,
+  // 一张 300–800KB 的原图就挤掉 20–50 张缩略图(按 15KB/张)。现在按 URL 分池:
+  // 带 `param=` 的缩略图进 16MB 主池, 不带的是原图, 进 4MB/4 条的小池。
+  group('原图字节不进 16MB 缩略图池(C9)', () {
+    const original = 'https://p3.music.126.net/a/big.jpg';
+    const thumb = '$original?param=192y192';
+
+    setUp(() {
+      debugResetImageByteCaches();
+      debugResetImageFailureMemory();
+    });
+    tearDown(() {
+      debugImageHttpClient = null;
+      debugResetImageByteCaches();
+    });
+
+    test('big_cover_bytes_bypass_byte_lru: 原图进小池, 缩略图进主池', () async {
+      debugImageHttpClient = _ScriptedHttpClient();
+
+      await fetchImageBytes(original);
+      await fetchImageBytes(thumb);
+
+      expect(debugByteCacheKeys(), [
+        thumb,
+      ], reason: '原图不能占主池(改前这里会是 [original, thumb])');
+      expect(debugBigByteCacheKeys(), [original]);
+    });
+
+    test('大图不再把缩略图挤出去(满池时尤其明显)', () async {
+      debugImageHttpClient = _ScriptedHttpClient();
+      final thumbs = [
+        for (var i = 0; i < 5; i++) '$original?param=${100 + i}y${100 + i}',
+      ];
+      for (final t in thumbs) {
+        await fetchImageBytes(t);
+      }
+      await fetchImageBytes(original);
+
+      for (final t in thumbs) {
+        expect(debugByteCacheKeys(), contains(t), reason: '缩略图 $t 必须还在');
+      }
+      expect(debugByteCacheKeys(), isNot(contains(original)));
+    });
+
+    test('原图仍然只取一次(看图→保存原图共用同一份字节)', () async {
+      final client = _ScriptedHttpClient();
+      debugImageHttpClient = client;
+
+      final first = await fetchImageBytes(original);
+      final second = await fetchImageBytes(original);
+
+      expect(client.calls, 1, reason: '第二次必须命中字节缓存, 不能重下');
+      expect(identical(first, second), isTrue);
+    });
+
+    test('原图小池按 LRU 淘汰(4 条), 不影响主池', () async {
+      debugImageHttpClient = _ScriptedHttpClient();
+      await fetchImageBytes(thumb);
+      for (var i = 0; i < 5; i++) {
+        await fetchImageBytes('https://p3.music.126.net/a/o$i.jpg');
+      }
+
+      expect(debugBigByteCacheKeys().length, 4, reason: '小池上限 4 条');
+      expect(debugByteCacheKeys(), [thumb], reason: '主池不被原图干扰');
+    });
+
+    test('原图 403 不落任何缓存, 且下一次是真重试(负缓存/重试语义不回归)', () async {
+      final client = _ScriptedHttpClient(statusCode: HttpStatus.forbidden);
+      debugImageHttpClient = client;
+
+      await expectLater(fetchImageBytes(original), throwsA(anything));
+      expect(debugBigByteCacheKeys(), isEmpty);
+      expect(debugByteCacheKeys(), isEmpty);
+
+      final callsAfterFail = client.calls;
+      await expectLater(fetchImageBytes(original), throwsA(anything));
+      expect(
+        client.calls,
+        callsAfterFail + 1,
+        reason: '失败的在途条目必须摘掉, 不能把一次 403 永久记住',
+      );
+    });
+  });
 }
 
 bool _hasDecodedImage(WidgetTester tester) => tester

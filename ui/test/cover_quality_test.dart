@@ -1,6 +1,7 @@
 // 封面清晰度档位 + 全屏看图「保存原图」的离线单测(不联网, 不落盘)。
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -40,11 +41,101 @@ void main() {
   });
 
   group('coverRequestPx: 按设备像素 × 档位取图', () {
-    testWidgets('标准档 = 显示尺寸 x DPR(不再拿逻辑尺寸当像素)', (tester) async {
-      expect(await pxAt(tester, dpr: 1, size: 44), 60, reason: '1x 屏也至少 60px');
-      expect(await pxAt(tester, dpr: 2, size: 44), 88);
-      expect(await pxAt(tester, dpr: 3, size: 44), 132);
-      expect(await pxAt(tester, dpr: 2.75, size: 118), 325);
+    testWidgets('标准档 = 显示尺寸 x DPR 后吸附档位(不再拿逻辑尺寸当像素)', (tester) async {
+      expect(await pxAt(tester, dpr: 1, size: 44), 64, reason: '1x 屏也至少一小档');
+      expect(await pxAt(tester, dpr: 2, size: 44), 96, reason: '88 向上吸附到 96');
+      expect(
+        await pxAt(tester, dpr: 3, size: 44),
+        192,
+        reason: '132 向上吸附到 192',
+      );
+      expect(
+        await pxAt(tester, dpr: 2.75, size: 118),
+        384,
+        reason: '324.5 → 384',
+      );
+    });
+
+    // C9(2026-11-28 缓存审计 / P1-6): 同一张封面在不同截面算出十几种相近像素 ⇒
+    // 每种都是一个独立 URL(各下各解各缓存)。吸附到固定档位后, 相近尺寸共用一份。
+    testWidgets('cover_request_px_snaps_to_fixed_tiers: 相近尺寸共用同一档', (
+      tester,
+    ) async {
+      // 40dp @3 = 120, 44dp @2.75 = 121, 44dp @3 * 省流(0.75) = 99 —— 改前是三个
+      // 不同的 param, 改后都是 128(笔下一种最常见的「列表/播放条/详情小图」混用)
+      expect(await pxAt(tester, dpr: 3, size: 40), 128);
+      expect(await pxAt(tester, dpr: 2.75, size: 44), 128);
+      expect(
+        await pxAt(tester, dpr: 3, size: 44, quality: CoverQuality.dataSaver),
+        128,
+      );
+      // 极小图也收在同一档(14dp 头像 / 16dp 角标等在 2.75~3x 上都是 64)
+      expect(await pxAt(tester, dpr: 2.75, size: 14), 64);
+      expect(await pxAt(tester, dpr: 3, size: 20), 64);
+      // 大图档: 84~120dp 在 2.75~3x 只落两档(256 / 384)
+      expect(await pxAt(tester, dpr: 3, size: 84), 256);
+      expect(await pxAt(tester, dpr: 2.75, size: 88), 256);
+      expect(await pxAt(tester, dpr: 3, size: 112), 384);
+      expect(await pxAt(tester, dpr: 3, size: 120), 384);
+    });
+
+    test('档位永远不小于所需像素, 且向上放大量 ≤ 1.5 倍', () {
+      // 调用点真实用到的逻辑尺寸(grep "size: [0-9]" 统计)+ 三种 DPR + 三档清晰度
+      const sizes = [
+        13.0,
+        14.0,
+        16.0,
+        18.0,
+        20.0,
+        22.0,
+        26.0,
+        32.0,
+        36.0,
+        38.0,
+        40.0,
+        44.0,
+        48.0,
+        56.0,
+        64.0,
+        84.0,
+        88.0,
+        100.0,
+        112.0,
+        118.0,
+        120.0,
+      ];
+      final seen = <double>{};
+      for (final dpr in [2.0, 2.75, 3.0]) {
+        for (final tier in CoverQuality.values) {
+          for (final size in sizes) {
+            final raw = size * dpr * tier.multiplier;
+            final px = snapCoverRequestPx(raw);
+            expect(
+              px,
+              greaterThanOrEqualTo(raw),
+              reason: '$size@$dpr x${tier.multiplier}: 不能小于所需像素',
+            );
+            expect(
+              px,
+              lessThanOrEqualTo(math.max(raw * 1.5, kCoverRequestTiers.first)),
+              reason: '$size@$dpr x${tier.multiplier}: 向上吸附最多 1.5 倍',
+            );
+            expect(kCoverRequestTiers, contains(px));
+            seen.add(px);
+          }
+        }
+      }
+      // 改前这 189 组会算出三十多种像素值(每个都是独立 URL); 档位表只有 10 档
+      expect(seen.length, lessThanOrEqualTo(kCoverRequestTiers.length));
+      expect(kCoverRequestTiers.length, 10);
+    });
+
+    test('snapCoverRequestPx: 非有限值返回 0, 极大/极小回到首末档', () {
+      expect(snapCoverRequestPx(double.infinity), 0);
+      expect(snapCoverRequestPx(double.nan), 0);
+      expect(snapCoverRequestPx(-10), 64);
+      expect(snapCoverRequestPx(0), 64);
+      expect(snapCoverRequestPx(1e6), 1600);
     });
 
     testWidgets('省流 0.75x / 超清 2x, 相对标准单调', (tester) async {
@@ -66,14 +157,14 @@ void main() {
         size: 100,
         quality: CoverQuality.ultra,
       );
-      expect(saver, 225);
-      expect(std, 300);
-      expect(ultra, 600);
+      expect(saver, 256, reason: '225 → 256');
+      expect(std, 384, reason: '300 → 384');
+      expect(ultra, 768, reason: '600 → 768');
       expect(saver < std && std < ultra, isTrue);
     });
 
-    testWidgets('上下限: 最小 60, 最大 1600', (tester) async {
-      expect(await pxAt(tester, dpr: 1, size: 8), 60);
+    testWidgets('上下限: 最小一档 64, 最大 1600', (tester) async {
+      expect(await pxAt(tester, dpr: 1, size: 8), 64);
       expect(
         await pxAt(tester, dpr: 4, size: 1200, quality: CoverQuality.ultra),
         1600,
@@ -140,21 +231,21 @@ void main() {
       return (images.first.widget as Image).image.toString();
     }
 
-    testWidgets('44dp @3x 标准档 -> 请求 132px', (tester) async {
+    testWidgets('44dp @3x 标准档 -> 请求 192px(132 向上吸附)', (tester) async {
       AppSettings.instance.coverQuality = CoverQuality.standard;
       final url = await renderedUrl(tester, 3);
       expect(url, isNotNull);
-      expect(url!, contains('param=132y132'));
+      expect(url!, contains('param=192y192'));
     });
 
-    testWidgets('切到超清后同一个封面改请求 264px(不重启)', (tester) async {
+    testWidgets('切到超清后同一个封面改请求 384px(不重启)', (tester) async {
       AppSettings.instance.coverQuality = CoverQuality.standard;
       await renderedUrl(tester, 3);
       AppSettings.instance.coverQuality = CoverQuality.ultra;
       await tester.pump();
       final images = find.byType(Image).evaluate().toList();
       final url = (images.first.widget as Image).image.toString();
-      expect(url, contains('param=264y264'));
+      expect(url, contains('param=384y384'), reason: '44*3*2 = 264 → 384');
     });
   });
 
