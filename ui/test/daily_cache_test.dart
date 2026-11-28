@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -16,6 +17,34 @@ rust.Playlist _playlist(int id, String name) => fakePlaylist(
   trackCount: 30,
   subscribed: true,
 );
+
+/// 等某天文件里某一节达到 [length] 条（有界轮询）。
+///
+/// "只增不减" 那两条用例需要**确定的提交顺序**: 两个 fetch 互等只保证都过了读盘阶段
+/// (否则慢的一方会命中缓存而不 fetch), 真正的先后要靠落盘后的内容来判 —— 用固定
+/// `delay` 赌时序已经让 CI 随机变红过一次(2026-11-29)。
+Future<void> _waitForSection(
+  DailyPlaylistCache cache,
+  String key,
+  int length,
+) async {
+  final file = File('${cache.dir.path}/2026-03-10.json');
+  for (var i = 0; i < 600; i++) {
+    if (await file.exists()) {
+      try {
+        final decoded = jsonDecode(await file.readAsString());
+        if (decoded is Map<String, dynamic>) {
+          final section = decoded[key];
+          if (section is List && section.length == length) return;
+        }
+      } catch (_) {
+        // 原子写的中间态: 下一轮再读。
+      }
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+  fail('等待 $key 落盘到 $length 条超时');
+}
 
 void main() {
   late Directory tmp;
@@ -541,10 +570,24 @@ void main() {
     final full = [for (var i = 1; i <= 30; i++) fakeSong(id: i, name: '歌$i')];
     final short = [fakeSong(id: 1, name: '歌1'), fakeSong(id: 31, name: '新歌31')];
 
-    Future<List<rust.SongDto>> fetchFull() async => full;
-    // 让"短响应"晚一点落地, 顺序确定: 先写 30 首, 再合并 2 首。
+    // 两个 fetch 必须**都已经进场**才放行: `load` 是"先读盘, 命中就直接返回,
+    // 不 fetch"的, 如果这里用固定 delay 赌时序, 快的一方先写完文件后, 慢的一方
+    // 会在读盘阶段就命中缓存 ⇒ 压根不 fetch, 断言随机器负载随机变红(CI 已踩过)。
+    // 用两个 Completer 互等, 保证两边都过了读盘阶段再返回数据。
+    final fullEntered = Completer<void>();
+    final shortEntered = Completer<void>();
+
+    Future<List<rust.SongDto>> fetchFull() async {
+      fullEntered.complete();
+      await shortEntered.future;
+      return full;
+    }
+
     Future<List<rust.SongDto>> fetchShort() async {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      shortEntered.complete();
+      await fullEntered.future;
+      // 顺序确定: 等 30 首真的落盘再返回, 于是合并基线一定是 30 首。
+      await _waitForSection(cache, 'songs', 30);
       return short;
     }
 
@@ -562,10 +605,21 @@ void main() {
 
   test('上游短响应不截断已落盘歌单(只增不减)', () async {
     fetched = [for (var i = 1; i <= 8; i++) _playlist(i, '歌单$i')];
-    Future<List<rust.Playlist>> fetchFull() async => fetched;
+    // 同单曲那条用例: 用 Completer 互等代替固定 delay, 否则"慢的一方命中缓存
+    // 而不 fetch"会让这条断言随机变红(2026-11-29 CI 实测)。
+    final fullEntered = Completer<void>();
+    final shortEntered = Completer<void>();
+
+    Future<List<rust.Playlist>> fetchFull() async {
+      fullEntered.complete();
+      await shortEntered.future;
+      return fetched;
+    }
 
     Future<List<rust.Playlist>> fetchShort() async {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      shortEntered.complete();
+      await fullEntered.future;
+      await _waitForSection(cache, 'playlists', 8);
       return [_playlist(1, '歌单1'), _playlist(9, '歌单9')];
     }
 
