@@ -28,6 +28,16 @@ const String kImageUserAgent =
     'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 '
     '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36';
 
+/// 瞬时网络异常(非 HTTP 状态码错误)的重试预算(2026-11-28 缓存审计 C10):
+/// 不拉黑候选, 但也不能断网时无限刷请求 —— 有限次、带间隔。
+const int kTransientImageRetries = 2;
+const Duration kTransientImageRetryDelay = Duration(milliseconds: 400);
+
+/// 测试注入点: 非 null 时图片下载改用它(假 client, 不联网), 只给单测赋值,
+/// 用完必须清回 null(addTearDown)。生产代码永远是 null。
+@visibleForTesting
+HttpClient? debugImageHttpClient;
+
 /// 带正确 UA 的网络图片 Provider.
 ///
 /// 用 `==`/`hashCode` 按 URL 判等: Flutter 的 ImageCache 以 provider 为 key,
@@ -90,7 +100,8 @@ class _UaNetworkImage extends ImageProvider<_UaNetworkImage> {
   }
 
   static Future<Uint8List> _download(String url) async {
-    final req = await _client.getUrl(Uri.parse(url));
+    final client = debugImageHttpClient ?? _client;
+    final req = await client.getUrl(Uri.parse(url));
     req.headers.set(HttpHeaders.refererHeader, 'https://music.163.com/');
     final resp = await req.close();
     if (resp.statusCode != HttpStatus.ok) {
@@ -125,8 +136,20 @@ class _UaNetworkImage extends ImageProvider<_UaNetworkImage> {
     _UaNetworkImage key,
     ImageDecoderCallback decode,
   ) async {
-    final bytes = await _fetch(key.url);
-    return decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+    try {
+      final bytes = await _fetch(key.url);
+      // await decode: 解码失败也要走下面的 catch 去作废 ImageCache 里的坏 completer
+      // (lint unawaited_return_in_try_block 同样指向这一点)
+      return await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+    } catch (e) {
+      // 与 NetworkImage 同口径: 失败的 completer 不能留在 ImageCache 里,
+      // 否则重试(下面的 _retryTransient)只会拿到同一次失败的缓存,
+      // 瞬时错误就永远好不了(C10, 2026-11-28 缓存审计)。
+      scheduleMicrotask(() {
+        PaintingBinding.instance.imageCache.evict(key);
+      });
+      rethrow;
+    }
   }
 
   @override
@@ -168,6 +191,14 @@ class _FallbackImage extends StatefulWidget {
 class _FallbackImageState extends State<_FallbackImage> {
   int _index = 0;
 
+  /// 瞬时错误(非 HTTP 状态码)的重试计数: 同一个 State 最多重试
+  /// [kTransientImageRetries] 次, 防止网络断开时无限重试。
+  int _transientRetries = 0;
+
+  /// 每次重试 +1: 拼进 Image 的 [Key], 值变了才会新建 Image 重新 resolve
+  /// (同一个 provider 的 stream 已经失败, 不换 key 不会重发请求)。
+  int _attempt = 0;
+
   /// 会话级记忆:
   /// - `_resolved`: 这组候选里哪个 url 确认能出图(重建时直接用它, 不再从头试错)
   /// - `_dead`: 确认拿不到的 url(403/空 body), 之后直接跳过, 免得每次都重试一遍
@@ -189,7 +220,11 @@ class _FallbackImageState extends State<_FallbackImage> {
   void didUpdateWidget(covariant _FallbackImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     // url 换了(列表复用)就从头再来
-    if (!_sameList(oldWidget.candidates, widget.candidates)) _index = 0;
+    if (!_sameList(oldWidget.candidates, widget.candidates)) {
+      _index = 0;
+      _transientRetries = 0;
+      _attempt = 0;
+    }
   }
 
   /// 从 `_index` 开始挑第一个候选:
@@ -217,12 +252,25 @@ class _FallbackImageState extends State<_FallbackImage> {
     _resolved.put(key, url);
   }
 
-  /// 这个 url 拿不到: 拉黑 + 忘掉"它上次成功过", 然后试下一个
+  /// 这个 url 确认拿不到(HTTP 状态码错误, 如 403/404): 拉黑 + 忘掉"它上次成功过",
+  /// 然后试下一个。**只有这类错误才拉黑** —— 瞬时网络异常(DNS 抖动/超时/切网)
+  /// 不是"这张图不存在", 拉黑会让整个会话都只剩占位符(2026-11-28 缓存审计 C10)。
   void _markDead(String url, int idx) {
     _dead.put(url, url);
     final key = _cacheKey(widget.candidates);
     if (_resolved[key] == url) _resolved.remove(key);
     _nextFrom(idx);
+  }
+
+  /// 瞬时网络异常: 不拉黑候选, 短延迟后换 key 重发一次(有限次, 防断网时刷请求)。
+  void _retryTransient() {
+    if (_transientRetries >= kTransientImageRetries) return;
+    _transientRetries += 1;
+    if (!mounted) return;
+    Future<void>.delayed(kTransientImageRetryDelay, () {
+      if (!mounted) return;
+      setState(() => _attempt += 1);
+    });
   }
 
   static bool _sameList(List<String> a, List<String> b) {
@@ -249,7 +297,8 @@ class _FallbackImageState extends State<_FallbackImage> {
     final url = widget.candidates[idx];
     return Image(
       image: _UaNetworkImage(url),
-      key: ValueKey('$url#$idx'),
+      // attempt 进 key: 瞬时错误重试时换 key 逼 Image 重新 resolve
+      key: ValueKey('$_attempt#$url#$idx'),
       width: widget.width,
       height: widget.height,
       fit: widget.fit,
@@ -258,11 +307,20 @@ class _FallbackImageState extends State<_FallbackImage> {
       errorBuilder: (_, error, _) {
         // 临时诊断: 打开 IMG_DEBUG 看具体失败原因
         debugPrint('IMGFAIL idx=$idx url=$url error=$error');
-        _markDead(url, idx);
+        if (error is NetworkImageLoadException) {
+          // 带 statusCode 的才是"CDN 明确拒绝/没有这张图"(C10): 拉黑换下一个候选。
+          _markDead(url, idx);
+        } else {
+          // SocketException/超时这类瞬时异常: 不拉黑, 有限次重试同一个候选。
+          _retryTransient();
+        }
         return widget.placeholder;
       },
       frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-        if (frame != null) _markOk(url);
+        if (frame != null) {
+          _markOk(url);
+          _transientRetries = 0;
+        }
         return child;
       },
       loadingBuilder: (context, child, progress) =>

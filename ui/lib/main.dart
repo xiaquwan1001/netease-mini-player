@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 
 import 'src/app_settings.dart';
 import 'src/app_shell.dart';
+import 'src/image_cache_budget.dart' show applyImageCacheBudget;
 import 'src/playback.dart' show Playback;
 import 'src/rust/api.dart' as rust;
 import 'src/rust/frb_generated.dart';
@@ -51,6 +52,9 @@ Future<void> main() async {
   // (2026-11-28 实测: 缺这一行 ⇒ Android 上 `playback.dataDir()` 抛
   // "Binding has not yet been initialized." ⇒ 首帧前读设置整个跳过)。
   WidgetsFlutterBinding.ensureInitialized();
+  // 解码图缓存收紧到 48MiB/400 条(默认 100MiB/1000, 与 16MB 字节池叠出 116MB 峰值;
+  // 缓存审计 C3)。只调上限, 不 clear。必须在首帧/任何用图之前。
+  applyImageCacheBudget();
   await RustLib.init();
   // 首帧之前先读设置(缓存审计 P2「启动首帧主题闪」): 以前 `AppSettings.load` 在首页
   // initState 的 bootstrap 里, 于是**第一帧必定用默认主题/档位**渲染, 落盘设置一到位再翻一次

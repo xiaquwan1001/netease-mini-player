@@ -144,13 +144,21 @@ class LyricController extends ChangeNotifier {
     return -1;
   }
 
-  /// 已解析歌词的会话级缓存(按曲目 id, LRU 24 首)。
+  /// 已解析歌词的会话缓存(**key = `'$trackId|$来源偏好'`**, LRU 24 首)。
   ///
   /// 旧实现只有"当前一首"这一槽: A→B→A 每次都重新取(实测 `debugLoadCount` 3),
   /// 而用户最常见的动作恰恰是「进详情页 → 返回 → 再进」(2026-11-28 缓存审计 P1-5)。
   /// 24 首 ≈ 一小时的播放历史, 内存可以忽略(纯文本/行级数据都是短的)。
-  final LruMap<BigInt, _LyricSnapshot> _lyricCache =
-      LruMap<BigInt, _LyricSnapshot>(maxEntries: 24);
+  ///
+  /// key 必须带上歌词来源偏好(2026-11-28 缓存审计 C7①): 否则用户改「歌词来源」
+  /// 设置后, LRU 里那 24 首仍然显示旧来源 —— 设置像没生效。把偏好拼进 key
+  /// 不依赖调用方记得在偏好变更时清缓存, 新旧偏好的条目共存、互不覆盖。
+  final LruMap<String, _LyricSnapshot> _lyricCache =
+      LruMap<String, _LyricSnapshot>(maxEntries: 24);
+
+  /// 会话缓存 key 的唯一拼法: 曲目 id + 当前的歌词来源偏好(见 [_lyricCache])。
+  String _cacheKeyFor(BigInt trackId) =>
+      '$trackId|${AppSettings.instance.lyricSourcePreference}';
 
   // ---------------- 加载 ----------------
 
@@ -158,14 +166,14 @@ class LyricController extends ChangeNotifier {
   ///
   /// 只有 id 仍然是当前曲目时才生效 —— 在飞的请求回来后曲目已经换了,
   /// 套上去就会看到"新歌配旧歌词"。
-  void _applySnapshot(BigInt trackId, _LyricSnapshot snap) {
+  void _applySnapshot(BigInt trackId, _LyricSnapshot snap, String cacheKey) {
     if (_disposed || _lyricTrackId != trackId) return;
     _lyricError = null;
     _wordLines = snap.word ?? const [];
     _lyricLines = snap.lines ?? const [];
     _lyricTimes = snap.times ?? const [];
     _lyricPlain = snap.plain;
-    _lyricCache.put(trackId, snap); // 回填/触碰 LRU
+    _lyricCache.put(cacheKey, snap); // 回填/触碰 LRU
     notifyListeners();
     if (snap.word != null) {
       // 逐字歌词靠 [positionMs] 自绘高光, 不需要行级下标
@@ -180,6 +188,15 @@ class LyricController extends ChangeNotifier {
     if (_lyricTrackId == trackId) return;
     _lyricTrackId = trackId;
     debugLoadCount += 1;
+    // 会话缓存 key 带上来源偏好(C7①): 同一首歌在不同偏好下是不同的条目。
+    final cacheKey = _cacheKeyFor(trackId);
+    // 会话缓存命中: 在清空当前歌词**之前**直接套上并返回 —— 命中路径不清屏、
+    // 不归零逐字位置, 只通知一次(C7③的命中半边)。
+    final cached = _lyricCache[cacheKey];
+    if (cached != null) {
+      _applySnapshot(trackId, cached, cacheKey);
+      return;
+    }
     if (!_disposed) {
       _lyricLines = const [];
       _lyricTimes = const [];
@@ -189,12 +206,6 @@ class LyricController extends ChangeNotifier {
       _wordLines = const [];
       notifyListeners();
       _wordPositionMs.value = 0;
-    }
-    // 会话缓存命中: 不再发请求(A→B→A 只取两次)
-    final cached = _lyricCache[trackId];
-    if (cached != null) {
-      _applySnapshot(trackId, cached);
-      return;
     }
     // B13/C2: 逐字歌词来源决策(按用户偏好, auto 打分择优), loader 可注入(单测不联网)。
     final resolved = await resolveLyricSource(
@@ -232,6 +243,7 @@ class LyricController extends ChangeNotifier {
                 ),
             ],
           ),
+          cacheKey,
         );
         return;
       }
@@ -246,6 +258,7 @@ class LyricController extends ChangeNotifier {
             ],
             times: [for (final l in lines) l.timeMs],
           ),
+          cacheKey,
         );
         return;
       }
@@ -265,6 +278,7 @@ class LyricController extends ChangeNotifier {
             ],
             times: [for (final l in lines) l.timeMs],
           ),
+          cacheKey,
         );
         return;
       }
@@ -290,7 +304,8 @@ class LyricController extends ChangeNotifier {
     if (id == null) return Future<void>.value();
     _lyricTrackId = null;
     // 重试 = 用户明确要求"再取一次": 命中的那条会话缓存必须作废, 否则点了等于没点
-    _lyricCache.remove(id);
+    // (key 与 [load] 同口径: 带当前的来源偏好)。
+    _lyricCache.remove(_cacheKeyFor(id));
     return load(id);
   }
 
@@ -310,6 +325,7 @@ class LyricController extends ChangeNotifier {
                 times: [for (final l in doc.timed) l.timeMs],
               )
             : _LyricSnapshot(plain: doc.plain),
+        _cacheKeyFor(trackId),
       );
       return true;
     } catch (_) {

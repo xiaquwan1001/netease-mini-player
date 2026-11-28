@@ -577,4 +577,80 @@ void main() {
     expect(results.last, hasLength(9), reason: '新歌单追加, 已有的 8 个不丢');
     expect((await cache.days()).single.playlists, hasLength(9));
   });
+
+  // -------------------------------------------------------------------------
+  // C12(2026-11-28 缓存审计): load/loadSongs 距上次清理超过 1 天则顺手清理。
+  // 以前清理只有设置页手动一个入口, 从不打开设置的用户永远不删。
+  // -------------------------------------------------------------------------
+
+  test('load 时 lastCleanup 距今超过 1 天 ⇒ 顺手清理, 超期文件消失', () async {
+    await cache.dir.create(recursive: true);
+    // clock = 2026-03-10, keepDays = 7 ⇒ cutoff = 03-03:
+    // 02-28 / 03-01 / 03-02 超期(3 个), 其余 7 个在保留窗口内。
+    const days = [
+      '2026-02-28',
+      '2026-03-01',
+      '2026-03-02',
+      '2026-03-03',
+      '2026-03-04',
+      '2026-03-05',
+      '2026-03-07',
+      '2026-03-08',
+      '2026-03-09',
+      '2026-03-10',
+    ];
+    for (final day in days) {
+      await File('${cache.dir.path}/$day.json').writeAsString('[]');
+    }
+    // 上次清理在 2 天前 ⇒ 距今 > 1 天, 触发顺手清理
+    final twoDaysAgo = clock.subtract(const Duration(days: 2));
+    await File('${cache.dir.path}/last-cleanup')
+        .writeAsString('${twoDaysAgo.millisecondsSinceEpoch}');
+
+    final playlists = await cache.load(fetch: doFetch, keepDays: 7, now: now);
+    // 当天的 '[]' 是合法 v1 缓存(歌单空但已知), 直接命中, 不该触发 fetch
+    expect(fetchCount, 0);
+    expect(playlists, isEmpty);
+
+    expect(cacheFiles().contains('2026-02-28.json'), isFalse);
+    expect(cacheFiles().contains('2026-03-01.json'), isFalse);
+    expect(cacheFiles().contains('2026-03-02.json'), isFalse);
+    expect(cacheFiles().length, 7, reason: '只保留窗口内的 7 天');
+    expect(cacheFiles().contains('2026-03-10.json'), isTrue);
+    // 清理过要重写 last-cleanup 标记(幂等的依据)
+    expect((await cache.lastCleanup())!.isAtSameMomentAs(clock), isTrue);
+  });
+
+  test('load 时 lastCleanup 距今不足 1 天 ⇒ 不动目录(幂等)', () async {
+    await cache.dir.create(recursive: true);
+    await File('${cache.dir.path}/2026-02-28.json').writeAsString('[]');
+    await File('${cache.dir.path}/2026-03-10.json').writeAsString('[]');
+    final anHourAgo = clock.subtract(const Duration(hours: 1));
+    await File('${cache.dir.path}/last-cleanup')
+        .writeAsString('${anHourAgo.millisecondsSinceEpoch}');
+
+    await cache.load(fetch: doFetch, keepDays: 7, now: now);
+
+    expect(
+      cacheFiles(),
+      containsAll(['2026-02-28.json', '2026-03-10.json']),
+      reason: '清理剛做过就不重复扫目录',
+    );
+  });
+
+  test('loadSongs 同样会顺手清理', () async {
+    await cache.dir.create(recursive: true);
+    for (final day in ['2026-02-28', '2026-03-01', '2026-03-10']) {
+      await File('${cache.dir.path}/$day.json').writeAsString('[]');
+    }
+    final twoDaysAgo = clock.subtract(const Duration(days: 2));
+    await File('${cache.dir.path}/last-cleanup')
+        .writeAsString('${twoDaysAgo.millisecondsSinceEpoch}');
+
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+
+    expect(cacheFiles().contains('2026-02-28.json'), isFalse);
+    expect(cacheFiles().contains('2026-03-01.json'), isFalse);
+    expect(cacheFiles().contains('2026-03-10.json'), isTrue);
+  });
 }

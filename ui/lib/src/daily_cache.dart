@@ -147,6 +147,10 @@ class DailyPlaylistCache {
     await _purgeLegacyOnce();
 
     final clock = now ?? DateTime.now;
+    // 顺手清理(2026-11-28 缓存审计 C12): 上次清理超过 1 天才动目录,
+    // 幂等且失败静默 —— 清理永远不该拦住推荐页。
+    await _cleanupIfDue(keepDays, clock);
+
     final file = _fileFor(clock());
 
     final cached = await _readDay(file);
@@ -185,6 +189,9 @@ class DailyPlaylistCache {
     await _purgeLegacyOnce();
 
     final clock = now ?? DateTime.now;
+    // 同 [load]: 距上次清理超过 1 天则顺手清理(幂等、失败静默)。
+    await _cleanupIfDue(keepDays, clock);
+
     final file = _fileFor(clock());
 
     final cached = await _readDay(file);
@@ -220,6 +227,24 @@ class DailyPlaylistCache {
       ).loadSongs(fetchSongs: fetch, keepDays: keepDays);
     }
     return cache.loadSongs(fetchSongs: fetch, keepDays: keepDays);
+  }
+
+  /// 距上次 [lastCleanup] 超过 1 天则顺手 [cleanup] 一次(2026-11-28 缓存审计 C12)。
+  ///
+  /// 以前清理只有一个入口(设置页手动), 从不打开设置的用户永远不删: 一天 1 个文件,
+  /// 三年 ≈ 1000 个文件, [days()] 每次全量解析。现在 load/loadSongs 都带一次:
+  /// cleanup 内部会重写 `last-cleanup` 标记, 所以同一批并发/连续 load 只会真扫一遍
+  /// (幂等); 任何失败都吞掉 —— 磁盘只读/占用不影响当天缓存的读写。
+  Future<void> _cleanupIfDue(int keepDays, DateTime Function() clock) async {
+    try {
+      final last = await lastCleanup();
+      if (last != null && clock().difference(last) <= const Duration(days: 1)) {
+        return;
+      }
+      await cleanup(keepDays: keepDays, now: clock);
+    } catch (_) {
+      // 顺手清理失败静默: 它是搭车做的, 不该影响 load/loadSongs 的主流程。
+    }
   }
 
   /// 删除早于 keepDays 天的缓存文件, 返回删除个数。keepDays<=0 时清理**全部**缓存。

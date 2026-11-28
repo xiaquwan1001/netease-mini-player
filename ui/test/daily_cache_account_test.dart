@@ -73,9 +73,11 @@ void main() {
     expect(fetchCount, 2, reason: '切回 A 命中 A 自己的缓存');
     expect(aAgain.single.name, 'A 的每日推荐');
 
-    // 两个账号各有自己的当日文件, 且 days() 互不串
-    expect(names(a.dir), ['2026-03-10.json']);
-    expect(names(b.dir), ['2026-03-10.json']);
+    // 两个账号各有自己的当日文件, 且 days() 互不串。
+    // 目录里除日期文件外还有 `last-cleanup` 标记(2026-11-28 缓存审计 C12:
+    // load 顺手清理要重写标记), 所以这里只计 .json, 别再按"目录内容恰好等于日期文件"写断言。
+    expect(names(a.dir).where((n) => n.endsWith('.json')), ['2026-03-10.json']);
+    expect(names(b.dir).where((n) => n.endsWith('.json')), ['2026-03-10.json']);
     expect(
       names(legacyRoot()).where((n) => n.endsWith('.json')),
       isEmpty,

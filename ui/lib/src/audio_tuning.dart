@@ -5,6 +5,7 @@ import 'net_retry.dart';
 import 'rust/api_all.dart' as rust;
 
 import 'app_settings.dart';
+import 'lru.dart';
 import 'playback.dart';
 import 'toast.dart';
 
@@ -106,8 +107,13 @@ Future<rust.EqValidationDto> validateEqProfile(String text) =>
 /// 平台门面(无状态: 只做通道/Rust 的分发)
 final Playback _facade = Playback();
 
-/// 每个曲目测得的响度增益缓存(避免每次切歌都过一遍 FFI)
-final Map<int, double> _loudnessGainCache = <int, double>{};
+/// 每个曲目测得的响度增益缓存(避免每次切歌都过一遍 FFI)。
+///
+/// 必须有上限(2026-11-28 缓存审计 C12): 以前是裸 Map, 按听过的曲目线性增长。
+/// 每条只是个 double, 512 首 ≈ 几 KB, 但收口后内存不再随听歌数无界增长。
+final LruMap<int, double> _loudnessGainCache = LruMap<int, double>(
+  maxEntries: 512,
+);
 
 /// 冷启动「播放器还没就绪」的重试退避(ms): 最多 3 次, 合计再等 1.7s。
 ///
@@ -287,7 +293,7 @@ Future<void> applyLoudnessForTrack(int trackId, {String? streamUrl}) async {
     }
   }
   // 只有真的测到才记进缓存: 否则 0 dB 会被当成"已知", 之后的补测就不会再发生了
-  if (gain != null) _loudnessGainCache[trackId] = gain;
+  if (gain != null) _loudnessGainCache.put(trackId, gain);
   await applyAudioTuning(loudnessGainDb: gain ?? 0.0);
 }
 
