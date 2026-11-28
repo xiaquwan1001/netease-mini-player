@@ -1,4 +1,4 @@
-/// Linux **AppImage** 的「集成到应用菜单」首启提示(平台审计 §11.A-2)。
+/// Linux **AppImage** 的「集成到应用菜单」首启提示(平台审计 §11.A-2, 已完成; 过程记录见 `docs/archive/remaining-batches-2026-11-26.md` §11.B)。
 ///
 /// 背景: `.deb` 由包管理器装 `/usr/share/applications/<id>.desktop`, 装完就在菜单里;
 /// AppImage 是**单文件**, 双击能跑但菜单里没有入口, 也没有图标缓存。

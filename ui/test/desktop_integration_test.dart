@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/desktop_integration.dart';
 
-/// AppImage 首启「集成到应用菜单」(§11.A-2) 的判据与落盘契约。
+/// AppImage 首启「集成到应用菜单」(平台审计 §11.A-2，已完成；记录见 docs/archive/remaining-batches-2026-11-26.md §11.B) 的判据与落盘契约。
 ///
 /// 这些用例只碰临时目录(HOME 注入), 不写真实 `~/.local`, 也不依赖桌面会话。
 void main() {

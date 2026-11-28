@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 门禁: 测试代码里不得直连"写类"桥接接口.
 #
-# 背景(docs/remaining-batches.md §11.C1「评论发送写操作走查」):
+# 背景(docs/archive/remaining-batches-2026-11-26.md §11.B「评论发送写操作走查」):
 # 评论/点赞/转发/分享/歌单写都是**真实副作用**, CI 一旦真的打到网易云就等于拿仓库
 # 去写线上数据。仓库做法是全部通过注入的假钩子(CommentSendHook / SongActionHost /
 # likeEvent 参数 ...), 测试里不出现直连写接口的调用。

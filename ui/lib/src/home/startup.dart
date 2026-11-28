@@ -161,7 +161,7 @@ class HomeStartup {
     }
   }
 
-  /// Linux AppImage 首启: 问一次「是否集成到应用菜单」(§11.A-2)。
+  /// Linux AppImage 首启: 问一次「是否集成到应用菜单」(平台审计 §11.A-2，已完成；记录见 docs/archive/remaining-batches-2026-11-26.md §11.B)。
   ///
   /// 判据全部是纯函数(`desktop_integration.dart`), 这里只负责弹窗、落标记与提示。
   /// 拒绝/失败都落标记 —— 以后不再骚扰; 安装只是用户目录下的两份文件, 不需要 root。

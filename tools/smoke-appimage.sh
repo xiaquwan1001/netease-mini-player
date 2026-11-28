@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AppImage 冒烟(平台审计 P3 / §11.A 桌面端冒烟的第一段: **只验 AppImage 产物本身**)。
+# AppImage 冒烟(平台审计 P3 / §11.A 桌面端冒烟, 已完成; 记录见 docs/archive/remaining-batches-2026-11-26.md §11.B 的第一段: **只验 AppImage 产物本身**)。
 #
 # 用法:
 #   tools/smoke-appimage.sh                          # 自动挑 dist/ 里最新的 *.AppImage
