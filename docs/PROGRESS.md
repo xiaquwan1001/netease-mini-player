@@ -1,6 +1,8 @@
 # 进度记录(Progress)
 
-> 最近更新: **2026-11-28**。已发布版本 **v0.42.2**(**启动首帧不再闪默认主题**): 缓存审计 P2 的最后一项。`AppSettings.load` 原先在首页 `initState.bootstrap()` 里, 于是**第一帧必定按默认主题渲染**, 落盘设置一到位再翻一次 —— 深色/OLED/自定义配色的用户每次启动都看到一下浅色。改法: `main()` 顺序改为 `ensureInitialized()` → `RustLib.init()` → 取数据目录 → `AppSettings.load(dir)` → `runApp`, 取目录用 `Playback().dataDir()`(Android 平台通道) 兜底 `rust.dataDirDefault()`(桌面默认目录计算, 本版新暴露; 只算路径、**不**碰 `rust.init()` 的 keystore 恢复/Core::open, 首帧不被拖慢); 失败只打日志, `bootstrap()` 仍按 `init()` 返回的真目录再 load 一次作双保险。验收判据是首帧构建日志而不是肉眼: Linux bundle(Xvfb, 预置 dark+OLED) 与 Android AVD `a36` 都是 `settingsLoaded=true themeMode=dark`, 截图整屏纯黑。踩坑记录: main() 里用 MethodChannel **必须先 `WidgetsFlutterBinding.ensureInitialized()`**, 否则 Android 抛 `Binding has not yet been initialized.` 被 catch 吞掉、首帧照样是默认主题。门禁: `flutter test` **1718 passed/1 skipped** · `cargo test` **626** · `dart analyze` 0 · clippy 0 · `ci-gates.sh verify` ALL GATES OK。证据 `.pi/plans/verify-avd-appimage-20261128.md` §6。
+> 最近更新: **2026-11-29**。已发布版本 **v0.43.0**(**缓存第二轮 + 重复逻辑归并 + 页面内 UI 相互作用**): ① **缓存写后失效**(C1): `ReadCache` 新增 `invalidate/invalidate_key`, 加/删歌单曲、改名、收藏歌单、红心成功后作废 `playlist_track_all`/`playlist_detail`, 不再出现「操作完 5 分钟内进页面还是旧列表」; ② **淘汰口径从 FIFO 改回 LRU**(C2/C4): 磁盘缓存命中且 mtime 距今 > 1h 就刷 mtime, TTML 的 `.none` 标记也参与裁剪、写路径的裁剪扫描节流到每 50 次写一次(以前每次写 ≈2000 次 stat), 另修 `.none` 冷启动时 ttml 目录不存在导致标记写不出(会重复打 AMLL); ③ **Flutter 图片缓存有上限**(C3) 与**封面负缓存只认 HTTP 错误**(C10: 超时/抖动不再让一张封面整个会话永久占位), 日推缓存顺手清理 + `_loudnessGainCache` 换 LRU(C12), 歌词会话 LRU 的 key 带上「歌词来源」偏好(C7①: 改设置后回同一首会重新取); ④ **三处同构收敛**: `InlineError`(歌曲百科/相似单曲/播客/动态)、`MessageUserRow`(消息中心三页签)、`SettingsPageList`(7 个设置二级页); ⑤ **页面内相互作用**: 面板内 Toast 不再被面板遮住(opt-in 宿主)、私信对话框让出键盘、专辑/歌单头卡与简介展开的几何、定高横滑条按实测字号取高、评论徽标不再压邻居行、chip/卡片条统一 token。修掉一个测试期隐患: 封面瞬时错误重试的 `Future.delayed` 没有句柄 ⇒ widget 销毁后仍留 pending timer, 改 `Timer` 并在 `dispose` 取消。门禁(`tools/ci-gates.sh verify`, 编排者独立跑) = **ALL GATES OK**: Rust **605** · Dart **1754 passed** · Kotlin JVM **35** · clippy 0 · `dart analyze` 0 · `lintDebug` 0 error / 10 warning · 七道 checker OK · golden **21** 张零重出。
+>
+> 上一版 **v0.42.2**(**启动首帧不再闪默认主题**): 缓存审计 P2 的最后一项。`AppSettings.load` 原先在首页 `initState.bootstrap()` 里, 于是**第一帧必定按默认主题渲染**, 落盘设置一到位再翻一次 —— 深色/OLED/自定义配色的用户每次启动都看到一下浅色。改法: `main()` 顺序改为 `ensureInitialized()` → `RustLib.init()` → 取数据目录 → `AppSettings.load(dir)` → `runApp`, 取目录用 `Playback().dataDir()`(Android 平台通道) 兜底 `rust.dataDirDefault()`(桌面默认目录计算, 本版新暴露; 只算路径、**不**碰 `rust.init()` 的 keystore 恢复/Core::open, 首帧不被拖慢); 失败只打日志, `bootstrap()` 仍按 `init()` 返回的真目录再 load 一次作双保险。验收判据是首帧构建日志而不是肉眼: Linux bundle(Xvfb, 预置 dark+OLED) 与 Android AVD `a36` 都是 `settingsLoaded=true themeMode=dark`, 截图整屏纯黑。踩坑记录: main() 里用 MethodChannel **必须先 `WidgetsFlutterBinding.ensureInitialized()`**, 否则 Android 抛 `Binding has not yet been initialized.` 被 catch 吞掉、首帧照样是默认主题。门禁: `flutter test` **1718 passed/1 skipped** · `cargo test` **626** · `dart analyze` 0 · clippy 0 · `ci-gates.sh verify` ALL GATES OK。证据 `.pi/plans/verify-avd-appimage-20261128.md` §6。
 
 > 上一版 **v0.41.10**(**只读缓存命中不再深拷贝 body**): 承接 v0.41.9 的缓存落地 —— `ReadCache` 旧实现命中时 `Value::clone` 整个 body、未命中时还要为"存"和"返回"各 clone 一次(1000 首歌单 1–3MB ⇒ 一次命中一次 MB 级 alloc) ⇒ `Entry.value` 改 `Arc<Value>`, 池里与返回值共用同一份; 容量从"只看条数(200)"变成**条数 + 字节(24MB, 单条 >4MB 不入池)**, 附近似字节估算(不序列化, 避免自己再造一次全量拷贝)。回归: 命中 `Arc::ptr_eq` 同一 body、字节预算按 LRU 淘汰、超大单条不写入。门禁: `cargo clippy --workspace --all-targets -D warnings` 0 · `cargo test` **611 passed** · `flutter test` 1711 · GitHub CI 绿 + Release **9 个产物**。
 
@@ -38,7 +40,11 @@
 > 2026-11-03~11-12 批次与专题小节 → [`docs/archive/PROGRESS-2026-11-03-11-12.md`](archive/PROGRESS-2026-11-03-11-12.md)。
 > **本文件只保留 v0.20.0 起的活跃批次**(v0.8.0–v0.19.0 按日明细见 [`archive/PROGRESS-2026-11-13-11-19.md`](archive/PROGRESS-2026-11-13-11-19.md), 一行摘要仍在下面的版本时间线表)。
 
-## 进度总览(2026-11-25 复核)
+## 进度总览(2026-11-29 复核)
+
+**2026-11-29 复核(v0.43.0 发版前, 缓存第二轮 + 同构收敛 + 页面内 UI 相互作用, 编排者独立跑非 worker 自报)**: `bash tools/ci-gates.sh verify` = **EXIT=0 ALL GATES OK**
+(Rust **605** · Dart **1754 passed**(`--exclude-tags network`, 0 失败)· golden **21** 张零重出 · Kotlin JVM **35** · clippy 0 warning · `dart analyze` 0 · `lintDebug` 0 error / 10 warning(依赖版本提示)· 七道 checker OK),
+即本表下方数字。历史复核条目保留作进化对照(v0.42.x 与 v0.41.x 发版轮的存量记录在下面两个小节)。
 
 **2026-11-26 复核(v0.41.8 发版后, Linux UI 交互审查 + 两端交互审计批量落地, 编排者独立跑非 worker 自报)**: `bash tools/ci-gates.sh verify` = **EXIT=0 ALL GATES OK**
 (Rust **581** · Dart **1686 passed**(`--exclude-tags network`)· golden **21** 张零重出 · Kotlin JVM **35** · clippy 0 warning · `dart analyze` 0 · `lintDebug` 0 error · 七道 checker OK),
@@ -53,8 +59,8 @@
 与头部 v0.38.0 条目宣称的数字**完全一致, 无分叉**。同轮文档核实: `remaining-batches.md` §15 标题去「待开工」、§11 入口加「待办已清零」口径; `docs/health` FAIL 只剩 `~/hw-stability/.pi/memory/MEMORY.md` 超 50 KB(非本项目)。
 
 **当前门禁**(本机实测, 离线口径; **权威口径只在本表**, README/README.en/remaining-batches 都是指针)。
-复核口径: **2026-11-25, v0.40.0 发版后**(审计批次 13 个 P1 落地), 编排者独立跑 `tools/ci-gates.sh verify` = **EXIT=0 ALL GATES OK**;
-下表的数字就是这一轮的实测(Rust 564 · Dart 1588 passed / 10 skipped · golden 21 · Kotlin JVM 32 · clippy 0 · analyze 0)。
+复核口径: **2026-11-29, v0.43.0 发版前**(缓存第二轮 + 同构收敛), 编排者独立跑 `tools/ci-gates.sh verify` = **EXIT=0 ALL GATES OK**;
+下表的数字就是这一轮的实测(Rust 605 · Dart 1754 passed · golden 21 零重出 · Kotlin JVM 35 · clippy 0 · analyze 0 · lintDebug 0 error / 10 warning)。
 历史复核口径(留痕, 数字已过期): **2026-11-17 晚在 main 上合并 p18/uib-c/p10/p11 四条车道后逐门重跑**(编排者独立跑, 不采信 worker 自报);
 **v0.21.0 发版后(2026-11-17)再次独立重跑复核**: Rust 313 · Dart 1106 · golden 18 张 · 四道 checker 全 OK。
 (Rust **313** · Dart **1128** · golden 18 张 · clippy 0 · analyze 0 · 四道 checker OK · **android-lint 已 0 error 并进 verify**)。
@@ -81,14 +87,14 @@ golden 只重出 recommend 2 张(8/12 二分取消后日推预览行左移 4dp�
 
 | 门 | 结果 |
 |---|---|
-| `cargo test --offline --workspace --exclude ncm-api-rs` | **564** 通过 / 0 失败(2026-11-25 实测; 只排除 vendor 联网 smoke)  domain **50** + playback **55** + **plugin 80**(lib 28 + integration 51: sandbox 20 + provider 16 + storage_file 7 + policy_public_api 4 + worker_limits 4) + plugin doctest 1 + provider **1** + service **365** + ffi **13** = 564; 542→564 = 2026-11-25 审计批次 13 个 P1 的判据用例(R1 并发写/2 响度表/3 下载单飞/5 渐进起播 5 例 + service/plugin/ffi 各若干) + L2 的 LRC 对等; 历史演进: 467→499 = 插件路由层(service +23 路由/回落判定, ffi +3 路由模式导出, plugin +2) + LX 兼容层(plugin +4: sandbox 17→20 / provider 6→7) → 501 = 取链上下文(plugin +2: `music_info_echo` 锁 musicInfo 字段口径) → 542 = 切片 A2 判定快照 + 桌面淡入包络 |
+| `cargo test --offline --workspace --exclude ncm-api-rs` | **605** 通过 / 0 失败(2026-11-29 实测; domain 50 + playback 62 + plugin 28 lib + 51 integration + provider 1 + service 398 + ffi 14 + doctest 1; 564→605 = v0.41.9~v0.43.0 各轮判据用例: 缓存写后失效/TTML 裁剪节流/ThreadedSource/首帧主题/`_none` 目录补建; 2026-11-25 实测; 只排除 vendor 联网 smoke)  domain **50** + playback **55** + **plugin 80**(lib 28 + integration 51: sandbox 20 + provider 16 + storage_file 7 + policy_public_api 4 + worker_limits 4) + plugin doctest 1 + provider **1** + service **365** + ffi **13** = 564; 542→564 = 2026-11-25 审计批次 13 个 P1 的判据用例(R1 并发写/2 响度表/3 下载单飞/5 渐进起播 5 例 + service/plugin/ffi 各若干) + L2 的 LRC 对等; 历史演进: 467→499 = 插件路由层(service +23 路由/回落判定, ffi +3 路由模式导出, plugin +2) + LX 兼容层(plugin +4: sandbox 17→20 / provider 6→7) → 501 = 取链上下文(plugin +2: `music_info_echo` 锁 musicInfo 字段口径) → 542 = 切片 A2 判定快照 + 桌面淡入包络 |
 | `ncm-plugin` 门禁归属(§7.9) | **已并回主门禁**(2026-11-20 切片 2 第一步起 `rust-lint`/`rust-test` 不再 `--exclude`; 独立门 `rust-plugin` 删除, 口径只留一份)。**平台范围**: `service -> plugin` 依赖只在 `cfg(not(target_os = "android"))` 生效(rquickjs-sys 0.12.2 无 Android bindings), Android 构建不含插件 |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **0 warning** |
 | `cargo fmt --all -- --check` · `dart format --set-exit-if-changed lib test` | 干净(两道格式门) |
-| `flutter test --exclude-tags network`(全量, 含 golden) | **1588** 通过 / **10 skip** / 0 失败(golden **21** 张零重出; 2026-11-25 实测; 10 skip 全是 `ui/test/lyric_source_rust_parity_test.dart` —— 拿不到 `core/target/debug/libncm_ffi.so` 时整组 skip, 不是失败)  演进: 1123 → 1148 → 1163 → 1205 → 1243 → 1289(v0.26.0 夜间三车道) → 1293(v0.26.1 补测) → 1299(§12.6 按域 diff 通知 6 例) → 1320(S4 主从分栏 +21 例) → 1322(U-08 真壳首帧回归 +2 例) → 1372(v0.28.0 四车道) → 1401(用户反馈三提交) → 1464(v0.29.0) → 1467(v0.30.0) → 1467(v0.31.0: 纯重构/迁移, 零新增用例) → **1475**(v0.32.0 插件管理页 +8) → **1478**(v0.33.1 音源路由 +3) → **1479**(v0.33.3 日志段 +1) → **1480**(v0.33.4 平台自报 +1) → **1482**(v0.34.4 插件导入 +2) → **1550**(v0.39.0) → **1588**(v0.40.0: 13 个 P1 判据 + 歌词对等 7 例 + D06 回流, 见 [`audit/2026-11-25-full-audit.md`](audit/2026-11-25-full-audit.md)) |
-| `./gradlew :app:testDebugUnitTest`(`ci-gates.sh android-unit`, 已进 `verify`) | **32** 通过 / 0 失败(2026-11-25 实测; `LoginCookiePolicyTest` 5 + `AudioFocusPolicyTest` 7 + `AudioBufferPolicyTest` 3 + `VolumeHandoffPolicyTest` 3 + `EqProfileParserFixtureTest` 3 + `FadePolicyTest` 7 + `MvAudioFocusPolicyTest` 4; EQ 三端共享夹具 + MV 音频焦点 + 缓冲水位 + 登录 cookie + 淡入曲线, 均不碰设备) |
+| `flutter test --exclude-tags network`(全量, 含 golden) | **1754** 通过 / 0 失败(golden **21** 张零重出; 2026-11-29 实测; 1588→1754 = v0.41.9~v0.43.0 各轮用例, 主要为封面/图片缓存预算/歌词来源/日推清理/金滑条实测高/对话框键盘避让/面板提示可见性; 2026-11-25 实测; 10 skip 全是 `ui/test/lyric_source_rust_parity_test.dart` —— 拿不到 `core/target/debug/libncm_ffi.so` 时整组 skip, 不是失败)  演进: 1123 → 1148 → 1163 → 1205 → 1243 → 1289(v0.26.0 夜间三车道) → 1293(v0.26.1 补测) → 1299(§12.6 按域 diff 通知 6 例) → 1320(S4 主从分栏 +21 例) → 1322(U-08 真壳首帧回归 +2 例) → 1372(v0.28.0 四车道) → 1401(用户反馈三提交) → 1464(v0.29.0) → 1467(v0.30.0) → 1467(v0.31.0: 纯重构/迁移, 零新增用例) → **1475**(v0.32.0 插件管理页 +8) → **1478**(v0.33.1 音源路由 +3) → **1479**(v0.33.3 日志段 +1) → **1480**(v0.33.4 平台自报 +1) → **1482**(v0.34.4 插件导入 +2) → **1550**(v0.39.0) → **1588**(v0.40.0: 13 个 P1 判据 + 歌词对等 7 例 + D06 回流, 见 [`audit/2026-11-25-full-audit.md`](audit/2026-11-25-full-audit.md)) |
+| `./gradlew :app:testDebugUnitTest`(`ci-gates.sh android-unit`, 已进 `verify`) | **35** 通过 / 0 失败(2026-11-29 实测; `LoginCookiePolicyTest` 5 + `AudioFocusPolicyTest` 7 + `AudioBufferPolicyTest` 3 + `VolumeHandoffPolicyTest` 3 + `EqProfileParserFixtureTest` 3 + `FadePolicyTest` 7 + `MvAudioFocusPolicyTest` 4; EQ 三端共享夹具 + MV 音频焦点 + 缓冲水位 + 登录 cookie + 淡入曲线, 均不碰设备) |
 | `ci-gates.sh android-instrumented`(`connectedDebugAndroidTest`, 需模拟器; `NCM_INSTRUMENTED=1` 才进 `verify`) / 可选 `android-test-emu`(钉 emulator-5554, 必须显式调用) | **6 例 → 5 通过 / 1 skip**(`NotificationSlotsTest` 3: 渠道 + 5 个 action 槽位 + 状态回推; `NotificationClickTest` 3, 其中 1 例 assume-skip —— 通知点击被 BAL 拦, 需真人开 App 才补执行)。**2026-11-19 复核**: a34(emulator-5554, SDK 34)连跑两轮均 **0 失败**, 用例 **15.9s** / 任务 **23–25s** |
-| `./gradlew :app:lintDebug`(`ci-gates.sh android-lint`, **已进 `verify` + GitHub CI 阻塞门**) | **0 error / 9 warning**(9 条全是依赖版本提示)。2026-11-18 清零: 66×media3 `UnstableApi` 收口到类级 `@OptIn`/`@UnstableApi` + 1×`GestureBackNavigation` 迁到 `OnBackPressedDispatcher`; 仍未用 baseline 掩盖 |
+| `./gradlew :app:lintDebug`(`ci-gates.sh android-lint`, **已进 `verify` + GitHub CI 阻塞门**) | **0 error / 10 warning**(全是依赖版本提示)。2026-11-18 清零: 66×media3 `UnstableApi` 收口到类级 `@OptIn`/`@UnstableApi` + 1×`GestureBackNavigation` 迁到 `OnBackPressedDispatcher`; 仍未用 baseline 掩盖 |
 | `ci-gates.sh desktop-smoke`(`NCM_DESKTOP_SMOKE=1` 才进 `verify`; 需现成 release bundle) | **PASS / 0 FAIL / 0 SKIP, 26 项 OK, 61s**(2026-11-18 本机实测): 启动+数据目录+`identity.json`+WM_CLASS+几何+单实例+SIGTERM · **⑦ 关闭行为三例**(默认退出 / 托盘降级 / 有宿主时 unmap + SecondaryActivate 恢复) · **⑧ 交互级**(windowfocus 回读 + XTEST 按键 4 次 + 播放条 4 次点击 + 缩窗 640x480/320x240/还原, 每步断言存活且几何·标题·Map State 不变, 主窗口仍 1 个, 日志无崩溃痕迹) |
 | `dart analyze` | **0 issue**(error / warning / info 全清) |
 | `tools/check-write-guard.sh` | OK(测试不触网/不直连写接口) |
@@ -103,6 +109,40 @@ golden 只重出 recommend 2 张(8/12 二分取消后日推预览行左移 4dp�
 
 | 版本 | 日期 | 里程碑 |
 |---|---|---|
+| **v0.43.0** | **2026-11-29** | **缓存第二轮 + 重复逻辑归并 + 页面内 UI 相互作用**: 写后失效(C1)/LRU 淘汰(C2 C4)/图片缓存上限(C3)/封面负缓存(C10)/日推清理(C12)/歌词来源入键(C7①); `InlineError`+`MessageUserRow`+`SettingsPageList` 三处同构收敛; 面板内提示宿主、私信键盘避让、头卡几何、横滑条实测高、评论徽标 |
+| **v0.42.2** | **2026-11-28** | **启动首帧不再闪默认主题**: `AppSettings.load` 前移到 `runApp` 之前(取目录走平台通道兜底 `dataDirDefault()`); 判据是首帧构建日志 `settingsLoaded=true` 而不是肉眼 |
+| **v0.42.1** | **2026-11-28** | **R8 + 资源压缩**: 同代码 apk 37.76→34.23 MB、`classes.dex` 12.80→2.78 MB(−78.3%), 两端实机/桌面冒烟验收 |
+| **v0.42.0** | **2026-11-28** | **播放线程模型**: `ThreadedSource` 把解码/读盘/等下载移出 cpal 回调线程(`sync_channel(4)` 推 1024 帧块, 弱网切歌不再像卡住); 请求层 `cached_body` 白名单入口 |
+| **v0.41.11** | **2026-11-28** | **锁/性能收口**: 锁争用审计 14 条(Dart/Kotlin 5 条全落) + Flutter 5 项 + ABI 拆分/LTO/三道门; 明确「Core 锁内不做钥匙串/fsync」纪律 |
+| **v0.41.10** | **2026-11-28** | **只读缓存命中不再深拷贝**: `ReadCache` 存 `Arc<Value>` + 条数/字节双预算(24MB) |
+| **v0.41.9** | **2026-11-28** | **详情页封面几何成组 + 切面淡入 + 缓存审计 5 项**(取色缩略图/字节上限/白名单扩容/直链复用/歌词 LRU) |
+| **v0.41.8** | **2026-11-26** | **Linux 二级页不再闪**: 导航常驻 + FadeForwards 220ms + 播放条按实测宽; 两端交互审计 10 条; Release 首次全绿(8 产物) |
+| **v0.41.7** | **2026-11-26** | 宽屏播放条音量入口(与精细音量同一份状态) + MV 旋转重算画面 |
+| **v0.41.6** | **2026-11-26** | 两端交互审计批修复: 系统栏图标随主题/edge-to-edge insets/通知权限出路/窗口几何记忆/播放条热区 48dp/未登录出路 |
+| **v0.41.5** | **2026-11-26** | 审计 P1 两条: 二级页点歌单没反应(闭包握首页 context) + 搜索页返回直接退 App |
+| **v0.41.4** | **2026-11-26** | 桌面键: 空格=播放暂停(不翻页) + Ctrl+F / `/` 聚焦搜索 |
+| **v0.41.3** | **2026-11-26** | 桌面 Esc 退一层(与安卓返回键同一套优先级) |
+| **v0.41.2** | **2026-11-26** | 桌面推进二级页不再闪一下/重排(导航常驻 + 页转场换 FadeForwards) |
+| **v0.41.1** | **2026-11-25** | 上一首跳过 VIP 时方向也往回退, 不再被弹回刚离开那首 |
+| **v0.41.0** | **2026-11-25** | 官方 MV 入口 + 搜索 MV 相关性(1034) + 音频焦点语义收口 |
+| **v0.40.0** | **2026-11-25** | 全仓功能审计收口: 并发写/切歌竞态/显示口径/文案 13 个 P1 全修(`audit/2026-11-25-full-audit.md`) |
+| **v0.39.0** | **2026-11-24** | 日推缓存「只增不减」+ 历史日推跨天去重 + 特性公告 + 「被抢占时」三档策略 |
+| **v0.38.8** | **2026-11-23** | 审计 P1 三条: vendor HTTP200+非 JSON 不再静默当成功 / friendlyError 补中性文案 / 云盘 resourceId 缺失显式报错 |
+| **v0.38.7** | **2026-11-23** | 风控错误给用户可执行的出路, 不再露出 `[riskControl]` 原文 |
+| **v0.38.6** | **2026-11-23** | 桌面移动形态(去应用名横栏) + 封面背景发灰修正 |
+| **v0.38.5** | **2026-11-23** | -462 风控不再被吞成「服务端异常」 |
+| **v0.38.4** | **2026-11-23** | 评论区补「时间」排序, 去掉单条「热门」标签 |
+| **v0.38.3** | **2026-11-23** | arm64 Linux 可用(DATA_DIR 遮蔽/淡入只在恢复/随包 CJK 字体) |
+| **v0.38.2** | **2026-11-23** | 安卓淡出状态面 F6/F7 修正 + 续播位置健壮化 |
+| **v0.38.1** | **2026-11-22** | 安卓淡入淡出重做 + 歌单/播客详情入口收口 |
+| **v0.38.0** | **2026-11-21** | 二级入口菜单/长按右键 + 详情页常驻搜索 + 他人常听如实展示 |
+| **v0.37.0** | **2026-11-21** | 他人主页「常听」+ 设置页 IA 拆二级页面 |
+| **v0.36.4** | **2026-11-21** | 登录面三条(登录页只清凭据 / Cookie 教程 / 假占位) |
+| **v0.36.3** | **2026-11-21** | 安卓淡入被随后的 configure 打断修复 |
+| **v0.36.2** | **2026-11-21** | 猜你想搜只保留上游默认词(不再用联想词扩池) |
+| **v0.36.1** | **2026-11-21** | 插件隔离二期 A2: 路由判定改用快照 |
+| **v0.36.0** | **2026-11-21** | 插件隔离二期 A: 宿主锁面收敛(FFI 不持 Core 锁做装载) |
+| **v0.35.0** | **2026-11-21** | 插件调用面加固(有界队列 + 同曲取链合并 + 取链独立 4s 预算) |
 | **v0.34.4** | **2026-11-21** | **插件导入(粘贴脚本文本)**(README §4 第 2 项的第一步):…(明细见 git 历史与本文件归档) |
 | **v0.34.3** | **2026-11-21** | **Android 插件宿主设备侧验收**:…(明细见 git 历史与本文件归档) |
 | **v0.34.2** | **2026-11-21** | **Release 构建 job 的 libclang 修正**: `release.yml` 的「Build Android + Linux assets」/「Build Linux arm64」两处 apt 列表由 `clang` 改为 `clang libclang-dev` —— `clang` 包不带 `libclang.so`, 而 Android 目标的 bindgen 必须有它(`android-bindgen-env.sh` 会明确报「找不到 libclan…(明细见 git 历史与本文件归档) |
