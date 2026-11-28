@@ -31,6 +31,11 @@
 //!   (靠每 key 一把 `tokio::sync::Mutex`; 不引入额外依赖)。
 //! - 同 key 并发时 leader **失败**也共享: 等待者拿到同一份错误直接返回, 不会逐个变 leader
 //!   串行重打上游(那是 405 的最坏情形, 2026-11-28 Rust 审计 R6)。
+//! - **白名单外**的只读端点也做单飞, 但**只合并并发在飞请求、绝不存结果**
+//!   ([`ReadCache::get_or_load`] 的非白名单分支): 那些接口(body 带按账号算的
+//!   `privileges`, 如 `song_detail`)一旦落池就会在切号后串号, 而「两个入口同时进页」
+//!   打的双份请求是可以安全合并的 —— leader 把结论交给**同一代**等待者, 收尾即丢
+//!   (2026-11-29 a9 方案 A)。所以: 并发两次 = 1 次上游, 串行两次 = 2 次上游。
 //! - 写后失效: 用户自己能改的歌单类数据, 写操作**成功后**调 [`ReadCache::invalidate`]
 //!   摘掉对应端点, 不等 TTL 过期(2026-11-28 缓存审计 C1)。
 
@@ -121,6 +126,12 @@ pub mod endpoint {
     pub const LYRIC: &str = "lyric";
     /// 逐字歌词(/api/song/lyric/v1, yrc)
     pub const LYRIC_NEW: &str = "lyric_new";
+    /// 曲目详情(/api/v3/song/detail).
+    ///
+    /// **不在白名单**里: body 带按账号算的 `privileges`, key 里没有 uid, 一缓存就会在切号后
+    /// 串号。但它仍要经过 [`super::ReadCache::get_or_load`], 为的是拿到"只合并并发、不存结果"
+    /// 的单飞(a9 方案 A: 两个入口同时进「我喜欢的音乐」时曲目详情只打一次上游)。
+    pub const SONG_DETAIL: &str = "song_detail";
     // ---- R5(2026-11-28): 公开只读端点扩容 ----
     /// 歌手全部歌曲分页(artist_songs)
     pub const ARTIST_SONGS: &str = "artist_songs";
@@ -296,6 +307,12 @@ struct Inner {
     bytes: usize,
     /// 同 key 单飞: 正在加载的 key -> 这一代"在飞"状态(串行锁 + 失败结果)。
     inflight: HashMap<String, Arc<Inflight>>,
+    /// 非白名单只读端点的单飞登记, **与缓存完全独立**(这一张表只活到这次请求收尾)。
+    ///
+    /// 为什么另起一张而不是复用 `inflight`: 白名单的等待者靠"leader 写回缓存"取结果,
+    /// 非白名单不写缓存, 等待者就得直接从这一代里拿 body —— 两种"结论在哪"不一样,
+    /// 混在一张表里会让白名单的分支必须多判一次。
+    passthrough: HashMap<String, Arc<Passthrough>>,
 }
 
 /// 同一个 key 的一代"在飞"状态: leader 持串行锁打上游, 其余在锁上排队。
@@ -309,6 +326,40 @@ struct Inflight {
     lock: tokio::sync::Mutex<()>,
     /// 这一代 leader 的失败结果(等待者共享); 成功时为 `None`(结果已在缓存里)。
     failure: Mutex<Option<ProviderError>>,
+}
+
+/// 非白名单端点的一代"在飞"状态: leader 在锁内打上游, 等待者排队后拿**同一份结论**。
+///
+/// 纪律与 [`Inflight`] 同名不同物:
+/// - leader **失败**同样共享, 等待者不再各自重打上游(风控纪律);
+/// - 结论只活在这一代里(没有缓存可落), leader 收尾即丢 ⇒ 串行调用必然重打上游;
+/// - 建立者被取消(等待者列表还在)时条目被摘掉, 等待者醒来看到"还没有结论"就自己变 leader ——
+///   与白名单分支同一套收尾语义。
+struct Passthrough {
+    /// 串行锁: leader 持锁加载, 等待者在 `lock()` 上排队。
+    lock: tokio::sync::Mutex<()>,
+    /// 这一代的结论(成功或失败); `None` = leader 还在执行, 或已被取消。
+    outcome: Mutex<Option<ProviderResult<Arc<Value>>>>,
+}
+
+impl Passthrough {
+    fn new() -> Self {
+        Self {
+            lock: tokio::sync::Mutex::new(()),
+            outcome: Mutex::new(None),
+        }
+    }
+
+    fn outcome(&self) -> Option<ProviderResult<Arc<Value>>> {
+        self.outcome
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn record(&self, outcome: &ProviderResult<Arc<Value>>) {
+        *self.outcome.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome.clone());
+    }
 }
 
 impl Inflight {
@@ -369,6 +420,7 @@ impl ReadCache {
                 entries: HashMap::new(),
                 bytes: 0,
                 inflight: HashMap::new(),
+                passthrough: HashMap::new(),
             }),
         }
     }
@@ -405,11 +457,14 @@ impl ReadCache {
     /// 清空全部缓存。会话变化(登录/登出/切账号)时必须调用。
     ///
     /// 在飞条目一起清: 排队的等待者可能属于旧账号的那一代, 不能让它们的响应写进新会话。
+    /// 非白名单的单飞登记同样清: 之后进来的请求要按新会话重新开一局(已经在排队的
+    /// 那一代等待者拿到的仍是切号前发出的那一份, 与白名单分支的在飞请求同一窗口)。
     pub fn clear(&self) {
         let mut inner = self.lock();
         inner.entries.clear();
         inner.bytes = 0;
         inner.inflight.clear();
+        inner.passthrough.clear();
     }
 
     /// 作废某个接口的**全部**条目, 返回摘掉的条数。
@@ -556,8 +611,10 @@ impl ReadCache {
 
     /// 缓存命中就直接回; 未命中原样调 `load` 打上游, 成功的结果写回缓存。
     ///
-    /// `endpoint` 不在白名单时**完全不碰缓存**(连单飞也不做): 那些接口要么依赖
-    /// 登录态, 要么有副作用, 串行化它们只会拖慢而不安全。
+    /// `endpoint` 不在白名单时**不入池、也不读池**(那些接口要么依赖登录态, 要么有副作用),
+    /// 但**仍做单飞**: 同一 key 同时在飞的请求只打一次上游, leader 的结论(成功或失败)
+    /// 直接交给这一代等待者, 出结果即丢 —— 所以"并发两次 = 1 次上游"而"串行两次 = 2 次"。
+    /// 写操作仍然**不要**走这里(它会串行化并发写, 且本文件的缓存语义与写无关)。
     pub async fn get_or_load<F, Fut>(
         &self,
         endpoint: &str,
@@ -569,8 +626,9 @@ impl ReadCache {
         Fut: Future<Output = ProviderResult<Value>>,
     {
         if !is_cacheable(endpoint) {
-            // 不入缓存的接口: 照样要回 `Arc`(调用点只读 body), 只是不进池
-            return load().await.map(Arc::new);
+            // 不入缓存的接口: 照样要回 `Arc`(调用点只读 body), 只是不进池;
+            // 但仍合并"同时在飞"的同 key 请求(a9 方案 A: 不存结果 ⇒ 不涉账号语义)
+            return self.coalesce_passthrough(key, load).await;
         }
         if let Some(hit) = self.get(key) {
             return Ok(hit);
@@ -614,6 +672,69 @@ impl ReadCache {
             }
             Err(err) => Err(err),
         }
+    }
+}
+
+impl ReadCache {
+    /// 非白名单端点的单飞: 只把**这一代在飞**的请求合成一次上游, 不写任何缓存。
+    async fn coalesce_passthrough<F, Fut>(&self, key: &str, load: F) -> ProviderResult<Arc<Value>>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = ProviderResult<Value>>,
+    {
+        let (flight, created) = self.passthrough_lock(key);
+        // 只有建立者摘表: 等待者被取消时摘掉会让 leader 的单飞失效(锁审计 #2 同款)
+        let _flight = created.then(|| PassthroughGuard {
+            cache: self,
+            key,
+            flight: flight.clone(),
+        });
+        let guard = flight.lock.lock().await;
+        // 同一代 leader 已有结论: 直接拿它(成功也一样, 这里没有缓存可以重新命中)
+        if let Some(outcome) = flight.outcome() {
+            return outcome;
+        }
+        let result = load().await.map(Arc::new);
+        // 结论必须在**放锁之前**写回: 否则刚醒来的等待者看到"还没有结论",
+        // 又各自去打一次上游(R6 的最坏情形)
+        flight.record(&result);
+        drop(guard);
+        result
+    }
+
+    /// 取(或新建)该 key 的非白名单在飞状态。第二个返回值 = **本次是否由我建立**。
+    fn passthrough_lock(&self, key: &str) -> (Arc<Passthrough>, bool) {
+        let mut inner = self.lock();
+        if let Some(flight) = inner.passthrough.get(key) {
+            return (flight.clone(), false);
+        }
+        let flight = Arc::new(Passthrough::new());
+        inner.passthrough.insert(key.to_string(), flight.clone());
+        (flight, true)
+    }
+
+    fn release_passthrough(&self, key: &str, flight: &Arc<Passthrough>) {
+        let mut inner = self.lock();
+        if inner
+            .passthrough
+            .get(key)
+            .is_some_and(|current| Arc::ptr_eq(current, flight))
+        {
+            inner.passthrough.remove(key);
+        }
+    }
+}
+
+/// 非白名单单飞的 RAII 守卫: 只有建立者会摘 [`ReadCache`] 里的登记。
+struct PassthroughGuard<'a> {
+    cache: &'a ReadCache,
+    key: &'a str,
+    flight: Arc<Passthrough>,
+}
+
+impl Drop for PassthroughGuard<'_> {
+    fn drop(&mut self) {
+        self.cache.release_passthrough(self.key, &self.flight);
     }
 }
 
@@ -1233,6 +1354,93 @@ mod tests {
         assert!(
             cache.lock().inflight.is_empty(),
             "创建者取消仍要摘表(不会留死条目)"
+        );
+    }
+
+    /// a9(2026-11-29): 非白名单分支的单飞照抄白名单的取消纪律——follower 被取消
+    /// **不能**摘掉 leader 仍在用的登记(摘了会让后来的调用者并发再打一次上游)。
+    #[tokio::test]
+    async fn cancelled_follower_keeps_the_passthrough_leader_entry() {
+        let cache = Arc::new(ReadCache::default());
+        let fetcher = Arc::new(Fetcher::default());
+        // `song_detail` 恰是白名单外的那个端点(body 带按账号算的 privileges)
+        let key = cache_key("song_detail", &[("ids", "1,2,3".into())]);
+
+        let leader_cache = Arc::clone(&cache);
+        let leader_key = key.clone();
+        let leader = tokio::spawn(async move {
+            leader_cache
+                .get_or_load("song_detail", &leader_key, || async {
+                    std::future::pending::<()>().await;
+                    Ok(serde_json::json!({}))
+                })
+                .await
+        });
+        for _ in 0..200 {
+            if !cache.lock().passthrough.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(cache.lock().passthrough.len(), 1, "leader 已登记");
+
+        let follower_cache = Arc::clone(&cache);
+        let follower_key = key.clone();
+        let follower_fetcher = Arc::clone(&fetcher);
+        let follower = tokio::spawn(async move {
+            follower_cache
+                .get_or_load("song_detail", &follower_key, || async {
+                    follower_fetcher.load("follower").await
+                })
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        follower.abort();
+        let _ = follower.await;
+
+        assert_eq!(
+            cache.lock().passthrough.len(),
+            1,
+            "follower 被取消不能摘掉 leader 的登记(否则单飞失效)"
+        );
+        assert_eq!(fetcher.calls(), 0, "follower 取消前不该打上游");
+
+        leader.abort();
+        let _ = leader.await;
+        assert!(
+            cache.lock().passthrough.is_empty(),
+            "建立者取消仍要摘表(不会留死条目)"
+        );
+    }
+
+    /// a9: leader 被取消时等待者不能卡死/拿到空结论 —— 它看到"还没有结论"就自己变 leader,
+    /// 该 key 下一轮照常打上游(与白名单分支同一套收尾语义)。
+    #[tokio::test]
+    async fn cancelled_passthrough_leader_leaves_key_usable() {
+        let cache = ReadCache::default();
+        let key = cache_key("song_detail", &[("ids", "4,5".into())]);
+        let fut = cache.get_or_load("song_detail", &key, || async {
+            std::future::pending::<()>().await;
+            Ok(serde_json::json!({}))
+        });
+        let timed_out = tokio::time::timeout(Duration::from_millis(50), fut).await;
+        assert!(timed_out.is_err(), "load 不该在 50ms 内返回");
+        assert!(
+            cache.lock().passthrough.is_empty(),
+            "leader 被取消后登记必须摘掉(否则这个 key 的单飞永久失效)"
+        );
+
+        let fetcher = Fetcher::default();
+        let ok = cache
+            .get_or_load("song_detail", &key, || fetcher.load("after-cancel"))
+            .await
+            .expect("取消后该 key 仍应可用");
+        assert_eq!(ok["payload"], "after-cancel");
+        assert_eq!(fetcher.calls(), 1);
+        assert!(cache.is_empty(), "非白名单入不了池(单飞不存结果)");
+        assert!(
+            cache.lock().passthrough.is_empty(),
+            "正常结束后同样不留条目"
         );
     }
 

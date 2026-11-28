@@ -157,3 +157,111 @@ async fn mutation_invalidates_playlist_track_all() {
     );
     assert_eq!(http.finish(), 2);
 }
+
+// ---- a9(2026-11-29): **非白名单**只读端点的单飞(只合并并发, 不存结果) ----
+//
+// 修复前 `ReadCache::get_or_load` 对白名单外端点是纯 passthrough(不 store、也不 inflight):
+// 「我的」页与「我喜欢的音乐」详情页并发时, 同一批 `song_detail` 各自打一次上游,
+// 1000 首 = 4 次 / 2.72 MiB(见 `.pi/plans/c5-liked-measure-20261129.md`)。
+// 单飞后 = 2 次 / 1.39 MiB; 因为**不存结果**, 串行(返回再进)仍必然重打, 也不涉账号语义。
+
+/// 8 个并发任务在同一道 Barrier 上对齐: 第一个 poll 到 `get_or_load` 的成为 leader 并
+/// await 网络, 其余在单飞的 tokio Mutex 上排队 —— 判据不靠 sleep 猜先后。
+async fn concurrent_songs_detail(
+    p: &std::sync::Arc<NeteaseProvider>,
+    ids: &str,
+    n: usize,
+) -> Vec<ProviderResult<Vec<ncm_domain::Song>>> {
+    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(n));
+    let mut handles = Vec::new();
+    for _ in 0..n {
+        let (p, barrier, ids) = (
+            std::sync::Arc::clone(p),
+            std::sync::Arc::clone(&barrier),
+            ids.to_string(),
+        );
+        handles.push(tokio::spawn(async move {
+            barrier.wait().await;
+            p.songs_detail(&ids).await
+        }));
+    }
+    let mut out = Vec::new();
+    for handle in handles {
+        out.push(handle.await.expect("task 不应 panic"));
+    }
+    out
+}
+
+/// 判据 ①: 同 ids 并发 8 次 ⇒ 上游 **1** 次(修复前 8 次)。
+#[tokio::test]
+async fn concurrent_song_detail_coalesces_to_one_upstream() {
+    let http = CountingHttp::start(200, r#"{"code":200,"songs":[]}"#);
+    let base = http.base();
+    let p = std::sync::Arc::new(NeteaseProvider::with_domain_for_test(
+        Session::default(),
+        base,
+    ));
+
+    for result in concurrent_songs_detail(&p, "1,2,3", 8).await {
+        let songs = result.expect("并发调用都应拿到成功结果");
+        assert!(songs.is_empty());
+    }
+    assert_eq!(http.hits(), 1, "并发同 ids 只允许打一次上游(修复前是 8 次)");
+    assert_eq!(http.finish(), 1);
+}
+
+/// 判据 ②: **不存结果** —— 串行两次必须打两次上游(单飞只合并"同时在飞")。
+#[tokio::test]
+async fn serial_song_detail_is_never_reused() {
+    let http = CountingHttp::start(200, r#"{"code":200,"songs":[]}"#);
+    let base = http.base();
+    let p = NeteaseProvider::with_domain_for_test(Session::default(), base);
+
+    for round in 0..2 {
+        let songs = tokio::time::timeout(std::time::Duration::from_secs(10), p.songs_detail("4,5"))
+            .await
+            .expect("假服务应在超时内回包")
+            .unwrap_or_else(|e| panic!("第 {round} 次应成功: {e:?}"));
+        assert!(songs.is_empty());
+        assert_eq!(
+            http.hits(),
+            round + 1,
+            "第 {round} 次串行调用必须真的重打上游(单飞不存结果)"
+        );
+    }
+    assert_eq!(http.finish(), 2);
+}
+
+/// 判据 ③: leader 失败(风控 code=-462)时, 同一代等待者拿**同一份错误**, 上游仍只 1 次
+/// (修复前 8 次 —— 并发撞风控时把计数喂饱, 与白名单分支的 R6 同款形状)。
+#[tokio::test]
+async fn concurrent_song_detail_failure_is_shared_not_retried() {
+    let http = CountingHttp::start(200, r#"{"code":-462,"message":"需要行为验证"}"#);
+    let base = http.base();
+    let p = std::sync::Arc::new(NeteaseProvider::with_domain_for_test(
+        Session::default(),
+        base,
+    ));
+
+    for result in concurrent_songs_detail(&p, "6,7", 8).await {
+        let err = result.expect_err("风控码必须上抛");
+        assert_eq!(err.kind, ProviderErrorKind::RiskControl);
+        assert!(
+            err.detail.contains("-462"),
+            "等待者拿到的必须是 leader 那份错误: {}",
+            err.detail
+        );
+    }
+    assert_eq!(
+        http.hits(),
+        1,
+        "并发同 ids 失败也只允许打一次上游(修复前是 8 次)"
+    );
+    assert_eq!(http.finish(), 1);
+
+    // 失败只是"这一代"的结论, 不能把 key 钉死: 下一轮调用重新开一局
+    let songs = tokio::time::timeout(std::time::Duration::from_secs(10), p.songs_detail("6,7"))
+        .await
+        .expect("假服务应在超时内回包");
+    assert!(songs.is_err(), "假服务仍回风控码");
+}

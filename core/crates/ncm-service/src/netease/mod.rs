@@ -175,14 +175,16 @@ impl NeteaseProvider {
         &self.cache
     }
 
-    /// 公开只读接口的缓存入口: 一次 body 取回就顺手过白名单校验 + 同 key 单飞.
+    /// 只读接口的统一出口: 一次 body 取回就顺手过白名单校验 + 同 key 单飞.
     ///
     /// 存在的意义是让「新增一个可缓存端点」变成一行接线而不是一段样板 ——
-    /// `endpoint` 不在 [`crate::read_cache::CACHEABLE_ENDPOINTS`] 里时它照旧透传
-    /// (不缓存), 所以**没资格缓存的接口也安全**: 白名单是本文件之外的唯一闸门.
+    /// `endpoint` 不在 [`crate::read_cache::CACHEABLE_ENDPOINTS`] 里时它**不缓存结果**,
+    /// 但仍会合并同时在飞的同 key 请求(单飞): 所以没资格缓存的接口也能安全地少打一次上游
+    /// (典型 = `song_detail`, body 带按账号算的 `privileges`)。白名单是缓存归属的唯一闸门。
     ///
-    /// 纪律: `load` 里必须只包含与账号无关的只读请求, 且**成功才缓存**
-    /// (`check_body` 要放在 `load` 内, 错误不外溢成缓存条目).
+    /// 纪律: `load` 里必须只包含**只读**请求(不要包写操作: 单飞会串行化并发写),
+    /// 且**成功才缓存**(`check_body` 要放在 `load` 内, 错误不外溢成缓存条目, 但会按单飞
+    /// 纪律共享给同一代等待者)。
     pub(super) async fn cached_body<F, Fut>(
         &self,
         endpoint: &str,

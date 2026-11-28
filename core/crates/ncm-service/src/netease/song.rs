@@ -368,16 +368,26 @@ impl NeteaseProvider {
     }
 
     /// 批量曲目详情(红心列表要靠它补全元数据)
+    ///
+    /// body 带**按账号算**的 `privileges` ⇒ 不进缓存(白名单外); 但仍走 `cached_body` 这道
+    /// 统一出口, 拿到的是"只合并并发在飞请求、不存结果"的单飞 —— 两个入口同时在取同一批
+    /// 曲目时只打一次上游(2026-11-29 a9 方案 A)。
     pub(super) fn songs_detail<'a>(
         &'a self,
         ids: &'a str,
     ) -> BoxFuture<'a, ProviderResult<Vec<Song>>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            let q = make_query(&cookie, &domain, &ua).param("ids", ids);
-            let resp = client.song_detail(&q).await.map_err(map_error)?;
-            check_body(&resp.body)?;
-            Ok(parse_song_list(&resp.body))
+            let ids = ids.to_string();
+            let body = self
+                .cached_body(endpoint::SONG_DETAIL, &[("ids", ids.clone())], || async {
+                    let (client, domain, ua, cookie) = self.snapshot();
+                    let q = make_query(&cookie, &domain, &ua).param("ids", &ids);
+                    let resp = client.song_detail(&q).await.map_err(map_error)?;
+                    check_body(&resp.body)?;
+                    Ok(resp.body)
+                })
+                .await?;
+            Ok(parse_song_list(&body))
         })
     }
 
@@ -606,8 +616,8 @@ impl NeteaseProvider {
             // at 大 = 更晚收藏; at 缺失(0) 保持服务端顺序
             entries.sort_by_key(|e| std::cmp::Reverse(e.1));
             let ids: Vec<u64> = entries.into_iter().map(|(id, _)| id).collect();
-            // 曲目详情(body 带按账号算的 privileges)不进缓存, 仍直连上游
-            let (client, domain, ua, cookie) = self.snapshot();
+            // 曲目详情(body 带按账号算的 privileges)**不进缓存**, 只走单飞: 两个入口同时
+            // 进「我喜欢的音乐」时同一批 chunk 只打一次上游(a9 方案 A)
             let mut by_id: std::collections::HashMap<u64, Song> = std::collections::HashMap::new();
             for chunk in ids.chunks(500) {
                 let joined = chunk
@@ -615,10 +625,20 @@ impl NeteaseProvider {
                     .map(|id| id.to_string())
                     .collect::<Vec<_>>()
                     .join(",");
-                let q = make_query(&cookie, &domain, &ua).param("ids", &joined);
-                let detail = client.song_detail(&q).await.map_err(map_error)?;
-                check_body(&detail.body)?;
-                for s in parse_song_list(&detail.body) {
+                let body = self
+                    .cached_body(
+                        endpoint::SONG_DETAIL,
+                        &[("ids", joined.clone())],
+                        || async {
+                            let (client, domain, ua, cookie) = self.snapshot();
+                            let q = make_query(&cookie, &domain, &ua).param("ids", &joined);
+                            let detail = client.song_detail(&q).await.map_err(map_error)?;
+                            check_body(&detail.body)?;
+                            Ok(detail.body)
+                        },
+                    )
+                    .await?;
+                for s in parse_song_list(&body) {
                     by_id.insert(s.id.0, s);
                 }
             }
