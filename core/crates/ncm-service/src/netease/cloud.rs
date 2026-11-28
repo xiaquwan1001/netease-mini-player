@@ -16,11 +16,8 @@ impl NeteaseProvider {
         offset: u32,
     ) -> BoxFuture<'_, ProviderResult<CloudPage>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("音乐云盘需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("音乐云盘需要登录").await?;
+            let q = q
                 .param("limit", &limit.max(1).to_string())
                 .param("offset", &offset.to_string());
             let resp = client.user_cloud(&q).await.map_err(map_error)?;
@@ -36,16 +33,13 @@ impl NeteaseProvider {
             if ids.is_empty() {
                 return Err(ProviderError::internal("cloud_delete: 没有要删除的条目"));
             }
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("删除云盘歌曲需要登录"));
-            }
+            let (client, q) = self.authed_query("删除云盘歌曲需要登录").await?;
             let joined = ids
                 .iter()
                 .map(|id| id.to_string())
                 .collect::<Vec<_>>()
                 .join(",");
-            let q = make_query(&cookie, &domain, &ua).param("songIds", &joined);
+            let q = q.param("songIds", &joined);
             let resp = client.user_cloud_del(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             Ok(true)
@@ -61,11 +55,8 @@ impl NeteaseProvider {
             if song_id == 0 {
                 return Err(ProviderError::not_found("歌曲 id 为空"));
             }
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("云盘下载需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua).param("songId", &song_id.to_string());
+            let (client, q) = self.authed_query("云盘下载需要登录").await?;
+            let q = q.param("songId", &song_id.to_string());
             let resp = client.song_cloud_download(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             Ok(parse_cloud_song_url(&resp.body))

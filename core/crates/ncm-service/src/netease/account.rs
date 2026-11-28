@@ -67,11 +67,8 @@ impl NeteaseProvider {
     ) -> BoxFuture<'_, ProviderResult<ProfileDetail>> {
         Box::pin(async move {
             let text = normalize_signature(&signature)?;
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("修改简介需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua).param("signature", &text);
+            let (client, q) = self.authed_query("修改简介需要登录").await?;
+            let q = q.param("signature", &text);
             let resp = client.user_profile_update(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             // 回调后重新拉一次详情: 让 UI 拿到服务端判定的最终文本(可能做敏感词折中)
@@ -90,11 +87,7 @@ impl NeteaseProvider {
     /// 当前登录账号资料(用于多账号记忆: 登录成功后记住 uid/昵称)
     pub(super) fn profile<'a>(&'a self) -> BoxFuture<'a, ProviderResult<ncm_domain::Profile>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("未登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua);
+            let (client, q) = self.authed_query("未登录").await?;
             let resp = client.user_account(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             parse_profile(&resp.body)
@@ -220,11 +213,7 @@ impl NeteaseProvider {
 
     /// 签到进度原始结构 → SigninStatus
     pub(super) async fn fetch_signin_progress(&self) -> ProviderResult<SigninStatus> {
-        let (client, domain, ua, cookie) = self.snapshot();
-        if !cookie.contains("MUSIC_U=") {
-            return Err(ProviderError::auth("签到需要登录"));
-        }
-        let q = make_query(&cookie, &domain, &ua);
+        let (client, q) = self.authed_query("签到需要登录").await?;
         let resp = client.signin_progress(&q).await.map_err(map_error)?;
         check_body(&resp.body)?;
         Ok(parse_signin_progress(&resp.body))

@@ -14,11 +14,8 @@ impl NeteaseProvider {
             let (resource_type, owner) = split_thread_id(thread_id).ok_or_else(|| {
                 ProviderError::unsupported(format!("无法识别的 threadId: {thread_id}"))
             })?;
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("点赞评论需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("点赞评论需要登录").await?;
+            let q = q
                 .param("type", resource_type)
                 .param("id", &owner)
                 .param("cid", &comment_id.to_string())
@@ -133,11 +130,8 @@ impl NeteaseProvider {
         comment_id: u64,
     ) -> BoxFuture<'a, ProviderResult<bool>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("删除评论需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("删除评论需要登录").await?;
+            let q = q
                 .param("threadId", thread_id)
                 .param("commentId", &comment_id.to_string());
             let resp = client.comment_delete(&q).await.map_err(map_error)?;
@@ -272,11 +266,8 @@ impl NeteaseProvider {
         msg: &'a str,
     ) -> BoxFuture<'a, ProviderResult<bool>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("分享到动态需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("分享到动态需要登录").await?;
+            let q = q
                 .param("type", kind)
                 .param("id", &id.to_string())
                 .param("msg", msg);

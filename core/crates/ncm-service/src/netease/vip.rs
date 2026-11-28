@@ -53,11 +53,7 @@ impl NeteaseProvider {
     /// 账号听歌等级(/api/user/level, weapi, body {}).
     pub(super) fn user_level(&self) -> BoxFuture<'_, ProviderResult<UserLevel>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("查看等级需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua);
+            let (client, q) = self.authed_query("查看等级需要登录").await?;
             let resp = client.user_level(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             parse_user_level(&resp.body)
@@ -116,11 +112,8 @@ impl NeteaseProvider {
         offset: u32,
     ) -> BoxFuture<'a, ProviderResult<DigitalAlbumPurchased>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("已购数字专辑需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("已购数字专辑需要登录").await?;
+            let q = q
                 .param("limit", &limit.to_string())
                 .param("offset", &offset.to_string())
                 .param("total", "true");
@@ -140,11 +133,8 @@ impl NeteaseProvider {
         offset: u32,
     ) -> BoxFuture<'a, ProviderResult<SongPurchasedPage>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("已购单曲需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("已购单曲需要登录").await?;
+            let q = q
                 .param("limit", &limit.to_string())
                 .param("offset", &offset.to_string());
             let resp = client.song_purchased(&q).await.map_err(map_error)?;

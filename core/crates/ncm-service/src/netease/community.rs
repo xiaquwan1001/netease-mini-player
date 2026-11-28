@@ -51,11 +51,8 @@ impl NeteaseProvider {
             if uid == 0 {
                 return Err(ProviderError::not_found("用户 id 为空"));
             }
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("关注需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("关注需要登录").await?;
+            let q = q
                 .param("id", &uid.to_string())
                 .param("t", if follow { "1" } else { "0" });
             let resp = client.follow(&q).await.map_err(map_error)?;
@@ -67,11 +64,7 @@ impl NeteaseProvider {
     /// 我的关注/粉丝数: {code, follow, fans, ...}
     pub(super) fn follow_counts(&self) -> BoxFuture<'_, ProviderResult<FollowCount>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("关注数需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua);
+            let (client, q) = self.authed_query("关注数需要登录").await?;
             let resp = client.user_subcount(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             Ok(FollowCount {
@@ -84,11 +77,7 @@ impl NeteaseProvider {
     /// 未读消息计数(需登录)
     pub(super) fn message_counts(&self) -> BoxFuture<'_, ProviderResult<MessageCounts>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("消息需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua);
+            let (client, q) = self.authed_query("消息需要登录").await?;
             let resp = client.pl_count(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             let n = |key: &str| -> u32 {
@@ -110,11 +99,8 @@ impl NeteaseProvider {
         offset: u32,
     ) -> BoxFuture<'_, ProviderResult<Vec<PrivateSession>>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("私信需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("私信需要登录").await?;
+            let q = q
                 .param("limit", &limit.to_string())
                 .param("offset", &offset.to_string());
             let resp = client.msg_private(&q).await.map_err(map_error)?;
@@ -131,11 +117,8 @@ impl NeteaseProvider {
         before_ms: u64,
     ) -> BoxFuture<'_, ProviderResult<Vec<PrivateMessage>>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("私信需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("私信需要登录").await?;
+            let q = q
                 .param("uid", &user_id.to_string())
                 .param("limit", &limit.to_string())
                 .param("before", &before_ms.to_string());
@@ -163,13 +146,8 @@ impl NeteaseProvider {
             if text.is_empty() {
                 return Err(ProviderError::unsupported("私信内容不能为空"));
             }
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("发送私信需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
-                .param("user_ids", &user_id.to_string())
-                .param("msg", text);
+            let (client, q) = self.authed_query("发送私信需要登录").await?;
+            let q = q.param("user_ids", &user_id.to_string()).param("msg", text);
             let resp = client.send_text(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             Ok(true)
@@ -183,16 +161,13 @@ impl NeteaseProvider {
         last_time_ms: u64,
     ) -> BoxFuture<'_, ProviderResult<Vec<InboxItem>>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("通知需要登录"));
-            }
+            let (client, q) = self.authed_query("通知需要登录").await?;
             let before = if last_time_ms == 0 {
                 -1
             } else {
                 last_time_ms as i64
             };
-            let q = make_query(&cookie, &domain, &ua)
+            let q = q
                 .param("limit", &limit.to_string())
                 .param("lasttime", &before.to_string());
             let resp = client.msg_notices(&q).await.map_err(map_error)?;
@@ -207,12 +182,9 @@ impl NeteaseProvider {
         limit: u32,
     ) -> BoxFuture<'_, ProviderResult<Vec<InboxItem>>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("评论消息需要登录"));
-            }
+            let (client, q) = self.authed_query("评论消息需要登录").await?;
             let uid = self.uid().await?;
-            let q = make_query(&cookie, &domain, &ua)
+            let q = q
                 .param("uid", &uid.to_string())
                 .param("limit", &limit.to_string())
                 .param("before", "-1");
@@ -230,13 +202,8 @@ impl NeteaseProvider {
         _last_time_ms: u64,
     ) -> BoxFuture<'_, ProviderResult<Vec<ForwardItem>>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("@我需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
-                .param("limit", &limit.to_string())
-                .param("offset", "0");
+            let (client, q) = self.authed_query("@我需要登录").await?;
+            let q = q.param("limit", &limit.to_string()).param("offset", "0");
             let resp = client.msg_forwards(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             Ok(parse_forwards(&resp.body))
@@ -249,11 +216,7 @@ impl NeteaseProvider {
         limit: u32,
     ) -> BoxFuture<'_, ProviderResult<Vec<RecentContact>>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("最近联系人需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua);
+            let (client, q) = self.authed_query("最近联系人需要登录").await?;
             let resp = client.msg_recentcontact(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             let mut list = parse_recent_contacts(&resp.body);
@@ -271,11 +234,8 @@ impl NeteaseProvider {
         last_time: i64,
     ) -> BoxFuture<'_, ProviderResult<Vec<FeedEvent>>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("查看关注动态需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("查看关注动态需要登录").await?;
+            let q = q
                 .param("pagesize", &limit.max(1).to_string())
                 .param("lasttime", &last_time.to_string());
             let resp = client.event(&q).await.map_err(map_error)?;
@@ -295,11 +255,8 @@ impl NeteaseProvider {
         last_time: i64,
     ) -> BoxFuture<'_, ProviderResult<FeedPage>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("查看关注动态需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("查看关注动态需要登录").await?;
+            let q = q
                 .param("pagesize", &limit.max(1).to_string())
                 .param("lasttime", &last_time.to_string());
             let resp = client.event(&q).await.map_err(map_error)?;
@@ -377,11 +334,8 @@ impl NeteaseProvider {
         liked: bool,
     ) -> BoxFuture<'a, ProviderResult<bool>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("点赞动态需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("点赞动态需要登录").await?;
+            let q = q
                 .param("type", "6")
                 .param("threadId", thread_id)
                 .param("t", if liked { "1" } else { "0" });
@@ -399,11 +353,8 @@ impl NeteaseProvider {
         msg: &'a str,
     ) -> BoxFuture<'a, ProviderResult<bool>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("转发动态需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("转发动态需要登录").await?;
+            let q = q
                 .param("evId", &event_id.to_string())
                 .param("uid", &user_id.to_string())
                 .param("forwards", msg);

@@ -267,11 +267,8 @@ impl NeteaseProvider {
             if song_id == 0 {
                 return Err(ProviderError::not_found("song id 为空"));
             }
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("不感兴趣需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua).param("id", &song_id.to_string());
+            let (client, q) = self.authed_query("不感兴趣需要登录").await?;
+            let q = q.param("id", &song_id.to_string());
             let resp = client
                 .recommend_songs_dislike(&q)
                 .await
@@ -287,11 +284,8 @@ impl NeteaseProvider {
             if song_id == 0 {
                 return Err(ProviderError::not_found("song id 为空"));
             }
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("不感兴趣需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua).param("id", &song_id.to_string());
+            let (client, q) = self.authed_query("不感兴趣需要登录").await?;
+            let q = q.param("id", &song_id.to_string());
             let resp = client.fm_trash(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             Ok(true)
@@ -302,11 +296,7 @@ impl NeteaseProvider {
     /// 非 VIP 时 dates 为空并给一句提示, 当成"没有历史"处理.
     pub(super) fn history_recommend_dates(&self) -> BoxFuture<'_, ProviderResult<Vec<String>>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("历史日推需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua);
+            let (client, q) = self.authed_query("历史日推需要登录").await?;
             let resp = client
                 .history_recommend_songs(&q)
                 .await
@@ -325,11 +315,8 @@ impl NeteaseProvider {
             if date.trim().is_empty() {
                 return Err(ProviderError::not_found("日期为空"));
             }
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("历史日推需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua).param("date", date);
+            let (client, q) = self.authed_query("历史日推需要登录").await?;
+            let q = q.param("date", date);
             let resp = client
                 .history_recommend_songs_detail(&q)
                 .await
@@ -349,11 +336,8 @@ impl NeteaseProvider {
         liked: bool,
     ) -> BoxFuture<'a, ProviderResult<bool>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("未登录不能收藏"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("未登录不能收藏").await?;
+            let q = q
                 .param("id", &track.to_string())
                 .param("like", if liked { "true" } else { "false" });
             let resp = client.like(&q).await.map_err(map_error)?;
@@ -375,11 +359,8 @@ impl NeteaseProvider {
         track: TrackId,
     ) -> BoxFuture<'a, ProviderResult<SongLikeState>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("未登录不能查看喜欢数"));
-            }
-            let q = make_query(&cookie, &domain, &ua).param("id", &track.to_string());
+            let (client, q) = self.authed_query("未登录不能查看喜欢数").await?;
+            let q = q.param("id", &track.to_string());
             let resp = client.song_like_get(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             Ok(parse_song_like_state(&resp.body))
@@ -535,11 +516,8 @@ impl NeteaseProvider {
     /// 最近播放(服务端记录, 需要登录)
     pub(super) fn recent_songs(&self, limit: u32) -> BoxFuture<'_, ProviderResult<Vec<Song>>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("最近播放需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua).param("limit", &limit.to_string());
+            let (client, q) = self.authed_query("最近播放需要登录").await?;
+            let q = q.param("limit", &limit.to_string());
             let resp = client.record_recent_song(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             Ok(parse_recent(&resp.body))
@@ -651,11 +629,7 @@ impl NeteaseProvider {
     /// 私人 FM: 登录后按口味连续推歌(/api/v1/radio/get), 匿名会返回 301.
     pub(super) fn personal_fm(&self, limit: u32) -> BoxFuture<'_, ProviderResult<Vec<Song>>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("私人 FM 需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua);
+            let (client, q) = self.authed_query("私人 FM 需要登录").await?;
             let resp = client.personal_fm(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             let mut songs = parse_fm_songs(&resp.body);
@@ -670,11 +644,8 @@ impl NeteaseProvider {
         bucket: RecentBucket,
         limit: u32,
     ) -> ProviderResult<Vec<Value>> {
-        let (client, domain, ua, cookie) = self.snapshot();
-        if !cookie.contains("MUSIC_U=") {
-            return Err(ProviderError::auth("最近播放需要登录"));
-        }
-        let q = make_query(&cookie, &domain, &ua).param("limit", &limit.to_string());
+        let (client, q) = self.authed_query("最近播放需要登录").await?;
+        let q = q.param("limit", &limit.to_string());
         let resp = match bucket {
             RecentBucket::Album => client.record_recent_album(&q).await,
             RecentBucket::Playlist => client.record_recent_playlist(&q).await,

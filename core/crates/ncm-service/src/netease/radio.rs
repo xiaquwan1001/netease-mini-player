@@ -233,14 +233,11 @@ impl NeteaseProvider {
         subscribed: bool,
     ) -> BoxFuture<'_, ProviderResult<bool>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("收藏播客需要登录"));
-            }
+            let (client, q) = self.authed_query("收藏播客需要登录").await?;
             if radio_id == 0 {
                 return Err(ProviderError::not_found("radio id 为空"));
             }
-            let q = make_query(&cookie, &domain, &ua)
+            let q = q
                 .param("rid", &radio_id.to_string())
                 .param("t", if subscribed { "1" } else { "0" });
             let resp = client.dj_sub(&q).await.map_err(map_error)?;
@@ -255,11 +252,8 @@ impl NeteaseProvider {
         limit: u32,
     ) -> BoxFuture<'_, ProviderResult<Vec<PodcastRadio>>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("查看收藏播客需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("查看收藏播客需要登录").await?;
+            let q = q
                 .param("limit", &limit.max(1).to_string())
                 .param("offset", "0");
             let resp = client.dj_sublist(&q).await.map_err(map_error)?;

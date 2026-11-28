@@ -10,13 +10,8 @@ impl NeteaseProvider {
         limit: u32,
     ) -> BoxFuture<'_, ProviderResult<Vec<AlbumItem>>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("查看收藏的专辑需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
-                .param("limit", &limit.to_string())
-                .param("offset", "0");
+            let (client, q) = self.authed_query("查看收藏的专辑需要登录").await?;
+            let q = q.param("limit", &limit.to_string()).param("offset", "0");
             let resp = client.album_sublist(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             Ok(parse_album_items(&resp.body))
@@ -30,11 +25,8 @@ impl NeteaseProvider {
         subscribed: bool,
     ) -> BoxFuture<'_, ProviderResult<bool>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("收藏专辑需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("收藏专辑需要登录").await?;
+            let q = q
                 .param("id", &album_id.to_string())
                 .param("t", if subscribed { "1" } else { "0" });
             let resp = client.album_sub(&q).await.map_err(map_error)?;

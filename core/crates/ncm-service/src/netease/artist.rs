@@ -13,18 +13,14 @@ impl NeteaseProvider {
             if artist_id == 0 {
                 return Err(ProviderError::not_found("artist id 为空"));
             }
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("相似歌手需要登录"));
-            }
+            let (client, q) = self.authed_query("相似歌手需要登录").await?;
+            let q = q.param("id", &artist_id.to_string());
             // 公开数据(艺人列表), 与账号无关; 会话变更会整体清空缓存.
             let body = self
                 .cached_body(
                     endpoint::SIMILAR_ARTISTS,
                     &[("id", artist_id.to_string())],
-                    || async {
-                        let q =
-                            make_query(&cookie, &domain, &ua).param("id", &artist_id.to_string());
+                    move || async move {
                         let resp = client.simi_artist(&q).await.map_err(map_error)?;
                         check_body(&resp.body)?;
                         Ok(resp.body)
@@ -116,11 +112,8 @@ impl NeteaseProvider {
             if artist_id == 0 {
                 return Err(ProviderError::not_found("artist id 为空"));
             }
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("关注歌手需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("关注歌手需要登录").await?;
+            let q = q
                 .param("id", &artist_id.to_string())
                 .param("t", if sub { "1" } else { "0" });
             let resp = client.artist_sub(&q).await.map_err(map_error)?;
@@ -308,11 +301,8 @@ impl NeteaseProvider {
         limit: u32,
     ) -> BoxFuture<'_, ProviderResult<Vec<Artist>>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("查看关注艺人需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("查看关注艺人需要登录").await?;
+            let q = q
                 .param("limit", &limit.max(1).to_string())
                 .param("offset", "0");
             let resp = client.artist_sublist(&q).await.map_err(map_error)?;

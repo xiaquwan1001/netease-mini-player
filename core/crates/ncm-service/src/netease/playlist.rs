@@ -98,13 +98,8 @@ impl NeteaseProvider {
             if name.is_empty() {
                 return Err(ProviderError::internal("歌单名不能为空"));
             }
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("新建歌单需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
-                .param("name", name)
-                .param("privacy", &privacy.to_string());
+            let (client, q) = self.authed_query("新建歌单需要登录").await?;
+            let q = q.param("name", name).param("privacy", &privacy.to_string());
             let resp = client.playlist_create(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             parse_created_playlist(&resp.body)
@@ -138,16 +133,13 @@ impl NeteaseProvider {
             if song_ids.is_empty() {
                 return Err(ProviderError::internal("没有可加入的曲目"));
             }
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("收藏到歌单需要登录"));
-            }
+            let (client, q) = self.authed_query("收藏到歌单需要登录").await?;
             let tracks = song_ids
                 .iter()
                 .map(|id| id.to_string())
                 .collect::<Vec<_>>()
                 .join(",");
-            let q = make_query(&cookie, &domain, &ua)
+            let q = q
                 .param("op", "add")
                 .param("pid", &playlist_id.to_string())
                 .param("tracks", &tracks)
@@ -165,14 +157,11 @@ impl NeteaseProvider {
     /// 删除歌单
     pub(super) fn delete_playlist(&self, playlist_id: u64) -> BoxFuture<'_, ProviderResult<bool>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("删除歌单需要登录"));
-            }
+            let (client, q) = self.authed_query("删除歌单需要登录").await?;
             if playlist_id == 0 {
                 return Err(ProviderError::not_found("playlist id 为空"));
             }
-            let q = make_query(&cookie, &domain, &ua).param("id", &playlist_id.to_string());
+            let q = q.param("id", &playlist_id.to_string());
             let resp = client.playlist_delete(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             Ok(true)
@@ -189,13 +178,8 @@ impl NeteaseProvider {
             if name.is_empty() {
                 return Err(ProviderError::internal("歌单名不能为空"));
             }
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("修改歌单需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
-                .param("id", &playlist_id.to_string())
-                .param("name", name);
+            let (client, q) = self.authed_query("修改歌单需要登录").await?;
+            let q = q.param("id", &playlist_id.to_string()).param("name", name);
             let resp = client.playlist_name_update(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             self.invalidate_playlist_reads();
@@ -209,13 +193,8 @@ impl NeteaseProvider {
         desc: &'a str,
     ) -> BoxFuture<'a, ProviderResult<bool>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("修改歌单需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
-                .param("id", &playlist_id.to_string())
-                .param("desc", desc);
+            let (client, q) = self.authed_query("修改歌单需要登录").await?;
+            let q = q.param("id", &playlist_id.to_string()).param("desc", desc);
             let resp = client.playlist_desc_update(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             self.invalidate_playlist_reads();
@@ -230,11 +209,8 @@ impl NeteaseProvider {
         track: TrackId,
     ) -> BoxFuture<'_, ProviderResult<bool>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("修改歌单需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("修改歌单需要登录").await?;
+            let q = q
                 .param("id", &playlist_id.to_string())
                 .param("ids", &track.to_string());
             let resp = client.playlist_track_delete(&q).await.map_err(map_error)?;
@@ -372,11 +348,8 @@ impl NeteaseProvider {
         subscribed: bool,
     ) -> BoxFuture<'_, ProviderResult<bool>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("收藏歌单需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("收藏歌单需要登录").await?;
+            let q = q
                 .param("id", &playlist_id.to_string())
                 .param("t", if subscribed { "1" } else { "2" });
             let resp = client.playlist_subscribe(&q).await.map_err(map_error)?;
@@ -424,11 +397,8 @@ impl NeteaseProvider {
             if playlist_id == 0 {
                 return Err(ProviderError::not_found("playlist id 为空"));
             }
-            let (client, domain, ua, cookie) = self.snapshot();
-            if !cookie.contains("MUSIC_U=") {
-                return Err(ProviderError::auth("收藏到歌单需要登录"));
-            }
-            let q = make_query(&cookie, &domain, &ua)
+            let (client, q) = self.authed_query("收藏到歌单需要登录").await?;
+            let q = q
                 .param("op", "add")
                 .param("pid", &playlist_id.to_string())
                 .param("tracks", &track.to_string());

@@ -223,6 +223,20 @@ impl NeteaseProvider {
         guard.session.profile.as_ref().map(|p| p.user_id)
     }
 
+    /// 需要登录的端点的统一入口: snapshot → 登录检查 → make_query.
+    ///
+    /// `what` 是**完整的 auth 文案**(逐处原样保留, 例如「关注需要登录」「未登录不能收藏」
+    /// 「未登录」)—— 它直接出现在用户看到的错误里, 所以不要在这里拼凑, 也不要在
+    /// 调用点另行改写。
+    pub(super) async fn authed_query(&self, what: &str) -> ProviderResult<(ApiClient, Query)> {
+        let (client, domain, ua, cookie) = self.snapshot();
+        if !cookie.contains("MUSIC_U=") {
+            return Err(ProviderError::auth(what));
+        }
+        let q = make_query(&cookie, &domain, &ua);
+        Ok((client, q))
+    }
+
     /// await 之前先把要用的东西克隆出来: 避免 std RwLock guard 跨 await (破坏 Send)
     pub(super) fn snapshot(&self) -> (ApiClient, Option<String>, Option<String>, String) {
         let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
