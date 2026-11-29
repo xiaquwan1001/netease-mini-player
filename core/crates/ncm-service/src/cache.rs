@@ -8,6 +8,14 @@
 //!    现在带官方 UA + Referer, 显式 connect/首包超时, 非 2xx 或首包是 text/html 一律
 //!    判失败, 并映射成 `ProviderError{kind,retryable,detail}` 走既有错误通道。
 //! 3. **失败重取一次**: 只有 `retryable` 的失败才重试, 且总共只多试一次(不无限重试)。
+//!
+//! a10(2026-11-29) **Range 断点续传 + 完整性门**: 取消后残留的 `.part` 不再删, 下次起播从
+//! 已有长度续传(`Range: bytes=N-`)。续传最大的坑是「旧残片 + 新直链拼出静默坏文件」,
+//! 所以先立一道可判定的门: 每次下载把自己的身份(声明总长 / `ETag` / `x-nos-meta-origin-md5`)
+//! 写进 sidecar `<part>.meta`([`PartMeta`]), 续传前比对新响应的身份, 不一致就丢残片重下;
+//! 收尾前再校一次总长与 md5([`AudioCache::verify_completed_part`])。
+//! 服务端实测见 `.pi/plans/c6-range-probe-20261129.md`(206 + `Content-Range` / 越界 416 /
+//! **HEAD 不报 `Accept-Ranges`, 别用 HEAD 判支持**)。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -227,6 +235,158 @@ fn http_client() -> Result<&'static reqwest::Client, ProviderError> {
 }
 
 // ---------------------------------------------------------------------------
+// ③ 断点续传的身份 sidecar(`<part>.meta`): 续传能不能接上的唯一判据
+// ---------------------------------------------------------------------------
+
+/// sidecar 的格式版本; 改字段语义就 +1 —— 旧版本一律读不出身份 ⇒ 丢残片重下(安全方向)。
+const PART_META_VERSION: u32 = 1;
+
+/// `.part` 旁边那份身份记录: 这份残片对应的**服务端文件**是谁。
+///
+/// 为什么必须有它: 直链按 `{track}.{level}` 缓存, 同一条曲目上游可能重新转码/换文件
+/// (md5 变), 而续传会把「旧残片前半段」和「新直链后半段」拼成一个**能播但坏**的文件
+/// (时长/码率都对, 只是中间有几个残缺帧)。没有任何判据就续传 = 静默数据损坏,
+/// 所以判据先立: 身份对不上宁可重下。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct PartMeta {
+    /// 服务端声明的文件总长(0 = 这次响应没给, 只有它能判"下完了没有")。
+    total: u64,
+    /// `ETag`(网易 CDN 上是 md5 的加了引号的形式; 换文件必变)。
+    etag: Option<String>,
+    /// `x-nos-meta-origin-md5`(对象存储里那份文件的 md5 —— 与取链返回的 `md5` 同一个值;
+    /// 既用来判"是不是同一份字节", 也用来在收尾时校验内容)。
+    md5: Option<String>,
+    /// 首次写入时间(unix 秒, 只用于诊断, **不参与判定**)。
+    started_unix: u64,
+}
+
+impl PartMeta {
+    /// 这份残片接上**新响应**后还是同一份文件吗?
+    ///
+    /// 三条规则, 少一条就不给续传:
+    /// 1. 两侧都必须知道总长且相等(没有总长 = 没有可判定身份);
+    /// 2. `ETag` / md5 若两侧都有, 必须相等;
+    /// 3. 至少一个内容指纹(ETag 或 md5)两侧都有且相等 —— 只凭"总长相同"不给续,
+    ///    等长的两个不同文件足够把音频拼坏。
+    fn same_entity(&self, other: &Self) -> bool {
+        if self.total == 0 || other.total == 0 || self.total != other.total {
+            return false;
+        }
+        if let (Some(a), Some(b)) = (self.etag.as_deref(), other.etag.as_deref()) {
+            if a != b {
+                return false;
+            }
+        }
+        if let (Some(a), Some(b)) = (self.md5.as_deref(), other.md5.as_deref()) {
+            if a != b {
+                return false;
+            }
+        }
+        let etag_eq =
+            matches!((self.etag.as_deref(), other.etag.as_deref()), (Some(a), Some(b)) if a == b);
+        let md5_eq =
+            matches!((self.md5.as_deref(), other.md5.as_deref()), (Some(a), Some(b)) if a == b);
+        etag_eq || md5_eq
+    }
+
+    /// `<part>.meta`(`{track}.{level}.mp3.part.meta`)。
+    fn path_for(part: &Path) -> PathBuf {
+        let name = part
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "part".to_string());
+        part.with_file_name(format!("{name}.meta"))
+    }
+
+    /// 读 sidecar; 没有/读不动/版本不认识/缺总长 ⇒ `None`(= 没有可判定身份)。
+    ///
+    /// 故意不区分"文件不存在"与"文件坏了": 两者在续传决策里完全同路(丢残片重下)。
+    fn read(part: &Path) -> Option<Self> {
+        let raw = std::fs::read_to_string(Self::path_for(part)).ok()?;
+        let mut meta = PartMeta::default();
+        let mut version = 0u32;
+        for line in raw.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            match key.trim() {
+                "version" => version = value.trim().parse().unwrap_or(0),
+                "total" => meta.total = value.trim().parse().unwrap_or(0),
+                "started_unix" => meta.started_unix = value.trim().parse().unwrap_or(0),
+                "etag" => meta.etag = Some(value.trim().to_string()),
+                "md5" => meta.md5 = Some(value.trim().to_string()),
+                _ => {}
+            }
+        }
+        if version != PART_META_VERSION || meta.total == 0 {
+            return None;
+        }
+        meta.etag = meta.etag.filter(|s| !s.is_empty());
+        meta.md5 = meta.md5.filter(|s| !s.is_empty());
+        Some(meta)
+    }
+
+    /// 落盘(小文件直接覆盖写: 写一半崩溃 ⇒ `read` 返回 `None` ⇒ 丢残片重下, 安全方向)。
+    fn write(&self, part: &Path) -> std::io::Result<()> {
+        let clean = |value: &str| value.replace(['\r', '\n'], "");
+        let mut out = format!(
+            "version={PART_META_VERSION}\ntotal={}\nstarted_unix={}\n",
+            self.total, self.started_unix
+        );
+        if let Some(etag) = &self.etag {
+            out.push_str(&format!("etag={}\n", clean(etag)));
+        }
+        if let Some(md5) = &self.md5 {
+            out.push_str(&format!("md5={}\n", clean(md5)));
+        }
+        std::fs::write(Self::path_for(part), out)
+    }
+
+    fn remove(part: &Path) {
+        let _ = std::fs::remove_file(Self::path_for(part));
+    }
+}
+
+/// `Content-Range: bytes 1000-1889218/1889219` → `(1000, Some(1889219))`;总长可为 `*`(未知)。
+fn parse_content_range(value: &str) -> Option<(u64, Option<u64>)> {
+    let rest = value.trim().strip_prefix("bytes ")?;
+    let (range, total) = rest.split_once('/')?;
+    let (start, _end) = range.split_once('-')?;
+    let total = total.trim();
+    let total = if total == "*" {
+        None
+    } else {
+        Some(total.parse().ok()?)
+    };
+    Some((start.trim().parse().ok()?, total))
+}
+
+/// 文件内容的 md5(十六进制小写)。在下载线程上同步跑一遍: 直链给的文件量级
+/// (MP3 几 MB / 无损几十 MB)读一遍是几十毫秒, 换一道"不是坏文件"的硬判据值得。
+fn file_md5_hex(path: &Path) -> std::io::Result<String> {
+    use md5::Digest as _;
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = md5::Md5::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+// ---------------------------------------------------------------------------
 // 缓存键: 最近一次取链用的音质(进程内旁路)
 // ---------------------------------------------------------------------------
 
@@ -373,15 +533,57 @@ impl AudioCache {
     /// (下完再播)与 `ncm-cli play` 都走那条路。残片也要先清, 否则会从旧数据接着解码。
     fn prepare_part(part: &Path) -> Result<(), ProviderError> {
         let _ = std::fs::remove_file(part);
+        PartMeta::remove(part);
         std::fs::File::create(part)
             .map_err(|e| ProviderError::internal(format!("创建缓存临时文件失败: {e}")))?;
         Ok(())
     }
 
-    /// 准备"边下边播": 清掉旧 `.part`、创建空文件, 立刻返回可读路径。
+    /// 准备**可续传**的 `.part`(只给 [`Self::start_progressive`] 用):
+    /// 已有字节且 sidecar 写得清 ⇒ 原封不动保留(下次带 `Range` 接上);
+    /// 否则(没有文件 / 文件空 / 没有身份记录)⇒ 截空 + 丢掉 sidecar, 从 0 重下。
+    ///
+    /// “没有身份记录”也算不可续: 旧版本留下的裸残片不知道对应哪份文件,
+    /// 拿它拼新直链就是静默坏文件(见 [`PartMeta`])。
+    fn prepare_resumable_part(part: &Path) -> Result<(), ProviderError> {
+        let resumable = std::fs::metadata(part)
+            .map(|m| m.len() > 0)
+            .unwrap_or(false)
+            && PartMeta::read(part).is_some();
+        if resumable {
+            return Ok(());
+        }
+        let _ = std::fs::remove_file(part);
+        PartMeta::remove(part);
+        std::fs::File::create(part)
+            .map_err(|e| ProviderError::internal(format!("创建缓存临时文件失败: {e}")))?;
+        Ok(())
+    }
+
+    /// `.part` 现有长度(取不到 ⇒ 0).
+    fn part_len(part: &Path) -> u64 {
+        std::fs::metadata(part).map(|m| m.len()).unwrap_or(0)
+    }
+
+    /// 把 `.part` 截成空文件并丢掉 sidecar。
+    ///
+    /// 用 `write + truncate`(不 remove/不重命名): 播放线程可能正开着这个 inode,
+    /// Linux 下 remove 后它还在读旧内容, 而我们要的是"长度归零 ⇒ 从 0 重下"。
+    fn reset_part(part: &Path) -> std::io::Result<()> {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(part)?;
+        PartMeta::remove(part);
+        Ok(())
+    }
+
+    /// 准备"边下边播": 没有残片就建空 `.part`, 有**可信**残片就保留等下续传, 立刻返回可读路径。
     ///
     /// 真正的字节由 [`Self::download_progressive`] 在后台写入。
     /// 先创建空文件是必须的: 播放线程可能在第一个字节到达前就 open。
+    /// 残片保留与否看 [`Self::prepare_resumable_part`](取消不删残片, 下次从 N 接着下)。
     /// `level` 参与键(见 [`Self::path_for_level`]).
     ///
     /// **同 key(`final_path` 相同)单飞**: 已经有在飞下载时不再 `remove`/`create` 同一个
@@ -410,7 +612,7 @@ impl AudioCache {
             // 已收尾(成功/失败)但条目还没来得及摘 ⇒ 当没有
             table.remove(&final_path);
         }
-        Self::prepare_part(&part_path)?;
+        Self::prepare_resumable_part(&part_path)?;
         let fetch = ProgressiveFetch {
             part_path,
             final_path: final_path.clone(),
@@ -437,7 +639,9 @@ impl AudioCache {
     /// 同 [`Self::download_progressive`], 但每写一块前问一次 `cancelled`。
     ///
     /// 取消的语义是"这次起播已经被后来的取代"(FFI 侧用下载代际实现): 立刻停下,
-    /// 删残片、置 `done`、返回不可重试的错误 —— 不把已取消的下载算成网络故障。
+    /// **保留残片**(下次起播从已有长度续传)、置 `done`、返回不可重试的错误 ——
+    /// 不把已取消的下载算成网络故障。真失败(网络错/内容不对/太小)仍然删残片,
+    /// 两者以前同路都是删, 现在由 `finish_part` 的 `keep_part` 区分。
     /// 只有**领跑者**(`fetch.leader`)能调本函数: 复用者再下一遍会二次截断同一个 `.part`。
     pub async fn download_progressive_cancellable(
         &self,
@@ -456,31 +660,80 @@ impl AudioCache {
             done: Arc::clone(&fetch.done),
         };
         let result = Self::stream_to_part_with_retry(url, &fetch.part_path, cancelled).await;
+        // 取消(用户切歌)与真失败必须分路: 前者留残片好续传, 后者残片不可信。
+        let keep_part = cancelled();
         // 注意: 此时播放线程**正开着** .part。Linux/macOS 允许 rename 打开中的文件;
         // Windows 不允许, 所以桌面 Windows 仍走"下完再播"的旧通道(见 ncm-ffi)。
-        Self::finish_part(&fetch.part_path, &fetch.final_path, result)
+        Self::finish_part(&fetch.part_path, &fetch.final_path, result, keep_part)
     }
 
     /// `.part` 收尾(两条下载路径共用, 口径必须一致):
-    /// 够大 ⇒ rename 成正式缓存文件; 太小/失败 ⇒ 删残片并报错。
+    /// 够大 ⇒ rename 成正式缓存文件; 太小/真失败 ⇒ 删残片并报错;
+    /// **取消**(`keep_part`) ⇒ 留残片(连带 sidecar)好让下次续传。
+    ///
+    /// `size` 是**文件总长**(不是本次写入字节数, 见 [`Self::stream_to_part`])。
     fn finish_part(
         part: &Path,
         final_path: &Path,
         result: Result<u64, ProviderError>,
+        keep_part: bool,
     ) -> Result<PathBuf, ProviderError> {
         match result {
-            Ok(size) if size >= MIN_VALID_AUDIO_BYTES => std::fs::rename(part, final_path)
-                .map(|()| final_path.to_path_buf())
-                .map_err(|e| ProviderError::internal(format!("缓存落盘失败: {e}"))),
+            Ok(size) if size >= MIN_VALID_AUDIO_BYTES => {
+                let renamed = std::fs::rename(part, final_path)
+                    .map(|()| final_path.to_path_buf())
+                    .map_err(|e| ProviderError::internal(format!("缓存落盘失败: {e}")));
+                // 正式文件就位后 sidecar 没有意义了(以后要续传的是新的 `.part`)
+                if renamed.is_ok() {
+                    PartMeta::remove(part);
+                }
+                renamed
+            }
             Ok(size) => {
                 let _ = std::fs::remove_file(part);
+                PartMeta::remove(part);
                 Err(DownloadFailure::TooSmall(size).to_provider_error())
+            }
+            Err(e) if keep_part => {
+                // 取消: 已写的字节就是下次续传的起点(身份记录已在 stream_to_part 写进 sidecar)
+                eprintln!(
+                    "[cache] download cancelled, keep {} bytes of {} for resume",
+                    Self::part_len(part),
+                    part.display()
+                );
+                Err(e)
             }
             Err(e) => {
                 let _ = std::fs::remove_file(part);
+                PartMeta::remove(part);
                 Err(e)
             }
         }
+    }
+
+    /// 收尾前的**完整性门**: 总长必须等于服务端声明的长度, 有 md5 时再校内容。
+    ///
+    /// 这是续传的兑价条件: 没有这一道, "续传只补了几十 KB" 会被 `MIN_VALID_AUDIO_BYTES`
+    /// 判成合格(文件比声明短), 或者把两份不同文件的字节拼成一个能播的坏文件。
+    fn verify_completed_part(part: &Path, meta: &PartMeta) -> Result<(), ProviderError> {
+        let len = Self::part_len(part);
+        if meta.total > 0 && len != meta.total {
+            return Err(ProviderError::internal(format!(
+                "音频文件不完整: 只有 {len} 字节, 直链声明 {} 字节",
+                meta.total
+            )));
+        }
+        if let Some(expected) = meta.md5.as_deref() {
+            let actual = file_md5_hex(part)
+                .map_err(|e| ProviderError::internal(format!("校验缓存临时文件失败: {e}")))?;
+            if !actual.eq_ignore_ascii_case(expected) {
+                return Err(ProviderError::internal(format!(
+                    "音频文件 md5 不符(期望 {} , 实际 {actual}): 残片与直链不是同一份字节",
+                    expected
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// 下载失败重试一次(只重试 `retryable` 的失败).
@@ -519,6 +772,17 @@ impl AudioCache {
     /// 返回 `(错误, 是否可重试)`: 可重试与否在 [`DownloadFailure::retryable`] 里定,
     /// 传输层错误(reqwest)一律视为可重试 —— 它们几乎都是瞬时抖动。
     /// `cancelled` 每块之前问一次(见 [`AudioCache::download_progressive_cancellable`]).
+    ///
+    /// **续传状态机**(a10; `.part` 已有 N 字节且 sidecar 身份可读时发 `Range: bytes=N-`):
+    /// - `206` 且 `Content-Range` 起点 == N 且身份相同(`same_entity`)⇒ append 接上;
+    /// - `200`(服务端忽略 Range)⇒ 截断重写(append 会让文件变成 N+总长);
+    /// - `206` 但起点不符 / 身份变了 ⇒ 丢残片 + 返回可重试错(让重试链从 0 重发,
+    ///   不能拿"从别处开始"的 body 写进 0 偏移);
+    /// - `416`(残片比服务端文件还长; 典型来路: 取消恰好落在最后一块写完、rename 之前)⇒
+    ///   同样丢残片 + 可重试, 否则这首每次起播都 416 永远播不了。
+    ///
+    /// 返回值是**文件总长**而不是本次写入字节数 —— 续传只补几十 KB 时用后者会被
+    /// [`MIN_VALID_AUDIO_BYTES`] 误判成"太小"。
     #[allow(clippy::type_complexity)]
     async fn stream_to_part(
         url: &str,
@@ -534,9 +798,17 @@ impl AudioCache {
         let client = http_client().map_err(|e| (e, false))?;
         // 兜底再升一次 https: 调用方可能直接传了上游给的明文直链(桌面旧路径)
         let url = prefer_https(url);
-        let resp = client
+        // 续传前提: 已有字节 + 可读的身份。没有身份 = 不知道残片对应哪份文件 ⇒ 从 0 下。
+        let previous = PartMeta::read(part);
+        let existing = Self::part_len(part);
+        let mut resume_from = if previous.is_some() { existing } else { 0 };
+        let mut request = client
             .get(&url)
-            .header(reqwest::header::REFERER, DOWNLOAD_REFERER)
+            .header(reqwest::header::REFERER, DOWNLOAD_REFERER);
+        if resume_from > 0 {
+            request = request.header(reqwest::header::RANGE, format!("bytes={resume_from}-"));
+        }
+        let resp = request
             .send()
             .await
             .map_err(|e| (ProviderError::network(format!("下载请求失败: {e}")), true))?;
@@ -551,23 +823,125 @@ impl AudioCache {
             .get("server")
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
+        // 416: 残片长度 >= 服务端文件长。先清空残片再报可重试错 —— 重试链会发一个不带
+        // Range 的请求从 0 重下。
+        if status == 416 && resume_from > 0 {
+            let _ = Self::reset_part(part);
+            return Err((
+                ProviderError::network(format!(
+                    "续传区间越界(http 416): 残片 {resume_from} 字节不小于服务端文件长, 已丢弃残片重下"
+                )),
+                true,
+            ));
+        }
         if let Err(failure) = classify_http(status, content_type.as_deref(), server.as_deref()) {
             return Err((failure.to_provider_error(), failure.retryable()));
+        }
+        let range_header = resp
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok());
+        let content_range = range_header.and_then(parse_content_range);
+        let content_length = resp
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok());
+        let header_text = |name: &str| {
+            resp.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(|v| v.trim().trim_matches('"').to_string())
+                .filter(|v| !v.is_empty())
+        };
+        // 总长: 206 只信 `Content-Range` 的总长(Content-Length 只是这一段的长度), 其余信 Content-Length。
+        let mut total = match (status, content_range) {
+            (206, Some((_, Some(total)))) => total,
+            (206, _) => 0,
+            _ => content_length.unwrap_or(0),
+        };
+        let fresh = PartMeta {
+            total,
+            etag: header_text("etag"),
+            md5: header_text("x-nos-meta-origin-md5"),
+            started_unix: now_unix(),
+        };
+        if resume_from > 0 {
+            // 上面已经确认过 previous 存在(`resume_from > 0` 的前提)
+            let previous = previous.as_ref().expect("resume_from>0 时一定有 sidecar");
+            if status == 206 {
+                let range_start = content_range.map(|(start, _)| start);
+                if range_start != Some(resume_from) {
+                    // body 从别处开始: 接不上, 丢残片让重试链从 0 重下
+                    let _ = Self::reset_part(part);
+                    return Err((
+                        ProviderError::network(format!(
+                            "续传响应起点不符(请求 {resume_from}, 响应 {range_start:?}), 已丢弃残片重下"
+                        )),
+                        true,
+                    ));
+                }
+                if !previous.same_entity(&fresh) {
+                    // 旧残片 + 新直链 = 静默坏文件: 已写的字节也一并丢掉
+                    let _ = Self::reset_part(part);
+                    return Err((
+                        ProviderError::internal(format!(
+                            "缓存残片与直链不是同一份文件(总长/ETag/md5 不符: {} → {}), 已丢弃残片重下",
+                            previous.total, fresh.total
+                        )),
+                        true,
+                    ));
+                }
+                // 总长未知则沿用残片记下的那个(收尾校验还要用)
+                if total == 0 {
+                    total = previous.total;
+                }
+            } else {
+                // 200: 服务端忽略 Range, body 从 0 开始 ⇒ 截断重写
+                if let Err(e) = Self::reset_part(part) {
+                    return Err((
+                        ProviderError::internal(format!("缓存文件写入失败: {e}")),
+                        false,
+                    ));
+                }
+                resume_from = 0;
+            }
+        }
+        let identity = PartMeta {
+            total,
+            started_unix: if resume_from > 0 {
+                previous
+                    .as_ref()
+                    .map(|p| p.started_unix)
+                    .filter(|t| *t > 0)
+                    .unwrap_or_else(now_unix)
+            } else {
+                now_unix()
+            },
+            ..fresh
+        };
+        // 身份先落盘再写字节: 中途崩了也还能用这份身份判断残片能不能续
+        if let Err(e) = identity.write(part) {
+            eprintln!("[cache] 写续传 sidecar 失败(本次照下, 只是下次不续传): {e}");
         }
         // 每块之前问一次取消: 响应头到手后到首包之间也可能已经过期
         if cancelled() {
             return Err(cancelled_error());
         }
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .truncate(true)
-            .open(part)
-            .map_err(|e| {
-                (
-                    ProviderError::internal(format!("缓存文件写入失败: {e}")),
-                    false,
-                )
-            })?;
+        let mut file = if resume_from > 0 {
+            std::fs::OpenOptions::new().append(true).open(part)
+        } else {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(part)
+        }
+        .map_err(|e| {
+            (
+                ProviderError::internal(format!("缓存文件写入失败: {e}")),
+                false,
+            )
+        })?;
         let mut stream = resp.bytes_stream();
         // 首包单独限时: 连上了但 CDN 迟迟不给 body(或被劫持成"等跳转"页)时尽早失败
         let first = match tokio::time::timeout(FIRST_CHUNK_TIMEOUT, stream.next()).await {
@@ -586,7 +960,6 @@ impl AudioCache {
                 Err(e) => return Err((ProviderError::network(format!("读取首包失败: {e}")), true)),
             },
         };
-        let mut total = 0u64;
         if let Some(chunk) = first {
             file.write_all(&chunk).map_err(|e| {
                 (
@@ -600,7 +973,6 @@ impl AudioCache {
                     false,
                 )
             })?;
-            total += chunk.len() as u64;
         }
         while let Some(chunk) = stream.next().await {
             if cancelled() {
@@ -626,9 +998,14 @@ impl AudioCache {
                     false,
                 )
             })?;
-            total += chunk.len() as u64;
         }
-        Ok(total)
+        drop(file);
+        // 完整性门: 总长/md5 不对就不"凑合当满分" —— 丢残片, 让重试链从 0 再下一遍
+        if let Err(e) = Self::verify_completed_part(part, &identity) {
+            let _ = Self::reset_part(part);
+            return Err((e, true));
+        }
+        Ok(Self::part_len(part))
     }
 
     /// 下载到临时文件后原子改名; 已存在则直接返回.
@@ -654,7 +1031,7 @@ impl AudioCache {
         Self::prepare_part(&part)?;
         // 前台路径(等下载完才播)没有取消语义: Windows 侧本次播放就在等它
         let result = Self::stream_to_part_with_retry(url, &part, &|| false).await;
-        Self::finish_part(&part, &final_path, result)
+        Self::finish_part(&part, &final_path, result, false)
     }
 }
 
@@ -733,7 +1110,12 @@ impl AudioCache {
         };
         for entry in dir.flatten() {
             let path = entry.path();
-            let partial = path.extension().and_then(|e| e.to_str()) == Some("part");
+            let ext = path.extension().and_then(|e| e.to_str());
+            // 续传 sidecar(`<part>.meta`)不是音频, 也不算配额里的字节
+            if ext == Some("meta") {
+                continue;
+            }
+            let partial = ext == Some("part");
             if partial && !include_partial {
                 continue;
             }
@@ -846,6 +1228,10 @@ impl AudioCache {
             }
             match std::fs::remove_file(&path) {
                 Ok(()) => {
+                    // 残片被淘汰时连身份记录一起清(否则目录里攒一堆孤儿 `.meta`)
+                    if path.extension().and_then(|e| e.to_str()) == Some("part") {
+                        PartMeta::remove(&path);
+                    }
                     removed += 1;
                     freed += size;
                     total = total.saturating_sub(size);
@@ -1415,6 +1801,30 @@ mod tests {
         assert_eq!(r.total_bytes, 100 * 1024);
     }
 
+    /// 淘汰残片时连 sidecar 一起清: 否则目录里攒一堆孤儿 `.meta`(只有字节, 没人读)。
+    #[test]
+    fn evicting_part_drops_its_meta() {
+        let tmp = TempDir::new("quota-part-meta");
+        write_track(&tmp.0, "1.mp3", 100);
+        write_track(&tmp.0, "2.mp3.part", 100);
+        PartMeta {
+            total: 100 * 1024,
+            etag: Some("e".to_string()),
+            md5: None,
+            started_unix: 1,
+        }
+        .write(&tmp.0.join("2.mp3.part"))
+        .unwrap();
+        let cache = AudioCache::open(&tmp.0).unwrap();
+        let r = cache.enforce_limit(50 * 1024, None).unwrap();
+        assert_eq!(r.removed, 2, "完成文件与残片都要被淘汰");
+        assert!(!tmp.0.join("2.mp3.part").exists());
+        assert!(
+            !PartMeta::path_for(&tmp.0.join("2.mp3.part")).exists(),
+            "残片走了, 身份记录不能留下"
+        );
+    }
+
     /// 正在播放那一首的 `.part` 绝不能删: 删了就是当场没声音(keep_track_id 的验收口径).
     #[test]
     fn enforce_limit_never_evicts_playing_part() {
@@ -1429,5 +1839,592 @@ mod tests {
         assert!(tmp.0.join("5.mp3.part").exists(), "正在播放的 .part 不能删");
         assert!(!tmp.0.join("6.mp3").exists());
         assert_eq!(r.removed, 1);
+    }
+
+    // ---------------- a10: Range 续传(本地假 CDN, 不联网) ----------------
+    //
+    // 服务端行为已实测(`.pi/plans/c6-range-probe-20261129.md`): `bytes=N-` → 206 +
+    // `Content-Range`, 越界 → 416, **HEAD 不报 `Accept-Ranges`(别拿 HEAD 判)**。
+    // 这里用裸 `TcpListener` 手写 HTTP 把线上那几态在离线环境里重演一遍
+    // (写法沿用 `plugins/transport_tests.rs` / `netease/tests/cloud.rs` 的假服务)。
+
+    /// 假 CDN 的应答口径
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum RangeMode {
+        /// 永远 200 + 全量 body(服务端/中间代理忽略 Range 的形态)
+        Ignore,
+        /// 对象存储的正常行为: 有 Range 就 206 + `Content-Range`, 起点越界就 416
+        Honor,
+    }
+
+    /// 一次请求的请求行 + 头(键小写)
+    #[derive(Debug, Clone)]
+    struct ReqHead {
+        request_line: String,
+        headers: HashMap<String, String>,
+    }
+
+    impl ReqHead {
+        fn header(&self, name: &str) -> Option<&str> {
+            self.headers
+                .get(&name.to_ascii_lowercase())
+                .map(String::as_str)
+        }
+
+        /// `Range: bytes=N-` → N(没带/看不懂 ⇒ None)
+        fn range_start(&self) -> Option<u64> {
+            self.header("range")?
+                .trim()
+                .strip_prefix("bytes=")?
+                .split_once('-')?
+                .0
+                .parse()
+                .ok()
+        }
+    }
+
+    struct CdnSpec {
+        body: Vec<u8>,
+        mode: RangeMode,
+        etag: String,
+        /// 响应里的 `x-nos-meta-origin-md5`(默认 = body 的 md5)
+        md5: String,
+        /// 声明给客户端的"文件总长"。None ⇒ body 长度; 更长 ⇒ 客户端必须判"不完整"
+        declared_total: Option<u64>,
+        /// 每次 write 的字节数(小 ⇒ 客户端拿到多块)
+        chunk: usize,
+        /// 每块之间歇 200µs: 取消用例靠它在下载中途插进来
+        slow: bool,
+    }
+
+    impl CdnSpec {
+        fn new(body: Vec<u8>, mode: RangeMode) -> Self {
+            let md5 = md5_of(&body);
+            Self {
+                body,
+                mode,
+                etag: md5.clone(),
+                md5,
+                declared_total: None,
+                chunk: 4 * 1024,
+                slow: false,
+            }
+        }
+    }
+
+    struct FakeCdn {
+        url: String,
+        etag: String,
+        md5: String,
+        log: Arc<Mutex<Vec<ReqHead>>>,
+        stop: Arc<AtomicBool>,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl FakeCdn {
+        fn requests(&self) -> Vec<ReqHead> {
+            self.log.lock().unwrap().clone()
+        }
+    }
+
+    impl Drop for FakeCdn {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Release);
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    fn spawn_cdn(spec: CdnSpec) -> FakeCdn {
+        use std::io::Write as _;
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("绑定本地端口");
+        listener.set_nonblocking(true).expect("设非阻塞");
+        let addr = listener.local_addr().expect("取本地端口");
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let etag = spec.etag.clone();
+        let md5 = spec.md5.clone();
+        let log_in_server = Arc::clone(&log);
+        let stop_in_server = Arc::clone(&stop);
+        let handle = std::thread::spawn(move || {
+            while !stop_in_server.load(Ordering::Acquire) {
+                let (mut stream, _) = match listener.accept() {
+                    Ok(pair) => pair,
+                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                        continue;
+                    }
+                    Err(_) => break,
+                };
+                stream.set_nonblocking(false).expect("设阻塞");
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .expect("设读超时");
+                let head = read_request_head(&mut stream);
+                let response = build_cdn_response(&spec, &head);
+                for piece in response.chunks(spec.chunk.max(1)) {
+                    if stream.write_all(piece).is_err() {
+                        break; // 客户端可能已经取消并断开
+                    }
+                    if spec.slow {
+                        std::thread::sleep(std::time::Duration::from_micros(200));
+                    }
+                }
+                let _ = stream.flush();
+                log_in_server.lock().unwrap().push(head);
+            }
+        });
+        FakeCdn {
+            url: format!("http://{addr}/a.mp3"),
+            etag,
+            md5,
+            log,
+            stop,
+            handle: Some(handle),
+        }
+    }
+
+    fn read_request_head(stream: &mut std::net::TcpStream) -> ReqHead {
+        use std::io::Read as _;
+        let mut raw = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !raw.windows(4).any(|w| w == b"\r\n\r\n") {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => raw.extend_from_slice(&buf[..n]),
+            }
+        }
+        let text = String::from_utf8_lossy(&raw).to_string();
+        let mut lines = text.split("\r\n");
+        let request_line = lines.next().unwrap_or_default().to_string();
+        let headers = lines
+            .filter_map(|line| line.split_once(':'))
+            .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
+            .collect();
+        ReqHead {
+            request_line,
+            headers,
+        }
+    }
+
+    fn build_cdn_response(spec: &CdnSpec, head: &ReqHead) -> Vec<u8> {
+        let total = spec.declared_total.unwrap_or(spec.body.len() as u64);
+        let asked = match spec.mode {
+            RangeMode::Honor => head.range_start(),
+            RangeMode::Ignore => None,
+        };
+        let start = asked.unwrap_or(0);
+        if asked.is_some() && start >= spec.body.len() as u64 {
+            // 越界(实测线上就是这个形状)
+            return format!(
+                "HTTP/1.1 416 Requested Range Not Satisfiable\r\nContent-Length: 0\r\n\
+                 Content-Range: bytes */{total}\r\nETag: \"{}\"\r\nConnection: close\r\n\r\n",
+                spec.etag
+            )
+            .into_bytes();
+        }
+        let slice = &spec.body[start as usize..];
+        let partial = spec.declared_total.is_some() || asked.is_some();
+        let mut head_text = if partial {
+            format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Type: audio/mpeg\r\nContent-Length: {}\r\n\
+                 Content-Range: bytes {}-{}/{total}\r\nAccept-Ranges: bytes\r\n",
+                slice.len(),
+                start,
+                start + slice.len() as u64 - 1
+            )
+        } else {
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: {}\r\n",
+                slice.len()
+            )
+        };
+        head_text.push_str(&format!("ETag: \"{}\"\r\n", spec.etag));
+        if !spec.md5.is_empty() {
+            head_text.push_str(&format!("x-nos-meta-origin-md5: {}\r\n", spec.md5));
+        }
+        head_text.push_str("Connection: close\r\n\r\n");
+        let mut out = head_text.into_bytes();
+        out.extend_from_slice(slice);
+        out
+    }
+
+    /// 确定性伪随机音频字节(长度/内容都可复现, 便于"逐字节相同"断言)
+    fn cdn_body(len: usize, salt: u8) -> Vec<u8> {
+        (0..len)
+            .map(|i| ((i as u64 * 31 + salt as u64 * 17 + (i as u64 >> 8)) % 251) as u8)
+            .collect()
+    }
+
+    fn md5_of(bytes: &[u8]) -> String {
+        use md5::Digest as _;
+        let mut hasher = md5::Md5::new();
+        hasher.update(bytes);
+        format!("{:x}", hasher.finalize())
+    }
+
+    /// 先下到一个阈值就"切歌"(取消), 返回保留下来的残片长度。
+    async fn cancel_midway(
+        cache: &AudioCache,
+        track_id: u64,
+        url: &str,
+        threshold: u64,
+    ) -> (PathBuf, u64) {
+        let fetch = cache
+            .start_progressive(track_id, url, Some("exhigh"))
+            .unwrap();
+        let part = fetch.part_path.clone();
+        let probe = part.clone();
+        let cancelled = move || AudioCache::part_len(&probe) >= threshold;
+        let err = cache
+            .download_progressive_cancellable(url, fetch, &cancelled)
+            .await
+            .expect_err("取消必须报错");
+        assert_eq!(err.kind, ncm_provider::ProviderErrorKind::Internal);
+        let kept = AudioCache::part_len(&part);
+        (part, kept)
+    }
+
+    /// a10 主判据: 取消保留残片, 下次起播带 `Range: bytes=N-` 续传, 拼出来的文件与
+    /// 一次性下载**逐字节相同**(收尾的 md5 门顺带证明这一点)。
+    #[tokio::test]
+    async fn resume_after_cancel_sends_range_and_matches_full_download() {
+        let body = cdn_body(512 * 1024, 1);
+        let mut spec = CdnSpec::new(body.clone(), RangeMode::Honor);
+        spec.slow = true;
+        let cdn = spawn_cdn(spec);
+        let tmp = TempDir::new("a10-resume");
+        let cache = AudioCache::open(&tmp.0).unwrap();
+
+        let threshold = 128 * 1024;
+        let (part, kept) = cancel_midway(&cache, 21, &cdn.url, threshold).await;
+        assert!(
+            (threshold..body.len() as u64).contains(&kept),
+            "取消后残片必须原样保留(128KiB..总长), 实际 {kept}"
+        );
+        assert!(
+            std::fs::metadata(PartMeta::path_for(&part)).is_ok(),
+            "取消后要留下身份 sidecar, 否则下次没法判能不能续"
+        );
+
+        let second = cache
+            .start_progressive(21, &cdn.url, Some("exhigh"))
+            .unwrap();
+        assert_eq!(second.part_path, part, "续传必须用同一个 .part");
+        assert_eq!(
+            AudioCache::part_len(&part),
+            kept,
+            "start_progressive 不能清空已有残片"
+        );
+        let final_path = cache.download_progressive(&cdn.url, second).await.unwrap();
+
+        assert_eq!(
+            std::fs::read(&final_path).unwrap(),
+            body,
+            "续传结果必须与一次性下载逐字节相同"
+        );
+        let log = cdn.requests();
+        assert_eq!(log.len(), 2, "只有一次取消 + 一次续传");
+        assert!(
+            log[0].request_line.starts_with("GET /a.mp3"),
+            "{}",
+            log[0].request_line
+        );
+        assert!(
+            log[0].range_start().is_none(),
+            "第一次是全新下载, 不该带 Range"
+        );
+        assert_eq!(
+            log[1].range_start(),
+            Some(kept),
+            "第二次必须从残片末尾接着下"
+        );
+        assert!(!part.exists(), "成功后 .part 改名成正式缓存");
+        assert!(
+            std::fs::metadata(PartMeta::path_for(&part)).is_err(),
+            "成功收尾后 sidecar 要清掉"
+        );
+    }
+
+    /// 服务端忽略 Range 回 200 ⇒ 必须截断重写(append 会得到 N+总长 的坏文件)。
+    #[tokio::test]
+    async fn server_ignoring_range_restarts_from_zero() {
+        let body = cdn_body(256 * 1024, 2);
+        let mut source_spec = CdnSpec::new(body.clone(), RangeMode::Honor);
+        source_spec.slow = true;
+        let source = spawn_cdn(source_spec);
+        let tmp = TempDir::new("a10-ignore-range");
+        let cache = AudioCache::open(&tmp.0).unwrap();
+
+        let (_, kept) = cancel_midway(&cache, 22, &source.url, 128 * 1024).await;
+        assert!(kept > 0);
+
+        // 换一个"不认 Range"的 node 续传(缓存键只看 track+level, 换端口仍命中同一个 .part)
+        let stubborn = spawn_cdn(CdnSpec::new(body.clone(), RangeMode::Ignore));
+        let fetch = cache
+            .start_progressive(22, &stubborn.url, Some("exhigh"))
+            .unwrap();
+        let final_path = cache
+            .download_progressive(&stubborn.url, fetch)
+            .await
+            .unwrap();
+
+        let got = std::fs::read(&final_path).unwrap();
+        assert_eq!(
+            got.len(),
+            body.len(),
+            "200 必须截断重写, 不能把全量 body 追在残片后面变成 2 倍长"
+        );
+        assert_eq!(got, body);
+        let log = stubborn.requests();
+        assert_eq!(
+            log[0].range_start(),
+            Some(kept),
+            "客户端会先试续传(它没法知道对面不认 Range, HEAD 也看不出来)"
+        );
+        assert_eq!(
+            log.len(),
+            1,
+            "200 的 body 从 0 开始, 截断后直接用掉即可, 不该再丢残片重试一次"
+        );
+    }
+
+    /// 416(残片比服务端文件还长; 取消恰好落在最后一块写完、rename 之前)⇒ 清空残片重下。
+    #[tokio::test]
+    async fn out_of_range_416_clears_part_then_redownloads() {
+        let body = cdn_body(128 * 1024, 3);
+        let cdn = spawn_cdn(CdnSpec::new(body.clone(), RangeMode::Honor));
+        let tmp = TempDir::new("a10-416");
+        let cache = AudioCache::open(&tmp.0).unwrap();
+
+        let part = cache
+            .path_for_level(23, &cdn.url, Some("exhigh"))
+            .with_extension("part");
+        std::fs::write(&part, vec![0xAA; 200 * 1024]).unwrap();
+        PartMeta {
+            total: body.len() as u64,
+            etag: Some(cdn.etag.clone()),
+            md5: Some(cdn.md5.clone()),
+            started_unix: 1,
+        }
+        .write(&part)
+        .unwrap();
+
+        let fetch = cache
+            .start_progressive(23, &cdn.url, Some("exhigh"))
+            .unwrap();
+        assert_eq!(fetch.part_path, part, "有残片时必须保留");
+        assert_eq!(
+            AudioCache::part_len(&part),
+            200 * 1024,
+            "start_progressive 不得清空已有残片"
+        );
+        let final_path = cache.download_progressive(&cdn.url, fetch).await.unwrap();
+
+        assert_eq!(std::fs::read(&final_path).unwrap(), body);
+        let log = cdn.requests();
+        assert_eq!(log.len(), 2, "416 之后必须重试一次");
+        assert_eq!(log[0].range_start(), Some(200 * 1024));
+        assert!(
+            log[1].range_start().is_none(),
+            "清空残片后的重试不得再带 Range(否则又是 416)"
+        );
+    }
+
+    /// 直链换了文件(md5/ETag 变、长度相同)⇒ 残片被丢、完整重下, 不能新旧拼接。
+    #[tokio::test]
+    async fn changed_identity_discards_part_and_redownloads() {
+        let body_a = cdn_body(256 * 1024, 4);
+        // 同长度的另一份文件: 只有身份(md5/ETag)能发现, 总长相同骗不过去
+        let mut body_b = body_a.clone();
+        for byte in &mut body_b[..64 * 1024] {
+            *byte ^= 0xFF;
+        }
+        assert_eq!(body_a.len(), body_b.len());
+
+        let mut spec_a = CdnSpec::new(body_a.clone(), RangeMode::Honor);
+        spec_a.slow = true;
+        let old_node = spawn_cdn(spec_a);
+        let tmp = TempDir::new("a10-identity");
+        let cache = AudioCache::open(&tmp.0).unwrap();
+
+        let (_, kept) = cancel_midway(&cache, 24, &old_node.url, 128 * 1024).await;
+        assert!(kept > 0);
+
+        // 新 node 不下发 `x-nos-meta-origin-md5`(只有 ETag): 收尾的 md5 门这次帮不上忙,
+        // 能发现"换文件了"的只有续传前的身份比对
+        let mut spec_b = CdnSpec::new(body_b.clone(), RangeMode::Honor);
+        spec_b.md5 = String::new();
+        let new_node = spawn_cdn(spec_b);
+        let fetch = cache
+            .start_progressive(24, &new_node.url, Some("exhigh"))
+            .unwrap();
+        let final_path = cache
+            .download_progressive(&new_node.url, fetch)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            std::fs::read(&final_path).unwrap(),
+            body_b,
+            "换文件后必须是完整的新文件, 不能拿旧残片头部拼新直链尾部"
+        );
+        let log = new_node.requests();
+        assert_eq!(
+            log.len(),
+            2,
+            "身份不符 ⇒ 丢残片 + 重发一个不带 Range 的请求"
+        );
+        assert_eq!(log[0].range_start(), Some(kept));
+        assert!(log[1].range_start().is_none());
+    }
+
+    /// 没有身份记录的裸残片(旧版本留下的)一律丢: 不知道它对应哪份文件就不能拼。
+    #[tokio::test]
+    async fn part_without_sidecar_is_redownloaded_from_zero() {
+        let body = cdn_body(128 * 1024, 5);
+        let cdn = spawn_cdn(CdnSpec::new(body.clone(), RangeMode::Honor));
+        let tmp = TempDir::new("a10-no-sidecar");
+        let cache = AudioCache::open(&tmp.0).unwrap();
+        let part = cache
+            .path_for_level(25, &cdn.url, Some("exhigh"))
+            .with_extension("part");
+        std::fs::write(&part, vec![0x5A; 100 * 1024]).unwrap();
+
+        let fetch = cache
+            .start_progressive(25, &cdn.url, Some("exhigh"))
+            .unwrap();
+        let final_path = cache.download_progressive(&cdn.url, fetch).await.unwrap();
+
+        assert_eq!(std::fs::read(&final_path).unwrap(), body);
+        assert!(
+            cdn.requests()[0].range_start().is_none(),
+            "无身份残片必须丢掉从 0 下, 不许续传"
+        );
+    }
+
+    /// 总长不符不冒充满分: 直链声明 192KiB 却只给 128KiB ⇒ 判不完整, 残片删掉。
+    #[tokio::test]
+    async fn short_body_against_declared_total_is_rejected() {
+        let body = cdn_body(128 * 1024, 6);
+        let mut spec = CdnSpec::new(body.clone(), RangeMode::Honor);
+        spec.declared_total = Some(body.len() as u64 + 64 * 1024);
+        let cdn = spawn_cdn(spec);
+        let tmp = TempDir::new("a10-short");
+        let cache = AudioCache::open(&tmp.0).unwrap();
+
+        let fetch = cache
+            .start_progressive(26, &cdn.url, Some("exhigh"))
+            .unwrap();
+        let part = fetch.part_path.clone();
+        let err = cache
+            .download_progressive(&cdn.url, fetch)
+            .await
+            .expect_err("总长不符必须失败");
+        assert!(
+            err.detail.contains("不完整"),
+            "错误要说清是总长不符: {}",
+            err.detail
+        );
+        assert!(!part.exists(), "总长不符的残片不能留着冒充缓存");
+    }
+
+    /// md5 不符(长度相同)⇒ 判坏文件、不落盘 —— 这是"残片与新直链拼错"的最后一道网。
+    #[tokio::test]
+    async fn md5_mismatch_is_rejected_not_cached() {
+        let body = cdn_body(128 * 1024, 7);
+        let mut spec = CdnSpec::new(body.clone(), RangeMode::Honor);
+        // 同长度、内容不同的文件: 只有 md5 能发现
+        spec.md5 = md5_of(&cdn_body(128 * 1024, 8));
+        let cdn = spawn_cdn(spec);
+        let tmp = TempDir::new("a10-md5");
+        let cache = AudioCache::open(&tmp.0).unwrap();
+
+        let fetch = cache
+            .start_progressive(27, &cdn.url, Some("exhigh"))
+            .unwrap();
+        let part = fetch.part_path.clone();
+        let err = cache
+            .download_progressive(&cdn.url, fetch)
+            .await
+            .expect_err("md5 不符必须失败");
+        assert!(err.detail.contains("md5"), "{}", err.detail);
+        assert!(!part.exists(), "坏文件不能留在缓存目录里");
+        assert!(cache
+            .cached_with_level(27, &cdn.url, Some("exhigh"))
+            .is_none());
+    }
+
+    /// sidecar 的读写与身份判定规则(纯函数, 不联网)。
+    #[test]
+    fn part_meta_roundtrip_and_identity_rules() {
+        let tmp = TempDir::new("part-meta");
+        let part = tmp.0.join("1.exhigh.mp3.part");
+        std::fs::write(&part, vec![0u8; 10]).unwrap();
+        let meta = PartMeta {
+            total: 1234,
+            etag: Some("abc".to_string()),
+            md5: Some("abc".to_string()),
+            started_unix: 42,
+        };
+        meta.write(&part).unwrap();
+        assert_eq!(PartMeta::read(&part), Some(meta.clone()));
+        assert!(meta.same_entity(&meta));
+
+        // 总长变 ⇒ 换了文件
+        assert!(!meta.same_entity(&PartMeta {
+            total: 1235,
+            ..meta.clone()
+        }));
+        // 只有 etag 也能判(两侧都有且相等)
+        assert!(meta.same_entity(&PartMeta {
+            md5: None,
+            ..meta.clone()
+        }));
+        // 总长相同但指纹不同 ⇒ 换了文件(等长的不同文件足够把音频拼坏)
+        assert!(!meta.same_entity(&PartMeta {
+            etag: Some("def".to_string()),
+            md5: Some("def".to_string()),
+            ..meta.clone()
+        }));
+        // 只剩总长(两侧都没指纹)⇒ 不给续
+        let bare = PartMeta {
+            total: 1234,
+            etag: None,
+            md5: None,
+            started_unix: 0,
+        };
+        assert!(!bare.same_entity(&bare));
+
+        // 没有总长 / 版本不认识 ⇒ 当"没有身份"
+        PartMeta {
+            total: 0,
+            ..meta.clone()
+        }
+        .write(&part)
+        .unwrap();
+        assert_eq!(PartMeta::read(&part), None);
+        assert!(!meta.same_entity(&PartMeta {
+            total: 0,
+            ..meta.clone()
+        }));
+        std::fs::write(PartMeta::path_for(&part), "version=99\ntotal=1\n").unwrap();
+        assert_eq!(PartMeta::read(&part), None);
+        // sidecar 与 `.part` 同目录同前缀(淘汰/清理时能一起看到)
+        assert_eq!(
+            PartMeta::path_for(&part).file_name().unwrap(),
+            "1.exhigh.mp3.part.meta"
+        );
+
+        // Content-Range 解析
+        assert_eq!(
+            parse_content_range("bytes 1000-1889218/1889219"),
+            Some((1000, Some(1889219)))
+        );
+        assert_eq!(parse_content_range("bytes 0-9/*"), Some((0, None)));
+        assert_eq!(parse_content_range("items 0-9/10"), None);
+        assert_eq!(parse_content_range("bytes 0-9"), None);
     }
 }
