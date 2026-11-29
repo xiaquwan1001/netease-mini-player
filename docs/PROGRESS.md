@@ -1,6 +1,6 @@
 # 进度记录(Progress)
 
-> 最近更新: **2026-11-29**。已发布版本 **v0.45.0**(**下载续传 + 曲目层账号缓存**): ① **音频下载断点续传**(a10): `<part>.meta` sidecar 记这次下载的身份(总长 + ETag + md5), 续传前比对新响应, 不一致就丢残片重下; 状态机覆盖 206 正常续 / 200 忽略 Range 截断重写 / 416 清空重下 / 起点不符; 收尾校总长与整文件 md5, 不冒充满分。② **「我喜欢的音乐」曲目详情按 uid 键缓存**(a9 方案 B): 32 批 / 32MB / TTL 10min, `set_like` 与 `update_session` 即失效, 未登录不启用; 配合方案 A 的单飞, 两个入口并发进页 7→4 请求、再次进页不再重打 `song_detail`。门禁 = ALL GATES OK(Rust **640** · Dart **1769** · Kotlin 35 · clippy 0 · golden 21 零重出)。
+> 最近更新: **2026-11-29**。已发布版本 **v0.45.1**(= v0.45.0 内容首发 + 一个测试门竞态修复): **v0.45.0 的 tag 没有 Release 产物** —— Release 的「Tests gate」红在 `playback_coordinator_test` 的 teardown 竞态(`Directory.delete(recursive: true)` 撞在飞的异步落盘 ⇒ `Directory not empty (errno = 39)`), 该修复(`d68d135`, 新增 `test/support/temp_dir.dart` 有界重试清理)只动测试, 业务内容随 v0.45.1 一起首次发布。内容: **下载续传 + 曲目层账号缓存**: ① **音频下载断点续传**(a10): `<part>.meta` sidecar 记这次下载的身份(总长 + ETag + md5), 续传前比对新响应, 不一致就丢残片重下; 状态机覆盖 206 正常续 / 200 忽略 Range 截断重写 / 416 清空重下 / 起点不符; 收尾校总长与整文件 md5, 不冒充满分。② **「我喜欢的音乐」曲目详情按 uid 键缓存**(a9 方案 B): 32 批 / 32MB / TTL 10min, `set_like` 与 `update_session` 即失效, 未登录不启用; 配合方案 A 的单飞, 两个入口并发进页 7→4 请求、再次进页不再重打 `song_detail`。门禁 = ALL GATES OK(Rust **640** · Dart **1769** · Kotlin 35 · clippy 0 · golden 21 零重出)。
 >
 > 上一版 **v0.44.0**(**round2 剩余项收口**): ① `lyric_new` 内嵌 `lrc` 复用(C7②, 老歌不再多打一次 `/api/song/lyric`); ② 只读缓存按端点分档 TTL(C8: 歌词 6h / 详情类 1h, 未声明仍 300s); ③ 响度表 2000 条上限 + `cached_path` 不再全目录扫描(C11); ④ 封面请求像素吸附固定档位 + 原图独立 4MB 小池(C9); ⑤ 端点请求三连收成 `authed_query`(P0-1, 50 处, 净减 157 行, 58 处用户可见文案逐字不变); ⑥ 底部 inset 归属唯一化(P2-7: `listBottomPadding` + 根布局 `removePadding`)与播客详情 `embedded` 闸门(P2-11)。
 >
@@ -118,6 +118,7 @@ golden 只重出 recommend 2 张(8/12 二分取消后日推预览行左移 4dp�
 
 | 版本 | 日期 | 里程碑 |
 |---|---|---|
+| **v0.45.1** | **2026-11-29** | **= v0.45.0 内容首发**(v0.45.0 的 tag 因 Release Tests gate 的 teardown 竞态无产物) + 测试临时目录清理改有界重试 |
 | **v0.45.0** | **2026-11-29** | **下载续传 + 曲目层账号缓存**: `<part>.meta` 身份门(总长+ETag+md5)+ 206/200/416 状态机 + 收尾校验(a10); 「我喜欢的音乐」按 uid 键缓存 32 批/32MB/10min, 红心与切号即失效(a9 方案 B) |
 | **v0.44.0** | **2026-11-29** | **round2 剩余项收口**: 内嵌 lrc 复用(C7②)/TTL 分档(C8)/响度上限+`cached_path`(C11)/封面档位+原图分池(C9)/端点三连归并(P0-1)/底部 inset 归属(P2-7)/播客 `embedded`(P2-11) |
 | **v0.43.0** | **2026-11-29** | **缓存第二轮 + 重复逻辑归并 + 页面内 UI 相互作用**: 写后失效(C1)/LRU 淘汰(C2 C4)/图片缓存上限(C3)/封面负缓存(C10)/日推清理(C12)/歌词来源入键(C7①); `InlineError`+`MessageUserRow`+`SettingsPageList` 三处同构收敛; 面板内提示宿主、私信键盘避让、头卡几何、横滑条实测高、评论徽标 |
