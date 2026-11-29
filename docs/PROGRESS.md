@@ -1,8 +1,9 @@
 # 进度记录(Progress)
 
-> 最近更新: **2026-11-29**。已发布版本 **v0.44.0**(**round2 剩余项收口**): ① `lyric_new` 内嵌 `lrc` 复用(C7②, 老歌不再多打一次 `/api/song/lyric`); ② 只读缓存按端点分档 TTL(C8: 歌词 6h / 详情类 1h, 未声明仍 300s); ③ 响度表 2000 条上限 + `cached_path` 不再全目录扫描(C11); ④ 封面请求像素吸附固定档位 + 原图独立 4MB 小池(C9); ⑤ 端点请求三连收成 `authed_query`(P0-1, 50 处, 净减 157 行, 58 处用户可见文案逐字不变); ⑥ 底部 inset 归属唯一化(P2-7: `listBottomPadding` + 根布局 `removePadding`)与播客详情 `embedded` 闸门(P2-11)。门禁 `tools/ci-gates.sh verify` = **ALL GATES OK**: Rust **613** · Dart **1769 passed** · Kotlin JVM **35** · clippy 0 · `dart analyze` 0 · `lintDebug` 0 error / 10 warning · 七道 checker OK · golden **21** 张零重出。
+> 最近更新: **2026-11-29**。已发布版本 **v0.45.0**(**下载续传 + 曲目层账号缓存**): ① **音频下载断点续传**(a10): `<part>.meta` sidecar 记这次下载的身份(总长 + ETag + md5), 续传前比对新响应, 不一致就丢残片重下; 状态机覆盖 206 正常续 / 200 忽略 Range 截断重写 / 416 清空重下 / 起点不符; 收尾校总长与整文件 md5, 不冒充满分。② **「我喜欢的音乐」曲目详情按 uid 键缓存**(a9 方案 B): 32 批 / 32MB / TTL 10min, `set_like` 与 `update_session` 即失效, 未登录不启用; 配合方案 A 的单飞, 两个入口并发进页 7→4 请求、再次进页不再重打 `song_detail`。门禁 = ALL GATES OK(Rust **640** · Dart **1769** · Kotlin 35 · clippy 0 · golden 21 零重出)。
 >
-> **未发版在飞(v0.44.0 之后 2 个提交, 2026-11-29; 随下一版发布)**: `067d76c` **测试稳定性** —— `daily_cache_test` 的「只增不减」两条用 `Future.delayed(20ms)` 赌提交顺序, 而 `load` 是「先读盘, 命中就返回、不 fetch」⇒ CI 上随机红(v0.44.0 的 CI 实中一次: 期望 9 首实际 8 首); 改两个 `Completer` 互等(保证都过读盘阶段)+ 有界轮询等前一节落盘, 本地连跑 6 次全绿。`96aa7c0` **a9 方案 A: 白名单外只读端点单飞(不存结果)** —— `ReadCache` 加独立 `passthrough` 在飞表(leader 锁内打上游、结论放锁前写回, 只有建立者摘表), `songs_detail`/`liked_songs_ordered` 的 `chunks(500)` 走 `cached_body`; `get/store` 从不调用 ⇒ 不落池、不涉账号 `privileges`。实测收益(CountingHttp): 两入口并发进「我喜欢的音乐」4×song_detail → 2×, 总请求 7→4、字节 2.72→1.39 MiB。门禁 = ALL GATES OK(Rust **618** · Dart **1769** · golden 21 零重出)。
+> 上一版 **v0.44.0**(**round2 剩余项收口**): ① `lyric_new` 内嵌 `lrc` 复用(C7②, 老歌不再多打一次 `/api/song/lyric`); ② 只读缓存按端点分档 TTL(C8: 歌词 6h / 详情类 1h, 未声明仍 300s); ③ 响度表 2000 条上限 + `cached_path` 不再全目录扫描(C11); ④ 封面请求像素吸附固定档位 + 原图独立 4MB 小池(C9); ⑤ 端点请求三连收成 `authed_query`(P0-1, 50 处, 净减 157 行, 58 处用户可见文案逐字不变); ⑥ 底部 inset 归属唯一化(P2-7: `listBottomPadding` + 根布局 `removePadding`)与播客详情 `embedded` 闸门(P2-11)。
+>
 >
 > 上一版 **v0.43.0**(**缓存第二轮 + 重复逻辑归并 + 页面内 UI 相互作用**): ① **缓存写后失效**(C1): `ReadCache` 新增 `invalidate/invalidate_key`, 加/删歌单曲、改名、收藏歌单、红心成功后作废 `playlist_track_all`/`playlist_detail`, 不再出现「操作完 5 分钟内进页面还是旧列表」; ② **淘汰口径从 FIFO 改回 LRU**(C2/C4): 磁盘缓存命中且 mtime 距今 > 1h 就刷 mtime, TTML 的 `.none` 标记也参与裁剪、写路径的裁剪扫描节流到每 50 次写一次(以前每次写 ≈2000 次 stat), 另修 `.none` 冷启动时 ttml 目录不存在导致标记写不出(会重复打 AMLL); ③ **Flutter 图片缓存有上限**(C3) 与**封面负缓存只认 HTTP 错误**(C10: 超时/抖动不再让一张封面整个会话永久占位), 日推缓存顺手清理 + `_loudnessGainCache` 换 LRU(C12), 歌词会话 LRU 的 key 带上「歌词来源」偏好(C7①: 改设置后回同一首会重新取); ④ **三处同构收敛**: `InlineError`(歌曲百科/相似单曲/播客/动态)、`MessageUserRow`(消息中心三页签)、`SettingsPageList`(7 个设置二级页); ⑤ **页面内相互作用**: 面板内 Toast 不再被面板遮住(opt-in 宿主)、私信对话框让出键盘、专辑/歌单头卡与简介展开的几何、定高横滑条按实测字号取高、评论徽标不再压邻居行、chip/卡片条统一 token。修掉一个测试期隐患: 封面瞬时错误重试的 `Future.delayed` 没有句柄 ⇒ widget 销毁后仍留 pending timer, 改 `Timer` 并在 `dispose` 取消。门禁(`tools/ci-gates.sh verify`, 编排者独立跑) = **ALL GATES OK**: Rust **605** · Dart **1754 passed** · Kotlin JVM **35** · clippy 0 · `dart analyze` 0 · `lintDebug` 0 error / 10 warning · 七道 checker OK · golden **21** 张零重出。
 >
@@ -66,8 +67,8 @@
 与头部 v0.38.0 条目宣称的数字**完全一致, 无分叉**。同轮文档核实: `remaining-batches.md` §15 标题去「待开工」、§11 入口加「待办已清零」口径; `docs/health` FAIL 只剩 `~/hw-stability/.pi/memory/MEMORY.md` 超 50 KB(非本项目)。
 
 **当前门禁**(本机实测, 离线口径; **权威口径只在本表**, README/README.en/remaining-batches 都是指针)。
-复核口径: **2026-11-29, v0.43.0 发布后**(缓存第二轮 + 同构收敛 + 7 条剩余项), 编排者独立跑 `tools/ci-gates.sh verify` = **EXIT=0 ALL GATES OK**;
-下表的数字就是这一轮的实测(Rust 613 · Dart 1769 passed · golden 21 零重出 · Kotlin JVM 35 · clippy 0 · analyze 0 · lintDebug 0 error / 10 warning)。
+复核口径: **2026-11-29, v0.45.0 发版前**(缓存剩余项 + 下载续传 + 曲目层缓存), 编排者独立跑 `tools/ci-gates.sh verify` = **EXIT=0 ALL GATES OK**;
+下表的数字就是这一轮的实测(Rust 640 · Dart 1769 passed · golden 21 零重出 · Kotlin JVM 35 · clippy 0 · analyze 0 · lintDebug 0 error / 10 warning)。
 **v0.43.0 之后另有 3 个未发版提交(P0-1 / C8+C11 / C9, 见头部「未发版在飞」), 数字待下一次 `verify` 一并刷新。**
 历史复核口径(留痕, 数字已过期): **2026-11-17 晚在 main 上合并 p18/uib-c/p10/p11 四条车道后逐门重跑**(编排者独立跑, 不采信 worker 自报);
 **v0.21.0 发版后(2026-11-17)再次独立重跑复核**: Rust 313 · Dart 1106 · golden 18 张 · 四道 checker 全 OK。
@@ -95,7 +96,7 @@ golden 只重出 recommend 2 张(8/12 二分取消后日推预览行左移 4dp�
 
 | 门 | 结果 |
 |---|---|
-| `cargo test --offline --workspace --exclude ncm-api-rs` | **613** 通过 / 0 失败(2026-11-29 实测; domain **50** + playback **62** + **plugin 80**(lib 28 + integration 51: sandbox 20 + provider 16 + storage_file 7 + policy_public_api 4 + worker_limits 4) + plugin doctest 1 + provider **1** + service **406** + ffi **14** = 613; 564→613 = v0.41.9~v0.43.0 各轮判据用例: 缓存写后失效/TTML 裁剪节流/ThreadedSource/首帧主题/`_none` 目录补建/TTL 分档/响度上限/`cached_path`/端点三连归并/内嵌 lrc; 旧口径 564 = 2026-11-25 审计批次 13 个 P1 的判据用例(R1 并发写/2 响度表/3 下载单飞/5 渐进起播 5 例 + service/plugin/ffi 各若干) + L2 的 LRC 对等; 历史演进: 467→499 = 插件路由层(service +23 路由/回落判定, ffi +3 路由模式导出, plugin +2) + LX 兼容层(plugin +4: sandbox 17→20 / provider 6→7) → 501 = 取链上下文(plugin +2: `music_info_echo` 锁 musicInfo 字段口径) → 542 = 切片 A2 判定快照 + 桌面淡入包络 |
+| `cargo test --offline --workspace --exclude ncm-api-rs` | **640** 通过 / 0 失败(2026-11-29 实测; domain **50** + playback **62** + **plugin 80**(lib 28 + integration 51: sandbox 20 + provider 16 + storage_file 7 + policy_public_api 4 + worker_limits 4) + plugin doctest 1 + provider **1** + service **433** + ffi **14** = 640; 564→613 = v0.41.9~v0.43.0 各轮判据用例: 缓存写后失效/TTML 裁剪节流/ThreadedSource/首帧主题/`_none` 目录补建/TTL 分档/响度上限/`cached_path`/端点三连归并/内嵌 lrc; 旧口径 564 = 2026-11-25 审计批次 13 个 P1 的判据用例(R1 并发写/2 响度表/3 下载单飞/5 渐进起播 5 例 + service/plugin/ffi 各若干) + L2 的 LRC 对等; 历史演进: 467→499 = 插件路由层(service +23 路由/回落判定, ffi +3 路由模式导出, plugin +2) + LX 兼容层(plugin +4: sandbox 17→20 / provider 6→7) → 501 = 取链上下文(plugin +2: `music_info_echo` 锁 musicInfo 字段口径) → 542 = 切片 A2 判定快照 + 桌面淡入包络 |
 | `ncm-plugin` 门禁归属(§7.9) | **已并回主门禁**(2026-11-20 切片 2 第一步起 `rust-lint`/`rust-test` 不再 `--exclude`; 独立门 `rust-plugin` 删除, 口径只留一份)。**平台范围**: `service -> plugin` 依赖只在 `cfg(not(target_os = "android"))` 生效(rquickjs-sys 0.12.2 无 Android bindings), Android 构建不含插件 |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **0 warning** |
 | `cargo fmt --all -- --check` · `dart format --set-exit-if-changed lib test` | 干净(两道格式门) |
@@ -117,6 +118,7 @@ golden 只重出 recommend 2 张(8/12 二分取消后日推预览行左移 4dp�
 
 | 版本 | 日期 | 里程碑 |
 |---|---|---|
+| **v0.45.0** | **2026-11-29** | **下载续传 + 曲目层账号缓存**: `<part>.meta` 身份门(总长+ETag+md5)+ 206/200/416 状态机 + 收尾校验(a10); 「我喜欢的音乐」按 uid 键缓存 32 批/32MB/10min, 红心与切号即失效(a9 方案 B) |
 | **v0.44.0** | **2026-11-29** | **round2 剩余项收口**: 内嵌 lrc 复用(C7②)/TTL 分档(C8)/响度上限+`cached_path`(C11)/封面档位+原图分池(C9)/端点三连归并(P0-1)/底部 inset 归属(P2-7)/播客 `embedded`(P2-11) |
 | **v0.43.0** | **2026-11-29** | **缓存第二轮 + 重复逻辑归并 + 页面内 UI 相互作用**: 写后失效(C1)/LRU 淘汰(C2 C4)/图片缓存上限(C3)/封面负缓存(C10)/日推清理(C12)/歌词来源入键(C7①); `InlineError`+`MessageUserRow`+`SettingsPageList` 三处同构收敛; 面板内提示宿主、私信键盘避让、头卡几何、横滑条实测高、评论徽标 |
 | **v0.42.2** | **2026-11-28** | **启动首帧不再闪默认主题**: `AppSettings.load` 前移到 `runApp` 之前(取目录走平台通道兜底 `dataDirDefault()`); 判据是首帧构建日志 `settingsLoaded=true` 而不是肉眼 |

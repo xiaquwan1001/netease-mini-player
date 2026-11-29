@@ -71,12 +71,13 @@
 
 **风险(原 §8 摘要)**: 同文件冲突是主要成本(默认串行) · codegen 产物冲突只能由当前窗口的批次重新生成 · 接口形状不可信文档(必须 dump) · 写操作先小样本 · 只跑 debug 包 · 长跑任务设时间盒(15 分钟无进展就落盘换直连重派)。
 
-## 11. 待办(唯一入口 · 2026-11-29 去重后 10 条)
+## 11. 待办(唯一入口 · 2026-11-29 去重后 8 条)
 
 > 只剩**待人测试**与**待决策/待前置**两类; 已完工的整段外迁。状态**以代码为准**(修好那条就删那一行)。
 > 旧锚点已作废(这张表重编号过 3 次): 原 §11.A / §11.A0 / §11.B / §11.C / §11.D 的已完成项与明细在
-> [`archive/remaining-batches-2026-11-26.md`](archive/remaining-batches-2026-11-26.md) §11; 仍在做/待决策的 10 条已全搬到本表
-> (a1–a8 = 2026-11-25 全仓审计与前几轮的尾巴; a9–a10 = 2026-11-28 缓存审计剩下 2 条, **都有前置阻塞**)。
+> [`archive/remaining-batches-2026-11-26.md`](archive/remaining-batches-2026-11-26.md) §11; 仍在做/待决策的 8 条已全搬到本表
+> (a1–a8 = 2026-11-25 全仓审计与前几轮的尾巴, **全部需要真人/真机**)。
+> 2026-11-29 第二轮已落地并从本表移除: C5 方案 A/B(liked 单飞 + 曲目层账号缓存, `96aa7c0`/`8746287`)、C6 下载 Range 续传(`ad91855`)。
 > 2026-11-29 已落地并从本表移除: C7② `lyric_new` 内嵌 `lrc` 复用(`WordLyric.line_level`, 老歌不再打第二次 `/api/song/lyric`)、
 > P2-7 底部 inset 归属(`listBottomPadding` + `app_shell` 的 `removePadding`)、P2-11 播客详情 `embedded` 闸门; 判据用例在
 > `core/crates/ncm-service/src/netease/tests/song.rs`、`ui/test/list_bottom_inset_test.dart`、`ui/test/podcast_detail_two_column_test.dart`。
@@ -91,8 +92,6 @@
 | a6 | 桌面听感 / P-10 微调 | 真机听一遍缓冲与切歌听感(`SWAP_FADE` 是否有可闻接缝); 需用户 | 原 §11.A0 H6 · §13 P-10 |
 | a7 | Windows 侧 | **issue 驱动**: 收不到 issue 不主动处理(本机无 Windows 桌面, 产物由 CI 出) | 原 §11.A0 H7 · §11.A #4 |
 | a8 | 插件宿主 App 内走查 | 设置→插件 开总开关→放插件→取一次链的人眼一遍(引擎级 `android_smoke` = `SMOKE_PASS`) | 原 §11.A0 H8 |
-| a9 | C5「我喜欢的音乐」曲目层去重/缓存 | **方案 A 已落(2026-11-29, `96aa7c0`: 白名单外只读端点单飞/不存结果, 并发进页 7→4 次); 方案 B 待定 —— 测量数据**:: liked=1000 首次进页 = **4 次请求 / 1.39 MiB**(`user/playlist` + `playlist_detail s=8` + `song_detail` 2×500 首, 单首假体 1.4KB 是**下限**); 同会话连进两次 = 5 次 / 2.72 MiB, 两个入口并发 = 7 次(零单飞)。⇒ 先做**方案 A: 非白名单端点单飞(不存结果, ≈25 行)**, 并发入口 7→4 次; 方案 B(账号键曲目层缓存)要先解决 `privileges` 账号绑定 + `set_like`/`update_session` 失效 | 2026-11-28 缓存审计 C5 · `.pi/plans/c5-liked-measure-20261129.md` |
-| a10 | C6 下载 `Range` 续传 | **服务端已确认支持(2026-11-29 实测)**: `curl -r 0-1023` → **206** + `Accept-Ranges: bytes` + `Content-Range`, 越界 → 416, 开区间 206, http/https 一致(**HEAD 不返回 `Accept-Ranges`, 别拿 HEAD 判**)。代码侧仍 `grep -c Range cache.rs` = 0、取消与失败同路删残片 ⇒ 最小改法 ≈40 行(保留 `.part` + `Range: bytes=N-` + 200 回退截断 + 416 清空重下); **风险**: 续传不校验 md5 ⇒ 旧残片+新直链可能拼出静默坏文件, 落盘前要记长度/校验 | 2026-11-28 缓存审计 C6 · `.pi/plans/c6-range-probe-20261129.md` |
 
 ## 12. 结构性债务
 
