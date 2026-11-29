@@ -345,6 +345,14 @@ impl NeteaseProvider {
             // 红心列表的 ids 来自被缓存的 `playlist_detail`(`liked_songs_ordered` 的 `s=8`
             // 那份也在这个端点下): 写完不摘, 回「我喜欢的音乐」就看不到刚红心的那首(审计 C1).
             self.read_cache().invalidate(endpoint::PLAYLIST_DETAIL);
+            // 曲目层缓存装的也是 liked 的快照(解析后的 `Song`, 含 `playable`): 同一处作废.
+            // 拿不到 uid 时清全表 —— 宁可多打一次上游, 也不能把旧的红心结果留下来.
+            match self.session_uid() {
+                Some(uid) => {
+                    self.liked_tracks.invalidate_uid(uid);
+                }
+                None => self.liked_tracks.clear(),
+            }
             Ok(true)
         })
     }
@@ -377,18 +385,51 @@ impl NeteaseProvider {
         ids: &'a str,
     ) -> BoxFuture<'a, ProviderResult<Vec<Song>>> {
         Box::pin(async move {
-            let ids = ids.to_string();
-            let body = self
-                .cached_body(endpoint::SONG_DETAIL, &[("ids", ids.clone())], || async {
-                    let (client, domain, ua, cookie) = self.snapshot();
-                    let q = make_query(&cookie, &domain, &ua).param("ids", &ids);
-                    let resp = client.song_detail(&q).await.map_err(map_error)?;
-                    check_body(&resp.body)?;
-                    Ok(resp.body)
-                })
-                .await?;
+            let body = self.song_detail_body(ids).await?;
             Ok(parse_song_list(&body))
         })
+    }
+
+    /// `/api/v3/song/detail` 的**统一出口**(单飞, 不存 body): 曲目详情的 body 带按账号算的
+    /// `privileges`, 所以 body 一律不入池; 想按账号缓存只能存解析后的 `Song`,
+    /// 见 [`Self::liked_chunk`].
+    async fn song_detail_body(&self, ids: &str) -> ProviderResult<Arc<Value>> {
+        let ids = ids.to_string();
+        self.cached_body(endpoint::SONG_DETAIL, &[("ids", ids.clone())], || async {
+            let (client, domain, ua, cookie) = self.snapshot();
+            let q = make_query(&cookie, &domain, &ua).param("ids", &ids);
+            let resp = client.song_detail(&q).await.map_err(map_error)?;
+            check_body(&resp.body)?;
+            Ok(resp.body)
+        })
+        .await
+    }
+
+    /// 「我喜欢的音乐」一批曲目详情(≤500 首): 先查**账号键**进程内缓存, 未命中或拿不到
+    /// uid 时打上游, 成功写回缓存(2026-11-29 a9 方案 B).
+    ///
+    /// `cache_uid` 为 `None`(未登录 / 资料还没同步)时**不用缓存**: 不同账号的
+    /// `privileges` 不同, 用错号的数据比不用缓存更糟. 存的是解析后的 `Song`(含
+    /// `playable`), 不是 1.4MB 的 body —— 命中省掉的是请求 + 一次 parse.
+    pub(super) async fn liked_chunk(
+        &self,
+        cache_uid: Option<u64>,
+        ids: &str,
+    ) -> ProviderResult<Arc<Vec<Song>>> {
+        if let Some(uid) = cache_uid {
+            if let Some(hit) = self.liked_tracks.get(uid, ids) {
+                return Ok(hit);
+            }
+        }
+        let body = self.song_detail_body(ids).await?;
+        let songs = Arc::new(parse_song_list(&body));
+        if let Some(uid) = cache_uid {
+            // 空结果不存: 上游降级/风控也可能回 code=200, 别把"这次空了"钉 10 分钟.
+            if !songs.is_empty() {
+                self.liked_tracks.put(uid, ids, Arc::clone(&songs));
+            }
+        }
+        Ok(songs)
     }
 
     /// 单曲的官方 MV id(没有 MV ⇒ `None`).
@@ -616,8 +657,10 @@ impl NeteaseProvider {
             // at 大 = 更晚收藏; at 缺失(0) 保持服务端顺序
             entries.sort_by_key(|e| std::cmp::Reverse(e.1));
             let ids: Vec<u64> = entries.into_iter().map(|(id, _)| id).collect();
-            // 曲目详情(body 带按账号算的 privileges)**不进缓存**, 只走单飞: 两个入口同时
-            // 进「我喜欢的音乐」时同一批 chunk 只打一次上游(a9 方案 A)
+            // 曲目详情(body 带按账号算的 privileges)按 **uid 键**在进程内缓存(方案 B):
+            // `song_detail` 是进页成本的 96%(1000 首 = 2 请求 / 1.4MB), 顺序重进页
+            // (「我的」→ 返回 →「我喜欢的音乐」)靠它整段省掉. 拿不到 uid 就不启用缓存.
+            let cache_uid = self.session_uid();
             let mut by_id: std::collections::HashMap<u64, Song> = std::collections::HashMap::new();
             for chunk in ids.chunks(500) {
                 let joined = chunk
@@ -625,21 +668,9 @@ impl NeteaseProvider {
                     .map(|id| id.to_string())
                     .collect::<Vec<_>>()
                     .join(",");
-                let body = self
-                    .cached_body(
-                        endpoint::SONG_DETAIL,
-                        &[("ids", joined.clone())],
-                        || async {
-                            let (client, domain, ua, cookie) = self.snapshot();
-                            let q = make_query(&cookie, &domain, &ua).param("ids", &joined);
-                            let detail = client.song_detail(&q).await.map_err(map_error)?;
-                            check_body(&detail.body)?;
-                            Ok(detail.body)
-                        },
-                    )
-                    .await?;
-                for s in parse_song_list(&body) {
-                    by_id.insert(s.id.0, s);
+                let songs = self.liked_chunk(cache_uid, &joined).await?;
+                for s in songs.iter() {
+                    by_id.insert(s.id.0, s.clone());
                 }
             }
             Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())

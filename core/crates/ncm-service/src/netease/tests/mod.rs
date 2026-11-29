@@ -5,6 +5,7 @@ mod album_artist;
 mod cloud;
 mod comment;
 mod community;
+mod liked_cache;
 mod playlist;
 mod radio;
 mod read_cache_wiring;

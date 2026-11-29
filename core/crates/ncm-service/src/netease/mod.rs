@@ -86,6 +86,12 @@ pub struct NeteaseProvider {
     /// `Arc` 是为了让补图预热能 `tokio::spawn` 到后台(R4: 一次联想 = 恒定 1 次上游,
     /// 补图不再占用户的按键路径).
     suggest_covers: Arc<RwLock<std::collections::HashMap<u64, String>>>,
+    /// 「我喜欢的音乐」曲目详情层的**账号键**缓存(查看 [`crate::liked_cache`]).
+    ///
+    /// 为什么不进 `read_cache`: `song/detail` 的 body 带按账号算的 `privileges`,
+    /// 而那份缓存的 key 里没有 uid. 这里的 key 带 uid, 切号/登出清全表,
+    /// 红心成功作废该账号条目.
+    liked_tracks: crate::liked_cache::LikedTrackCache,
 }
 
 struct Inner {
@@ -138,6 +144,7 @@ impl NeteaseProvider {
             cache: crate::read_cache::ReadCache::default(),
             followed_artists: RwLock::new(None),
             suggest_covers: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            liked_tracks: crate::liked_cache::LikedTrackCache::default(),
         }
     }
 
@@ -150,6 +157,7 @@ impl NeteaseProvider {
             cache: crate::read_cache::ReadCache::default(),
             followed_artists: RwLock::new(None),
             suggest_covers: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            liked_tracks: crate::liked_cache::LikedTrackCache::default(),
         }
     }
 
@@ -168,6 +176,9 @@ impl NeteaseProvider {
             .followed_artists
             .write()
             .unwrap_or_else(|e| e.into_inner()) = None;
+        // 曲目层缓存按 uid 分键, 但 key 命中的前提是"这个 uid 就是当前会话":
+        // 切号后同一个 uid 可能再次登回来(A→B→A), 留着就跨会话复用了; 一律清全表.
+        self.liked_tracks.clear();
     }
 
     /// 只读接口的响应缓存(各能力模块统一走这里).
@@ -205,6 +216,21 @@ impl NeteaseProvider {
             return Ok(uid);
         }
         self.uid().await
+    }
+
+    /// 当前会话**已知**的 uid: 只读 `session.profile`, **不发请求**.
+    ///
+    /// 给曲目层缓存当 key 用(见 [`crate::liked_cache`]): 未登录 / 资料还没同步
+    /// (`account_sync_active` 之前)时是 `None`, 调用方据此**关掉缓存**直连上游 ——
+    /// 不同账号的 `privileges` 不同, 拿不准 uid 时复用别人那份比不用缓存更糟.
+    pub(super) fn session_uid(&self) -> Option<u64> {
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
+        guard
+            .session
+            .profile
+            .as_ref()
+            .map(|p| p.user_id)
+            .filter(|uid| *uid > 0)
     }
 
     /// 当前账号 uid(登录后由 profile 落盘); 没有就先拉一次资料

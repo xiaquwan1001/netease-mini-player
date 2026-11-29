@@ -15,6 +15,7 @@ pub mod history;
 
 pub use credential_store::{CredentialStatus, CredentialStore};
 pub mod identity;
+pub mod liked_cache;
 pub mod loudness_store;
 pub mod netease;
 // 插件宿主: 四端同一份实现(2026-11-21 起 Android 走构建期 bindgen,
