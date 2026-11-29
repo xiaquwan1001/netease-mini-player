@@ -8,6 +8,7 @@ import 'package:minincm/src/playback_policy.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 
 import 'support/fakes.dart';
+import 'support/temp_dir.dart';
 
 /// 共享工厂 + 本文件口径: 曲名带序号, fee/vip/paid/playable 由调用方给。
 rust.SongDto song({
@@ -53,7 +54,7 @@ void main() {
 
   test('设置持久化: skipVipSongs 落盘并读回', () async {
     final dir = await Directory.systemTemp.createTemp('skip_vip_settings');
-    addTearDown(() => dir.delete(recursive: true));
+    addTearDown(() => deleteTempDirQuietly(dir));
     final settings = AppSettings.instance;
     await settings.load(dir.path);
     expect(settings.skipVipSongs, isFalse, reason: '默认不改变现有行为');

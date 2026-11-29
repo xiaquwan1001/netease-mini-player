@@ -9,6 +9,7 @@ import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/settings_view.dart';
 
 import 'support/fakes.dart';
+import 'support/temp_dir.dart';
 
 /// 共享工厂 + 播放现场口径: 字段按 id 派生(序列化往返要能区分每首)。
 rust.SongDto _song(int id, {String? cover}) => fakeSong(
@@ -78,7 +79,7 @@ void main() {
 
     test('落盘/读取/清除: play_state.json 往返', () async {
       final dir = await Directory.systemTemp.createTemp('ncm-play-state');
-      addTearDown(() => dir.delete(recursive: true));
+      addTearDown(() => deleteTempDirQuietly(dir));
       final store = PlaybackStateStore(dir.path);
       expect(await store.load(), isNull);
 

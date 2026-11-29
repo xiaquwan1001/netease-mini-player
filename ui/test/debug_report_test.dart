@@ -8,6 +8,8 @@ import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/debug_report.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 
+import 'support/temp_dir.dart';
+
 rust.InitInfo info({String deviceId = 'device-raw-1234'}) => rust.InitInfo(
   dataDir: '/tmp/minincm',
   deviceId: deviceId,
@@ -25,7 +27,7 @@ void main() {
 
   test('生成匿名包: 有环境与设置, 无账号身份', () async {
     final dir = await Directory.systemTemp.createTemp('anon_report');
-    addTearDown(() => dir.delete(recursive: true));
+    addTearDown(() => deleteTempDirQuietly(dir));
     await AppSettings.instance.load(dir.path);
     await AppSettings.instance.update(skipVipSongs: true, dailyCacheDays: 3);
 

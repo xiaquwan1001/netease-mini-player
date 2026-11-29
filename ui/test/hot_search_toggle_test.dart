@@ -7,6 +7,8 @@ import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/search_landing.dart';
 
+import 'support/temp_dir.dart';
+
 rust.HotSearchTerm hot(int rank, String keyword) =>
     rust.HotSearchTerm(rank: rank, keyword: keyword);
 
@@ -100,7 +102,7 @@ void main() {
   // 真 IO(落盘/读回)在 testWidgets 的 FakeAsync 里不会完成, 用普通 test
   test('设置项持久化: update 落盘, 旧 settings.json 缺字段默认 true', () async {
     final dir = await Directory.systemTemp.createTemp('hot_search_settings');
-    addTearDown(() => dir.delete(recursive: true));
+    addTearDown(() => deleteTempDirQuietly(dir));
     final settings = AppSettings.instance;
     await settings.load(dir.path);
 

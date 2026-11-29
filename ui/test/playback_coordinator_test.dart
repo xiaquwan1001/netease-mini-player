@@ -31,6 +31,7 @@ import 'package:minincm/src/rust/frb_generated.dart';
 import 'package:minincm/src/sleep_timer.dart';
 
 import 'support/fakes.dart';
+import 'support/temp_dir.dart';
 
 /// Rust 侧替身: 只实现被测代码真的会调的入参。
 ///
@@ -782,7 +783,7 @@ void main() {
   group('现场恢复 / 按播放续播', () {
     test('恢复现场只摆播放条不播; 播放器空时轮询不清它; 按播放从保存位置续播', () async {
       final dir = (await Directory.systemTemp.createTemp('ncm-coord')).path;
-      addTearDown(() => Directory(dir).delete(recursive: true));
+      addTearDown(() => deleteTempPathQuietly(dir));
 
       final songs = [fakeSong(id: 7, name: '恢复曲'), fakeSong(id: 8)];
       await PlaybackStateStore(dir).save(
@@ -832,7 +833,7 @@ void main() {
 
     test('点击暂停 → 播放按下 → 分别走 pause/resume 并立刻落盘', () async {
       final dir = (await Directory.systemTemp.createTemp('ncm-coord')).path;
-      addTearDown(() => Directory(dir).delete(recursive: true));
+      addTearDown(() => deleteTempPathQuietly(dir));
       final h = _Harness(songs: [fakeSong(id: 1)], dataDir: dir);
       addTearDown(h.dispose);
       // 播放态真相在协调器: 先 adopt 一个"正在播放", toggle 才会走 pause 而不是起播

@@ -15,6 +15,8 @@ import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/settings_view.dart';
 import 'package:minincm/src/theme.dart';
 
+import 'support/temp_dir.dart';
+
 void main() {
   test('五个色板: 浅色/深色各自的 primary 都不同, 且深色仍是 dark', () {
     final lightPrimaries = <Color>{};
@@ -143,7 +145,7 @@ void main() {
   // 放在前面会让同文件后续用例的 update() 去写一个已删除的路径。
   test('设置落盘往返: accent 写进 settings.json, 重启后读回同一个色板', () async {
     final dir = await Directory.systemTemp.createTemp('ncm-accent');
-    addTearDown(() => dir.delete(recursive: true));
+    addTearDown(() => deleteTempDirQuietly(dir));
     final settings = AppSettings.instance;
     final before = settings.accent;
     addTearDown(() => settings.update(accent: before));
