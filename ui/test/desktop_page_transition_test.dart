@@ -6,7 +6,8 @@
 // - FadeForwards 才是「旧页 0~25% 淡出 + 左移 25%, 新页淡入 + 右移」, 时长收到 220ms;
 // - 其余平台(android/iOS/macOS)必须保持框架默认表, 本改造只动桌面两项。
 
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoPageTransitionsBuilder;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/theme.dart';
