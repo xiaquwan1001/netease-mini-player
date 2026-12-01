@@ -11,7 +11,10 @@ buildscript {
 
     dependencies {
         // The Android Gradle Plugin knows how to build native code with the NDK.
-        classpath 'com.android.tools.build:gradle:7.3.0'
+        // 必须与 ui/android/settings.gradle.kts 的 AGP 同一版本(2026-12-02): 这里原先钉的是 cargokit
+        // 模板自带的 7.3.0, 会让每个**冷** CI runner 额外现拉 AGP 7.3.0 整条 UTP/grpc 依赖链
+        // (Maven Central 429 时直接配置失败: `'kotlin-android' plugin requires one of the Android Gradle plugins`)。
+        classpath 'com.android.tools.build:gradle:9.3.1'
     }
 }
 
