@@ -4,7 +4,7 @@
 // coverCardStripHeight 按「封面 + 每行文字实测高 × 字号」算出来, 不再写死 150/176。
 // 写死的数字在 1.625 字号下会把卡片里最后一行文字顶出条底(Column 竖溢), 所以断言
 // 同时看 rect(末行文字底边不出条) 和 takeException(没有 RenderFlex overflow)。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/layout.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;

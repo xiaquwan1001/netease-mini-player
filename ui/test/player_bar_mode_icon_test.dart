@@ -6,7 +6,7 @@
 //   · 心动模式: 火焰(local_fire_department), 与推荐页入口同图;
 //   · 私人FM: 广播(radio), 与推荐页「私人FM」卡片同图。
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/playback.dart';
 import 'package:minincm/src/player_bar.dart';

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../async_view.dart';
 import '../error_views.dart' show InlineError;

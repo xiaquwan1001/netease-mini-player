@@ -3,7 +3,7 @@
 // 关键点: banner 上显示的是 `?param=WxH` 缩略图, 保存必须是**不带 param 的 CDN 原图**.
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/profile_banner.dart';
 

@@ -7,7 +7,7 @@
 //   2. 别的曲目(trackId 不匹配)发布过 note ⇒ 播放条不许串台显示;
 //   3. 没发布过任何 note ⇒ 第二行只有艺人, 不出现空提示。
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/main.dart';
 import 'package:minincm/src/player_bar.dart';

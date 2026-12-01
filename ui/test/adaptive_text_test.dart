@@ -1,6 +1,6 @@
 // AdaptiveText 单测: 溢出死区/单向滚动(跑马灯内核)、徽标口径(标题实际可用宽)、
 // 显式 style 与继承 DefaultTextStyle 的判定一致性.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:minincm/src/adaptive_text.dart';

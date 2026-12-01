@@ -8,7 +8,7 @@
 //     (48)下最后一行也不会被系统按钮压住。
 //
 // 断言的是实际渲染矩形: 滚到底后「末行底边」到「列表视口底边」的距离 = 底部留白。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_shell.dart'
     show PlayerBarHost, playerBarActions, playerBarData, playerBarSlot;

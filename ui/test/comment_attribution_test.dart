@@ -2,7 +2,7 @@
 //
 // 数据来源: Rust 侧 parse_comment 把 `beReplied[0].user.nickname` 落到 repliedTo,
 // `parentCommentId` 落到 parentId(见 ncm-service/src/netease.rs); 这里只验 UI 用它。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/comment_thread.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;

@@ -4,7 +4,7 @@
 //   ① 文本不超过 3 行时**不渲染**「展开」按钮, 整行不占位(总高 == 文本高 + topPadding);
 //   ② 超过 3 行时给按钮, 展开/收起走 AnimatedSize(150ms), 按钮位置平滑移动、
 //      收起后回到原位(不跳)。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/expandable_text.dart';
 

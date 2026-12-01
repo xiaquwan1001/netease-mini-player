@@ -10,7 +10,7 @@
 //   · 非桌面平台: 完全不挂 handler。
 //
 // handler 挂在 HardwareKeyboard 上(不是 Shortcuts): 页面无焦点节点时也要能响应。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/desktop_keys.dart';

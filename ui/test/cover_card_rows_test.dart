@@ -5,7 +5,7 @@
 // 300dp/1.25 下 1 行放不下, 被截成「四十只烤翅 · 3…」, 卡片下方空着整行。
 // 修法: CoverCard/CoverRow 参数化 titleMaxLines/subtitleMaxLines, 高度跟着实际
 // 行数走; 播客区块传 subtitleMaxLines: 2。默认参数(2/1)像素零变化。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/cover_row.dart';

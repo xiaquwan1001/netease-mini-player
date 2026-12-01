@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/home/song_action_wiring.dart' show MvIdCache;
 import 'package:minincm/src/rust/api_all.dart' as rust;

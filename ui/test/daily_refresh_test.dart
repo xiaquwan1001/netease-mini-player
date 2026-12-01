@@ -7,7 +7,7 @@
 // 1) 日期键变了才 +1(同一天多次检查不刷新, 首次登记也不刷新);
 // 2) `AsyncView.refreshOn` 真的会重新取数(不是只把 notifier 变了)。
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/async_view.dart';
 import 'package:minincm/src/daily_refresh.dart';

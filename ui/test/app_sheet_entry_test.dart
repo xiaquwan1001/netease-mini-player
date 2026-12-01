@@ -10,7 +10,7 @@
 // 静态门(tools/check-sheet-entry.sh)拦"又直连回去", 这里拦"入口自己坏了"。
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_shell.dart'
     show

@@ -5,7 +5,7 @@
 // 直接跑**真实页面组件** `PlaylistSongsSliver`(曲目行就是共享 `SongRow` + 页面参数),
 // 不再维护一份"同构排版"的镜像代码, 也不再复制 detail 页的行参数。
 // 行尾最坏情况按真机接线: 红心 + `SongOverflowButton`(装 `AppActions` 后是 48dp IconButton)。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:minincm/src/detail/playlist_songs_sliver.dart';

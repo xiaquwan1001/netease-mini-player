@@ -6,7 +6,7 @@
 // 「宿主未启用 / 条目坏 ⇒ 单插件开关禁用」「Android 只解释不支持、不暴露写入口」。
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/rust/frb_generated.dart';

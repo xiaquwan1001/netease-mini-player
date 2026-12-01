@@ -5,7 +5,7 @@
 // 这里用注入 loader 覆盖渲染/空态/失败重试, 不联网、不碰 FFI.
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/artist_page.dart';
 import 'package:minincm/src/profile_banner.dart';

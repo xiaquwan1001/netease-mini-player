@@ -7,7 +7,7 @@
 //   · push 出来的整页形态(窄/中档, 以及"从压上来的页里点详情")**零变化**。
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/detail/playlist_detail_page.dart';
 import 'package:minincm/src/detail_pane.dart';

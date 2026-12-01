@@ -1,6 +1,6 @@
 // 发表评论后的回填与定位: 乐观项「我 / 刚刚 / 无头像」必须被服务端真实数据替换,
 // 否则用户要退出重进才看得到正常的昵称/头像(实测 bug)。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/comment_thread.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;

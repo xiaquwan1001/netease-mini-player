@@ -7,7 +7,7 @@
 // 这里断言页面侧的判据: 错误态必须给「重试」, 点它会真的再发一次取数
 // (走 LyricController.retryLoad, 不另造四态组件)。测试环境没有 FFI, 取歌词必然
 // 失败 —— 正好是"请求失败"的现场。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/auth.dart';
 import 'package:minincm/src/detail_faces.dart' show DetailFace;

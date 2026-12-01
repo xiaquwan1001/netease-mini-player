@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../artist_nav.dart';
 import '../rust/api_all.dart' as rust;

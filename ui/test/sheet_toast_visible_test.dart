@@ -11,7 +11,7 @@
 // 所以本文件盯两头: 提示真的画在面板里; 默认入口的面板几何零变化。
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_sheet.dart' show SheetMessenger, showAppSheet;
 import 'package:minincm/src/messages/private_chat.dart' show showPrivateChat;

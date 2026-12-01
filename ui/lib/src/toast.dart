@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 统一 SnackBar 提示: 先收起旧的再弹, 避免排队连弹.
 ///

@@ -8,7 +8,7 @@
 //     而且弹层登记表里留着死 route, dismissAllPopups() 会去关一条不在栈上的浮层。
 //
 // 修法(didReplace): 先摘旧的、再挂新的, 口径与 push/pop 完全一致。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_shell.dart'
     show NcmRouteObserver, modalRouteOpen, openPopups, pageDepth;

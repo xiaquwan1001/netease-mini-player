@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 长文本「3 行截断 + 展开/收起」(简介/描述通用)。
 ///

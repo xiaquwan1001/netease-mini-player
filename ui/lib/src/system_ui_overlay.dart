@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 
 /// 系统状态栏 / 手势条的**图标明暗**随 App 主题走(而不是跟着系统深浅色)。

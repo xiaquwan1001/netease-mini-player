@@ -5,7 +5,7 @@
 // 现有 style_tiles_test 只测了"看得见/不溢出"两例, 这里补:
 // 三档字号下可横滑 + 拖动无异常; 有/无配图混排时的计数; 名字单行省略号.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/cover_art.dart';
 import 'package:minincm/src/recommend_view.dart';

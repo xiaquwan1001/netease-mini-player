@@ -1,5 +1,5 @@
 // 「一键匿名提交」的门槛: 端点未配置 / 开关未打开时不能发, 且整行禁用而不是静默失败。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_meta.dart';
 import 'package:minincm/src/app_settings.dart';

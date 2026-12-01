@@ -8,7 +8,7 @@
 //   · 1280x720(宽档): 点左栏卡片 ⇒ 左栏仍在 + 右栏 420 出详情 + 该卡片选中外框;
 //     返回 ⇒ 只清右栏(**不 pop 页面**);
 //   · 360x800(窄档): 同操作照旧 push 一整页(pageDepth +1)。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/main.dart';
 import 'package:minincm/src/app_shell.dart'

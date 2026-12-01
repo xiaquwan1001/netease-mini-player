@@ -8,7 +8,7 @@
 // 窄屏 x 1.0/1.25/1.625 不溢出; 播放条在内容区"之下"(Column 而非 Overlay 盖上去);
 // 键盘弹出时播放条不占任何内容高度.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/main.dart';
 import 'package:minincm/src/cover_art.dart';

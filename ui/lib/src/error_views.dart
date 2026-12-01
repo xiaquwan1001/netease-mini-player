@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 统一的错误态视图, 收敛各页各写一份的 `_InlineError` / `_ErrorView`.
 ///

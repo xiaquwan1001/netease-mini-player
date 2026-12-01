@@ -3,7 +3,7 @@
 // 覆盖: 预览条数规则(互动优先) / 展开全部入口 / 点展开开面板 /
 // 点回复进写回复 / 预览失败静默 / 窄屏+大字号不溢出 / 发回复后预览立现。
 // 全部用分步 pump, 不用 pumpAndSettle 死等。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/comment_thread.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;

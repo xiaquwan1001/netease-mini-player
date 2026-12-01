@@ -5,7 +5,7 @@
 // + 默认 labelPadding(16×2 = 32)在 1.25 字号下需要 >100dp, 末尾字被裁。
 // 修法: TabBar(isScrollable: true, tabAlignment: TabAlignment.start) + labelPadding 12,
 // 页签保持自然宽度可横向拖; 仍是 TabBar 自己的指示器/联动(没有换成自写 chip 行)。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/discover.dart';

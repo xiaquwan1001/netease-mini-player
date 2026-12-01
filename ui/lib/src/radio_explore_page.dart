@@ -7,7 +7,7 @@
 // 不再混用「电台」。
 // 点行打开已有 showPodcastDetail(由调用方注入 onOpenRadio, 以便复用上层播放回调).
 // 只读, 不做订阅等写操作; 全部接口匿名可用.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'adaptive_text.dart';
 import 'cover_art.dart';

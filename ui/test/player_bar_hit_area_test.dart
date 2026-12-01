@@ -8,7 +8,7 @@
 //   进度条的 48dp 必须是**真**命中带(点上去真的 seek), 不是 Slider.padding 撑出来的空白;
 //   拖动才弹目标时间(常显会遮住上方内容), 悬停时拇指 5 → 8。
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show MethodCall, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/cover_art.dart';

@@ -12,7 +12,7 @@
 // 注意(测试口径): `tester.pump()` 只在**有帧被调度**时才真的推进一帧
 // (AutomatedTestWidgetsFlutterBinding 的 `if (hasScheduledFrame)`), 没有脏 widget
 // 的时候要先 `binding.scheduleFrame()`, 否则帧后回调根本不会跑 —— 用例会假绿。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_shell.dart'
     show

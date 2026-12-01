@@ -8,7 +8,7 @@
 /// 增益可同步, 设置页滑条与这里的滑条天然是同一根。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'app_settings.dart';
 import 'volume_gain.dart';

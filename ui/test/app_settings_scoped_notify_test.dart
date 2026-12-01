@@ -8,7 +8,7 @@
 //   ③ 已经拿到手的旧快照不随后续更新改变(含 interactions 的 copy-on-write);
 //   ④ AppSettingsScopedBuilder 只在自己的域变化时重建。
 // codec 往返/字节稳定仍由 app_settings_codec_roundtrip_test.dart 守着(未改动)。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_settings.dart';
 

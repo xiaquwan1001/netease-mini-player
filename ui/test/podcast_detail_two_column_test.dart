@@ -10,7 +10,7 @@
 // 断言的是实际渲染矩形(tester.getRect), 不是 widget 树形状。
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/detail/podcast_detail_page.dart';
 import 'package:minincm/src/detail_pane.dart';

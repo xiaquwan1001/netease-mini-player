@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'messages/forwards_tab.dart' show ForwardsTab;
 import 'messages/inbox_tab.dart' show InboxTab;

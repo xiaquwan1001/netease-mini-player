@@ -6,7 +6,7 @@
 //
 // 断言的是**实际渲染坐标**(不是 widget 树形状): 400/840 两档必须与改动前
 // 完全一致(左边距 0 / 宽度 = 视口宽), 1280 档才出现居中留白。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/main.dart';
 import 'package:minincm/src/layout.dart';

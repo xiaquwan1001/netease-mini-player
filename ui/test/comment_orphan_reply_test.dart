@@ -1,6 +1,6 @@
 // 动态评论接口会把一部分回复当顶层返回(parentCommentId + beReplied)。
 // 这些必须在 UI 里归位到主评论区, 否则就是用户说的"裸的单独成条"(真机反馈)。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/comment_thread.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;

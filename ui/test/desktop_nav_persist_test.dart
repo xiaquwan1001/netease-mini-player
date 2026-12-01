@@ -13,7 +13,7 @@
 // 不用 pumpAndSettle: HomePage 的 bootstrap 会起 500ms 轮询 Timer, 永不 settle。
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/main.dart';
 import 'package:minincm/src/app_shell.dart'

@@ -2,7 +2,7 @@
 // _buildPlayerBar/_buildTopBar 依赖 Rust FFI 播放宿主, 测试无法注入假状态;
 // 按 main.dart 播放条曲名行/顶栏的真实排版结构(AdaptiveTextRow + 进度行 +
 // 图标钮; AppBar + MarqueeText + leading/actions)做结构等价回归.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:minincm/src/adaptive_text_row.dart';

@@ -7,7 +7,7 @@
 //   · 已排队时拇指停在待跳点, 信息行显示「已排队→mm:ss」;
 //   · 真正被拒(下载失败等)只从 seek_error 回传, 由页面 toast, 不再在拖动时就骗用户。
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/playback.dart';

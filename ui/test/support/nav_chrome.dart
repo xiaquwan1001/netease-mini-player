@@ -7,7 +7,7 @@
 //
 // 需要**分档断言**的用例(如 nav_rail_shell_test)请直接 find.byType(NavigationRail),
 // 不要用这里的中性查找器, 否则测不出"该出现的没出现"。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// 导航本体: 底部 NavigationBar 或左侧 NavigationRail(同一时刻只有一个)。

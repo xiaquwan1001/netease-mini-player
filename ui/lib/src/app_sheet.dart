@@ -20,7 +20,7 @@
 // 高度口径: 面板高度一直是 builder 内部的事(`SizedBox(height: 屏高 * 0.6~0.8)`),
 // 没有调用点用过路由级高度。[showAppSheet] 的 `initialHeight` 只给**新代码**用,
 // 已迁移的调用点保持各自原来的包裹, 尺寸零变化。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'popup_routes.dart' show buildAppSheetRoute;
 

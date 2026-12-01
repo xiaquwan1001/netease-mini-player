@@ -3,7 +3,7 @@
 // 背景: 之前这里是一行纯文字 chips, 配图只在风格详情页头部出现; 用户要求
 // 把配图窗格上提到推荐页, 每个风格 = 配图 + 名字(没有配图时退回钢琴图标占位).
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/cover_art.dart';
 import 'package:minincm/src/recommend_view.dart';
