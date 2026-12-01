@@ -193,20 +193,9 @@ cargo run -p ncm-cli -- lyric 186016
 
 ## 测试与门禁
 
-| 门禁 | 现状 |
-|---|---|
-| `cargo test --offline --workspace --exclude ncm-api-rs` | **545** 通过 / 0 失败(vendor 24 例里 4 例联网 smoke 离线自跳过; 权威数字只在 `docs/PROGRESS.md` 头部维护) |
-| `cargo clippy --workspace --all-targets -- -D warnings` / `cargo fmt --all -- --check` | **0 warning** / 干净 |
-| `flutter test --exclude-tags network` | **1528** 通过 / 0 失败(**21** 张 golden 含在内, CI 也跑; 真实网络 smoke 单列 `@Tags(['network'])`) |
-| `dart analyze` | **0 issue**(error / warning / info 全清) |
-| `tools/check-write-guard.sh` | OK(测试里不直连评论/点赞/转发/分享/歌单写, CI 不触网) |
-| 构建 | Linux bundle + Android APK 本地通过; Windows x64 zip 由 `windows.yml` CI 构建并实测通过 |
-| `tools/check-tokens.sh --strict` | OK(间距/圆角/字号只允许 `layout.dart` 的有限集合) |
-| 接口覆盖 | **135/136**(FFI 导出 **158**, 6 个无 UI 入口: 4 个有意保留 / 2 个待产品决策; 唯一未接入的 endpoint `vip_sign_info` 为有意弃用); `bash tools/api-coverage.sh` 可复算 |
-| Android 单测 / lint | `testDebugUnitTest` **10** 通过 / 0 失败 · `lintDebug` **0 error / 9 warning**(9 条全是依赖版本提示), 两道都已进 `ci-gates.sh verify` |
-| 设备走查 | 模拟器 **a34**(API 34)全流程 + 真机(vivo X200 Ultra)发布冒烟与听感验收;记录见 `docs/testing.md` |
+各道门的**口径与现值**只在 [`docs/PROGRESS.md`](docs/PROGRESS.md) 头部维护(门禁基线表, 含每道门的口径与最近实测); 接口覆盖现值用 `bash tools/api-coverage.sh` 现算。
 
-上表这些命令**只在 `tools/ci-gates.sh` 里实现一次**(`bash tools/ci-gates.sh list` 看全部子命令):
+这些命令**只在 `tools/ci-gates.sh` 里实现一次**(`bash tools/ci-gates.sh list` 看全部子命令):
 本地 `tools/ci.sh`、GitHub `.github/workflows/ci.yml` 的 rust/flutter 两个 job、`.github/workflows/release.yml` 的 verify job
 调的都是同一处 —— 发版门不会再比 CI 弱(token / write-guard / format / clippy / golden 在 CI 与发版里都跑)。
 

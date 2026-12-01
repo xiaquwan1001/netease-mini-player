@@ -162,7 +162,7 @@ async fn mutation_invalidates_playlist_track_all() {
 //
 // 修复前 `ReadCache::get_or_load` 对白名单外端点是纯 passthrough(不 store、也不 inflight):
 // 「我的」页与「我喜欢的音乐」详情页并发时, 同一批 `song_detail` 各自打一次上游,
-// 1000 首 = 4 次 / 2.72 MiB(见 `.pi/plans/c5-liked-measure-20261129.md`)。
+// 1000 首 = 4 次 / 2.72 MiB(见 `docs/archive/plans-2026-11/c5-liked-measure-20261129.md`)。
 // 单飞后 = 2 次 / 1.39 MiB; 因为**不存结果**, 串行(返回再进)仍必然重打, 也不涉账号语义。
 
 /// 8 个并发任务在同一道 Barrier 上对齐: 第一个 poll 到 `get_or_load` 的成为 leader 并

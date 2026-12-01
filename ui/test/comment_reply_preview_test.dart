@@ -1,4 +1,4 @@
-// 评论区楼层内联回复预览(方案与规则见 .pi/artifacts/comment-floor-inline.md)。
+// 评论区楼层内联回复预览(方案与规则见 docs/archive/plans-2026-11/comment-floor-inline.md)。
 //
 // 覆盖: 预览条数规则(互动优先) / 展开全部入口 / 点展开开面板 /
 // 点回复进写回复 / 预览失败静默 / 窄屏+大字号不溢出 / 发回复后预览立现。

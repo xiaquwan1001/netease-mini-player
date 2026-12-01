@@ -14,7 +14,7 @@
 //! 所以先立一道可判定的门: 每次下载把自己的身份(声明总长 / `ETag` / `x-nos-meta-origin-md5`)
 //! 写进 sidecar `<part>.meta`([`PartMeta`]), 续传前比对新响应的身份, 不一致就丢残片重下;
 //! 收尾前再校一次总长与 md5([`AudioCache::verify_completed_part`])。
-//! 服务端实测见 `.pi/plans/c6-range-probe-20261129.md`(206 + `Content-Range` / 越界 416 /
+//! 服务端实测见 `docs/archive/plans-2026-11/c6-range-probe-20261129.md`(206 + `Content-Range` / 越界 416 /
 //! **HEAD 不报 `Accept-Ranges`, 别用 HEAD 判支持**)。
 
 use std::collections::HashMap;
@@ -1843,7 +1843,7 @@ mod tests {
 
     // ---------------- a10: Range 续传(本地假 CDN, 不联网) ----------------
     //
-    // 服务端行为已实测(`.pi/plans/c6-range-probe-20261129.md`): `bytes=N-` → 206 +
+    // 服务端行为已实测(`docs/archive/plans-2026-11/c6-range-probe-20261129.md`): `bytes=N-` → 206 +
     // `Content-Range`, 越界 → 416, **HEAD 不报 `Accept-Ranges`(别拿 HEAD 判)**。
     // 这里用裸 `TcpListener` 手写 HTTP 把线上那几态在离线环境里重演一遍
     // (写法沿用 `plugins/transport_tests.rs` / `netease/tests/cloud.rs` 的假服务)。
