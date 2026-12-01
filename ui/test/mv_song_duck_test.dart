@@ -11,7 +11,7 @@ import 'package:minincm/src/rust/api_all.dart' as rust;
 /// 返回本页给一次"要接着听点播放条"的提示。
 ///
 /// 这里覆盖的是 Dart 侧的决策与接线(纯函数 + 注入假实现, 不触网络/平台通道);
-/// 真正的听感(是否只剩 MV 声)只能在真机上确认, 见 .pi/plans/mv-audio-focus-2026-11-18.md。
+/// 真正的听感(是否只剩 MV 声)只能在真机上确认, 见 docs/archive/plans-2026-11/mv-audio-focus-2026-11-18.md。
 
 rust.MvDetailDto _detail() => rust.MvDetailDto(
   id: BigInt.from(5436712),

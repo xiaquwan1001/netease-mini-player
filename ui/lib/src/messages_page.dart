@@ -19,7 +19,7 @@ export 'messages/sessions_tab.dart' show SessionsTab;
 ///
 /// 私信**可回复**(2026-11): 上游 /api/msg/private/send(api-enhanced send_text),
 /// 见 ncm-ffi 的 privateSend。通知/评论/@我 仍是只读(缺 thread_id/comment_id,
-/// 见 .pi/analysis/2026-11-13/msg.md)。
+/// 见 docs/archive/plans-2026-11/analysis-2026-11-13/msg.md)。
 /// 未登录时每个页签各自给一句登录提示, 不整页报错.
 /// 私信会话与聊天记录支持分页: 触底或按钮触发, 返回条数 < limit 视为到底.
 Future<void> showMessagesPage(

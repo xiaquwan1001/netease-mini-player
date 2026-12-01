@@ -14,7 +14,7 @@
 //     它本来就是 `DialogRoute`(PopupRoute), 同样进登记表。
 //  2. **默认值不漂**: 全仓 20 处 sheet 调用里 `isScrollControlled: true` 13 处、
 //     `showDragHandle: true` 19 处(2026-11-18 实测, 见
-//     `.pi/plans/q2-app-sheet-2026-11-18.md`), 少数派以前靠"漏写"表达,
+//     `docs/archive/plans-2026-11/q2-app-sheet-2026-11-18.md`), 少数派以前靠"漏写"表达,
 //     读代码看不出是默认还是忘了。这里把多数派做成默认, 少数派**显式写出来**。
 //
 // 高度口径: 面板高度一直是 builder 内部的事(`SizedBox(height: 屏高 * 0.6~0.8)`),

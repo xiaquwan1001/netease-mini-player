@@ -561,7 +561,7 @@ LayoutTier layoutTierFor(double width) {
 //
 // 「横屏把页面做成左右两列」用**页内双列**实现: 页面自己把 body 切成左右两栏,
 // 不新增路由、不新增全局槽位 ⇒ pageDepth / 返回键 / dismissAllPopups 全不涉及
-// (评估见 .pi/plans/wide-two-column-eval-2026-11-18.md)。
+// (评估见 docs/archive/plans-2026-11/wide-two-column-eval-2026-11-18.md)。
 //
 // 空间口径(**只能这么算**): 宽档内容区被壳层限宽到 [kContentMaxWidth]=840
 // (ContentWidthLimit), 所以两栏是 **840 内切分**: 左 [kTwoColumnListWidth]=300 /

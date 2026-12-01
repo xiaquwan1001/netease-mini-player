@@ -355,7 +355,7 @@ pub(super) fn map_code(code: i64, msg: String) -> ProviderError {
         //
         // 为什么不留在 internal: internal 在 UI 上是「服务开小差了」, 日志里也没有码的分流,
         // 于是指纹 A/B 实验(L10)根本统计不到这个因变量
-        // (`.pi/plans/audit-2026-11-25/fingerprint.md` §4.4)。
+        // (`docs/archive/plans-2026-11/audit-2026-11-25-fingerprint.md` §4.4)。
         // 为什么是 risk_control 而不是 auth:
         // ① 证据——`fingerprint.md` §4.1/§4.2 的四组外部实测(同账号同出口, 唯一变量 UA)
         //    把 -460 绑定到「客户端身份不一致」, 与 405/406/8821 同属风控/限流族,

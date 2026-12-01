@@ -159,18 +159,7 @@ cargo run -p ncm-cli -- lyric 186016
 
 ## Build & test gates
 
-| Gate | Status |
-|---|---|
-| `cargo test --offline --workspace --exclude ncm-api-rs` | **545** passing / 0 failed (the vendor crate's 4 network smoke tests skip themselves offline; the authoritative numbers live in `docs/PROGRESS.md`) |
-| `cargo clippy --workspace --all-targets` | **0 warnings** |
-| `flutter test --exclude-tags network` | **1528** passing / 0 failing (includes **21** golden pages, also run in CI; real-network smoke tests are tagged `@Tags(['network'])`) |
-| `dart analyze` | **0 issues** (errors / warnings / infos) |
-| `tools/check-write-guard.sh` | OK (tests never touch comment / like / share / playlist write endpoints) |
-| Builds | Linux bundle + Android APK locally; Windows x64 zip via `windows.yml` CI |
-| `tools/check-tokens.sh --strict` | OK (spacing / radii / font sizes limited to `layout.dart`'s token set) |
-| API coverage | **135/136** (**158** FFI exports, 6 without a UI entry point: 4 intentionally kept, 2 awaiting a product decision; the one unused endpoint `vip_sign_info` is intentionally dropped); recompute with `bash tools/api-coverage.sh` |
-| Android unit / lint | `testDebugUnitTest` **10** passing / 0 failing · `lintDebug` **0 error / 9 warning** (all dependency-version hints); both run inside `ci-gates.sh verify` |
-| Device run-through | emulator **a34** (API 34) + real-device (vivo X200 Ultra) release smoke & listening checks — see `docs/testing.md` |
+The **definitions and current numbers** for every gate live only in the header of [`docs/PROGRESS.md`](docs/PROGRESS.md) (gate baseline table); API coverage is recomputed on demand with `bash tools/api-coverage.sh`. All gate commands are implemented once in `tools/ci-gates.sh` (`bash tools/ci-gates.sh list`).
 
 ## Roadmap (the only source of truth for the version is `ui/pubspec.yaml`; the published line is on [Releases](https://github.com/xiaquwan1001/netease-mini-player/releases/latest))
 

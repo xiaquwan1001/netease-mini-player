@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 门禁: 生产代码里不得出现 `lock().unwrap()` / `lock().expect(..)`(锁中毒会让整个进程连锁 panic).
 #
-# 背景(docs/remaining-batches.md §12 / .pi/plans/arch-audit-backend-2026-11-15.md §4.1):
+# 背景(docs/remaining-batches.md §12 / docs/archive/plans-2026-11/arch-audit-backend-2026-11-15.md §4.1):
 # ncm-service 里任一持锁线程 panic 后 Mutex 永久 poisoned, 之后所有 `lock().unwrap()` 连锁 panic ——
 # 一个后台线程的小 bug 会升级成整个 App 崩溃。审计时 ncm-service 有 25 处, 现已清零;
 # 正确写法是 `lock().map_err(|e| e.to_string())`(ncm-ffi 口径)或

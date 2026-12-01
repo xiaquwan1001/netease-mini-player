@@ -645,7 +645,7 @@ mod backend {
         }
     }
 
-    // ---- ThreadedSource: 解码/磁盘 IO 离开音频回调线程(ADR: .pi/plans/adr-playback-threaded-source.md) ----
+    // ---- ThreadedSource: 解码/磁盘 IO 离开音频回调线程(ADR: docs/archive/plans-2026-11/adr-playback-threaded-source.md) ----
 
     /// 一块解码好的样本 = 1024 **帧**(乘声道数), 保证帧对齐不劈开重采样边界.
     const DECODE_BLOCK_FRAMES: usize = 1024;

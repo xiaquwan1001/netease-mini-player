@@ -3,7 +3,7 @@
 // 本文件在拆壳 S8 之后只做两件事: 起 Rust 桥 + 挂 [MiniNcmApp], 以及作为
 // **公开符号的门面**。9 个测试文件直接 `import 'package:minincm/main.dart'`,
 // 拆文件时用 export 把原来的符号集原样暴露出来, 测试零改动 —— 见
-// .pi/plans/arch-audit-frontend-2026-11-15.md §1.2 S8。
+// docs/archive/plans-2026-11/arch-audit-frontend-2026-11-15.md §1.2 S8。
 //
 // 页面主体在 src/home/home_page.dart; 应用外壳/播放条槽位在 src/app_shell.dart;
 // 纯逻辑分别在各 src/*.dart。新增符号请直接 import 对应文件, 不要往这里堆。
