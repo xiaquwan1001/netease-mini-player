@@ -44,7 +44,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.3.1 已满足)
+          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.5.0 已满足)
           cache: true
       # golden(视觉回归)靠 FontLoader 直接读系统 CJK 字体, 缺了用例会整组 skip
       # (等于没测); 干净 runner 没有中文字体, 所以先装(走带重试+镜像兜底的包装)。
@@ -120,7 +120,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.3.1 已满足)
+          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.5.0 已满足)
           cache: true
 
       # 阻塞门: 三端共享夹具 ui/test/fixtures/eq_profile_cases.json 的 Kotlin 解析单测
@@ -198,7 +198,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.3.1 已满足)
+          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.5.0 已满足)
           cache: true
 
       # Maven Central 429 缓解(只加 GCS 镜像 + 重试次数; 不改 settings.gradle.kts 的仓库顺序)
@@ -279,7 +279,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.3.1 已满足)
+          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.5.0 已满足)
           cache: true
       - name: Install Flutter 3.50.1 (arm64)
         if: matrix.arch == 'arm64'

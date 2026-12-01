@@ -61,7 +61,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.3.1 已满足)
+          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.5.0 已满足)
           cache: true
       - name: pub get
         working-directory: ui
@@ -159,7 +159,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.3.1 已满足)
+          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.5.0 已满足)
           cache: true
 
       - name: pub get
@@ -364,7 +364,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.3.1 已满足)
+          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.5.0 已满足)
           cache: true
 
       - name: Enable Windows desktop + pub get
