@@ -2,7 +2,7 @@
 // 旧实现在宽度连续变化时, 同一 State 可能经两次 addPostFrameCallback 各建一个
 // AnimationController => SingleTickerProviderStateMixin "multiple tickers" 断言。
 // 修复后 _start 带在途守卫(_startScheduled), 同一时刻最多一个在途回调。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:minincm/src/marquee_text.dart';

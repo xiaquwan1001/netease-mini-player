@@ -4,7 +4,7 @@
 // ListView 卡片), 于是横幅高度/身份卡位置/pinned TabBar 位置各不相同。
 // 这里用 bounding box 把"同一套骨架"钉死: 横幅高度、身份卡是否贴在横幅下沿、
 // 收起后 TabBar 是否都钉在顶栏下方同一条线。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/artist_page.dart';
 import 'package:minincm/src/profile_banner.dart';

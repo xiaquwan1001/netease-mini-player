@@ -7,7 +7,7 @@
 //
 // 这里用注入 loader + loggedIn 覆盖: 有数据渲染 / 周期切换 / 空态 / 失败重试 /
 // 未登录给「登录后可见」, 不联网、不碰 FFI。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/user_page.dart';

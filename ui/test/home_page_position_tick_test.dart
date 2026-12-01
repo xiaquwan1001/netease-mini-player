@@ -6,7 +6,7 @@
 //
 // 这里用真壳(MiniNcmApp) + mock `ncm/player` 通道驱动轮询, 跨过一次 500ms tick
 // 后用 Scaffold widget 实例同一性判定: 结构性字段没变就不该换实例。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/main.dart' show MiniNcmApp;

@@ -2,7 +2,7 @@
 /// 只读, 不提供下单; 未登录不进入(入口在 mine_view 里已按 loggedIn 过滤).
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'app_sheet.dart';
 import 'cover_art.dart';

@@ -8,7 +8,7 @@
 //   ① `rowExtentFor` = 基准 × textScaler, 上限 2 倍(与歌词行高同口径);
 //   ② 同一份行内容塞进 56dp 在 1.625 下**确实**溢出(负向对照, 证明修复不是空跑);
 //   ③ 塞进 `rowExtentFor` 的行高后 1.0/1.3/1.625/2.0 四档都不溢出。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:minincm/src/adaptive_text_row.dart';

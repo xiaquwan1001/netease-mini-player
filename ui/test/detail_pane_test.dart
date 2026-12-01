@@ -7,7 +7,7 @@ import 'dart:async';
 //     ⇒ 任一成立就走 push 一整页(窄档语义);
 //   · 右栏**不是路由**: 槽位变化不碰 Navigator, pageDepth 不动(=1), 浮层登记面不变;
 //   · 几何: 壳层 840 = 左 408 / 间距 12 / 右 420(kDetailPaneWidth)。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_shell.dart' show NcmRouteObserver, pageDepth;
 import 'package:minincm/src/detail_pane.dart';

@@ -1,5 +1,5 @@
 // AdaptiveTextRow 单元/组件测试: 徽标阈值、标题永不 0 宽、marquee 路径.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:minincm/src/adaptive_text_row.dart';

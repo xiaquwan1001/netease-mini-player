@@ -4,7 +4,7 @@
 // chipStripHeightFor 决定 —— 标签行高 scale(14) × 1.43 + chip 内边距 16, 1.0 时
 // 不低于 40。写死 40 时 1.625 字号下 chip 被纵向压扁(chip 不抛 overflow, 只能用
 // rect 量), 所以这里的断言全部是 rect 比较, 不看"有没有报错"。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/layout.dart';
 import 'package:minincm/src/new_release_page.dart';

@@ -7,7 +7,7 @@
 // 2) 区块标题只用 `SectionTitle`(带图标的小组标题), 不再混用更大的 `SectionHeader`;
 // 3) 行留白统一走 `kSettingsTileTheme`(左右 12), 不落到 ListTile 默认 16。
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/section_header.dart';

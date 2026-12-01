@@ -1,7 +1,7 @@
 // 关注动态流四态收口(AsyncView)回归:
 // 首屏失败整块错误 + 重试只取一次 / 刷新失败保留已加载内容 / 空列表刷新拿到内容
 // 后不再停在空态(AsyncView 的空态判定必须跟到最新列表实例)。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/feed_view.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;

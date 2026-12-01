@@ -4,7 +4,7 @@
 // 就没了; 现在由 MaterialApp.builder 的 PlayerBarHost 渲染在 Navigator 之下.
 // 数据层: HomePage 投递不可变快照(playerBarData), 不再投递整棵 Widget.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/main.dart';
 import 'package:minincm/src/player_bar.dart';

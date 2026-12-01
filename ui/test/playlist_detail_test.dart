@@ -11,7 +11,7 @@
 //   · 头部「创建者」可点进他人主页, uid 为 0(官方歌单)时不可点。
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/comment/comment_thread.dart' show CommentThread;
 import 'package:minincm/src/detail/playlist_detail_page.dart';

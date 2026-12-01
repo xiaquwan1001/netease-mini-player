@@ -6,7 +6,7 @@
 //    不同形态的控件(分段选择 / 开关 / 弹层选择 / 下拉框), 每种都断言写回的是
 //    原来那个 AppSettings 字段。
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/settings_audio_page.dart';

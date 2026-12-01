@@ -7,7 +7,7 @@
 // 盯的是"输入框/发送键别沉到键盘底下" —— 改造前面板定高 0.7 屏且完全不看键盘。
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/messages/private_chat.dart' show showPrivateChat;
 import 'package:minincm/src/rust/api_all.dart' as rust;

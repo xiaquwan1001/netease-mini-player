@@ -6,7 +6,7 @@
 ///   (primary 与背景混合比例 ~8%~18%), 避免刺眼。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'cover_palette.dart';
 

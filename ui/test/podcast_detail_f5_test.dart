@@ -8,7 +8,7 @@
 // _scrollToComments; 「听众」入口挪到头部卡片的「N 人收藏」。
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/comment/comment_thread.dart' show CommentThread;
 import 'package:minincm/src/detail/podcast_detail_page.dart';

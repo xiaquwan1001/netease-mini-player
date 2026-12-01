@@ -4,7 +4,7 @@
 // 发码 → 冷却 → 校验 → 成功后关弹层回调, 以及风控(8821)时把用户引回扫码.
 //
 // 注意: 弹层里有 Timer.periodic(扫码轮询) 与冷却倒计时, **不要 pumpAndSettle**.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/login_sheet.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;

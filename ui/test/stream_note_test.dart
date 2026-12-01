@@ -6,7 +6,7 @@
 //   1. StreamNote 的文案口径(纯函数, 不需要 widget);
 //   2. 播放条第二行行首真的显示这条提示, 且只对**当前曲目**显示。
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/player_bar.dart';
 import 'package:minincm/src/playback.dart';

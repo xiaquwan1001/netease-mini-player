@@ -6,7 +6,7 @@
 // - 只有播放中才滚(TickerMode 静音 ticker), 暂停/静态预览零排帧;
 // - 逐字(karaoke)当前行滚动时不能先被 ellipsis 截断再平移, 必须按全文宽排版;
 // - 300dp + 1.25 字号不溢出.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/lyric.dart';
 import 'package:minincm/src/marquee_text.dart';

@@ -11,7 +11,7 @@
 /// 左(列表, Expanded) / 间距 [kTwoColumnGap]=12 / 右 [kDetailPaneWidth]=420。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'app_shell.dart' show pageDepth;
 

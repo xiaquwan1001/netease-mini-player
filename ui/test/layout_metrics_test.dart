@@ -6,7 +6,7 @@
 //   · 卡片内行内容        = kPagePadding + kCardRowInset(4) = 16
 //   · 整页铺满的歌曲行    = kPageRowPadding(左 12 / 右 4, 与页面标题线共线)
 //   · SectionHeader 标题与 trailing 必须同一中心线(差 < 1dp)
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:minincm/src/cover_art.dart';

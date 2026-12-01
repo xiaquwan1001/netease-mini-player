@@ -3,7 +3,7 @@
 // 全部用假数据, 不联网。断言: ①无 overflow 错误 ②关键文本单行 ③右边界不出屏。
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:minincm/src/album_preview.dart';

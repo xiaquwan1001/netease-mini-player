@@ -6,7 +6,7 @@
 //   1. 键盘弹出后**主按钮**还在键盘之上(「保存」/「导入」), 否则用户根本点不到;
 //   2. 键盘收起后不留底部空白(padding 归零), 对话框仍完整可见。
 // 全程假数据 + RustLib.initMock, 不联网。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/detail/playlist_dialogs.dart'
     show showEditPlaylistInfoSheet;

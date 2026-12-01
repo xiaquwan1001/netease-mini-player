@@ -4,7 +4,7 @@
 //   ② 原「自定义选择」机制(右上角设置角标 / 长按换绑浮层 / AppSettings.customQuickAction
 //      持久化)已整体删除 —— 这里断言"没有角标、长按也不弹浮层";
 //   ③ 顶栏三个 icon 仍是 26.4(24 +10%), 300dp/1.25 不溢出、文案不被挤掉。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/recommend_view.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;

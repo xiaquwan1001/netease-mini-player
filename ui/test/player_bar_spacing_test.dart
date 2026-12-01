@@ -15,7 +15,7 @@
 //   · 窄屏(300dp + 1.25 字号, 项目最严口径): 不溢出(无 RenderFlex overflow),
 //     留白仍是手机预算的 kPlayerBarEdgeInset(没有偷偷变宽).
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/cover_art.dart';
 import 'package:minincm/src/layout.dart';

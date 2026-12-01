@@ -4,7 +4,7 @@
 /// 返回键/桌面 Esc 交给系统, 其余一律先退一层(审查 P0-7.1)。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 根页面的返回键优先级, 从高到低:
 /// 歌词展开 → 收起歌词; 主从分栏的右栏详情 → **只清右栏**(不 pop 页面);

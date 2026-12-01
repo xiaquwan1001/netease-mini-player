@@ -12,7 +12,7 @@
 // 这里用真的 QueueSheetController(不是替身): onRemove/onRestore 的接线就是生产接线。
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_settings.dart';

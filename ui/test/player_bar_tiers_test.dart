@@ -8,7 +8,7 @@
 //   · 宽(1200): 歌名 + 艺人 + 专辑名(判据见 playerBarShowsAlbum / kPlayerBarAlbumMinWidth).
 // 另外锁两件事: 交互入口不回退(点封面=播放详情, 点信息区=歌词), 大字号不溢出.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/cover_art.dart';
 import 'package:minincm/src/layout.dart';

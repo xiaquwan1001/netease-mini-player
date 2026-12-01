@@ -5,7 +5,7 @@
 // active 不看登录态. 这组用例锁死两个不变量:
 //   1) 未登录: 头部一定是「未登录」, 且**没有任何 VIP 标**;
 //   2) 账号簿仍可展示昵称(它就是一本地址簿), 但要标明「当前未登录」.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/settings_account_page.dart';

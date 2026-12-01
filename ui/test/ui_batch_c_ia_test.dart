@@ -2,7 +2,7 @@
 // 专辑 Dialog→全页 / 日推·最近听过 sheet→全页)的可达性回归。
 // 每项被搬动/合并的功能至少一条「仍然可达」断言。
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/album_preview.dart';
 import 'package:minincm/src/discover.dart';

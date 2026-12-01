@@ -3,7 +3,7 @@
 // 背景: 三处横幅原先都是 `NetImage(width: double.infinity, height: 170)`,
 // imageCandidates 丢掉非有限宽度后只剩 `param=170y170` —— 一张 170px 的方图被放大
 // 铺满 1080x510 物理像素. 这里锁死"按真实像素矩形 x 清晰度档位取图".
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/cover_art.dart';

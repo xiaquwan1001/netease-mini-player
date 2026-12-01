@@ -2,7 +2,7 @@
 //
 // 之前三处横幅都是"白字直接叠在 170 高的背景图上", 背景稍亮就读不出来; 现在身份信息
 // 落在图片下方的 surface 卡片里, 这里用 bounding box 把"不压图"钉死.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/profile_banner.dart';
 

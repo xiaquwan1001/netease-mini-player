@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'layout.dart' show rowExtentFor;
 import 'marquee_text.dart' show MarqueePlayGate, MarqueeText;

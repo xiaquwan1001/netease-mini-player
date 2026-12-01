@@ -4,7 +4,7 @@
 /// `artist_filter_bar.dart`; 三个文件同属一个库(part), 私有 `_` 符号不外泄。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../app_sheet.dart';
 import '../artist_nav.dart';

@@ -5,7 +5,7 @@
 /// 两处各写一份, 迟早出现"设置页 80 格、播放条 100 格"这种漂移。
 library;
 
-import 'package:flutter/material.dart' show IconData, Icons;
+import 'package:material_ui/material_ui.dart' show IconData, Icons;
 
 /// 增益量程与步进: 与设置页「精细音量」同口径(-40..0 dB, 0.5 dB 一步)。
 const double kVolumeGainMinDb = -40;

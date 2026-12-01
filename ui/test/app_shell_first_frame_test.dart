@@ -10,7 +10,7 @@
 // 修法(`src/home/home_wiring.dart`): 两个 ValueNotifier 槽位(动作宿主 / 播放条回调)
 // 一律**帧后投递**, `_clearSlots` 对称地帧后再清(dispose 也可能发生在 build 里)。
 // 下面两条用例: 把 `_installSlots` 里的 `actionsHost.value = ...` 挪回同步写, 必红。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/main.dart' show MiniNcmApp;
 import 'package:minincm/src/app_shell.dart'

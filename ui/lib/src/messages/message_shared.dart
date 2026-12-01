@@ -7,7 +7,7 @@
 /// 页签原先 import 的是本文件, 保留 re-export 免得它们为了改名而改 import。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../cover_art.dart';
 import '../layout.dart' show capRowTrailing;

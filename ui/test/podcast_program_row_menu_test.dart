@@ -4,7 +4,7 @@
 // (program.song), 所以长按/右键唤出的是这首歌的统一动作面板; 没有音频本体的
 // 节目(song == null)不响应。
 import 'package:flutter/gestures.dart' show kSecondaryButton;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/detail/podcast_program_row.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;

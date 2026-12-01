@@ -3,7 +3,7 @@
 // 交给 PlatformBridge.openUrl(Android 走 ncm/open 通道, 用通道 mock 校验)。
 import 'dart:io' show Platform;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_meta.dart';

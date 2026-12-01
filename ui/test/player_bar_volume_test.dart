@@ -9,7 +9,7 @@
 // 一律用固定 pump(不用 pumpAndSettle): 播放条在宿主里常驻, settle 会挂在
 // 常驻动画/周期重建上。
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/layout.dart';

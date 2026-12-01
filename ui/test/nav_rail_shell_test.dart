@@ -5,7 +5,7 @@
 //     内容与播放条在右列;
 //   · < 900 ⇒ 仍然只有底部 NavigationBar(窄/中档几何与改动前一致);
 //   · 导航语义完全等价: 同一 selectedIndex / 同一回调 / 标签常显 / pageDepth 让位。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/main.dart';
 import 'package:minincm/src/layout.dart';

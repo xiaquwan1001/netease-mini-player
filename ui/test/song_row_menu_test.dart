@@ -7,7 +7,7 @@
 //     showSongActionsSheet(..., menuSource); 显式 onLongPress(多选语义)不被覆盖;
 //   · onMenu 与 menuSource 二选一, 不会画出两个「...」。
 import 'package:flutter/gestures.dart' show kSecondaryButton;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show MethodCall, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/platform_is.dart' show debugForceAndroid;

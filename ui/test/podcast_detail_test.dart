@@ -6,7 +6,7 @@
 //   · 点它把筛选条滚进视野并让筛选框获得焦点(单列与双列右栏都生效)。
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/detail/podcast_detail_page.dart';
 import 'package:minincm/src/layout.dart' show ContentWidthLimit;

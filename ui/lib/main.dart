@@ -7,7 +7,7 @@
 //
 // 页面主体在 src/home/home_page.dart; 应用外壳/播放条槽位在 src/app_shell.dart;
 // 纯逻辑分别在各 src/*.dart。新增符号请直接 import 对应文件, 不要往这里堆。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'src/app_settings.dart';
 import 'src/app_shell.dart';

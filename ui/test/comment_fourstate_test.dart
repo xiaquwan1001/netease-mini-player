@@ -1,7 +1,7 @@
 // 评论区四态收口(AsyncView)回归:
 // 首屏失败一行错误 + 重试只取一次 / 切「全部·热门」重挂载重取 / 楼层回复面板
 // 发送失败不再静默(改造前写进只给「整块加载失败」用的那个位置, 列表已加载时看不到)。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/comment_thread.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
