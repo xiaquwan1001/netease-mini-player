@@ -707,4 +707,79 @@ void main() {
     expect(cacheFiles().contains('2026-03-01.json'), isFalse);
     expect(cacheFiles().contains('2026-03-10.json'), isTrue);
   });
+
+  // 2026-12-01 用户反馈: 在日推里点「不感兴趣」, 服务端成功了但列表里的歌仍在
+  // (下一次读的是当天缓存, 而缓存是"只增不减"的)。修法 = 显式删当天缓存里的那一首。
+  group('不感兴趣: 从当天缓存里删掉一首歌', () {
+    test('删掉后 loadSongs 读回不含它, 歌单那一节原样保留', () async {
+      await cache.load(fetch: doFetch, keepDays: 7, now: now);
+      songFetched = [fakeSong(id: 7, name: '晴天'), fakeSong(id: 8, name: '稻香')];
+      await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+
+      final removed = await cache.removeSong(BigInt.from(7), now: now);
+      expect(removed, isTrue);
+
+      songFetchCount = 0;
+      final songs = await cache.loadSongs(
+        fetchSongs: doFetchSongs,
+        keepDays: 7,
+        now: now,
+      );
+      expect(songFetchCount, 0, reason: '删完仍命中当天缓存, 不重新联网');
+      expect(songs.map((s) => s.id), [BigInt.from(8)]);
+      final playlists = await cache.load(fetch: doFetch, keepDays: 7, now: now);
+      expect(playlists.map((p) => p.id), [BigInt.from(1)], reason: '歌单那一节不受影响');
+    });
+
+    test('本来就没这首 / 没有单曲这一节 ⇒ 返回 false 且不改文件', () async {
+      await cache.load(fetch: doFetch, keepDays: 7, now: now);
+      expect(
+        await cache.removeSong(BigInt.from(9), now: now),
+        isFalse,
+        reason: '还没有单曲一节时不该凭空建一节',
+      );
+      final file = File('${cache.dir.path}/2026-03-10.json');
+      final decoded =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      expect(decoded.containsKey('songs'), isFalse);
+
+      songFetched = [fakeSong(id: 7, name: '晴天')];
+      await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+      expect(
+        await cache.removeSong(BigInt.from(9), now: now),
+        isFalse,
+        reason: '不存在的 id 不算删成功',
+      );
+    });
+
+    test('usage(): 只数日期文件与它们自己的字节(不含 last-cleanup/临时文件)', () async {
+      await cache.load(fetch: doFetch, keepDays: 7, now: now);
+      await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+      await File('${cache.dir.path}/last-cleanup').writeAsString('123');
+      await File('${cache.dir.path}/2026-03-10.json.tmp')
+          .writeAsString('x' * 100);
+      final usage = await cache.usage();
+      expect(usage.days, 1);
+      final dayFile = File('${cache.dir.path}/2026-03-10.json');
+      expect(usage.bytes, await dayFile.length());
+      // 没有目录时是 (0, 0) 而不是抛异常
+      final empty = DailyPlaylistCache(
+        dataDir: '${tmp.path}/nope',
+        accountKey: 'uid-1',
+      );
+      expect(await empty.usage(), (days: 0, bytes: 0));
+    });
+
+    test('跨天后删的是**今天**的文件, 昨天的索引不动', () async {
+      songFetched = [fakeSong(id: 7, name: '晴天')];
+      await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+      clock = DateTime(2026, 3, 11, 8, 0);
+      songFetched = [fakeSong(id: 8, name: '稻香')];
+      await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+
+      expect(await cache.removeSong(BigInt.from(7), now: now), isFalse);
+      final yesterday = File('${cache.dir.path}/2026-03-10.json');
+      expect(await yesterday.readAsString(), contains('晴天'));
+    });
+  });
 }

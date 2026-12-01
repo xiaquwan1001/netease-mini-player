@@ -296,4 +296,51 @@ void main() {
     expect(find.textContaining('[auth]'), findsNothing);
     expect(find.text('需要登录后才能查看'), findsOneWidget);
   });
+  testWidgets('下拉刷新真的重新取数(不是只转个圈)', (tester) async {
+    // 2026-12-01 复查: 以前 onRefresh 只 setState, 而 AsyncView 的 future 只在
+    // 重挂载/换 future 时才换 ⇒ 下拉等于 no-op。现在换 body 的 key 重挂载。
+    tester.view.physicalSize = const Size(1200, 4200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    var dailySongsCalls = 0;
+    var podcastCalls = 0;
+    await tester.pumpWidget(
+      host(
+        RecommendView(
+          loggedIn: true,
+          loadDailySongs: () async {
+            dailySongsCalls += 1;
+            return [fakeSong(id: 1, name: '每日一歌')];
+          },
+          loadDailyPlaylists: () async => [playlist(10, '推荐歌单A')],
+          loadPodcasts: () async {
+            podcastCalls += 1;
+            return [radio(20, '推荐播客A')];
+          },
+          loadStyles: () async => const <rust.StyleTag>[],
+          loadNewSongs: () async => const <rust.SongDto>[],
+          loadNewAlbums: () async => const <rust.AlbumItem>[],
+          onOpenPlaylist: (_) {},
+          onOpenPodcast: (_) {},
+          onHeartMode: () {},
+          onOpenDaily: () {},
+        ),
+      ),
+    );
+    await pumpFrames(tester);
+    expect(dailySongsCalls, 1);
+    expect(podcastCalls, 1);
+
+    // 直接调下拉刷新绑定的 onRefresh: 手势层(RefreshIndicator)由框架保证,
+    // 这里要守的是"这个回调真的重新取数"(以前是 setState(() {}) 的空操作)。
+    final indicator = tester.widget<RefreshIndicator>(
+      find.byType(RefreshIndicator),
+    );
+    await indicator.onRefresh();
+    await pumpFrames(tester);
+
+    expect(dailySongsCalls, 2, reason: '下拉刷新必须重新拉每日推荐');
+    expect(podcastCalls, 2, reason: '下拉刷新必须重新拉推荐播客');
+  });
 }

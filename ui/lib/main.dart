@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 
 import 'src/app_settings.dart';
 import 'src/app_shell.dart';
+import 'src/daily_refresh.dart' show DailyRefresh;
 import 'src/image_cache_budget.dart' show applyImageCacheBudget;
 import 'src/playback.dart' show Playback;
 import 'src/rust/api.dart' as rust;
@@ -75,5 +76,8 @@ Future<void> main() async {
     // 读设置失败不该拦住启动: bootstrap 会按 init 的真实目录再试一次
     debugPrint('[NCM-BOOT] 首帧前读设置失败(交给 bootstrap 重试): $e');
   }
+  // 日推列表的跨天刷新信号(见 src/daily_refresh.dart): 桌面端常年不关时,
+  // 过了零点推荐页仍是昨天那份清单, 服务端的"不感兴趣"也只认当天日推。
+  DailyRefresh.start();
   runApp(const MiniNcmApp());
 }

@@ -77,6 +77,7 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
               const Divider(height: 1),
               // 播放策略(2026-11 用户需求): 不想听会员曲目时, 切歌/续播直接跳过。
               SwitchListTile(
+                secondary: const Icon(Icons.skip_next_outlined),
                 title: const Text('播放跳过 VIP 歌曲'),
                 subtitle: const Text('切歌与自动续播时跳过需要黑胶会员的曲目(列表里仍然显示)'),
                 value: settings.skipVipSongs,
@@ -101,6 +102,7 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
               ),
               const Divider(height: 1),
               ListTile(
+                leading: const Icon(Icons.playlist_play_outlined),
                 title: const Text('歌单内搜索后点歌'),
                 subtitle: Text(
                   '${settings.librarySearchPlayAction.label} · '
@@ -120,6 +122,7 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
         Card(
           margin: EdgeInsets.zero,
           child: ListTile(
+            leading: const Icon(Icons.high_quality_outlined),
             title: const Text('取链音质'),
             subtitle: Text(
               '${AppSettings.audioLevels[settings.audioLevel] ?? settings.audioLevel}'
@@ -161,35 +164,26 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
   }
 
   Widget _lyricSourceCard(AppSettings settings) {
-    final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-          child: Text('逐字歌词来源', style: theme.textTheme.titleMedium),
+    return SettingsCustomTile(
+      icon: Icons.lyrics_outlined,
+      title: '逐字歌词来源',
+      subtitle: AppSettings.lyricSourceDescription(
+        settings.lyricSourcePreference,
+      ),
+      controlPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SegmentedButton<String>(
+          key: const Key('lyricSourcePrefSegmented'),
+          segments: [
+            for (final e in AppSettings.lyricSourceOptions.entries)
+              ButtonSegment(value: e.key, label: Text(e.value)),
+          ],
+          selected: {settings.lyricSourcePreference},
+          onSelectionChanged: (sel) =>
+              settings.update(lyricSourcePreference: sel.first),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-          child: SegmentedButton<String>(
-            key: const Key('lyricSourcePrefSegmented'),
-            segments: [
-              for (final e in AppSettings.lyricSourceOptions.entries)
-                ButtonSegment(value: e.key, label: Text(e.value)),
-            ],
-            selected: {settings.lyricSourcePreference},
-            onSelectionChanged: (sel) =>
-                settings.update(lyricSourcePreference: sel.first),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-          child: Text(
-            AppSettings.lyricSourceDescription(settings.lyricSourcePreference),
-            style: theme.textTheme.bodySmall,
-          ),
-        ),
-      ],
+      ),
     );
   }
 
@@ -197,36 +191,32 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
     final gain = volumeGainSnapHalf(settings.volumeGainDb);
     // 文案与播放条音量入口共用一份(volume_gain.dart), 两处口径不会分叉
     final label = volumeGainLabel(gain);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('精细音量', style: Theme.of(context).textTheme.titleMedium),
-              Text(label, style: Theme.of(context).textTheme.titleMedium),
-            ],
+    // 行样式与其它设置行一致(图标在前的 ListTile + 控件本体), 不再自写标题行。
+    return SettingsCustomTile(
+      icon: Icons.tune,
+      title: '精细音量',
+      subtitle: '与系统音量相乘, 不影响系统音量本身。',
+      controlPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      child: Row(
+        children: [
+          Expanded(
+            child: Slider(
+              key: const Key('volumeGainSlider'),
+              value: gain,
+              min: kVolumeGainMinDb,
+              max: kVolumeGainMaxDb,
+              divisions: kVolumeGainDivisions,
+              label: label,
+              onChanged: (v) => settings.update(volumeGainDb: v),
+            ),
           ),
-        ),
-        Slider(
-          key: const Key('volumeGainSlider'),
-          value: gain,
-          min: kVolumeGainMinDb,
-          max: kVolumeGainMaxDb,
-          divisions: kVolumeGainDivisions,
-          label: label,
-          onChanged: (v) => settings.update(volumeGainDb: v),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          child: Text(
-            '与系统音量相乘, 不影响系统音量本身。',
-            style: Theme.of(context).textTheme.bodySmall,
+          // 当前档位单列一块(不写进副标题): 副标题说"是什么", 这里说"现在多少"。
+          Padding(
+            padding: const EdgeInsets.only(left: 4),
+            child: Text(label, style: Theme.of(context).textTheme.titleMedium),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -239,6 +229,7 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
       children: [
         SwitchListTile(
           key: const Key('loudnessNormalizeSwitch'),
+          secondary: const Icon(Icons.graphic_eq),
           title: const Text('响度均衡'),
           subtitle: const Text('不同歌曲之间音量趋于一致(EBU R128 测量)'),
           value: settings.loudnessNormalize,
@@ -246,6 +237,7 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
         ),
         const Divider(height: 1),
         ListTile(
+          leading: const Icon(Icons.speed_outlined),
           title: const Text('目标电平'),
           subtitle: const Text('默认静态 ReplayGain 2.0, 无 pumping'),
           // 窄屏(300dp + 1.25 字号)下不约束宽度会触发
@@ -281,6 +273,7 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
         const Divider(height: 1),
         SwitchListTile(
           key: const Key('loudnessDynamicSwitch'),
+          secondary: const Icon(Icons.multiline_chart),
           title: const Text('动态(AGC)'),
           subtitle: const Text('默认关闭 = 静态 ReplayGain 2.0(无 pumping); 开启后动态压缩'),
           value: settings.loudnessDynamic,
@@ -299,6 +292,7 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
     final text = fadeCardText(isAndroid: isAndroidPlatform);
     return ListTile(
       key: const Key('fadeTile'),
+      leading: const Icon(Icons.waves),
       title: Text(text.title),
       subtitle: Text(text.subtitle),
       trailing: DropdownButton<int>(
@@ -328,6 +322,7 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
         if (defaultTargetPlatform == TargetPlatform.android)
           SwitchListTile(
             key: const Key('hardwareDecodeSwitch'),
+            secondary: const Icon(Icons.memory),
             title: const Text('优先硬件解码'),
             subtitle: const Text('关闭后强制软解'),
             value: settings.hardwareDecode,
@@ -346,6 +341,7 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
         if (streamCacheNote == null)
           SwitchListTile(
             key: const Key('streamCacheSwitch'),
+            secondary: const Icon(Icons.save_alt),
             title: const Text('边听边存'),
             subtitle: const Text('流式缓存落盘, 二次播放不重复下载'),
             value: settings.streamCache,
@@ -360,8 +356,11 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
           ),
         const Divider(height: 1),
         ListTile(
+          leading: const Icon(Icons.storage_outlined),
           title: const Text('缓存上限'),
-          subtitle: const Text('达到上限按 LRU 淘汰, 不删正在播放的文件'),
+          // 说清"改小会当场删": 上限本身就是一个删除阈值, 不在控件里做第二件事,
+          // 但用户必须能预见效果(与「每日推荐缓存→保留天数不删文件」是两回事)。
+          subtitle: const Text('调小会立刻按最久未播放优先淘汰, 正在播放的文件不删'),
           trailing: DropdownButton<int>(
             key: const Key('cacheLimitDropdown'),
             value: limit,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../async_view.dart';
+import '../daily_refresh.dart' show DailyRefresh;
 import '../error_views.dart' show FullError;
 import '../layout.dart' show rowExtentFor;
 import '../net_retry.dart' show friendlyError;
@@ -25,6 +26,8 @@ class DailySongsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     return AsyncView<List<rust.SongDto>>(
       load: load,
+      // 跨天/「不感兴趣」后重新取一次(磁盘缓存按当天文件读, 不需手动清缓存)
+      refreshOn: DailyRefresh.tick,
       keepAlive: true,
       emptyText: '今天没有推荐歌曲',
       loadingBuilder: (_) => const LoadingView(),

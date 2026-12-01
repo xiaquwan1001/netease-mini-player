@@ -166,6 +166,8 @@ class _AccountPageState extends State<AccountPage> {
         title: const Text('清除本机登录凭据?'),
         content: const Text(
           '会退出登录并删除本机保存的全部账号凭据(MUSIC_U), 之后需要重新扫码。\n'
+          '同时清掉本机的每日推荐缓存(所有账号与匿名), 不留推荐痕迹; '
+          '音频文件与播放历史不受影响。\n'
           '设备指纹(device_id)会保留, 以免下次登录看起来像换了一台设备。',
         ),
         actions: [
@@ -203,7 +205,8 @@ class _AccountPageState extends State<AccountPage> {
     return SettingsPageList(
       title: '账号管理',
       children: (context) => [
-        // 手势条留白(审查 P1-7.15)
+        // 与其它二级页同一结构: 每个卡片上面都有带图标的 SectionTitle。
+        const SectionTitle('当前登录', icon: Icons.account_circle_outlined),
         Card(
           margin: EdgeInsets.zero,
           child: ListTile(
@@ -241,15 +244,17 @@ class _AccountPageState extends State<AccountPage> {
                   ),
           ),
         ),
-        if (!widget.isAndroid && !_loggedIn)
+        if (!widget.isAndroid && !_loggedIn) ...[
+          const SizedBox(height: 8),
           const Card(
-            margin: EdgeInsets.only(top: 8),
+            margin: EdgeInsets.zero,
             child: ListTile(
               leading: Icon(Icons.qr_code_2),
               title: Text('桌面端用官方扫码登录'),
               subtitle: Text('点「登录」用手机网易云 App 扫码; 也可以导入浏览器里的 MUSIC_U'),
             ),
           ),
+        ],
         const SizedBox(height: 16),
         const SectionTitle('账号簿', icon: Icons.switch_account_outlined),
         Card(
@@ -311,6 +316,7 @@ class _AccountPageState extends State<AccountPage> {
         ),
         if (_loggedIn) ...[
           const SizedBox(height: 16),
+          const SectionTitle('登录状态', icon: Icons.logout),
           Card(
             margin: EdgeInsets.zero,
             child: ListTile(
@@ -332,7 +338,7 @@ class _AccountPageState extends State<AccountPage> {
                 color: theme.colorScheme.error,
               ),
               title: const Text('清除本机登录凭据'),
-              subtitle: const Text('退出登录并删除本机保存的全部账号凭据, 之后需要重新登录'),
+              subtitle: const Text('退出登录并删除本机保存的全部账号凭据与日推缓存, 之后需要重新登录'),
               onTap: _purge,
             ),
           ),

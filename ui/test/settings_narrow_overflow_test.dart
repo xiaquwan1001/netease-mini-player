@@ -76,24 +76,21 @@ void main() {
       // 默认字号下三档应整体放得下(不再需要横向滚动)
       if (scale == 1.0) expect(board.right, lessThanOrEqualTo(300));
 
-      // 左边界要和同卡里的普通 ListTile 行对齐
-      // (12dp ListView padding + 12dp 内容 padding = 24dp; 2026-11 布局审计把
-      // ListTile 默认 16 收到 12, 与页面 12 叠后共 24),
-      // 否则整行会被外层 Column 的居中挤成"缩进"的样子。
+      // 卡片行的左边界: 控件本体贴「页面 12 + 行内 12 = 24」这条线,
+      // 文字标题在**前置图标之后**(2026-12-01 统一切到"图标在前的 ListTile"口径,
+      // 所以标题不再和控件同一条左线; 这里断言的是"同页所有标题彼此对齐")。
       double contentLeft = 12 + 12;
-      expect(
-        tester.getRect(find.text('主题模式')).left,
-        moreOrLessEquals(contentLeft, epsilon: 0.5),
-      );
       expect(board.left, moreOrLessEquals(contentLeft, epsilon: 0.5));
-      // 「主题色」行(曾经的独立 tile)与同级 ListTile 左边界必须一致
+      final themeModeTitle = tester.getRect(find.text('主题模式')).left;
+      expect(themeModeTitle, greaterThan(contentLeft), reason: '标题必须让出前置图标的位置');
+      // 「主题色」与其它分段行同一骨架: 标题左边界严格一致
       expect(
         tester.getRect(find.text('主题色')).left,
-        moreOrLessEquals(contentLeft, epsilon: 0.5),
+        moreOrLessEquals(themeModeTitle, epsilon: 0.5),
       );
-      // 独立的「纯黑 (OLED)」开关: 同卡子项, 左边界对齐且不出屏
+      // 独立的「纯黑 (OLED)」开关: 同卡子项, 标题左边界对齐且不出屏
       final oledTitle = tester.getRect(find.text('纯黑 (OLED)'));
-      expect(oledTitle.left, moreOrLessEquals(contentLeft, epsilon: 0.5));
+      expect(oledTitle.left, moreOrLessEquals(themeModeTitle, epsilon: 0.5));
       expect(oledTitle.right, lessThanOrEqualTo(300));
       // 浅色/跟随浅色下开关不生效: 副标题必须说明「仅在深色时生效」
       expect(find.textContaining('仅在深色时生效'), findsOneWidget);

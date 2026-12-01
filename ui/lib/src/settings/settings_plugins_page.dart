@@ -5,10 +5,10 @@ import 'package:flutter/material.dart';
 import '../adaptive_text.dart';
 import '../app_sheet.dart';
 import '../async_view.dart';
-import '../layout.dart';
 import '../net_retry.dart' show friendlyError;
 import '../rust/api_all.dart' as rust;
 import '../section_header.dart';
+import 'settings_tiles.dart';
 import '../state_views.dart' show LoadingView;
 import '../toast.dart' show showToast;
 
@@ -328,20 +328,18 @@ class _PluginsPageState extends State<PluginsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('插件')),
-      body: ListView(
-        // 底部 = 呼吸量 + 还没被底部条吃掉的手势区(见 listBottomPadding)
-        padding: kPageInsets.copyWith(bottom: listBottomPadding(context)),
-        children: [
-          AsyncView<_HostSnapshot>(
-            future: _future,
-            onRetry: _retryInitial,
-            emptyText: '没有插件数据',
-            builder: (context, snapshot, _) => _body(context, snapshot),
-          ),
-        ],
-      ),
+    // 与其它设置二级页同一骨架(AppBar / 行留白 / 底部手势区留白都由它给),
+    // 区块标题也统一成 SectionTitle(带图标的小组标题), 不再用更大的 SectionHeader。
+    return SettingsPageList(
+      title: '插件',
+      children: (context) => [
+        AsyncView<_HostSnapshot>(
+          future: _future,
+          onRetry: _retryInitial,
+          emptyText: '没有插件数据',
+          builder: (context, snapshot, _) => _body(context, snapshot),
+        ),
+      ],
     );
   }
 
@@ -354,12 +352,13 @@ class _PluginsPageState extends State<PluginsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SectionHeader(title: '宿主', icon: Icons.extension_outlined),
+        const SectionTitle('宿主', icon: Icons.extension_outlined),
         Card(
-          margin: kCardMargin,
+          margin: EdgeInsets.zero,
           child: Column(
             children: [
               SwitchListTile(
+                secondary: const Icon(Icons.power_settings_new_outlined),
                 title: const Text('启用插件宿主'),
                 subtitle: const Text('关闭时不扫描插件目录; 打开后会执行目录里的本地脚本'),
                 value: status.enabled,
@@ -408,17 +407,17 @@ class _PluginsPageState extends State<PluginsPage> {
           ),
         ),
         if (snapshot.routeMode != null) ...[
-          const SizedBox(height: kSectionGap),
-          const SectionHeader(title: '音源路由', icon: Icons.alt_route),
+          const SizedBox(height: 16),
+          const SectionTitle('音源路由', icon: Icons.alt_route),
           AdaptiveText(
             '取直链/搜索时优先用谁。这里只改本机偏好 —— 判定、回落与失败切换都在 Rust 侧, 页面不重复判断。',
             mode: AdaptiveTextMode.wrap,
             maxLines: 2,
             style: bodySmall,
           ),
-          const SizedBox(height: kSectionHeaderGap),
+          const SizedBox(height: 8),
           Card(
-            margin: kCardMargin,
+            margin: EdgeInsets.zero,
             child: Column(
               children: [
                 for (var i = 0; i < routeOptions.length; i++) ...[
@@ -432,9 +431,9 @@ class _PluginsPageState extends State<PluginsPage> {
               ],
             ),
           ),
-          const SizedBox(height: kSectionGap),
+          const SizedBox(height: 16),
           Card(
-            margin: kCardMargin,
+            margin: EdgeInsets.zero,
             child: Column(
               children: [
                 for (var i = 0; i < _routeCaps.length; i++) ...[
@@ -449,9 +448,9 @@ class _PluginsPageState extends State<PluginsPage> {
             ),
           ),
         ],
-        const SizedBox(height: kSectionGap),
-        SectionHeader(
-          title: '插件',
+        const SizedBox(height: 16),
+        SectionTitle(
+          '插件',
           icon: Icons.widgets_outlined,
           trailing: _pluginActions(status),
         ),
@@ -461,12 +460,12 @@ class _PluginsPageState extends State<PluginsPage> {
           maxLines: 2,
           style: bodySmall,
         ),
-        const SizedBox(height: kSectionHeaderGap),
+        const SizedBox(height: 8),
         if (snapshot.summaries.isEmpty)
           _emptyPlugins(context, status)
         else
           Card(
-            margin: kCardMargin,
+            margin: EdgeInsets.zero,
             child: Column(
               children: [
                 for (var i = 0; i < snapshot.summaries.length; i++) ...[
@@ -477,10 +476,10 @@ class _PluginsPageState extends State<PluginsPage> {
             ),
           ),
         if (snapshot.failures.isNotEmpty) ...[
-          const SizedBox(height: kSectionGap),
-          const SectionHeader(title: '失败', icon: Icons.report_outlined),
+          const SizedBox(height: 16),
+          const SectionTitle('失败', icon: Icons.report_outlined),
           Card(
-            margin: kCardMargin,
+            margin: EdgeInsets.zero,
             child: Column(
               children: [
                 for (var i = 0; i < snapshot.failures.length; i++) ...[
@@ -496,10 +495,10 @@ class _PluginsPageState extends State<PluginsPage> {
           ),
         ],
         if (snapshot.rejected.isNotEmpty) ...[
-          const SizedBox(height: kSectionGap),
-          const SectionHeader(title: '被拒收', icon: Icons.block_outlined),
+          const SizedBox(height: 16),
+          const SectionTitle('被拒收', icon: Icons.block_outlined),
           Card(
-            margin: kCardMargin,
+            margin: EdgeInsets.zero,
             child: Column(
               children: [
                 for (var i = 0; i < snapshot.rejected.length; i++) ...[
@@ -514,9 +513,9 @@ class _PluginsPageState extends State<PluginsPage> {
             ),
           ),
         ],
-        const SizedBox(height: kSectionGap),
-        SectionHeader(
-          title: '日志',
+        const SizedBox(height: 16),
+        SectionTitle(
+          '日志',
           icon: Icons.article_outlined,
           trailing: _pullLogsButton(),
         ),
@@ -526,7 +525,7 @@ class _PluginsPageState extends State<PluginsPage> {
           maxLines: 2,
           style: bodySmall,
         ),
-        const SizedBox(height: kSectionHeaderGap),
+        const SizedBox(height: 8),
         _logsCard(context),
       ],
     );
@@ -573,7 +572,7 @@ class _PluginsPageState extends State<PluginsPage> {
       );
     }
     return Card(
-      margin: kCardMargin,
+      margin: EdgeInsets.zero,
       child: Column(
         children: [
           for (var i = 0; i < logs.length; i++) ...[
@@ -698,6 +697,7 @@ class _PluginsPageState extends State<PluginsPage> {
       children: [
         Expanded(
           child: SwitchListTile(
+            secondary: const Icon(Icons.extension_outlined),
             value: summary.enabled,
             onChanged: canToggle
                 ? (value) => _togglePlugin(summary, value)
@@ -786,6 +786,7 @@ class _PluginsPageState extends State<PluginsPage> {
     final isSelected = selected == option.mode;
     final subtitle = option.subtitle;
     return ListTile(
+      leading: const Icon(Icons.alt_route),
       title: AdaptiveText(option.title, mode: AdaptiveTextMode.ellipsis),
       subtitle: subtitle == null
           ? null

@@ -146,7 +146,11 @@ class HomeTabBuilder {
     switch (index) {
       case 1:
         return RecommendView(
-          key: ValueKey('recommend-${info?.loggedIn}-${info?.vip}'),
+          // epoch: 两个账号都登录/都不是会员时, 只看 loggedIn+vip 会复用同一个
+          // 页面状态 ⇒ 切号后仍是上一个账号的日推(2026-12-01 复查)。
+          key: ValueKey(
+            'recommend-${info?.loggedIn}-${info?.vip}-${account.accountEpoch}',
+          ),
           loggedIn: info?.loggedIn == true,
           // 每日推荐歌单/歌曲都走本地缓存(同一天只拉一次; 设置里可关/改保留天数)
           loadDailySongs: account.dailySongs,
@@ -195,7 +199,9 @@ class HomeTabBuilder {
         );
       case 3:
         return MineView(
-          key: ValueKey('mine-${info?.loggedIn}-${info?.vip}'),
+          key: ValueKey(
+            'mine-${info?.loggedIn}-${info?.vip}-${account.accountEpoch}',
+          ),
           loggedIn: info?.loggedIn == true,
           onLogin: account.login,
           onOpenAccounts: account.openAccountPage,

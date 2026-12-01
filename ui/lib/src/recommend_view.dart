@@ -4,6 +4,7 @@ import 'app_settings.dart';
 import 'async_view.dart';
 import 'cover_art.dart';
 import 'cover_row.dart';
+import 'daily_refresh.dart' show DailyRefresh;
 import 'section_header.dart';
 import 'net_retry.dart';
 import 'playback_bridge.dart';
@@ -81,6 +82,9 @@ Widget _hPad(Widget child) =>
     Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: child);
 
 class _RecommendViewState extends State<RecommendView> {
+  /// 手动刷新的代数(只有下拉刷新会 +1); 见 [_buildBody] 里的 KeyedSubtree。
+  int _refreshEpoch = 0;
+
   Future<List<rust.SongDto>> Function() get _dailySongs =>
       widget.loadDailySongs ?? rust.dailyRecommendSongs;
   Future<List<rust.Playlist>> Function() get _dailyPlaylists =>
@@ -108,66 +112,78 @@ class _RecommendViewState extends State<RecommendView> {
 
   Widget _buildBody() {
     return RefreshIndicator(
-      onRefresh: () async => setState(() {}),
+      // 下拉刷新必须**真的重新取数**。以前这里只 `setState(() {})`: 重新 build 只
+      // 会生成新闭包, 而 `AsyncView` 的 future 活到组件销毁为止(它刻意不比 load 的
+      // 函数身份, 否则每帧都重取) ⇒ 手指下拉只是转了个圈, 一个请求都没发。
+      // 现在换掉整块 body 的 key: 各区块重挂载 = 重新走一次四态, 语义就是"刷新整页"。
+      // (跨天与"不感兴趣"不走这条: 它们只换日推区块的 future, 不动滚动位置。)
+      onRefresh: () async => setState(() => _refreshEpoch += 1),
       // 2026-11 用户反馈: 推荐页歌曲行左右仍有空隙。页面横向留白改为 0,
       // 歌曲卡片直接铺满屏宽(行内只留 kPageRowPadding); 其它区块各自补 12dp。
-      child: ListView(
-        padding: const EdgeInsets.only(top: 8, bottom: 24),
-        // 审查 P1-7.8 / §5.5: 首屏平级模块 8 个 + 1 个游离按钮 → 5 个。
-        //  - 每日推荐歌曲 + 每日推荐歌单      → 合并为「每日推荐」(歌单在落地页第二个 tab)
-        //  - 新歌速递 + 新碟上架              → 合并为「新歌新碟」(同一个「全部」)
-        //  - 风格推荐                        → 排行榜区块内一行配图窗格(不再独占区块)
-        //  - 歌单广场(游离按钮)              → 提升为「推荐歌单」标题右侧的「全部」
-        //  - 推荐播客                        → 保留, 降到最底(第 2 屏)
-        // 每个模块的落地页/回调都保持原样, 可达性零损失(见 test/ui_batch_c_ia_test.dart)。
-        children: [
-          _hPad(
-            _QuickActions(
-              onOpenPlaylist: widget.onOpenPlaylist,
-              onPlayFm: _playFm,
-              onHeartMode: widget.onHeartMode,
+      child: KeyedSubtree(
+        // 只在手动刷新时变化: 手动刷新本来就发生在列表顶部, 重挂载不丢"阅读位置"。
+        key: ValueKey<String>('recommend-body-$_refreshEpoch'),
+        child: ListView(
+          padding: const EdgeInsets.only(top: 8, bottom: 24),
+          // 审查 P1-7.8 / §5.5: 首屏平级模块 8 个 + 1 个游离按钮 → 5 个。
+          //  - 每日推荐歌曲 + 每日推荐歌单      → 合并为「每日推荐」(歌单在落地页第二个 tab)
+          //  - 新歌速递 + 新碟上架              → 合并为「新歌新碟」(同一个「全部」)
+          //  - 风格推荐                        → 排行榜区块内一行配图窗格(不再独占区块)
+          //  - 歌单广场(游离按钮)              → 提升为「推荐歌单」标题右侧的「全部」
+          //  - 推荐播客                        → 保留, 降到最底(第 2 屏)
+          // 每个模块的落地页/回调都保持原样, 可达性零损失(见 test/ui_batch_c_ia_test.dart)。
+          children: [
+            _hPad(
+              _QuickActions(
+                onOpenPlaylist: widget.onOpenPlaylist,
+                onPlayFm: _playFm,
+                onHeartMode: widget.onHeartMode,
+              ),
             ),
-          ),
-          const SizedBox(height: 16),
-          _DailySongsSection(load: _dailySongs, onOpenAll: widget.onOpenDaily),
-          const SizedBox(height: 16),
-          // 排行榜(含「全部榜单」)已按用户要求移到搜索页;
-          // 风格推荐留在推荐页, 现在是排行榜搬走后的独立单元。
-          _hPad(
-            _StylesSection(
-              load: _styles,
-              onOpenPlaylist: widget.onOpenPlaylist,
+            const SizedBox(height: 16),
+            _DailySongsSection(
+              load: _dailySongs,
+              onOpenAll: widget.onOpenDaily,
             ),
-          ),
-          const SizedBox(height: 16),
-          _hPad(
-            _DailyPlaylistsSection(
-              load: _dailyPlaylists,
-              loggedIn: widget.loggedIn,
-              onOpen: widget.onOpenPlaylist,
-              onOpenAll: () => showPlaylistSquare(
-                context,
+            const SizedBox(height: 16),
+            // 排行榜(含「全部榜单」)已按用户要求移到搜索页;
+            // 风格推荐留在推荐页, 现在是排行榜搬走后的独立单元。
+            _hPad(
+              _StylesSection(
+                load: _styles,
                 onOpenPlaylist: widget.onOpenPlaylist,
               ),
             ),
-          ),
-          const SizedBox(height: 16),
-          _NewReleaseSection(
-            loadSongs: _newSongs,
-            loadAlbums: widget.onOpenAlbum == null ? null : _newAlbums,
-            loggedIn: widget.loggedIn,
-            onOpenAlbum: widget.onOpenAlbum,
-            onMore: widget.onOpenNewRelease,
-          ),
-          const SizedBox(height: 16),
-          _hPad(
-            _PodcastSection(
-              load: _podcasts,
-              loggedIn: widget.loggedIn,
-              onOpen: widget.onOpenPodcast,
+            const SizedBox(height: 16),
+            _hPad(
+              _DailyPlaylistsSection(
+                load: _dailyPlaylists,
+                loggedIn: widget.loggedIn,
+                onOpen: widget.onOpenPlaylist,
+                onOpenAll: () => showPlaylistSquare(
+                  context,
+                  onOpenPlaylist: widget.onOpenPlaylist,
+                ),
+              ),
             ),
-          ),
-        ],
+            const SizedBox(height: 16),
+            _NewReleaseSection(
+              loadSongs: _newSongs,
+              loadAlbums: widget.onOpenAlbum == null ? null : _newAlbums,
+              loggedIn: widget.loggedIn,
+              onOpenAlbum: widget.onOpenAlbum,
+              onMore: widget.onOpenNewRelease,
+            ),
+            const SizedBox(height: 16),
+            _hPad(
+              _PodcastSection(
+                load: _podcasts,
+                loggedIn: widget.loggedIn,
+                onOpen: widget.onOpenPodcast,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -619,6 +635,8 @@ class _DailySongsSection extends StatelessWidget {
         ),
         AsyncView<List<rust.SongDto>>(
           load: load,
+          // 跨天/「不感兴趣」后自动重取(见 daily_refresh.dart)
+          refreshOn: DailyRefresh.tick,
           emptyText: '今天没有推荐歌曲',
           loadingPadding: const EdgeInsets.symmetric(vertical: 24),
           builder: (context, songs, reload) {
@@ -713,6 +731,7 @@ class _DailyPlaylistsSection extends StatelessWidget {
         ),
         AsyncView<List<rust.Playlist>>(
           load: load,
+          refreshOn: DailyRefresh.tick,
           emptyText: '今天没有推荐歌单',
           loadingPadding: const EdgeInsets.symmetric(vertical: 24),
           builder: (context, lists, reload) => CoverRow(

@@ -84,11 +84,6 @@ class AppearanceSettingsPage extends StatelessWidget {
       title: '外观与布局',
       // 只有外观域的写入才重建本页(播放/搜索等域的写入不重排这张列表)。
       domains: const {AppSettingsDomain.appearance},
-      tileTheme: const ListTileThemeData(
-        // 页面本身已有 12dp 横向留白; ListTile 默认再吃 16dp → 文字距屏 28dp。
-        // 统一收紧到 12(叠后 24), 与列表类内容的基线一致(2026-11 布局审计 #1)。
-        contentPadding: EdgeInsets.symmetric(horizontal: 12),
-      ),
       children: (context) => [
         const SectionTitle('主题', icon: Icons.palette_outlined),
         Card(
@@ -98,6 +93,7 @@ class AppearanceSettingsPage extends StatelessWidget {
               // 2026-11 用户需求 1: 主题模式回到三档, 「纯黑 (OLED)」
               // 拆成下面的独立开关 —— 「跟随系统 + 纯黑」可以同时成立。
               SegmentedSettingTile<ThemeChoice>(
+                icon: Icons.brightness_6_outlined,
                 title: '主题模式',
                 subtitle: themeChoiceLabel(themeChoiceOf(settings)),
                 segments: const [
@@ -113,6 +109,7 @@ class AppearanceSettingsPage extends StatelessWidget {
               // 纯黑是深色基底的底色选项(不是第四个主题档): 与三档正交,
               // 浅色/跟随浅色下开关仍可操作, 副标题说明「仅在深色时生效」。
               SwitchListTile(
+                secondary: const Icon(Icons.dark_mode_outlined),
                 title: const Text('纯黑 (OLED)'),
                 subtitle: Text(
                   oledDarkLabel(
@@ -149,6 +146,7 @@ class AppearanceSettingsPage extends StatelessWidget {
           child: Column(
             children: [
               SegmentedSettingTile<int>(
+                icon: Icons.view_agenda_outlined,
                 title: '卡片排列(一排 / 两排)',
                 // 用户反馈 16: 这一项不只作用于推荐页 —— 我的页与他人主页的
                 // 歌单/播客/专辑横滑区块同样跟着变(统一走 CoverRow(rows: ...))
@@ -166,6 +164,7 @@ class AppearanceSettingsPage extends StatelessWidget {
               ),
               const Divider(height: 1),
               SegmentedSettingTile<int>(
+                icon: Icons.grid_view,
                 title: '方格网格列数',
                 subtitle: '艺人专辑 / 精选新碟 / 歌单广场每行几张(均分, 不留空隙)',
                 segments: const [
@@ -180,6 +179,7 @@ class AppearanceSettingsPage extends StatelessWidget {
               ),
               const Divider(height: 1),
               ListTile(
+                leading: const Icon(Icons.image_outlined),
                 title: const Text('封面与图片清晰度'),
                 subtitle: Text(
                   '${settings.coverQuality.label} · ${settings.coverQuality.hint}',
@@ -225,6 +225,7 @@ class _TextScaleSetting extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ListTile(
+          leading: const Icon(Icons.format_size),
           title: const Text('界面字号'),
           subtitle: Text(AppSettings.textScaleHint(scale)),
         ),
@@ -313,38 +314,19 @@ class _AccentSettingTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    // 缩进/字重与同卡的 SegmentedSettingTile、ListTile 对齐(2026-11-14 用户反馈):
-    // - SizedBox(width: infinity): 外层 Card 的 Column 交叉轴是 center, 不铺满就会
-    //   整块被居中, 表现为「主题色」比上下行多缩进一截;
-    // - 标题 bodyLarge / 副标题 bodyMedium: 之前是 titleMedium + bodySmall,
-    //   比同卡其它行更粗更小, 层级看着乱。
-    return SizedBox(
-      width: double.infinity,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('主题色', style: theme.textTheme.bodyLarge),
-            const SizedBox(height: 2),
-            Text(
-              '${selected.label} · 浅色/深色通用',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 12,
-              runSpacing: 10,
-              children: [
-                for (final palette in AccentPalette.values)
-                  _dot(context, palette),
-              ],
-            ),
-          ],
-        ),
+    // 与同卡其它行同一骨架(图标 + 标题 + 副标题 + 控件), 不再自写一套
+    // bodyLarge/Padding —— 那正是"同一页里有图标的一行和光秃秃一栏"的来源。
+    return SettingsCustomTile(
+      icon: Icons.palette_outlined,
+      title: '主题色',
+      subtitle: '${selected.label} · 浅色/深色通用',
+      controlPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 10,
+        children: [
+          for (final palette in AccentPalette.values) _dot(context, palette),
+        ],
       ),
     );
   }

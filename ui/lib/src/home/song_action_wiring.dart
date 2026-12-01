@@ -9,6 +9,8 @@ import '../app_settings.dart';
 import '../artist_page.dart';
 import '../comment_thread.dart' show commentSourceKindLabel;
 import '../cover_art.dart' show CoverArt, kImageUserAgent;
+import '../daily_cache.dart' show DailyPlaylistCache;
+import '../daily_refresh.dart' show DailyRefresh;
 import '../detail/comments_sheet.dart' show showCommentsSheet;
 import '../format.dart' show formatCountMagnitude;
 import '../lru.dart' show LruMap;
@@ -498,6 +500,11 @@ class SongActionWiring {
         toast('已从私人FM里去掉《${song.name}》');
       } else {
         await rust.dislikeRecommendSong(songId: song.id);
+        // 服务端只排掉"以后"的推荐, 今天那份本地索引里还有它 ⇒ 服务端成功、
+        // 界面却不动。把当天缓存里的这一条也删掉, 再发一次刷新信号让列表
+        // 重新从磁盘读(2026-12-01 用户反馈: 点不感兴趣"失败"其实是旧数据)。
+        final removed = await DailyPlaylistCache.removeSongFromToday(song.id);
+        if (removed) DailyRefresh.bump();
         if (!isMounted()) return;
         toast('已减少《${song.name}》这类推荐');
       }

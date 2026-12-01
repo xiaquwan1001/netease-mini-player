@@ -229,6 +229,72 @@ class DailyPlaylistCache {
     return cache.loadSongs(fetchSongs: fetch, keepDays: keepDays);
   }
 
+  /// 把一首歌从 [active] 的**今天**那段索引里删掉(用户点了「不感兴趣」)。
+  ///
+  /// 为什么必须动磁盘: 当天的单曲索引一旦落盘, [loadSongs] 就命中缓存不再联网,
+  /// 而 "不感兴趣" 只对**当天**的日推有效(服务端只排掉未来的推荐)。
+  /// 只删内存/界面上的那一行不够 —— 下次进页从缓存读回来它还在, 用户会觉得
+  /// "点了没反应"; 过了零点它又成了"旧歌", 再点就会拿到 `code=432` 失败
+  /// (2026-12-01 用户反馈)。
+  ///
+  /// 返回值 = 真的从今天的缓存里删掉了一条(没有接线/没缓存/本来就没这首 ⇒ false,
+  /// 调用方据此决定要不要发刷新信号)。
+  static Future<bool> removeSongFromToday(BigInt songId) async {
+    final cache = _active;
+    if (cache == null) return false;
+    final key = await resolveAccountKey();
+    final target = key == cache.accountKey
+        ? cache
+        : DailyPlaylistCache(dataDir: cache.dataDir, accountKey: key);
+    return target.removeSong(songId);
+  }
+
+  /// 从**今天**的日期文件里删掉一条单曲(歌单那一节原样保留)。
+  ///
+  /// 这是「按 id 单调合并」([_growById]) 的**唯一例外**, 而且是显式的: 合并只增
+  /// 不减是为了不让上游的短响应把索引截短, 而这里是用户主动删掉一首歌 ——
+  /// 两件事不能混为一谈, 所以这里直接在锁内重读/过滤/写回, 不走 [_commit]。
+  Future<bool> removeSong(BigInt songId, {DateTime Function()? now}) {
+    final clock = now ?? DateTime.now;
+    final file = _fileFor(clock());
+    return _withLock(file.path, () async {
+      final current = await _readDay(file);
+      // 单曲这一节还没写过(v1 旧文件): 没有可删的东西, 也不凭空建一节。
+      if (current == null || !current.songsKnown) return false;
+      final left = current.songs
+          .where((song) => song.id != songId)
+          .toList(growable: false);
+      if (left.length == current.songs.length) return false;
+      await _write(file, playlists: current.playlists, songs: left);
+      return true;
+    });
+  }
+
+  /// 本账号缓存目录的占用: 日期文件个数 + 它们的字节数。
+  ///
+  /// 只数 `YYYY-MM-DD.json`(`last-cleanup`/临时文件不算), 口径与 [cleanup] 的扫描
+  /// 一致 —— 设置页那一行"占用多大"必须和"清理会动哪些"是同一批文件。
+  Future<({int days, int bytes})> usage() async {
+    var days = 0;
+    var bytes = 0;
+    try {
+      if (!await dir.exists()) return (days: 0, bytes: 0);
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        if (!_dayFile.hasMatch(_name(entity.path))) continue;
+        days += 1;
+        try {
+          bytes += await entity.length();
+        } on FileSystemException {
+          // 单条读不到长度(被占用/权限): 少算这一条的字节, 不中断统计。
+        }
+      }
+    } on FileSystemException {
+      // 列目录失败: 返回已数到的部分。
+    }
+    return (days: days, bytes: bytes);
+  }
+
   /// 距上次 [lastCleanup] 超过 1 天则顺手 [cleanup] 一次(2026-11-28 缓存审计 C12)。
   ///
   /// 以前清理只有一个入口(设置页手动), 从不打开设置的用户永远不删: 一天 1 个文件,

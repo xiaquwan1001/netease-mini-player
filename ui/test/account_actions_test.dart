@@ -301,6 +301,11 @@ void main() {
       expect(h.rebuildCalls, 1, reason: '"..."菜单宿主按新登录态重建');
       expect(h.toasts.single, '已切换到 新号');
       expect(h.errors, isEmpty);
+      expect(
+        h.actions.accountEpoch,
+        1,
+        reason: '换人必须换一代身份: 两个账号的 loggedIn/vip 组合可能相同, 页面 key 靠它区分',
+      );
       expect(await stale.exists(), isFalse, reason: '换人用同一台机器不该翻得到别人的日推清单');
     });
 
@@ -321,6 +326,7 @@ void main() {
 
       expect(ok, isTrue);
       expect(await keep.exists(), isTrue);
+      expect(h.actions.accountEpoch, 0, reason: '还切到同一个账号, 不该白重挂载一次');
       expect(h.toasts.single, '已切换到 当前账号');
     });
 

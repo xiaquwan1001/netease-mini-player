@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import 'error_views.dart' show InlineError;
@@ -32,6 +33,7 @@ class AsyncView<T> extends StatefulWidget {
     this.loadingBuilder,
     this.errorBuilder,
     this.onRetry,
+    this.refreshOn,
   }) : assert(load != null || future != null, 'load 与 future 至少给一个');
 
   /// 取数(不含重试, 重试由本组件套 [retryNetwork]).
@@ -73,6 +75,13 @@ class AsyncView<T> extends StatefulWidget {
   /// 重试回调(不传则自己重新取 [load]; 用 [future] 时由调用方提供).
   final VoidCallback? onRetry;
 
+  /// 外部刷新信号: 值变化即重新取一次数(旧数据保留到新结果到达).
+  ///
+  /// 每日推荐用它响应「跨天」和「用户点了不感兴趣」(见 `daily_refresh.dart`).
+  /// 换 key 重挂载也能达到同样效果, 但会把整页(含滚动位置/页签)一起重建 ——
+  /// 这里只换 future, 与下拉刷新同一条路径.
+  final ValueListenable<Object?>? refreshOn;
+
   @override
   State<AsyncView<T>> createState() => _AsyncViewState<T>();
 }
@@ -88,6 +97,7 @@ class _AsyncViewState<T> extends State<AsyncView<T>>
   void initState() {
     super.initState();
     _future = _start();
+    widget.refreshOn?.addListener(_onRefreshSignal);
   }
 
   @override
@@ -98,6 +108,37 @@ class _AsyncViewState<T> extends State<AsyncView<T>>
     // 每次 build 都会新建闭包, 比身份会变成"每帧重取"。
     if (widget.future != null && !identical(widget.future, oldWidget.future)) {
       _future = _start();
+    }
+    if (!identical(widget.refreshOn, oldWidget.refreshOn)) {
+      oldWidget.refreshOn?.removeListener(_onRefreshSignal);
+      widget.refreshOn?.addListener(_onRefreshSignal);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.refreshOn?.removeListener(_onRefreshSignal);
+    super.dispose();
+  }
+
+  /// 外部信号(日推跨天 / 不感兴趣): 重跑一次 [load], **成功才替换**现有内容。
+  ///
+  /// 不走 [_reload]: 那个会优先把控制权交给 `onRetry`(调用方自定义的刷新)。
+  /// 不用 `_start()` 直接换 future: 那是"用户主动重试"的语义, 失败要显示错误态;
+  /// 这里是**后台自动刷新**(零点一到 / 点了不感兴趣), 失败时把已经看得好好的列表
+  /// 换成红字是净损失 —— 尤其零点正好离线的时候。所以: 成功才换, 失败静默保留,
+  /// 用户仍可下拉刷新/重进页面重试。
+  Future<void> _onRefreshSignal() async {
+    final load = widget.load;
+    if (!mounted || load == null) return;
+    try {
+      final value = await retryNetwork(load);
+      if (!mounted) return;
+      setState(() {
+        _future = Future<T>.value(value);
+      });
+    } catch (_) {
+      // 自动刷新失败: 保留旧内容(不把整块打成错误态)。
     }
   }
 

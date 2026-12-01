@@ -38,10 +38,6 @@ class SystemSettingsPage extends StatelessWidget {
         AppSettingsDomain.search,
         AppSettingsDomain.update,
       },
-      tileTheme: const ListTileThemeData(
-        // 与其它设置二级页同一口径(页面 12 + 行内 12 = 24)。
-        contentPadding: EdgeInsets.symmetric(horizontal: 12),
-      ),
       children: (context) => [
         if (showCloseBehavior) ...[
           const SectionTitle('窗口', icon: Icons.desktop_windows_outlined),
@@ -65,6 +61,7 @@ class SystemSettingsPage extends StatelessWidget {
         Card(
           margin: EdgeInsets.zero,
           child: SwitchListTile(
+            secondary: const Icon(Icons.manage_search_outlined),
             title: const Text('切到搜索时清空上次结果'),
             subtitle: const Text('关闭后, 底部切回搜索仍保留上一次的关键词与结果'),
             value: settings.clearSearchOnTabSwitch,
@@ -78,6 +75,7 @@ class SystemSettingsPage extends StatelessWidget {
         Card(
           margin: EdgeInsets.zero,
           child: ListTile(
+            leading: const Icon(Icons.system_update_outlined),
             title: const Text('自动检查更新'),
             subtitle: Text(
               '${settings.updateCheckInterval.label} · 发现新版本时弹窗提示',
@@ -182,6 +180,7 @@ class _NotificationPermissionTileState
     };
     return ListTile(
       key: const Key('notificationPermissionTile'),
+      leading: const Icon(Icons.notifications_outlined),
       title: const Text('通知权限'),
       subtitle: Text(subtitle),
       trailing: granted == false
@@ -231,11 +230,13 @@ class _CloseBehaviorTile extends StatelessWidget {
         );
         if (!linux) {
           return ListTile(
+            leading: const Icon(Icons.close_fullscreen_outlined),
             title: const Text('关闭主窗口时'),
             subtitle: Text(subtitle),
           );
         }
         return SegmentedSettingTile<CloseBehavior>(
+          icon: Icons.close_fullscreen_outlined,
           title: '关闭主窗口时',
           subtitle: subtitle,
           segments: const [

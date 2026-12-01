@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../async_view.dart';
 import '../cover_art.dart';
 import '../daily_cache.dart';
+import '../daily_refresh.dart' show DailyRefresh;
 import '../error_views.dart' show FullError;
 import '../net_retry.dart' show friendlyError, retryNetwork;
 import '../playback_bridge.dart';
@@ -167,6 +168,19 @@ class _HistoryDatesViewState extends State<_HistoryDatesView> {
   void initState() {
     super.initState();
     _future = _load();
+    // 历史日推把**本地缓存的每一天**也合并进来: 跨天(多了一天)或者用户在设置里
+    // 清空了日推缓存之后, 这张列表必须跟着变 —— 否则页面上还列着已经删掉的那几天。
+    DailyRefresh.tick.addListener(_onDailyListsChanged);
+  }
+
+  @override
+  void dispose() {
+    DailyRefresh.tick.removeListener(_onDailyListsChanged);
+    super.dispose();
+  }
+
+  void _onDailyListsChanged() {
+    if (mounted) _reload();
   }
 
   /// 重试/刷新日期列表. 用块体: 箭头体会把 Future 变成 setState 回调的返回值,

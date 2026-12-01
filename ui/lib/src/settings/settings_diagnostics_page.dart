@@ -7,6 +7,7 @@ import '../app_meta.dart';
 import '../app_settings.dart';
 import '../app_sheet.dart';
 import '../daily_cache.dart';
+import '../daily_refresh.dart' show DailyRefresh;
 import '../debug_report.dart';
 import '../diag_upload.dart';
 import '../net_retry.dart';
@@ -71,6 +72,7 @@ class DiagnosticsPage extends StatelessWidget {
               AppSettingsScopedBuilder(
                 domains: const {AppSettingsDomain.diagnostics},
                 builder: (context) => SwitchListTile(
+                  secondary: const Icon(Icons.shield_outlined),
                   title: const Text('允许匿名发送 debug 数据'),
                   subtitle: const Text(
                     '只收环境与设置(版本/系统/屏幕/开关), 不含昵称、uid、cookie; '
@@ -120,9 +122,11 @@ class DiagnosticsPage extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        // 每日推荐歌单缓存(2026-11 用户需求; 原先平铺在设置首页, IA 重组后
-        // 归「数据与诊断」): 保留天数 + 立即清理 + 上次清理时间。
-        const SectionTitle('缓存', icon: Icons.sd_storage_outlined),
+        // 每日推荐缓存(2026-11 用户需求; 原先平铺在设置首页, IA 重组后
+        // 归「数据与诊断」): 存了什么 / 占用多少 / 保留天数 / 两个分开的清理动作。
+        // 2026-12-01 用户反馈: 以前只有一句「歌单 + 单曲」和一颗含糊的「立即清理」,
+        // 用户不知道它删的是什么(歌? 本地歌单?) —— 现在把范围、占用与动作都写在行上。
+        const SectionTitle('每日推荐缓存', icon: Icons.sd_storage_outlined),
         Card(
           margin: EdgeInsets.zero,
           child: _DailyCacheTile(dataDir: info?.dataDir),
@@ -373,13 +377,19 @@ class _ChannelSelfCheckTileState extends State<ChannelSelfCheckTile> {
   }
 }
 
-/// 每日推荐缓存(歌单 + 单曲): 保留天数 + 立即清理 + 上次清理时间。
+/// 每日推荐缓存的说明 + 两个**职责分开**的清理动作。
 ///
-/// 缓存本身在 `daily_cache.dart`(按天`<账号键>/YYYY-MM-DD.json` 落文件, 当天的
-/// 推荐**歌单**与推荐**单曲**在同一个文件里);
-/// 这里只做展示与"什么时候清"。**清理只清当前账号的那个子目录** —— 日推缓存按账号
-/// 分区, 顺手清别人账号的缓存既没必要也会让那个账号多拉一次。
-/// 上次清理时间从缓存目录读, 所以点完「立即清理」要重读一次才好看见变化。
+/// 2026-12-01 用户反馈: 这一块以前只有「歌单 + 单曲」两字和一颗「立即清理」,
+/// 用户不知道——
+/// - **存的是什么**: 是每日推荐的**歌单清单与曲目清单**(用来"同一天只拉一次"
+///   与离线查看), 不是音频文件、不是本地歌单/收藏, 也不含登录凭据;
+/// - **多大**: 以前不显示占用, 用户只能靠"删了才变"感知;
+/// - **删到哪**: 「立即清理」其实只是"按保留天数删更早的", 保留天数下拉框一改
+///   **还会立刻触发一次删除** —— 调一个范围却顺带删东西, 违反一控件一职责。
+///
+/// 现在四行各司其职: ①只读的"存了什么/占用/账号"; ②保留天数(只写设置, 不删文件);
+/// ③「清理过期缓存」(按保留天数删更早的, 今天与最近 N 天不动);
+/// ④「清空当前账号的全部日推缓存」(连今天一起删, 二次确认)。
 class _DailyCacheTile extends StatefulWidget {
   const _DailyCacheTile({required this.dataDir});
 
@@ -389,9 +399,24 @@ class _DailyCacheTile extends StatefulWidget {
   State<_DailyCacheTile> createState() => _DailyCacheTileState();
 }
 
+/// 当前账号日推缓存目录的占用(只数日期文件, 别的附属文件不算)。
+class _CacheUsage {
+  const _CacheUsage({required this.days, required this.bytes});
+
+  final int days;
+  final int bytes;
+
+  static String sizeLabel(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+}
+
 class _DailyCacheTileState extends State<_DailyCacheTile> {
   DateTime? _lastCleanup;
   bool _cleaning = false;
+  _CacheUsage? _usage;
 
   /// 当前账号的缓存分区键; null = 还没解析出来(此时按钮不可用, 不会误清别的账号)。
   String? _accountKey;
@@ -413,23 +438,38 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
     final key = await DailyPlaylistCache.resolveAccountKey();
     if (!mounted) return;
     setState(() => _accountKey = key);
-    await _loadLastCleanup();
+    await _refresh();
   }
 
-  Future<void> _loadLastCleanup() async {
-    final at = await _cache?.lastCleanup();
+  /// 重读"上次清理时间"与目录占用(两个都是磁盘真值, 不缓存)。
+  Future<void> _refresh() async {
+    final cache = _cache;
+    if (cache == null) return;
+    final at = await cache.lastCleanup();
+    final usage = await _measure(cache);
     if (!mounted) return;
-    setState(() => _lastCleanup = at);
+    setState(() {
+      _lastCleanup = at;
+      _usage = usage;
+    });
   }
 
-  /// 保留天数一变就顺手按新口径清一次: 否则用户把 30 天改成 3 天,
-  /// 旧文件要等到下次手动清理才消失。
+  /// 占用统一由 [DailyPlaylistCache.usage] 量(与「清理」扫的是同一批文件)。
+  Future<_CacheUsage> _measure(DailyPlaylistCache cache) async {
+    final usage = await cache.usage();
+    return _CacheUsage(days: usage.days, bytes: usage.bytes);
+  }
+
+  /// 保留天数**只写设置, 不删任何文件**(一控件一职责)。
+  ///
+  /// 它只决定"以后自动清理与「清理过期缓存」按几天算"; 想立刻生效就点下面那颗
+  /// 按钮 —— 那是用户明确选择的第二个动作。
   Future<void> _setDays(int days) async {
     await AppSettings.instance.update(dailyCacheDays: days);
     if (mounted) setState(() {});
-    await _cleanup();
   }
 
+  /// 按当前保留天数删更早的日期文件(今天与最近 N 天保留)。
   Future<void> _cleanup() async {
     if (_cleaning) return;
     // 账号键通常 initState 就解析完了; 万一用户手比 FFI 快, 这里补一次,
@@ -442,15 +482,59 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
       final removed = await cache.cleanup(
         keepDays: AppSettings.instance.dailyCacheDays,
       );
-      await _loadLastCleanup();
+      await _refresh();
       if (!mounted) return;
-      showToast(
-        context,
-        removed == 0 ? '没有需要清理的缓存' : '已清理 $removed 天的缓存(歌单 + 单曲)',
-      );
+      showToast(context, removed == 0 ? '没有超出保留天数的缓存' : '已删除 $removed 天的过期记录');
     } catch (e) {
       if (!mounted) return;
       showToast(context, '清理失败: ${describeError(e)}', isError: true);
+    } finally {
+      if (mounted) setState(() => _cleaning = false);
+    }
+  }
+
+  /// 清空**当前账号**的全部日推缓存(含今天), 二次确认。
+  ///
+  /// 与上一颗按钮的区别写在对话框里: 这是破坏性的"重新开始", 下次进推荐页要
+  /// 重新联网; 别的账号的目录不受影响。
+  Future<void> _clearAccount() async {
+    if (_cleaning) return;
+    final key = _accountKey;
+    final dir = widget.dataDir;
+    if (key == null || dir == null || dir.isEmpty) return;
+    final ok = await showAppDialog<bool>(
+      context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('清空这个账号的日推缓存?'),
+        content: Text(
+          '会删掉账号 $key 的全部日期记录(含今天)。\n'
+          '下次打开推荐页要重新联网; 其它账号的缓存不受影响。\n'
+          '不涉及音频文件、登录凭据与云端歌单/收藏。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('清空'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _cleaning = true);
+    try {
+      await DailyPlaylistCache.purgeAccount(dataDir: dir, accountKey: key);
+      await _refresh();
+      // 当前账号的清单没了: 让已经打开的推荐页/日推页重新取一次。
+      DailyRefresh.bump();
+      if (!mounted) return;
+      showToast(context, '已清空账号 $key 的日推缓存');
+    } catch (e) {
+      if (!mounted) return;
+      showToast(context, '清空失败: ${describeError(e)}', isError: true);
     } finally {
       if (mounted) setState(() => _cleaning = false);
     }
@@ -464,20 +548,48 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
         '${two(at.hour)}:${two(at.minute)}';
   }
 
+  /// "存了什么 / 多大 / 哪个账号"——一行只读说明, 三个事实都写全。
+  String get _scopeLabel {
+    final key = _accountKey;
+    final usage = _usage;
+    // 两行封顶: 第一行说"存的是什么"(顺带排掉用户最容易误解的三样),
+    // 第二行说"哪个账号 / 占多大"。三行会在 1.25 字号下被 ListTile 挤掉尾部。
+    final meta = <String>[
+      if (key != null) '当前账号: $key',
+      if (usage != null)
+        '占用 ${_CacheUsage.sizeLabel(usage.bytes)} · ${usage.days} 天记录',
+    ];
+    return [
+      '每日推荐的歌单清单与曲目清单(不含音频文件、登录凭据与云端收藏)',
+      if (meta.isNotEmpty) meta.join(' · '),
+    ].join('\n');
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = AppSettings.instance;
+    final theme = Theme.of(context);
+    final keepDays = settings.dailyCacheDays;
+    final keepLabel = keepDays <= 0 ? '关闭' : '最近 $keepDays 天';
     return Column(
       children: [
         ListTile(
-          title: const Text('每日推荐缓存'),
+          leading: const Icon(Icons.info_outline),
+          title: const Text('存了什么'),
+          subtitle: Text(_scopeLabel),
+          isThreeLine: true,
+        ),
+        const Divider(height: 1),
+        ListTile(
+          leading: const Icon(Icons.event_repeat_outlined),
+          title: const Text('保留天数'),
           subtitle: Text(
-            settings.dailyCacheDays <= 0
-                ? '已关闭: 每次进推荐页都联网拉取'
-                : '歌单 + 单曲, 同一天只拉一次, 保留 ${settings.dailyCacheDays} 天',
+            keepDays <= 0
+                ? '关闭: 不落盘, 每次进推荐页都联网拉取; 改动不会删除现有文件'
+                : '决定自动清理与「清理过期缓存」删到哪一天; 改动本身不删文件',
           ),
           trailing: DropdownButton<int>(
-            value: settings.dailyCacheDays,
+            value: keepDays,
             underline: const SizedBox.shrink(),
             items: [
               for (final days in AppSettings.dailyCacheOptions)
@@ -500,9 +612,23 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
               : const Icon(Icons.cleaning_services_outlined),
-          title: const Text('立即清理'),
-          subtitle: Text(_cleanupLabel),
+          title: const Text('清理过期缓存'),
+          subtitle: Text('删除早于$keepLabel的记录(今天的不会删)\n$_cleanupLabel'),
+          isThreeLine: true,
           onTap: _cleaning ? null : _cleanup,
+        ),
+        const Divider(height: 1),
+        ListTile(
+          leading: Icon(
+            Icons.delete_forever_outlined,
+            color: theme.colorScheme.error,
+          ),
+          title: Text(
+            '清空当前账号的全部记录',
+            style: TextStyle(color: theme.colorScheme.error),
+          ),
+          subtitle: const Text('含今天, 下次进推荐页要重新联网; 不影响其它账号'),
+          onTap: _cleaning ? null : _clearAccount,
         ),
       ],
     );

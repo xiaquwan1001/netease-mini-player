@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app_settings.dart' show AppSettings;
 import '../auth.dart' show Auth;
 import '../daily_cache.dart' show DailyCacheDay, DailyPlaylistCache;
+import '../daily_refresh.dart' show DailyRefresh;
 import '../detail_page.dart' show showPlaylistDetail;
 import '../keystore.dart' show credentialSync;
 import '../login_sheet.dart' show showLoginSheet;
@@ -152,6 +153,21 @@ class AccountActions extends ChangeNotifier {
   /// 是否处于"歌单浏览态"(顶栏返回键/返回策略用, 等价于 `libraryTitle != null`)
   bool get libraryOpen => _libraryTitle != null;
 
+  /// 账号身份代际: 切号 / 登出 / 清凭据各 +1。
+  ///
+  /// 页面的 [ValueKey] 必须带上它: 「我的」页与推荐页以前的 key 只拼
+  /// `loggedIn + vip`, 两个账号都登录、都不是会员时组合**完全相同** ⇒ 框架认为
+  /// 还是同一个页面, 保留上一个账号的歌单/日推(2026-12-01 复查发现)。
+  /// 它和 `DailyRefresh` 分工不同: 这里解决"换人看", 那里解决"同一个人跨天看"。
+  int get accountEpoch => _accountEpoch;
+  int _accountEpoch = 0;
+
+  /// 记一次账号身份变化并通知页面重挂载(切号/登出/清凭据的内部调用点)。
+  void bumpAccountEpoch() {
+    _accountEpoch += 1;
+    notifyListeners();
+  }
+
   // ---------------- 浏览态写入口(全部单写于此) ----------------
 
   /// 起播一批曲目后的列表态(原 `_onPlaybackStarted` 里的那一处 setState)。
@@ -281,6 +297,10 @@ class AccountActions extends ChangeNotifier {
         final dir = infoOf()?.dataDir;
         if (dir != null && dir.isNotEmpty) {
           await DailyPlaylistCache.purgeAll(dataDir: dir);
+          // 已经打开的推荐页/历史日推还挂着清掉之前的清单: 发一次刷新信号让它们重取
+          // (缓存已关或账号已变, 重取不会把旧数据读回来)。
+          DailyRefresh.bump();
+          bumpAccountEpoch();
         }
         await refreshInfo();
         if (!isMounted()) return;
@@ -299,11 +319,15 @@ class AccountActions extends ChangeNotifier {
       // 切号前先记下**上一个账号**的缓存键: accountSwitch 之后就变成新账号了。
       final previousKey = await DailyPlaylistCache.resolveAccountKey();
       final ok = await rust.accountSwitch(userId: account.userId);
-      // 切到同一个账号(重复点同一行)就不用清, 清了只是白拉一次网络。
-      if (ok &&
-          previousKey != DailyPlaylistCache.accountKeyFor(account.userId)) {
+      // 切到同一个账号(重复点同一行)什么都不用做: 不用清缓存, 也不用重挂载页面。
+      final changed =
+          previousKey != DailyPlaylistCache.accountKeyFor(account.userId);
+      if (ok && changed) {
         unawaited(purgeDailyCache(previousKey));
       }
+      // 推荐页/我的页的 key 只看登录态/会员(两个账号都登录时它不变), 旧数据会
+      // 留在树上: 换一代身份让这些页面重挂载, 按**新账号**重取。
+      if (ok && changed) bumpAccountEpoch();
       await refreshInfo();
       if (!isMounted()) return ok;
       toast(ok ? '已切换到 $name' : '这个账号没存过凭据, 请重新登录');
@@ -363,6 +387,9 @@ class AccountActions extends ChangeNotifier {
       if (previousKey != DailyPlaylistCache.anonymousKey) {
         unawaited(purgeDailyCache(previousKey));
       }
+      // 同上: 登出后 loggedIn 通常会变 false 从而重挂载, 但登录态刷新失败时 key
+      // 不变 —— 换一代身份兜底, 免得匿名态看到上一个账号的日推/歌单。
+      bumpAccountEpoch();
       await refreshInfo();
       if (!isMounted()) return;
       toast(thenLogin ? '已退出, 请登录另一个账号' : '已退出登录(账号仍留在账号簿)');
