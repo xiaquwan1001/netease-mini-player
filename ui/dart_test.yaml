@@ -28,7 +28,7 @@ tags:
   golden:
     description: >-
       整屏像素基准(视觉回归), 图在 test/goldens/*.png。依赖系统 CJK 字体与 Skia
-      版本(CI 装 fonts-noto-cjk, Flutter 固定 3.47.9), 换机/升 Flutter/改设计后
+      版本(CI 装 fonts-noto-cjk, Flutter 固定 3.50.1), 换机/升 Flutter/改设计后
       必须 --update-goldens 重出, 否则大面积假失败。整组要推进固定帧数, 单条给
       更长上限。
     timeout: 180s

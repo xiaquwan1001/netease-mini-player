@@ -37,7 +37,7 @@
 #
 # 口径约定(改之前先读 .pi/memory/notes-build.md):
 #   · 测试标签: 只排除 network(需要真实凭据)。golden **必须跑** —— 它靠 CI 的
-#     fonts-noto-cjk + 固定 Flutter 3.47.9 渲染, 是本项目唯一的像素级回归网。
+#     fonts-noto-cjk + 固定 Flutter 3.50.1 渲染, 是本项目唯一的像素级回归网。
 #   · 静态检查用 `dart analyze` 而不是 `flutter analyze`: 本机 flutter analyze 会
 #     稳定 SIGSEGV(analysis server 的 Dart VM 在并发标记 GC 崩, 2026-11-09 实测),
 #     两者同一套 lint 规则, 真 error 一样阻塞。

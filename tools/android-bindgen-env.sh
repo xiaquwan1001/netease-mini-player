@@ -47,7 +47,7 @@ if [ -z "$LIBCLANG" ] || [ ! -e "$LIBCLANG/libclang.so" ]; then
   exit 2
 fi
 
-# API level 24 = Flutter 3.47 的 minSdk.
+# API level 24 = Flutter 3.50 的 minSdk.
 args() { # args <triple> <api>
   echo "--target=$1$2 --sysroot=$TC/sysroot -I$TC/sysroot/usr/include -I$TC/sysroot/usr/include/$1"
 }

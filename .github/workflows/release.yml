@@ -59,7 +59,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.47.9   # 固定版本: runner 的 stable 已漂到 3.50(要求 AGP>=9.1.1/Gradle>=9.5), 与本地 3.47.9 不一致
+          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.3.1 已满足)
           cache: true
       - name: pub get
         working-directory: ui
@@ -156,7 +156,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.47.9   # 固定版本: runner 的 stable 已漂到 3.50(要求 AGP>=9.1.1/Gradle>=9.5), 与本地 3.47.9 不一致
+          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.3.1 已满足)
           cache: true
 
       - name: pub get
@@ -295,9 +295,9 @@ jobs:
       #    architecture: arm64"
       # (显式 flutter-version 也一样, 见 v0.4.0/v0.5.0 两次 Release 实测),
       # 改为从官方 git 源直装并预拉 linux 引擎产物。
-      - name: Install Flutter 3.47.9 (arm64)
+      - name: Install Flutter 3.50.1 (arm64)
         run: |
-          git clone --depth 1 -b 3.47.9 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          git clone --depth 1 -b 3.50.1 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - name: Flutter precache (linux)
         run: |
@@ -358,7 +358,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.47.9   # 固定版本: runner 的 stable 已漂到 3.50(要求 AGP>=9.1.1/Gradle>=9.5), 与本地 3.47.9 不一致
+          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.3.1 已满足)
           cache: true
 
       - name: Enable Windows desktop + pub get

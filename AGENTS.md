@@ -15,7 +15,7 @@
 
 ## 环境(用户级, 已就绪)
 
-- `~/android-dev/`: JDK21 / Gradle 8.9 / Android SDK(platform 36, build-tools 36, **NDK 28.2.13676358**) / **Flutter 3.47.9 stable**(Dart 3.13.7)。
+- `~/android-dev/`: JDK21 / Gradle 8.9 / Android SDK(platform 36, build-tools 36, **NDK 28.2.13676358**) / **Flutter 3.50.1 stable**(Dart 3.14.0)。
 - Rust 1.99 + 三个 Android target 已装。
 - 统一入口: `source tools/env.sh`(会配好 PATH 与国内镜像)。
 - 构建: `bash tools/build-linux.sh` / `bash tools/build-android.sh` / `bash tools/ci.sh`。

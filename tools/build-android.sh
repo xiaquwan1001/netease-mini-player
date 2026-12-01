@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 构建 Android APK. 需要 NDK 28.2.13676358(Flutter 3.47 默认)
+# 构建 Android APK. 需要 NDK 28.2.13676358(Flutter 3.50 默认)
 #   用法: bash tools/build-android.sh            # debug(默认, 按 ABI 分包)
 #         bash tools/build-android.sh release    # 正式签名 release(需要 ui/android/key.properties)
 #

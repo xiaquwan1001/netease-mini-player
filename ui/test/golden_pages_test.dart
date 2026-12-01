@@ -10,7 +10,7 @@
 //     不同 Flutter 版本间都有差异, 换机或升级 Flutter 后需 `--update-goldens` 重出
 //     基准, 否则会大面积假失败。
 //   * CI 已接入(CI 里唯一跑 golden 的地方是 flutter 测试 job): 渲染环境靠
-//     `fonts-noto-cjk` + 固定 Flutter 3.47.9 与本地对齐, 命令是
+//     `fonts-noto-cjk` + 固定 Flutter 3.50.1 与本地对齐, 命令是
 //     `flutter test --exclude-tags network`(只排联网 smoke)。
 //
 // 字体: flutter_test 的默认字体(FlutterTest)没有 CJK 字形, 中文会被画成方块,
