@@ -239,6 +239,69 @@ bool playerBarShowsQueueIndex({required bool isDesktop}) => !isDesktop;
 /// 数据([PlayerBarData])与回调([PlayerBarActions])全部由 _HomePageState 注入
 /// (播放状态与队列只有一份, 在那边), 这里只负责排版,
 /// 方便被根布局在任意路由之上渲染。
+/// 把窄档封面**精确居中到自己的槽位中心**。
+///
+/// 为什么不是 `Center(child: builder(c))`: `Center` 按**子件实测宽**居中, 而
+/// [CoverArt] 的宽就是它的 `size` —— 只要 size 与槽宽差一个偶数 dp(240dp 屏上
+/// 槽宽 33.71 ⇒ size 33.71, 而 48 高的控件行里其他元素是 34), 图形中心就会与槽
+/// 中心差开, “中心间距全等”在**图形**层面就不成立了(槽位自己是等宽的)。
+/// 这里把可用宽**强制传给图形**(宽高取同一个值 = [playerBarCoverSize]), 图形宽 ==
+/// 可用宽 ⇒ 它的中心恒等于槽位中心, 与屏宽/字号无关。
+class _SlotCentered extends StatelessWidget {
+  const _SlotCentered({required this.builder, required this.slotWidth});
+
+  final Widget Function(double slotWidth) builder;
+  final double slotWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = playerBarCoverSize(slotWidth);
+    return Center(
+      child: SizedBox(width: size, height: size, child: builder(size)),
+    );
+  }
+}
+
+const String seekFailedHint = '跳转没生效：当前音源暂不可跳转';
+
+/// 进度条的**命中高度与盒高**。视觉仍是 2dp 轨道 + 10dp 拇指(见 [_ProgressSlider])。
+///
+/// 20dp 高的横条单手/走路时极难点中(2026-11-26 安卓交互审计 P2#4), 32 是在
+/// 「目测高度只有占用高度的 1/3」(2026-11-26 用户反馈: 48dp 盒里只有一条 2dp 轨道,
+/// 上下各 19dp 看起来全是浪费的留白) 与触控可用性之间取的新值: 轨道仍画在盒的
+/// 垂直中心, 上下各 15dp 是**真**命中带(点上去真的 seek, 不是 `Slider.padding`
+/// 撑出来的空白, 见 [_ProgressSlider] 的注释)。代价是播放条总高 98 → 82dp。
+const double kProgressHitHeight = 32;
+
+/// 播放条控件行的**命中高度**(封面与 6 个图标按钮共用一个数字)。
+///
+/// 与 [kProgressHitHeight] 是两个独立口径: 32 是进度条那种“只有上下留白”的
+/// 细条能接受的值; 封面/按钮是**图形本体就有 40/38dp** 的东西, 它们的行高由
+/// 图形自己撑出来(40 + 上下各 4), 不是留白 —— 收到 32 会把 40dp 的封面/播放键
+/// 压到裁切。2026-11-26 安卓交互审计 P2#4 定下的“>= 48”不因此回退。
+const double kBarIconHitHeight = 48;
+
+/// 封面图形(40)与控件行命中高度([kBarIconHitHeight])之间的上下呼吸量。
+///
+/// 不是新 token: 它 = ([kBarIconHitHeight] - 40) / 2, 写常量是为了不拿 40 去反推。
+const double kCoverHitPadding = 4;
+
+/// 窄档播放条封面的**图形边长**: `min([kCoverGraphicSize], 槽位可用宽)`。
+///
+/// 窄档一行是 7 个等宽槽位, 300dp 屏上槽宽≈41.7dp: 写死 40 在 240dp 等极窄屏上
+/// 会把封面撑出槽位(要么溢出、要么裁切), 所以按实际槽位宽夹紧。抽成纯函数是为了
+/// 能直接单测边界, 不必靠渲染反推。
+const double kCoverGraphicSize = 40;
+
+/// 见 [kCoverGraphicSize]: 按可用宽返回封面图形边长(拿不到有限宽时给基准值)。
+double playerBarCoverSize(double availableWidth) {
+  if (!availableWidth.isFinite || availableWidth.isNaN)
+    return kCoverGraphicSize;
+  return availableWidth < kCoverGraphicSize
+      ? availableWidth
+      : kCoverGraphicSize;
+}
+
 class MiniPlayerBar extends StatelessWidget {
   const MiniPlayerBar({
     super.key,
@@ -260,32 +323,181 @@ class MiniPlayerBar extends StatelessWidget {
   /// 没有底部导航时自己吃掉系统手势区(有导航时由 NavigationBar 的 SafeArea 负责)
   final bool absorbBottomInset;
 
-  /// 播放条上的紧凑图标按钮: 宽 [size](播放键 38, 其余 34) × **高 48** + 无内边距。
+  /// 播放条上的紧凑图标按钮: 高 **48** + 宽 `min([size], 槽位宽)` + 无内边距。
   ///
-  /// 宽度为什么还是手机预算(没跟着提到 48): 一排 6 个按钮, 按 48 宽在 300dp 窄屏上
-  /// 直接溢出(封面 52 + 6×48 = 340 > 300, 信息行会归零); 横向的可点性由
-  /// 「高度 48 + 按钮紧挨着排」兜住, 窄屏上相邻按钮的命中区本来就是相邻的。
+  /// 高度 48 是 2026-11-26 安卓交互审计 P2#4 定下的(34/38dp 的方形命中区单手/走路时
+  /// 极容易点空)。不能只改 `constraints`: visualDensity.compact 会把最小尺寸再减 8、
+  /// `tapTargetSize.padded` 会把命中区撑成 48×48(宽度一起变), 所以这里显式关掉这两条,
+  /// 让尺寸**只**由 [size] 与 48 决定。
   ///
-  /// 高度 48 才是本次要修的(2026-11-26 安卓交互审计 P2#4: 34/38dp 的方形命中区
-  /// 单手/走路时极容易点空)。注意不能只改 `constraints`: visualDensity.compact
-  /// 会把最小尺寸再减 8、`tapTargetSize.padded` 会把命中区撑成 48×48(宽度一起变),
-  /// 所以这里显式关掉这两条, 让尺寸**只**由 `size` 与 48 决定。
+  /// [maxWidth] 是窄档的**槽位宽**(中/宽档传 null = 不限)。为什么要限: 一排 7 个
+  /// 等宽槽位在 300dp 上只有 41.7dp, 而按钮本体写死 34/38 ⇒ 6×34+38 = 242 > 6×41.7
+  /// = 250.3 时不溢出, 但**再窄一点**的屏(240dp: 槽 33.7 < 34)就会整行横向溢出,
+  /// 而 Row 的溢出不会自动缩 —— 它把后面的子件整段**往左挤**, 于是播放键看着就偏了
+  /// (实测 240~300dp 这一段上播放键中心比槽位中心偏 1~10dp, 用户看到的就是“播放键
+  /// 偏右”)。传上限后按钮宽 = `min(size, 槽宽)`, 永远装得下。
+  ///
+  /// 300dp 上 `41.7 > 38 ≥ 34` ⇒ 宽度与改动前完全一致(34/38), 零视觉变化。
   Widget _barIcon({
     required String tooltip,
     required Widget icon,
     required VoidCallback? onPressed,
     double size = 34,
+    double? maxWidth,
   }) {
+    // `size` 既是图标边长也是按钮盒宽(图标 38 时**恰好**装满 —— 见下面 `width`)。
+    // 必须夹到槽宽以内: 38 的图标装在宽 38 的盒里会上报**图标行高**那么宽
+    // (pause_circle 的 advance ≈ 48.6), Row 于是从这一槽开始把后面的槽整体右推,
+    // 播放键看着就「偏右」(实测 300dp 上偏 41.7dp)。上限是**布局**宽度, Material 把
+    // 盒夹到 41.7 后再居中那颗 48.6 的 glyph, 视觉尺寸仍是 38。
+    final width = maxWidth == null || maxWidth > size ? size : maxWidth;
     return IconButton(
       tooltip: tooltip,
-      icon: icon,
+      // 图标自己钉成 size × size: Icon 会按**字形 advance** 上报宽度(pause_circle
+      // 38 号字上报 ≈48.6), 那一槽就会把后面的槽整体右推 ⇒ 「播放键偏右」。
+      icon: SizedBox(width: size, height: size, child: icon),
       onPressed: onPressed,
       padding: EdgeInsets.zero,
       visualDensity: VisualDensity.standard,
       style: const ButtonStyle(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-      constraints: BoxConstraints(minWidth: size, minHeight: 48),
+      constraints: BoxConstraints.tightFor(width: width, height: 48),
     );
   }
+
+  /// 窄档(手机竖屏)的一个**等宽槽位**: `Expanded(flex: 1)` + 内容居中。
+  ///
+  /// 口径(2026-11-26 用户反馈「封面与按钮之间一大片空白、播放键偏右」):
+  /// 整行 = 7 个等宽槽位, 槽宽 = (可用宽 - 左右留白) / 7, 元素在各自槽位里**水平
+  /// 居中** ⇒ 相邻元素中心间距全等(= 槽宽), 播放键是第 4 个 ⇒ 中心严格落在播放条
+  /// 水平中心。槽内不再插任何 `Spacer` / `SizedBox` 间隔 —— 间隔由「均分」本身
+  /// 给出, 这才叫均匀等距。
+  ///
+  /// **槽宽必须传下去**: 子件不能比槽宽(否则 Row 溢出、后续子件整体左移, 居中就
+  /// 假了), 所以这里用 LayoutBuilder 把实测槽宽交给按钮([_barIcon] 的 `maxWidth`)
+  /// 与封面([playerBarCoverSize])。居中显式写 [Alignment.center] —— [Align] 的
+  /// `alignment` **默认是 centerLeft**, 不写就等于“靠左”。
+  Widget _barSlot({required Widget Function(double slotWidth) builder}) =>
+      Expanded(
+        flex: 1,
+        child: LayoutBuilder(
+          builder: (context, c) =>
+              Align(alignment: Alignment.center, child: builder(c.maxWidth)),
+        ),
+      );
+
+  /// 窄档槽位里的**可点内容**: 撑满整槽宽的透明手势层(封面用)。
+  ///
+  /// 为什么不能像中/宽档那样只给 `CoverArt` 套一层 `Padding`:
+  /// 窄档槽位只有 (300 - 2×[kPlayerBarEdgeInset]) / 7 ≈ 41.7dp, 而旧的封面命中盒是
+  /// 8+40+4 = 52dp 宽, 塞不进去(要么溢出、要么被压扁)。改成「把槽宽当布局约束传下
+  /// 去 + 图形按槽位算」后(见 [playerBarCoverSize]):
+  ///   · 手势盒 = 整槽宽 × [kBarIconHitHeight] 高、且**占满整槽**(`HitTestBehavior
+  ///     .translucent` 让落在封面圆角外的透明区也算命中 —— 命中带是**真**的);
+  ///   · 图形在槽位里**居中**(与 6 个图标按钮同一口径) —— 7 个元素全部居中于各自
+  ///     等宽槽位, 中心间距才全等于槽宽。旧的窄档封面靠 `Padding fromLTRB(8,4,4,4)`
+  ///     偏左, 那 8dp 左内边距就是「封面与按钮之间一大片空白」的一半来源, 已随之取消;
+  ///   · 图形本体 = `min(40, 槽宽)` ⇒ 300dp 上仍是 40(视觉零变化), 240dp 极窄屏
+  ///     上自动降到≈ 33.7,**永远不裁切**;
+  ///   · 尺寸自己**不往行里上报**(高度由 `tightFor` 定、宽度由子件在约束内取),
+  ///     所以极端窄屏上“槽宽 < 40”只会让图形变小, 不会报 overflow;
+  ///   · 代价: 封面的**中心**比槽位中心偏左最多约 10dp(旧实现本来就靠 `Padding
+  ///     fromLTRB(8,4,4,4)` 故意偏左), 所以封面中心不参与「中心间距全等」那条断言。
+  Widget _tapSlot({
+    required VoidCallback? onTap,
+    required VoidCallback? onSecondaryTap,
+    required Widget Function(double slotWidth) builder,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final slotWidth = constraints.maxWidth;
+        return MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            onTap: onTap,
+            onSecondaryTap: onSecondaryTap,
+            behavior: HitTestBehavior.translucent,
+            child: ConstrainedBox(
+              // 整槽宽 × 一整行高就是命中盒;高度向上取整到 48, 不裁切内容。
+              constraints: BoxConstraints.tightFor(
+                width: slotWidth,
+                height: kBarIconHitHeight,
+              ),
+              child: Padding(
+                // 命中高度靠这一点呼吸带(40 + 2×4 = 48);横向不加内边距
+                // (整槽宽就是命中宽)。
+                padding: const EdgeInsets.symmetric(vertical: kCoverHitPadding),
+                child: _SlotCentered(slotWidth: slotWidth, builder: builder),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// 红心(喜欢/取消喜欢)。图标尺寸与颜色是既有口径, 抽出来只为让窄/宽两档
+  /// 共用同一份定义(顺序重排时不会改一处漏一处)。
+  Widget _likeButton(
+    BuildContext context, {
+    required bool liked,
+    double? maxWidth,
+  }) => _barIcon(
+    tooltip: liked ? '取消喜欢' : '喜欢',
+    icon: Icon(
+      liked ? Icons.favorite : Icons.favorite_border,
+      size: 22,
+      color: liked ? Theme.of(context).colorScheme.primary : null,
+    ),
+    onPressed: actions.onToggleLike,
+    maxWidth: maxWidth,
+  );
+
+  /// 播放顺序轮转按钮(含心动/私人FM 引导态的专属图标与文案)。
+  Widget _modeButton(BuildContext context, {double? maxWidth}) => _barIcon(
+    tooltip: data.fmActive
+        ? '私人FM(点击返回列表循环)'
+        : data.heartActive
+        ? '心动模式(点击返回列表循环)'
+        : '播放顺序: ${playModeLabels[data.mode] ?? ''}',
+    icon: Icon(
+      // 全 App 统一: 心动 = local_fire_department(与推荐页入口同图),
+      // 私人FM = radio(与推荐页「私人FM」卡片同图)。
+      // auto_awesome 归「每日推荐」独占, 不再两种语义共用一个图标。
+      data.fmActive
+          ? Icons.radio
+          : data.heartActive
+          ? Icons.local_fire_department
+          : (playModeIcons[data.mode] ?? Icons.repeat),
+      size: 22,
+    ),
+    onPressed: actions.onCycleMode,
+    maxWidth: maxWidth,
+  );
+
+  /// 播放/暂停。**触感是既有行为**, 不能在新顺序里弄丢(仅 Android)。
+  Widget _playButton(BuildContext context, {double? maxWidth}) => _barIcon(
+    tooltip: data.player.playing ? '暂停' : '播放',
+    icon: Icon(
+      data.player.playing ? Icons.pause_circle : Icons.play_circle,
+      size: 38,
+    ),
+    // 播放/暂停是全条最高频的触摸动作: 按下时给一次轻触感
+    // (仅 Android; 桌面不震动, 也不该假装有 —— 见 isAndroidPlatform)
+    onPressed: () {
+      if (isAndroidPlatform) HapticFeedback.selectionClick();
+      actions.onToggle();
+    },
+    size: 38,
+    maxWidth: maxWidth,
+  );
+
+  /// 上一首 / 下一首(同一对入口, 按 [next] 取一侧)。
+  Widget _skipButton({required bool next, double? maxWidth}) => _barIcon(
+    tooltip: next ? '下一首' : '上一首',
+    icon: Icon(next ? Icons.skip_next : Icons.skip_previous, size: 26),
+    onPressed: next ? actions.onNext : actions.onPrevious,
+    maxWidth: maxWidth,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -319,10 +531,10 @@ class MiniPlayerBar extends StatelessWidget {
             .clamp(0.0, maxMs);
     // 待跳位置(信息行「已排队→mm:ss」用; null = 没有挂起的跳转)
     final queued = data.pendingSeekMs;
-    // 留白/控件间隔按宽度分两档(口径与理由见 layout.dart「常驻播放条的横向口径」):
-    // 窄屏沿用手机预算(留白 [kPlayerBarEdgeInset]、控件零间隔, 否则 300dp 上
-    // 信息行被挤到 0); 宽屏(桌面窗口/平板)用 [kPagePadding] + [kRowTitleGap],
-    // 否则六个控件会转成一坨贴在窗口右下角(2026-11-18 用户反馈)。
+    // 留白按宽度分两档(口径与理由见 layout.dart「常驻播放条的横向口径」):
+    // 窄屏沿用手机预算的留白 [kPlayerBarEdgeInset](改成 12 在 300dp 上会把信息行
+    // 挤到 0); 宽屏(桌面窗口/平板)用 [kPagePadding], 否则控件会转成一坨贴在窗口
+    // 右下角(2026-11-18 用户反馈)。
     // 文案与留白共用同一套档位口径(layout.dart: 窄 < 600 <= 中 < 900 <= 宽),
     // 不再自造阈值。
     final tier = layoutTierFor(width);
@@ -331,12 +543,63 @@ class MiniPlayerBar extends StatelessWidget {
     // roomy 只管留白/控件间隔, 档位管文案。两者都从 width 算, 不会再分叉。
     final roomy = width >= kPlayerBarRoomyWidth;
     final edge = roomy ? kPagePadding : kPlayerBarEdgeInset;
+    // 控件间隔只在**中/宽档**用; 窄档不插间隔(行是 7 个等宽槽位, 见 [_barSlot])。
     // 0 = 不加占位(SizedBox 宽度 0 会留一个无意义的 RenderBox)
     final gap = roomy ? kRowTitleGap : 0.0;
     // 队列排位只给手机端(判据与理由见 [playerBarShowsQueueIndex])。
     final showQueueIndex = playerBarShowsQueueIndex(
       isDesktop: desktopPlatformOverride ?? isDesktopPlatform,
     );
+    // 窄档的等宽槽位(顺序 = 封面/红心/上一首/播放/下一首/播放顺序/队列 [+ 宽档音量])。
+    // 音量**只在宽档**渲染(见下方控件区的口径), 而宽档不排槽位 ⇒ 槽位数恒为 7(奇数),
+    // 播放键又是第 4 个 ⇒ 它的中心**就是**播放条的水平中心(见 [_barSlot])。
+    //
+    // 为什么不是「红心/播放顺序/上一首/播放/下一首/队列」那种直觉顺序: 那样左边有
+    // 4 个元素、右边只有 2 个, 播放键会落在第 5 个槽位(偏右一整槽 ≈ 41.7dp)。用户
+    // 口径是「播放键居中, 左右是切歌, 最右是播放列表」, 所以把**多出来的两个按钮**
+    // (红心放左边、播放顺序放队列前面)拆到两侧: 左 = 封面 + 红心 + 上一首,
+    // 右 = 下一首 + 播放顺序 + 队列(2026-11-26 用户明确允许移动这两个的排位)。
+    final compactSlots = compact
+        ? <Widget>[
+            _barSlot(
+              builder: (slotWidth) => _tapSlot(
+                onTap: actions.onOpenDetail,
+                onSecondaryTap: actions.onMenu,
+                builder: (w) => CoverArt(
+                  url: current?.coverUrl,
+                  size: playerBarCoverSize(w),
+                  radius: 6,
+                ),
+              ),
+            ),
+            _barSlot(
+              builder: (slotWidth) =>
+                  _likeButton(context, liked: liked, maxWidth: slotWidth),
+            ),
+            _barSlot(
+              builder: (slotWidth) =>
+                  _skipButton(next: false, maxWidth: slotWidth),
+            ),
+            _barSlot(
+              builder: (slotWidth) => _playButton(context, maxWidth: slotWidth),
+            ),
+            _barSlot(
+              builder: (slotWidth) =>
+                  _skipButton(next: true, maxWidth: slotWidth),
+            ),
+            _barSlot(
+              builder: (slotWidth) => _modeButton(context, maxWidth: slotWidth),
+            ),
+            _barSlot(
+              builder: (slotWidth) => _barIcon(
+                tooltip: '播放队列',
+                icon: const Icon(Icons.queue_music, size: 22),
+                onPressed: actions.onOpenQueue,
+                maxWidth: slotWidth,
+              ),
+            ),
+          ]
+        : const <Widget>[];
     return Material(
       elevation: 8,
       // 有底部导航时, 底部的系统安全区由 NavigationBar 自己的 SafeArea 负责,
@@ -354,9 +617,11 @@ class MiniPlayerBar extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // 进度条: 用户反馈"占的高度远大于视觉高度"。收掉 Material 默认的
-              // 48dp 触摸留白/大圆点, 视觉只留 2dp 轨道 + 10dp 拇指。
-              // 命中带则由 [_ProgressSlider] 自己撑到 48dp(见那里的注释)。
+              // 进度条: 用户反馈"占的高度远大于视觉高度"。视觉仍只有 2dp 轨道 + 10dp 拇指,
+              // 命中带 = 外层盒高 = [kProgressHitHeight](为什么能从 48 降到 32,
+              // 以及为什么命中带必须是真轨道而不是 `Slider.padding` 撑的空白,
+              // 见 [_ProgressSlider] 的注释)。
+              // token-ok: 盒高走常量, 不直写数字
               SizedBox(
                 height: kProgressHitHeight,
                 child: _ProgressSlider(
@@ -368,43 +633,54 @@ class MiniPlayerBar extends StatelessWidget {
                   onChangeEnd: data.canSeek ? actions.onSeekEnd : null,
                 ),
               ),
-              // 歌曲信息与播放控制同排(用户明确要求合并); 文本块 Expanded + ellipsis,
-              // 窄屏/大字号下只会变短不会溢出.
+              // 歌曲信息与播放控制同排(用户明确要求合并)。
+              //
+              // 横向排版按档位分**两套**, 顺序两套相同(左→右): 封面 → 红心 → 上一首
+              // → 播放/暂停 → 下一首 → 播放顺序 → 播放队列(队列永远最右), 宽档末尾再追加
+              // 音量(2026-11-26 用户口径: 「播放键居中, 左右是切歌, 最右是播放列表」;
+              // 多出来的红心/播放顺序被拆到播放键两侧, 见 compactSlots 的注释):
+              //   · 窄档(手机竖屏): [kBarIconHitHeight] 高的一行 = 7 个**等宽槽位**,
+              //     槽内居中 ⇒ 均匀等距 + 播放键严格居中, 见 [_barSlot];
+              //   · 中/宽档: 保留信息块(Expanded), 按钮接在后面, 间隔 [kRowTitleGap]、
+              //     留白 [kPagePadding]。信息块占左侧 ⇒ 播放键**不要求**绝对居中。
+              // 窄屏/大字号下文本块只会变短不会溢出(文本一律 maxLines:1 + ellipsis)。
               Row(
                 children: [
-                  // 封面: 点开播放详情(歌词页)。专辑入口在歌曲"..."菜单里
-                  // MouseRegion: 桌面悬停给手型(2026-11-26 审计 #4 —— 同一排里
-                  // 图标按钮有手型+高亮, 封面却是箭头, 用户只能靠试)
-                  // 右键(桌面) = 现有「歌曲操作」sheet(见文件头契约, 回调由 HomePage 接)
-                  // 命中高度 48: 封面图形仍 40dp, 上下各多 4dp 纯命中带
-                  MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      onTap: actions.onOpenDetail,
-                      onSecondaryTap: actions.onMenu,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 4, 4, 4),
-                        child: CoverArt(
-                          url: current?.coverUrl,
-                          size: 40,
-                          radius: 6,
+                  // 窄档: 整行就是上面那 7 个等宽槽位, 下面直接 return 之前的分支即可
+                  // (信息块与音量都不参与)。槽位的口径与取舍见 [_barSlot] / [_tapSlot]。
+                  if (compact)
+                    for (final slot in compactSlots) slot
+                  else ...[
+                    // 封面: 点开播放详情(歌词页)。专辑入口在歌曲"..."菜单里
+                    // MouseRegion: 桌面悬停给手型(2026-11-26 审计 #4 —— 同一排里
+                    // 图标按钮有手型+高亮, 封面却是箭头, 用户只能靠试)
+                    // 右键(桌面) = 现有「歌曲操作」sheet(见文件头契约, 回调由 HomePage 接)
+                    // 命中高度 48: 封面图形仍 40dp, 上下各多 4dp 纯命中带
+                    MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        onTap: actions.onOpenDetail,
+                        onSecondaryTap: actions.onMenu,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 4, 4, 4),
+                          child: CoverArt(
+                            url: current?.coverUrl,
+                            size: 40,
+                            radius: 6,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  // 播放条文案按档位分三种(2026-11-18 用户口径「竖屏只留封面 icon;
-                  // 横屏(平板/电脑)显示歌名 + 艺人 + 空间够时的专辑名」):
-                  //   · 窄(< kCompactMaxWidth): 只留封面图形 icon —— 无封面/加载失败时
-                  //     CoverArt 自带中性占位图标(music_note), 不会是一片空白;
-                  //   · 中(kCompactMaxWidth ~ kWideMinWidth): 歌名 + 艺人;
-                  //   · 宽(>= kWideMinWidth): 歌名 + 艺人 + 空间够时专辑名。
-                  // 时间/队列序号是既有信息(进度与 P-10 方案 B 的「已排队」状态靠它),
-                  // 中/宽档放第二行; 窄档整块不渲染 —— 300dp 上那几个字本来就会被挤成
-                  // 省略号, 不如把宽度还给封面与控件。
-                  if (compact)
-                    // 窄档没有文字块: 用 Spacer 把右侧控件推到与中/宽档相同的位置
-                    const Spacer()
-                  else
+                    // 播放条文案按档位分三种(2026-11-18 用户口径「竖屏只留封面 icon;
+                    // 横屏(平板/电脑)显示歌名 + 艺人 + 空间够时的专辑名」):
+                    //   · 窄(< kCompactMaxWidth): 只留封面图形 icon —— 无封面/加载失败时
+                    //     CoverArt 自带中性占位图标(music_note), 不会是一片空白;
+                    //   · 中(kCompactMaxWidth ~ kWideMinWidth): 歌名 + 艺人;
+                    //   · 宽(>= kWideMinWidth): 歌名 + 艺人 + 空间够时专辑名。
+                    // 时间/队列序号是既有信息(进度与 P-10 方案 B 的「已排队」状态靠它),
+                    // 中/宽档放第二行; 窄档整块不渲染 —— 300dp 上那几个字本来就会被挤成
+                    // 省略号, 不如把宽度还给封面与控件(也不留 `Spacer`: 7 个槽位已经把
+                    // 整行分完, 再插一个 Spacer 会把槽位挤出去、整行溢出)。
                     Expanded(
                       child: InkWell(
                         // 点信息区仍是「展开歌词」(既有行为, 不顺手改成详情页);
@@ -543,96 +819,54 @@ class MiniPlayerBar extends StatelessWidget {
                         ),
                       ),
                     ),
-                  // 红心 + 播放顺序 + 上一首/播放/下一首 + 队列: 与信息行同一排.
-                  // 紧凑点击区 34dp(见 _barIcon 注释), 保证 6 个按钮 + 封面在 300dp 内.
-                  if (gap > 0) SizedBox(width: gap),
-                  _barIcon(
-                    tooltip: liked ? '取消喜欢' : '喜欢',
-                    icon: Icon(
-                      liked ? Icons.favorite : Icons.favorite_border,
-                      size: 22,
-                      color: liked
-                          ? Theme.of(context).colorScheme.primary
-                          : null,
+                    // 中/宽档的控件区(顺序与窄档那 7 个槽位完全相同):
+                    // 红心 → 上一首 → 播放/暂停 → 下一首 → 播放顺序 → 播放队列(最右),
+                    // 末尾再追加宽档独有的音量。间隔用 [kRowTitleGap]。
+                    //
+                    // 播放顺序为什么在「下一首」右边: 窄档要靠它凑出「播放键第 4 个 / 共 7 个」
+                    // 才严格居中(见 compactSlots 的注释); 两档共用**同一个顺序**, 不搞两套
+                    // 记忆负担。它紧挨着队列入口, 与「播放模式属于队列范畴」的心智一致。
+                    _likeButton(context, liked: liked),
+                    SizedBox(width: gap),
+                    _skipButton(next: false),
+                    SizedBox(width: gap),
+                    _playButton(context),
+                    SizedBox(width: gap),
+                    _skipButton(next: true),
+                    SizedBox(width: gap),
+                    // 播放条顺序按钮。
+                    //
+                    // 引导态(私人FM/心动模式)下这个按钮显示对应的专属图标, 语义变成
+                    // "退出引导回到列表循环"(2026-11-19 用户反馈 5/6: 以前 FM 和心动
+                    // 都挤在播放顺序轮转里, 图标也不说明当前在哪个引导态)。
+                    _modeButton(context),
+                    // 队列入口与歌曲信息同一行右侧(用户要求), 且永远是这一排**最后一个**
+                    // 普通控件(音量是宽档独有的额外入口, 窄/中档队列就是最右)。
+                    SizedBox(width: gap),
+                    _barIcon(
+                      tooltip: '播放队列',
+                      icon: const Icon(Icons.queue_music, size: 22),
+                      onPressed: actions.onOpenQueue,
                     ),
-                    onPressed: actions.onToggleLike,
-                  ),
-                  // 播放顺序: 取代原来的"上一首"位置(用户要求)。
-                  //
-                  // 引导态(私人FM/心动模式)下这个按钮显示对应的专属图标, 语义变成
-                  // "退出引导回到列表循环"(2026-11-19 用户反馈 5/6: 以前 FM 和心动
-                  // 都挤在播放顺序轮转里, 图标也不说明当前在哪个引导态)。
-                  if (gap > 0) SizedBox(width: gap),
-                  _barIcon(
-                    tooltip: data.fmActive
-                        ? '私人FM(点击返回列表循环)'
-                        : data.heartActive
-                        ? '心动模式(点击返回列表循环)'
-                        : '播放顺序: ${playModeLabels[data.mode] ?? ''}',
-                    icon: Icon(
-                      // 全 App 统一: 心动 = local_fire_department(与推荐页入口同图),
-                      // 私人FM = radio(与推荐页「私人FM」卡片同图)。
-                      // auto_awesome 归「每日推荐」独占, 不再两种语义共用一个图标。
-                      data.fmActive
-                          ? Icons.radio
-                          : data.heartActive
-                          ? Icons.local_fire_department
-                          : (playModeIcons[data.mode] ?? Icons.repeat),
-                      size: 22,
-                    ),
-                    onPressed: actions.onCycleMode,
-                  ),
-                  if (gap > 0) SizedBox(width: gap),
-                  _barIcon(
-                    tooltip: '上一首',
-                    icon: const Icon(Icons.skip_previous, size: 26),
-                    onPressed: actions.onPrevious,
-                  ),
-                  if (gap > 0) SizedBox(width: gap),
-                  _barIcon(
-                    tooltip: player.playing ? '暂停' : '播放',
-                    icon: Icon(
-                      player.playing ? Icons.pause_circle : Icons.play_circle,
-                      size: 38,
-                    ),
-                    // 播放/暂停是全条最高频的触摸动作: 按下时给一次轻触感
-                    // (仅 Android; 桌面不震动, 也不该假装有 —— 见 isAndroidPlatform)
-                    onPressed: () {
-                      if (isAndroidPlatform) HapticFeedback.selectionClick();
-                      actions.onToggle();
-                    },
-                    size: 38,
-                  ),
-                  if (gap > 0) SizedBox(width: gap),
-                  _barIcon(
-                    tooltip: '下一首',
-                    icon: const Icon(Icons.skip_next, size: 26),
-                    onPressed: actions.onNext,
-                  ),
-                  // 队列入口与歌曲信息同一行右侧(用户要求)
-                  if (gap > 0) SizedBox(width: gap),
-                  _barIcon(
-                    tooltip: '播放队列',
-                    icon: const Icon(Icons.queue_music, size: 22),
-                    onPressed: actions.onOpenQueue,
-                  ),
-                  // 音量入口(2026-11-26 用户口径: 桌面/平板等宽屏设备要能直接在
-                  // 播放条上调「精细音量」)。它与设置页是同一个值(AppSettings.volumeGainDb),
-                  // 控件自己订阅 playback 域, 这里只负责放进行内。
-                  //
-                  // **只在宽档渲染**: 窄/中档(手机竖屏/小横屏)没有位置 —— 那一排
-                  // 6 个控件在 300dp 上已经是紧预算(见 [_barIcon] 注释)。
-                  //
-                  // 宽度预算(最紧的宽档 900dp):
-                  //   左右留白 2×kPagePadding = 24
-                  //   封面命中盒 8+40+4 = 52
-                  //   右侧控件 7 个 = 34×6 + 38 = 242
-                  //   控件间隔 7×kRowTitleGap = 56
-                  //   ⇒ 信息块还剩 900 - 24 - 52 - 242 - 56 = 526dp,
-                  //   远大于 kPlayerBarAlbumMinWidth(120), 加这一个不会把宽档的
-                  //   专辑名挤出局, 也不影响窄/中档的任何数字。
-                  if (gap > 0) SizedBox(width: gap),
-                  if (tier == LayoutTier.wide) const PlayerVolumeButton(),
+                    // 音量入口(2026-11-26 用户口径: 桌面/平板等宽屏设备要能直接在
+                    // 播放条上调「精细音量」)。它与设置页是同一个值(AppSettings.volumeGainDb),
+                    // 控件自己订阅 playback 域, 这里只负责放进行内。
+                    //
+                    // **只在宽档渲染**: 窄/中档(手机竖屏/小横屏)没有位置 —— 那一排
+                    // 6 个控件在 300dp 上已经是紧预算(见 [_barIcon] 注释); 窄档也不能
+                    // 多这一槽, 否则槽数变成偶数, 播放键就不再落在正中间。
+                    //
+                    // 宽度预算(最紧的宽档 900dp):
+                    //   左右留白 2×kPagePadding = 24
+                    //   封面命中盒 8+40+4 = 52
+                    //   右侧控件 7 个 = 34×6 + 38 = 242
+                    //   控件间隔 7×kRowTitleGap = 56
+                    //   ⇒ 信息块还剩 900 - 24 - 52 - 242 - 56 = 526dp,
+                    //   远大于 kPlayerBarAlbumMinWidth(120), 加这一个不会把宽档的
+                    //   专辑名挤出局, 也不影响窄/中档的任何数字。
+                    SizedBox(width: gap),
+                    if (tier == LayoutTier.wide) const PlayerVolumeButton(),
+                  ],
                 ],
               ),
               // 播放条与底部导航之间只留 2dp: 之前 8dp 加上导航栏自带内边距,
@@ -651,28 +885,27 @@ class MiniPlayerBar extends StatelessWidget {
 /// 什么时候会看到它: 桌面渐进播放期 seek 是**排队**不是拒绝(P-10 方案 B), 排队成功不进这里;
 /// 只有下载失败(`GrowingFailed`)等硬不可跳的源, Rust 才会把原因写进 `PlayerState::seek_error`,
 /// 页面据此 toast。旧的「缓存中, 暂不可跳转」闸门已随方案 B 撤掉。
-const String seekFailedHint = '跳转没生效：当前音源暂不可跳转';
-
-/// 进度条的**命中高度**。视觉仍是 2dp 轨道 + 10dp 拇指(见 [_ProgressSlider])。
-///
-/// 20dp 高的横条单手/走路时极难点中(2026-11-26 安卓交互审计 P2#4), 48 是 Material
-/// 的最小触控尺寸。轨道画在这个盒的垂直中心, 上下多出来的都是**真**命中带
-/// (点上去真的 seek, 不是空白)。
-const double kProgressHitHeight = 48;
-
 /// 常驻播放条的进度条: 视觉瘦、命中厚、能看见目标时间。
 ///
-/// 三件事(对应两份审计的 P2#4/#8):
-/// 1. **命中带 48dp**: 外层盒就是 [kProgressHitHeight], Slider **不加**垂直
-///    `padding` —— 手势挂在轨道那一层 render object 上, 用 `Slider.padding` 把
-///    盒子撑高、再把轨道挤回顶部, 撑出来的空白是**点不到**的(实测
-///    `bottom: 32` 时点在那 32dp 里 `onChanged` 一次都不触发)。所以这里让
-///    轨道落在 48dp 盒的垂直中心: 拇指/轨道仍是 2dp+10dp, 上下各 19dp 是真的
-///    命中带(点在那个高度也算点进度条)。代价是播放条总高 62 → 98dp。
-/// 2. **拖动时显示目标时间**: 原来全程"盲拖"(值指示器被关掉), 现在拖动中弹气泡、
+/// 四件事(对应两份审计的 P2#4/#8 与 2026-11-26 的“进度条占高过大”反馈):
+/// 1. **命中带 = 盒高 = [kProgressHitHeight](32)**: 外层盒就是这个高, Slider
+///    **不加**垂直 `padding` —— 手势挂在“轨道矩形”那一层 render object 上
+///    (`_RenderSlider.hitTestSelf` 对整个盒返回 true, 但只有落在 `_trackRect`
+///    里才发起 seek), 用 `Slider.padding` 把盒子撑高、再把轨道挤回顶部, 撑出来的
+///    空白是**点不到**的(实测 `bottom: 32` 时点在那 32dp 里 `onChanged` 一次都不
+///    触发)。所以这里让轨道落在盒的垂直中心: 拇指/轨道仍是 2dp+10dp, 上下各 15dp
+///    是真的命中带(点在那个高度也算点进度条)。
+///    为什么 48 可以降到 32: 那 48 是 Material 的**默认轨道内缩**(overlay 半径 24)
+///    逆出来的, 不是真的需要 48dp 可点高度 —— 轨道本体只有 2dp, 用户量出来“目测
+///    高度只有占用高度的 1/3”, 上下各 19dp 看着全是浪费的留白。32 仍然是“上下
+///    各 15dp 真可点”, 并且把播放条总高从 98 收回 82。
+/// 2. **轨道横向贴满盒宽**(见 [_FullWidthTrackShape]): 命中既然只看轨道矩形,
+///    那轨道两端的内缩就是两条点不到的死区; 盒高降到 32 后 overlay 撑的那份自动
+///    没了, 剩拇指直径那一份由 [_FullWidthTrackShape] 去掉。
+/// 3. **拖动时显示目标时间**: 原来全程"盲拖"(值指示器被关掉), 现在拖动中弹气泡、
 ///    松手即收 —— 常显会遮住上方内容。文案由父层算好传进来([label] 就是当前
 ///    目标时间), 不在这里再读一次播放状态。
-/// 3. **悬停拇指放大** 5 → 8: 桌面鼠标悬停时给一个"这条能拖"的可点提示。
+/// 4. **悬停拇指放大** 5 → 8: 桌面鼠标悬停时给一个"这条能拖"的可点提示。
 ///
 /// 悬停时的**时间气泡**没做: Slider 不对外暴露 trackRect, 要在外面按 padding +
 /// 拇指尺寸重算一遍落点, 近似值会让气泡时间与真实落点差几秒(200s 的曲子上就是
@@ -716,6 +949,13 @@ class _ProgressSliderState extends State<_ProgressSlider> {
             enabledThumbRadius: _hovering ? 8 : 5,
           ),
           overlayShape: SliderComponentShape.noOverlay,
+          // 轨道矩形横向铺满盒宽(只受下面 `Slider.padding` 的左右 8 影响)。
+          // 为什么必须手动去: 默认轨道形状两端各留 max(overlay 半径, 拇指宽度),
+          // 而 seek 的命中范围就是这条轨道矩形 —— 内缩部分是点不到的死区。
+          // 盒高降到 [kProgressHitHeight] 后 overlay 那一份被 Flutter 自己归零了
+          // ((盒高 - 拇指直径)/2 < 0), 但「拇指宽度」那一份仍在, 不去掉的话
+          // 300dp 窄屏两端各有≈22dp 点不动的空白。
+          trackShape: const _FullWidthTrackShape(),
           // 只在拖动中弹目标时间; 平时一点都不占视觉
           showValueIndicator: ShowValueIndicator.onDrag,
         ),
@@ -725,7 +965,7 @@ class _ProgressSliderState extends State<_ProgressSlider> {
         // 真正不可跳(下载失败)时 seek 会回传 seek_error, 由页面 toast 如实告知。
         child: Slider(
           // 只留左右贴边留白; **不要**加垂直 padding(那条命中带点不到, 见类注释)
-          padding: const EdgeInsets.only(left: 8, right: 8),
+          padding: const EdgeInsets.symmetric(horizontal: kRowTitleGap),
           value: widget.value,
           max: widget.max,
           label: widget.label,
@@ -735,5 +975,30 @@ class _ProgressSliderState extends State<_ProgressSlider> {
         ),
       ),
     );
+  }
+}
+
+/// 轨道矩形横向铺满 Slider 盒(只受 `Slider.padding` 影响)的 track shape。
+///
+/// 存在的唯一理由: seek 的命中范围 = 轨道矩形(见 [_ProgressSlider] 类注释), 而
+/// Flutter 默认的轨道形状会在两端各留 `max(overlay 半径, 拇指宽度)` 的内缩 ——
+/// 那是给“轨道端点外还要画 overlay 圆”留的, 但我们把 overlay 关掉了, 这份内缩
+/// 就纯粹变成点不到的死区。本类只改 `getPreferredRect`, **不**改 `paint`
+/// (沿用默认的圆角轨道画法, 视觉一像素不变)。
+class _FullWidthTrackShape extends RoundedRectSliderTrackShape {
+  const _FullWidthTrackShape();
+
+  @override
+  Rect getPreferredRect({
+    required RenderBox parentBox,
+    Offset offset = Offset.zero,
+    required SliderThemeData sliderTheme,
+    bool isEnabled = false,
+    bool isDiscrete = false,
+  }) {
+    final trackHeight = sliderTheme.trackHeight ?? 0;
+    final top = offset.dy + (parentBox.size.height - trackHeight) / 2;
+    // 父层 `Slider.padding` 已经把左右各留了 kRowTitleGap, 这里不再额外内缩。
+    return Rect.fromLTWH(offset.dx, top, parentBox.size.width, trackHeight);
   }
 }

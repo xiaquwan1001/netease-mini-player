@@ -4,8 +4,11 @@
 //   · Linux P2#5: 播放条右键没有任何动作(列表行右键会弹「歌曲操作」)。
 //
 // 口径(取舍写在 player_bar.dart 的 `_barIcon` / `_ProgressSlider` 注释里):
-//   命中**高度**一律 >= 48dp(不跟宽度一起提: 300dp 窄屏一排 6 个 48dp 宽会溢出);
-//   进度条的 48dp 必须是**真**命中带(点上去真的 seek), 不是 Slider.padding 撑出来的空白;
+//   控件(封面 + 6 个图标按钮)的命中**高度**一律 >= 48dp(kBarIconHitHeight;
+//   不跟宽度一起提: 300dp 窄屏一排 6 个 48dp 宽会溢出);
+//   进度条是另一种东西 —— 它只有 2dp 轨道, 盒高就是命中带高, 2026-11-26 用户
+//   反馈「目测高度只有占用高度的 1/3」后由 48 收到 kProgressHitHeight = 32;
+//   那 32dp 必须是**真**命中带(点上去真的 seek), 不是 Slider.padding 撑出来的空白;
 //   拖动才弹目标时间(常显会遮住上方内容), 悬停时拇指 5 → 8。
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
 import 'package:material_ui/material_ui.dart';
@@ -130,7 +133,7 @@ Future<void> _pump(
   await tester.pump();
 }
 
-/// 播放条右侧 6 个控件的点击区矩形(红心/顺序/上一首/播放/下一首/队列)
+/// 播放条右侧 6 个控件的点击区矩形(红心/上一首/播放/下一首/播放顺序/队列)
 List<Rect> _controlRects(WidgetTester tester) => [
   for (final e in tester.elementList(find.byType(IconButton)))
     tester.getRect(find.byWidget(e.widget)),
@@ -165,13 +168,14 @@ void main() {
       await _pump(tester);
 
       final rects = _controlRects(tester);
-      expect(rects.length, 6, reason: '控件数变了(红心/顺序/上一首/播放/下一首/队列)');
+      expect(rects.length, 6, reason: '控件数变了(红心/上一首/播放/下一首/播放顺序/队列)');
       for (final r in rects) {
         expect(r.height, greaterThanOrEqualTo(48), reason: '控件命中高度不足 48dp');
       }
       // 宽度不跟着提到 48: 300dp 窄屏一排 6 个 48 会溢出(见 _barIcon 注释)。
       // 播放键 38, 其余 34 —— 这条是"别顺手把宽度也放大"的护栏。
-      expect(rects.map((r) => r.width).toList(), [34, 34, 34, 38, 34, 34]);
+      // 顺序 = 红心/上一首/播放/下一首/播放顺序/队列(播放键第 3 个按钮)
+      expect(rects.map((r) => r.width).toList(), [34, 34, 38, 34, 34, 34]);
     });
 
     testWidgets('封面: 命中区 48 高, 图形本体仍是 40dp', (tester) async {
@@ -182,21 +186,23 @@ void main() {
       expect(tester.getSize(find.byType(CoverArt)), const Size(40, 40));
     });
 
-    testWidgets('进度条: 盒高 = kProgressHitHeight(48), 且紧贴播放条顶部', (tester) async {
+    testWidgets('进度条: 盒高 = kProgressHitHeight(32), 且紧贴播放条顶部', (tester) async {
       await _pump(tester);
 
       final bar = tester.getRect(find.byType(MiniPlayerBar));
       final slider = tester.getRect(find.byType(Slider));
-      expect(kProgressHitHeight, greaterThanOrEqualTo(48));
+      // 32 而不是 48: 2026-11-26 用户反馈「轨道只有 2dp 却占 48dp 高的盒子」。
+      // 常量与盒高必须是同一个数(改一个就得改另一个, 否则注释与实现分叉)。
+      expect(kProgressHitHeight, 32);
       expect(slider.height, kProgressHitHeight);
       expect(
         slider.top - bar.top,
         lessThan(1),
         reason: '进度条盒必须贴播放条顶部(上面不许再长白条)',
       );
-      // 播放条总高 = 进度条 48 + 信息行 48 + 尾部 2(信息行的 48 由控件命中高度决定)。
-      // 62 → 98 的增高是本次触控修复的代价, 底栏总量仍远低于 bottom_chrome 的 120 上限。
-      expect(bar.height, 98);
+      // 播放条总高 = 进度条 32 + 控件行 48(封面 40 + 上下各 4) + 尾部 2。
+      // 98 → 82 的收高就是本次瘦身要的结果, 底栏总量仍远低于 bottom_chrome 的 120 上限。
+      expect(bar.height, 82);
     });
 
     testWidgets('300dp 窄屏: 命中高度同样 48, 且整行不溢出', (tester) async {
@@ -218,15 +224,32 @@ void main() {
       await _pump(tester, onSeekStart: starts.add, onSeekEnd: ends.add);
 
       final slider = tester.getRect(find.byType(Slider));
-      // 轨道只有 2dp、拇指半径 5; 上下各 ~19dp 是纯命中带。各点一次(横向也挪开,
-      // 否则第二次点的值没变, Slider 不会回调)。
-      for (final offset in const [Offset(-80, -16), Offset(80, 16)]) {
+      // 盒高 = kProgressHitHeight = 32, 轨道只有 2dp、拇指半径 5: 上下各 15dp 是纯命中带。
+      // 各点一次(横向也挪开, 否则第二次点的值没变, Slider 不会回调)。
+      final band = kProgressHitHeight / 2 - 2;
+      for (final offset in [Offset(-80, -band), Offset(80, band)]) {
         await tester.tapAt(slider.center + offset);
         await tester.pumpAndSettle();
       }
-      expect(starts.length, 2, reason: '命中带内的点击没有触发 seek(命中区还是原来那 2dp/20dp)');
+      expect(starts.length, 2, reason: '命中带内的点击没有触发 seek(命中区又缩回轨道那 2dp 了)');
       expect(ends.length, 2);
       expect(starts.every((ms) => ms > 0 && ms < 200 * 1000), isTrue);
+    });
+
+    testWidgets('盒外(上下各 16dp)不是命中带: 盒高就是命中高, 没有假撑', (tester) async {
+      // 反向护栏: 上一条评论区里“点不到”的那个偏移(±16)现在落在 32 的盒**外面**。
+      // 如果有人用 `Slider.padding` / SizedBox 把盒撑高而没把轨道拉开, 轨道上下
+      // 会出现“看得见但点不到”的空白 —— 那与直接在盒外点是一回事, 这里钉住边界。
+      final starts = <double>[];
+      await _pump(tester, onSeekStart: starts.add);
+
+      final slider = tester.getRect(find.byType(Slider));
+      final outside = kProgressHitHeight / 2 + 4;
+      for (final offset in [Offset(-80, -outside), Offset(80, outside)]) {
+        await tester.tapAt(slider.center + offset);
+        await tester.pumpAndSettle();
+      }
+      expect(starts, isEmpty, reason: '盒外不应命中(命中带超出盒高 = 几何不可能)');
     });
   });
 
