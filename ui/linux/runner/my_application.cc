@@ -29,6 +29,8 @@ struct _MyApplication {
   gboolean tray_liked;               // 当前曲目是否已喜欢(决定「喜欢」还是「取消喜欢」)
   // ---- 窗口几何(最小尺寸 + 尺寸记忆), 见下面 "Linux 窗口几何" 一节 ----
   guint window_state_save_id;        // 去抖落盘的 timeout source(0 = 没有待执行的)
+  // 启动时是否要最大化: 必须等窗口真出现(首帧)再调, 见 first_frame_cb 的注释
+  gboolean start_maximized;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -651,7 +653,17 @@ void desktop_channel_on_method_call(FlMethodChannel* /*channel*/,
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
-  gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
+  GtkWindow* window = GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(view)));
+  gtk_widget_show(GTK_WIDGET(window));
+  // 最大化/全屏**必须等窗口已映射之后再调**: 在 phosh/phoc 上对未映射的窗口
+  // 调 gtk_window_maximize() 会让它再也不出首帧(实测 2026-12-02 平板 arm64:
+  //  ① 进程活着、日志有「首帧构建」, 但窗口永不出现(点图标没反应);
+  //  ② 同一个包装 MININCM_WINDOW=windowed 起就正常 ⇒ 差异只在这次 maximize;
+  //  ③ 主线桌面(GNOME/KDE)对预先最大化是宽容的, 所以之前没暴露)。
+  if (self->start_maximized) {
+    self->start_maximized = FALSE;
+    gtk_window_maximize(window);
+  }
 }
 
 // Implements GApplication::activate.
@@ -747,13 +759,10 @@ static void my_application_activate(GApplication* application) {
 
   // 手机/平板(phosh 等)一律全屏: 否则合成器会留一条写应用名的标题栏,
   // 与我们的 UI 重复占地方(用户反馈 2026-11-23「轻音 MiniNCM 始终占据一个横栏」)。
-  if (should_start_fullscreen(window)) {
-    // 先最大化占满(保留 phosh 的顶部状态栏), 再按需全屏
-    gtk_window_maximize(window);
-  } else if (!compact && saved_state.maximized) {
-    // 上次退出时是最大化 ⇒ 原样恢复(普通尺寸用上面读回的值, 取消最大化后回到它)
-    gtk_window_maximize(window);
-  }
+  // 注意: 这里只记下意图, 真正的 gtk_window_maximize() 放到 first_frame_cb ——
+  // 窗口还没映射就最大化, 在 phosh/phoc 上会导致它永远不出首帧(窗口不出现)。
+  self->start_maximized = should_start_fullscreen(window) ||
+                          (!compact && saved_state.maximized);
   // F11 切换全屏(桌面顺手用; 移动端也可用来退回窗口模式)
   {
     GSimpleAction* fullscreen_action =
