@@ -12,6 +12,11 @@ import 'update_checker.dart' show compareVersions;
 ///
 /// 发版时在这里加一条即可; 没有条目的版本不显示公告(不是每个 patch 都值得说)。
 const Map<String, List<String>> kReleaseHighlights = <String, List<String>>{
+  'v0.46.1': <String>[
+    'Linux 平板/arm64(Debian 系: Mobian/Debian/Ubuntu)的「检查更新」现在直接给 .deb: 之前给的是 tar.gz, 与用 apt 装的包对不上; '
+        '没有 deb 资产的版本仍回退 tar.gz',
+    '修: Linux 平板上点应用图标毫无反应 —— 窗口在「先最大化再显示」的顺序下永远不出现, 现在正常打开并满屏',
+  ],
   'v0.46.0': <String>[
     '应用图标四角更圆了, 四周还留了一点空隙: 桌面(Windows/Linux)上不再是一个贴边的绿色方块; '
         '安卓仍由启动器按自己的形状(圆/方/水滴)裁切',
