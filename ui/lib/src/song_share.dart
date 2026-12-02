@@ -93,7 +93,23 @@ Future<Uint8List?> capturePng(
 
 /// 分享卡片(纯展示, 不含交互): 封面 + 曲名/艺人 + 可选歌词 + 二维码.
 ///
-/// 尺寸固定 [width] x 自适应高度, 由外层 RepaintBoundary 截图.
+/// 尺寸: 固定 [width] x **自适应高度**(Column 都是 `mainAxisSize.min`),
+/// 由外层 RepaintBoundary 截图, 预览与导出是同一份 widget, 不写第二套排版.
+///
+/// 排版口径(2026-12 回归 ⑥⑦; 340 卡片 / 内 padding 20 ⇒ 内容宽 300):
+/// | 元素 | 尺寸 |
+/// | --- | --- |
+/// | 封面 | 铺满内容宽的正方形 `width - 40`(340 卡片上 300), 圆角 16 |
+/// | 曲名 | 20 / w700, height 1.25, 最多 **4 行** |
+/// | 艺人 / 专辑 | 13 / 11, 各最多 **2 行** |
+/// | 歌词块 | 13, 最多 6 行 |
+/// | 二维码 | 56(含白边 6 ⇒ 68 见方), 右下角贴边, 与左侧小字底对齐 |
+///
+/// 为什么封面要铺满: 旧版是 88 缩略图 + 右侧文字列, 二维码块(84+12)反而比封面
+/// 更大更重, 视觉主体跑偏(诉求⑦)。封面独占一行后, 标题也拿到了整行宽度,
+/// 4 行内基本不需要省略号(诉求⑥)。
+/// 长文本策略: `softWrap: true` 天然让中文按字换行、无空格英文长串由 Flutter
+/// 按字符断行(不需要插零宽空格), `TextOverflow.ellipsis` 只在超过行数上限时兜底。
 class SongShareCard extends StatelessWidget {
   const SongShareCard({
     super.key,
@@ -108,15 +124,31 @@ class SongShareCard extends StatelessWidget {
   final List<String> lyricLines;
   final double width;
 
+  /// 卡片内 padding 与内容宽: 封面边长直接由它推出, 改动同步在 [build] 的
+  /// `EdgeInsets.all` 上(两者共用 [_padding] 这个常量, 不会各改各的)。
+  static const double _padding = 20;
+
+  /// 曲名最多行数: 4 行 ≈ 中文 60 字 / 英文 40 字符长串,**按需增高**而不截断
+  static const int _titleMaxLines = 4;
+
+  /// 副标题(艺人/专辑)最多行数
+  static const int _subtitleMaxLines = 2;
+
+  /// 二维码边长(逻辑像素, 不含 ShareQrCode 自带的白边)。
+  /// 48 以下在 340 卡片里会糊掉模块, 64 以上又开始抢封面; 56 是两边都不亏的档。
+  static const double _qrSize = 56;
+
   @override
   Widget build(BuildContext context) {
     const bg = Color(0xFF15171C);
     const fg = Color(0xFFF3F4F6);
     const muted = Color(0xFF9AA0AC);
     const accent = Color(0xFFEC4141);
+    // 封面 = 铺满内容宽的正方形(cover_art 只接受显式边长, 所以在这里算)
+    final coverSize = width - _padding * 2;
     return Container(
       width: width,
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(_padding),
       decoration: const BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.all(Radius.circular(20)),
@@ -125,51 +157,38 @@ class SongShareCard extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: CoverArt(url: song.coverUrl, size: 88, radius: 12),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      song.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: fg,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        height: 1.25,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      song.artist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: muted, fontSize: 13),
-                    ),
-                    if (song.album.trim().isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        '《${song.album}》',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: muted, fontSize: 11),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
+          CoverArt(url: song.coverUrl, size: coverSize, radius: 16),
+          const SizedBox(height: 16),
+          Text(
+            song.name,
+            maxLines: _titleMaxLines,
+            softWrap: true,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: fg,
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+              height: 1.25,
+            ),
           ),
+          const SizedBox(height: 6),
+          Text(
+            song.artist,
+            maxLines: _subtitleMaxLines,
+            softWrap: true,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: muted, fontSize: 13),
+          ),
+          if (song.album.trim().isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              '《${song.album}》',
+              maxLines: _subtitleMaxLines,
+              softWrap: true,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: muted, fontSize: 11),
+            ),
+          ],
           if (lyricLines.isNotEmpty) ...[
             const SizedBox(height: 16),
             Container(
@@ -219,7 +238,11 @@ class SongShareCard extends StatelessWidget {
                   ],
                 ),
               ),
-              ShareQrCode(data: songShareUrl(song.id), size: 84),
+              // 二维码缩到 56(含白边 6 ⇒ 68 见方): 旧版 84 让「扫码听」块
+              // 占掉半张卡片宽度, 右下还留一大片空白(诉求⑦)。
+              // 尺寸只在这一个常量里维护。
+              const SizedBox(width: 12),
+              ShareQrCode(data: songShareUrl(song.id), size: _qrSize),
             ],
           ),
         ],
