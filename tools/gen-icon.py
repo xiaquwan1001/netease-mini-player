@@ -30,9 +30,14 @@
     底: App 品牌绿 #16A34A(ui/lib/src/theme.dart 的 green 档), 同色系向下
         渐变到 #0C7A37 —— 只改明度不跨色相, 避免渐变在不同屏幕上偏青/偏黄。
     音符: 近白 #F8FAFC。
-    Android 产物是**不透明**圆角方形: 圆角外 alpha=0, 圆角内 alpha 恒为 255
+    图形是**留白 + 大圆角**的圆角方形(2026-12-02 用户口径「四角圆润一点, 不要占满」):
+    图标本体只占画布的 [ICON_SCALE](86%), 四周留透明边; 圆角半径 [CORNER_R](30% 设计网格)
+    ⇒ 视觉上是柔和的 squircle, 不是贴边的方片。
+
+    Android legacy 产物是**不透明**图形: 圆角外 alpha=0, 圆角内 alpha 恒为 255
     (alpha 只出现 0/255 两级, 不做整图半透明、不做透明底 —— 未接入 adaptive icon
-    时, 透明底会在部分 launcher 上露出黑底/棋盘格)。
+    时, 透明底会在部分 launcher 上露出黑底/棋盘格)。桌面产物(.ico / packaging PNG)
+    的圆角边缘保留抗锯齿 alpha, 免得任务栏/标题栏上出现硬锯齿。
 
 Android 自适应图标(API 26+)
     `mipmap-anydpi-v26/ic_launcher.xml` 引 `@drawable/ic_launcher_background`(品牌绿
@@ -81,7 +86,10 @@ SUPER = 4  # 超采样倍数: 4x 画布上作画, 再 LANCZOS 缩小 → 边缘�
 # --- 形状常量(归一化到 0..1000 的设计网格, 与最终像素尺寸无关) --------------
 # 网格取 1000 是为了让「48px 下符干至少 1.6px」这类约束能直接口算。
 GRID = 1000.0
-CORNER_R = 210.0  # 圆角半径 = 21% 边长(Android 自适应图标安全区口径, 视觉接近 squircle)
+CORNER_R = 300.0  # 圆角半径 = 30% 设计网格(2026-12-02 用户口径「四角圆润一点」;
+                  # 21% 时在小图标下仍读成方片)
+ICON_SCALE = 0.86  # 图标本体占画布的比例, 剩下 14% 是四周透明留白(「不要占满」)。
+                  # 与 CORNER_R 一起决定观感: 留白太小 = 还是方片, 太大 = 图标比邻居小一圈。
 STEM_W = 90.0  # 符干宽度 ≈ 9.0%: 16px 画布上仍有 ~1.4px 实体
 BEAM_T = 88.0  # 符梁厚度 ≈ 8.8%
 HEAD_RX, HEAD_RY = 104.0, 90.0  # 符头椭圆: 横向压扁一点, 比正圆更像符头(RY 再小,
@@ -98,6 +106,11 @@ ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
 ANDROID_DENSITY = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
 
 # --- Android 自适应图标(API 26+) -------------------------------------------
+# legacy PNG 的「留白 + 大圆角」**不套用到自适应图标**: 自适应图标的外观形状归 launcher
+# (它把 108dp 画布按自己的圆/方/水滴遮罩裁切, 只保证中间 66dp 安全圆可见), 给背景层加
+# 留白会被遮罩整个裁掉, 在会显示更多画布的 launcher 上反而露馅。所以背景层仍是全幅品牌
+# 绿渐变, 「圆角/留白」由 launcher 自己决定 —— 这也是 Android 的设计意图。
+#
 # 规范: 画布 108dp, 安全区 = 直径 66dp 的圆(72dp 见方的"关键区")。
 # 音符本身只占设计网格的 ~56%×61%, 直接铺满 108dp 会顶到安全圆边缘,
 # 所以再乘 0.90 留出生图余量(三端 launcher 的裁形各不相同)。
@@ -208,13 +221,23 @@ def render(px: int, *, opaque_corner: bool) -> Image.Image:
     """
     # 音符直接画在品牌绿渐变底上。早期一版是「音符画在黑底 → 按圆角遮罩 paste」,
     # 结果遮罩外沿把黑色混进了整张图, 产物看上去是黑板而不是品牌绿。
-    art = _gradient(px)
-    _draw_note(ImageDraw.Draw(art), px)
+    #
+    # 做法同 render_foreground: 在 ICON_SCALE 的内层画布上按同一套几何作画, 再居中
+    # 贴到透明大画布 —— 不缩放整张位图, 所以小尺寸下的笔画粗细仍由 STEM_W 等常量
+    # 直接决定(不会出现「留白版线条更细」的漂移)。
+    inner = max(8, int(round(px * ICON_SCALE)))
+    art = _gradient(inner)
+    _draw_note(ImageDraw.Draw(art), inner)
 
-    out = art.resize((px, px), Image.LANCZOS).convert("RGBA")
+    body = art.resize((inner, inner), Image.LANCZOS).convert("RGBA")
+    mask = _rounded_rect_mask(inner).resize((inner, inner), Image.LANCZOS)
     if opaque_corner:
-        hard = _rounded_rect_mask(px).resize((px, px), Image.LANCZOS).point(lambda a: 255 if a >= 128 else 0)
-        out.putalpha(hard)
+        mask = mask.point(lambda a: 255 if a >= 128 else 0)
+    body.putalpha(mask)
+
+    out = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+    off = (px - inner) // 2
+    out.alpha_composite(body, (off, off))
     return out
 
 
