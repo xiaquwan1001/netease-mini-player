@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -146,28 +147,56 @@ int _comparePreId(String a, String b) {
 
 // ---------------- 资产选择(纯函数) ----------------
 
-/// 从 release JSON 里挑当前平台资产: android => `-android-*.apk`,
-/// linux => `-linux-*.tar.gz`; 没有匹配资产时回退 `html_url`。
-/// [preferAndroid] 供测试注入平台(生产按 Platform.isAndroid)。
-String? pickDownloadUrl(Map<Object?, Object?> release, {bool? preferAndroid}) {
+/// 当前 Linux 主机是否该优先给 `.deb`(而不是 tar.gz)。
+/// 判据: arm64 且是 Debian 系(有 /etc/debian_version) —— Mobian / Debian / Ubuntu。
+/// x64 仍给 tar.gz(还有 AppImage 可换, 只有 apt 系才认 deb);
+/// 非 Debian 系 arm64(Arch/Fedora)给 deb 装了也用不了, 继续给 tar.gz。
+bool _hostPrefersDeb() {
+  if (kIsWeb || !Platform.isLinux) return false;
+  if (Abi.current() != Abi.linuxArm64) return false;
+  try {
+    return File('/etc/debian_version').existsSync();
+  } on Object {
+    return false;
+  }
+}
+
+/// 从 release JSON 里挑当前平台资产:
+/// android => `-android-*.apk`;
+/// linux arm64 + Debian 系 => `minincm_<ver>_arm64.deb`;
+/// 其余 linux => `-linux-*.tar.gz`。没有匹配资产时回退 `html_url`。
+/// [preferAndroid] / [preferDeb] 供测试注入平台(生产自动判断)。
+String? pickDownloadUrl(
+  Map<Object?, Object?> release, {
+  bool? preferAndroid,
+  bool? preferDeb,
+}) {
   final android =
       preferAndroid ??
       (!kIsWeb &&
           !Platform.isWindows &&
           !Platform.isMacOS &&
           Platform.isAndroid);
-  final suffix = android ? '.apk' : '.tar.gz';
-  final marker = android ? '-android-' : '-linux-';
   final assets = release['assets'];
+  // 想要的资产, 按优先级: 首个命中即返回。
+  final wants = <(String, String)>[];
+  if (android) {
+    wants.add(('-android-', '.apk'));
+  } else {
+    if (preferDeb ?? _hostPrefersDeb()) wants.add(('_arm64', '.deb'));
+    wants.add(('-linux-', '.tar.gz'));
+  }
   if (assets is List) {
-    for (final raw in assets) {
-      if (raw is! Map) continue;
-      final name = raw['name'];
-      if (name is String &&
-          name.contains(marker) &&
-          name.toLowerCase().endsWith(suffix)) {
-        final url = raw['browser_download_url'];
-        if (url is String && url.isNotEmpty) return url;
+    for (final (marker, suffix) in wants) {
+      for (final raw in assets) {
+        if (raw is! Map) continue;
+        final name = raw['name'];
+        if (name is String &&
+            name.contains(marker) &&
+            name.toLowerCase().endsWith(suffix)) {
+          final url = raw['browser_download_url'];
+          if (url is String && url.isNotEmpty) return url;
+        }
       }
     }
   }
@@ -180,6 +209,7 @@ UpdateInfo? parseReleaseResponse(
   String body, {
   required String currentVersion,
   bool? preferAndroid,
+  bool? preferDeb,
 }) {
   Object? raw;
   try {
@@ -200,7 +230,11 @@ UpdateInfo? parseReleaseResponse(
     current: currentVersion,
     notes: notes,
     isNewer: compareVersions(tag, currentVersion) > 0,
-    downloadUrl: pickDownloadUrl(raw, preferAndroid: preferAndroid),
+    downloadUrl: pickDownloadUrl(
+      raw,
+      preferAndroid: preferAndroid,
+      preferDeb: preferDeb,
+    ),
   );
 }
 
@@ -208,13 +242,14 @@ UpdateInfo? parseReleaseResponse(
 
 /// 检查 latest release。任何错误返回 null 不抛异常。
 /// [client] / [apiBase] / [fetch] 供测试注入(测试绝不真联网);
-/// [preferAndroid] 注入平台选择(生产自动判断)。
+/// [preferAndroid] / [preferDeb] 注入平台选择(生产自动判断)。
 Future<UpdateInfo?> checkForUpdate({
   required String currentVersion,
   HttpClient? client,
   String? apiBase,
   UpdateFetcher? fetch,
   bool? preferAndroid,
+  bool? preferDeb,
 }) async {
   try {
     final uri = Uri.parse(apiBase ?? kLatestReleaseApi);
@@ -240,6 +275,7 @@ Future<UpdateInfo?> checkForUpdate({
       result.body,
       currentVersion: currentVersion,
       preferAndroid: preferAndroid,
+      preferDeb: preferDeb,
     );
   } on Object {
     return null; // 超时 / SocketException / 任何异常: 静默失败

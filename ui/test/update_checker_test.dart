@@ -183,6 +183,46 @@ void main() {
         releaseJson(),
         currentVersion: '0.2.1',
         preferAndroid: false,
+        preferDeb: false,
+      );
+      expect(info!.downloadUrl, 'https://example.com/tgz');
+    });
+
+    test('linux arm64 + Debian 系: 优先 minincm_<ver>_arm64.deb', () {
+      final info = parseReleaseResponse(
+        releaseJson(
+          assets: const [
+            {
+              'name': 'MiniNCM-0.3.0-linux-arm64.tar.gz',
+              'browser_download_url': 'https://example.com/tgz-arm64',
+            },
+            {
+              'name': 'minincm_0.3.0_arm64.deb',
+              'browser_download_url': 'https://example.com/deb-arm64',
+            },
+            {
+              'name': 'minincm_0.3.0_amd64.deb',
+              'browser_download_url': 'https://example.com/deb-amd64',
+            },
+            {
+              'name': 'MiniNCM-0.3.0-linux-x64.tar.gz',
+              'browser_download_url': 'https://example.com/tgz',
+            },
+          ],
+        ),
+        currentVersion: '0.2.1',
+        preferAndroid: false,
+        preferDeb: true,
+      );
+      expect(info!.downloadUrl, 'https://example.com/deb-arm64');
+    });
+
+    test('没有 deb 资产时仍回退 -linux-*.tar.gz', () {
+      final info = parseReleaseResponse(
+        releaseJson(),
+        currentVersion: '0.2.1',
+        preferAndroid: false,
+        preferDeb: true,
       );
       expect(info!.downloadUrl, 'https://example.com/tgz');
     });
