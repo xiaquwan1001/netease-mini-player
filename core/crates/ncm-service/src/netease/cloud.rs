@@ -102,17 +102,8 @@ pub fn parse_cloud_song(v: &Value) -> Option<CloudSong> {
     if id == 0 && song_id == 0 {
         return None;
     }
-    let artist = simple
-        .and_then(|s| s.get("ar").or_else(|| s.get("artists")))
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|a| str_of(a, "name"))
-                .filter(|n| !n.is_empty())
-                .collect::<Vec<_>>()
-                .join(" / ")
-        })
-        .unwrap_or_default();
+    // 艺人行: 复用 parse::artists_line_of(与搜索/歌单同一口径), 不再本地重写一遍.
+    let artist = simple.map(artists_line_of).unwrap_or_default();
     let album_obj = simple.and_then(|s| s.get("al").or_else(|| s.get("album")));
     let album = album_obj
         .and_then(|a| str_of(a, "name"))
@@ -264,7 +255,9 @@ impl NeteaseProvider {
 
             // ③ 上传文件字节(秒传跳过)
             if need_upload {
-                let ua_str = ua.as_deref().unwrap_or("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36");
+                let ua_str = ua
+                    .as_deref()
+                    .unwrap_or(crate::identity::platform_profile().ua);
                 upload_nos_bytes(ua_str, &token, &md5_hex, &object_key, bytes, &ext).await?;
             }
 

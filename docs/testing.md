@@ -23,8 +23,7 @@
 
 | 端 | 环境 |
 |---|---|
-| Android | AVD **两台**: `a34`(API 34) / `a36`(API 36 / Android 16), x86_64 google_apis, 无窗口启动。
-先启的那台占 5554, 第二台 5556; 命令一律带 `adb -s emulator-XXXX`。两台可并行跑不同批次(写操作别抢同一账号) |
+| Android | AVD **`a34`**(API 34, x86_64 google_apis, 无窗口启动; 命令一律带 `adb -s emulator-XXXX`)。**现只维护 a34**, `a36` 仅在 a34 被别的项目占用时临时借用(单台内串行, 写操作别抢同一账号) |
 | Linux | 虚拟屏 = `~/bin/vscreen` 的 **`ncm-ui`** profile(headless sway + Xwayland, 1280x720)+ `GDK_BACKEND=x11`,`flutter build linux --debug`。**不要**再自己起 `Xvfb :99`(2026-12-02 迁移) |
 | **Linux arm64 真机** | 平板 `elden`(TB322FC / Debian trixie / phosh): `ssh elden`, Flutter 3.47.9 在 `~/flutter`、Rust 在 `~/.cargo`、桌面构建依赖(clang/cmake/ninja/gtk3/alsa/dbus)已装。源码同步 `rsync -az --exclude build/ --exclude .tar* ~/netease-mini-player/ elden:~/ncm-src/` 后在平板 `cd ~/ncm-src/ui && flutter build linux --release`(arm64 只能原生编)。见 §1.1 |
 
@@ -243,9 +242,7 @@ kill <linux-app-pid>
     判据: 当前句高亮随播放滚动; 点击后从该句重新播放。
 18. **音量与响度均衡**: 拖音量 0↔100; 设置里开关响度均衡后放同一首歌。
     判据: 音量 0 无声、100 明显更大; 响度均衡开/关时响度差异可感知且不爆音。
-19. **媒体键**: 终端跑 `playerctl play-pause` 或按键盘媒体键。
-    判据: `playerctl status` 反映播放状态; 桌面无 MPRIS 时标 **N/A**
-    (Linux 桌面无通知栏媒体卡片)。
+19. **媒体键**: 桌面无 MPRIS/媒体键通道, 恒为 **N/A**(不做)。
 20. **重开后播放位置**: 播放中途退出应用再启动, 打开播放页/最近播放。
     判据: 能看到退出前曲目, 点继续能播放该曲(允许从头)。
 

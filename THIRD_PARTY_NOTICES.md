@@ -39,9 +39,15 @@ WTFPL 与 MIT 均为宽松许可且互相兼容:允许使用、修改、再许�
 | 组件 | 许可 |
 |---|---|
 | Flutter SDK、`flutter_rust_bridge` | BSD-3-Clause / MIT |
-| `cupertino_icons` | MIT |
+| `material_ui` 1.12.0(运行期)、`cupertino_ui` 1.1.7(仅 dev/测试) —— Flutter 官方 Material / Cupertino 库, 3.50.1 起从 SDK 拆成 pub 包 | BSD-3-Clause(Copyright 2013 The Flutter Authors) |
 | `qr_flutter`、`qr`(分享卡片二维码) | BSD-3-Clause |
 | `material_color_utilities` | Apache-2.0 |
+
+随包字体(桌面 bundle 内, 仅 arm64 Linux 作主字体):
+
+| 组件 | 许可 |
+|---|---|
+| `ui/assets/fonts/WenQuanYiMicroHei.ttf`(文泉驿微米黑 0.2.0-beta) | **Apache-2.0** —— 需保留版权声明: Digitized data copyright © 2007 Google Corporation; Copyright © 2008-2009 WenQuanYi Board of Trustees (http://wenq.org/) and Qianqian Fang(全文见 `ui/assets/fonts/README.md`) |
 
 ### Android
 

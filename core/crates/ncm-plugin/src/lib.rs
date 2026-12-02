@@ -2,16 +2,14 @@
 //!
 //! # 边界(重要)
 //!
-//! - **未接入产品**: 没有 FFI 导出, 没有注册进 `ProviderRegistry` —— 产品默认路径
-//!   完全不受影响(不能从 UI 触发插件).
+//! - **已接进产品, 但默认关**: `Core::open` 已装配 `PluginHost`、`ncm-ffi` 导出 16 个
+//!   `plugin_*` 函数、UI 入口在设置 → 插件; `ScriptProvider` 不进 `ProviderRegistry`(按插件 id
+//!   路由, 设计如此)。缺省策略不扫描, 必须显式 `plugin_set_enabled(true)` 才生效。
 //! - **真实网络与落盘都在宿主侧**: 本 crate 只定义 [`Transport`] / [`Storage`] 接缝,
 //!   生产实现是 `ncm-service` 的 `plugins::ReqwestTransport`(复用 service 的 UA/超时/
 //!   重试口径)与 [`FileStorage`](落盘目录由宿主传入).
 //! - **门禁**: 因为 `ncm-service` 现在依赖本 crate, `tools/ci-gates.sh` 的
 //!   rust-lint/rust-test **不再排除**它(独立门 `rust-plugin` 已删除)。
-//! - **不新增 product trait**: `ScriptProvider` 实现的是 `ncm-provider` 里既有的
-//!   `Provider`(本切片落地 `songUrl` + `search` 两个能力).
-//! - **协议/加解密仍归 vendor**: 插件层只是宿主, 不碰网易云 eapi/weapi.
 //! - **不新增 product trait**: `ScriptProvider` 实现的是 `ncm-provider` 里既有的
 //!   `Provider`(本切片落地 `songUrl` + `search` 两个能力).
 //! - **协议/加解密仍归 vendor**: 插件层只是宿主, 不碰网易云 eapi/weapi.

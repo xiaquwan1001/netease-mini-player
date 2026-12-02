@@ -15,7 +15,7 @@ Rust core(协议/身份/缓存/播放) + Flutter UI(一份代码跑三端) + 平
 [![Windows](https://img.shields.io/badge/Windows-x64-0078D4?logo=windows&logoColor=white)](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/windows.yml)
 [![CI](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![tests](https://img.shields.io/badge/tests-Dart%201528%20%2B%20Rust%20545-brightgreen)](#测试与门禁)
+[![tests](https://img.shields.io/badge/tests-Dart%201800%20%2B%20Rust%20640-brightgreen)](#测试与门禁)
 
 <img src="docs/images/hero.png" alt="轻音 MiniNCM 界面" width="100%">
 
@@ -204,7 +204,7 @@ cargo run -p ncm-cli -- lyric 186016
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | M0 | Rust workspace 分层、Provider 抽象、headless CLI | ✅ |
-| 协议 | vendor 移植 + 裁剪(382 → 136 个 endpoint,现覆盖 135/136,LOC 12k → 4k) | ✅ |
+| 协议 | vendor 移植 + 裁剪(LOC 12k → 4k);接口覆盖情况见 [`docs/api-coverage.md`](docs/api-coverage.md)(由 `bash tools/api-coverage.sh` 现算) | ✅ |
 | 三端壳 | Flutter Android/Linux/Windows、FRB 2.13 桥、三端构建链路(Windows 走 CI) | ✅ |
 | 播放 | Media3(Android)/ rodio(Linux ALSA · Windows WASAPI)、响度均衡、AutoEQ、缓存 | ✅ |
 | UI | 五栏 IA、推荐/搜索/关注/我的/设置、播放条一行、歌曲详情页、分享卡片 | ✅ |

@@ -53,6 +53,12 @@ App(ui/lib/src/diag_upload.dart)
 前提: 装好 Node 18+, 有一个 GitHub 账号, 想接诊断单的那个仓库你有管理员权限。
 下面命令都在**本目录**(`tools/diag-worker/`)里执行。
 
+本目录的 `node_modules/` **不在仓库里**(`.gitignore` 排除, 重活/重克隆后要重建):
+
+```bash
+cd tools/diag-worker && npm install   # 本目录没有 package-lock.json, 所以用 install 而不是 ci
+```
+
 ### 1. 登录 Cloudflare
 
 ```bash

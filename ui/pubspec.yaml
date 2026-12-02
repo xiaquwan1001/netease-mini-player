@@ -36,11 +36,14 @@ dependencies:
   flutter_rust_bridge: 2.13.0
   qr_flutter: ^4.1.0
   material_ui: ^1.12.0
-  cupertino_ui: ^1.1.7
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
+
+  # 只有 ui/test/desktop_page_transition_test.dart 用(验证桌面页转场曲线):
+  # 放 dev_dependencies 而非 dependencies, 不进 App 侧依赖图/产物。
+  cupertino_ui: ^1.1.7
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is

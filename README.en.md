@@ -16,7 +16,7 @@ Rust core (protocol / identity / cache / playback) + Flutter UI (one codebase, t
 [![Windows](https://img.shields.io/badge/Windows-x64-0078D4?logo=windows&logoColor=white)](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/windows.yml)
 [![CI](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![tests](https://img.shields.io/badge/tests-Dart%201528%20%2B%20Rust%20545-brightgreen)](#build--test)
+[![tests](https://img.shields.io/badge/tests-Dart%201800%20%2B%20Rust%20640-brightgreen)](#build--test)
 
 <img src="docs/images/hero.png" alt="MiniNCM screens" width="100%">
 
@@ -166,7 +166,7 @@ The **definitions and current numbers** for every gate live only in the header o
 | Stage | Content | Status |
 |---|---|---|
 | M0 | Rust workspace layering, provider abstraction, headless CLI | done |
-| Protocol | vendored port + prune (382 -> 136 endpoints, 135/136 now covered, 12k -> 4k LOC) | done |
+| Protocol | vendored port + prune (12k -> 4k LOC); coverage is recomputed on demand — see [`docs/api-coverage.md`](docs/api-coverage.md) (`bash tools/api-coverage.sh`) | done |
 | Shell | Flutter Android/Linux/Windows, FRB 2.13 bridge, all builds (Windows via CI) | done |
 | Playback | Media3 (Android) / rodio (Linux ALSA · Windows WASAPI), loudness, AutoEQ, cache | done |
 | UI | 5-tab IA, recommend/search/follows/mine/settings, one-row player bar, song detail, share card | done |

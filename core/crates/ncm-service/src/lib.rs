@@ -219,16 +219,6 @@ impl Core {
         self.plugin_host_read().rejected()
     }
 
-    /// 各插件自报的平台代号(展示/诊断用, 不参与路由)
-    pub fn plugin_sources(&self) -> std::collections::BTreeMap<String, Vec<String>> {
-        self.plugin_host_read().sources()
-    }
-
-    /// 拉走所有插件累计的诊断日志(按插件 id 分组, 取走语义)
-    pub fn plugin_take_logs(&self) -> Vec<(String, Vec<String>)> {
-        self.plugin_host_read().take_logs()
-    }
-
     /// 已装载 provider 的插件 id(字典序)
     pub fn plugin_ids(&self) -> Vec<String> {
         self.plugin_host_read().ids()

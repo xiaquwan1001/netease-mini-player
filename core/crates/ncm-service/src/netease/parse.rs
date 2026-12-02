@@ -190,6 +190,8 @@ pub(super) fn artists_line_of(v: &Value) -> String {
         .map(|arr| {
             arr.iter()
                 .filter_map(|a| a.get("name").and_then(Value::as_str))
+                // 空名直接丢掉: 不过滤会拼出 "A /  / B"(云盘条目曾经的真实 bug)
+                .filter(|n| !n.is_empty())
                 .collect::<Vec<_>>()
                 .join(" / ")
         })

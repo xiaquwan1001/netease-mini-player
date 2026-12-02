@@ -501,10 +501,6 @@ pub mod dpapi {
         }
     }
 
-    pub fn policy_backend_name() -> &'static str {
-        BACKEND_DPAPI
-    }
-
     fn protect(plain: &[u8]) -> Result<Vec<u8>, CredentialError> {
         use windows_sys::Win32::Foundation::LocalFree;
         use windows_sys::Win32::Security::Cryptography::{

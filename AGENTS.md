@@ -4,7 +4,7 @@
 
 ## 架构(2026-11 重启后)
 
-- `core/` Rust workspace: `ncm-domain`(模型) / `ncm-provider`(Provider 抽象) / `ncm-service`(身份 + 网易云 provider) / `ncm-playback`(播放状态机 + 桌面 rodio/CPAL 后端 + 响度/EQ) / `ncm-plugin`(QuickJS 音源插件宿主，实验性、**未接入产品**) / `ncm-ffi`(Flutter 桥) / `ncm-cli`(headless 验证)。
+- `core/` Rust workspace: `ncm-domain`(模型) / `ncm-provider`(Provider 抽象) / `ncm-service`(身份 + 网易云 provider) / `ncm-playback`(播放状态机 + 桌面 rodio/CPAL 后端 + 响度/EQ) / `ncm-plugin`(QuickJS 音源插件宿主，实验性、**已接进 Core/FFI/设置页但默认不扫描**) / `ncm-ffi`(Flutter 桥) / `ncm-cli`(headless 验证)。
 - 播放层归属：**全部在 `core/crates/ncm-playback`**（状态机 + 平台后端；`ncm-ffi`/`ncm-cli` 只消费它，不自己开音频）—— 改播放行为先改该 crate。
 - `core/vendor/ncm-api`: api-enhanced 的 Rust 移植,**锁定 commit**(见 `vendor/UPSTREAM.txt`),协议/加解密/风控细节都在这里,不要自己重写加密。
 - `ui/` Flutter(android + linux + **windows** 一份 UI),桥接用 flutter_rust_bridge 2.13,由 `ui/rust_builder`(cargokit)在构建时编译 Rust。

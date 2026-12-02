@@ -3,7 +3,7 @@ name = "ncm-plugin"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "QuickJS 音源插件宿主(实验性, 未接入产品): lx 兼容层 + 沙箱预算 + ScriptProvider"
+description = "QuickJS 音源插件宿主(实验性, 已接进产品但默认不扫描): lx 兼容层 + 沙箱预算 + ScriptProvider"
 
 [dependencies]
 ncm-domain.workspace = true
