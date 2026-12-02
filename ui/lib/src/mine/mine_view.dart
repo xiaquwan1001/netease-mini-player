@@ -218,15 +218,13 @@ class _MineViewState extends State<MineView> {
   Future<List<rust.AlbumItem>> Function() get _albums =>
       widget.loadAlbums ?? (() => rust.subscribedAlbums(limit: 50));
 
-  /// 播放历史: 云端拉不到(未登录/网络差)时回落到本地播放记录
-  Future<List<rust.SongDto>> _loadRecent() async {
-    try {
-      return await retryNetwork(
-        widget.loadRecent ?? (() => rust.recentSongs(limit: 20)),
-      );
-    } catch (_) {
-      return rust.localRecentSongs(limit: 20);
-    }
+  /// 播放历史: 云端优先, 未登录/空/失败时的本地回落由 Rust 侧 `recent_songs` 内部做完
+  /// (core/crates/ncm-ffi/src/api/search.rs, 返回前调 `local_recent_songs`),
+  /// UI 不再重复回落一层; 真异常交给下面 AsyncView 的错误态.
+  Future<List<rust.SongDto>> _loadRecent() {
+    return retryNetwork(
+      widget.loadRecent ?? (() => rust.recentSongs(limit: 20)),
+    );
   }
 
   @override

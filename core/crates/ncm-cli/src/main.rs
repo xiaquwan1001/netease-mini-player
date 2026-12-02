@@ -3,6 +3,7 @@
 //! 用法:
 //!   ncm whoami
 //!   ncm search "晴天" [--limit 10] [--offset 0] [--json]
+//!   ncm searchall "晴天" [--limit 10] [--mv]   综合搜索; --mv 只打印 MV 分区
 //!   ncm url <id> [--level exhigh] [--download out.flac] [--json]
 //!   ncm lyric <id> [--json]
 //!   ncm yrc <songId>               逐字歌词(前 10 行 + 统计)
@@ -77,7 +78,6 @@ async fn run() -> Result<(), BoxErr> {
         "cloud" => cloud::cloud(&mut core, &args).await,
         "cloud-upload" => cloud::cloud_upload(&mut core, &args).await,
         "search" => search::search(&mut core, &args).await,
-        "search-mv" => search::search_mv(&mut core, &args).await,
         "searchall" => search::searchall(&mut core, &args).await,
         "searchraw" => search::searchraw(&mut core, &args).await,
         "suggestkw" => search::suggestkw(&mut core, &args).await,
@@ -115,7 +115,7 @@ async fn run() -> Result<(), BoxErr> {
         "digital-sales" => vip::digital_sales(&mut core, &args).await,
         "toplist-v2" => misc::toplist_v2(&mut core, &args).await,
         other => Err(format!(
-            "unknown command: {other}\ncommands: whoami | login-cookie | search | search-mv | url | play | lyric | liked | like | playlists | playlist | playlist-detail | comments | podcast-radio | detail | vip | exact | suggestkw | hotdetail | raw"
+            "unknown command: {other}\ncommands: whoami | login-cookie | search | searchall | url | play | lyric | liked | like | playlists | playlist | playlist-detail | comments | podcast-radio | detail | vip | exact | suggestkw | hotdetail | raw"
         )
         .into()),
     }

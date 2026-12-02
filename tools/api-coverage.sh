@@ -36,10 +36,41 @@ ffi = sorted(set(re.findall(r"^pub (?:async )?fn ([a-z0-9_]+)", ffi_src(), re.M)
 def camel(s):
     p = s.split("_")
     return p[0] + "".join(x[:1].upper() + x[1:] for x in p[1:])
-ui_text = "".join(
+def strip_dart_comments(src: str) -> str:
+    """剥离 Dart 注释(`//` 行尾/整行、`///` doc、`/* */` 块), 字符串字面量内的 `//` 保留.
+
+    2026-12-02 修: 注释里的调用形态也算「有 UI 入口」—— 实测 `rust.feedEvents)`
+    (feed_view_body.dart 行尾注释) 与 `rust.followCounts)`(profile_header.dart 注释)
+    把两个死导出的调用点算成 1。统计前先剥注释, 再跑原规则.
+    """
+    out = []
+    i, n = 0, len(src)
+    while i < n:
+        c = src[i]
+        if c in "'\"":
+            raw = i > 0 and src[i - 1] == "r"
+            q = c * 3 if src.startswith(c * 3, i) else c
+            j = i + len(q)
+            while j < n and not src.startswith(q, j):
+                j += 2 if (not raw and src[j] == "\\") else 1
+            j = min(j + len(q), n)
+            out.append(src[i:j])
+            i = j
+        elif src.startswith("//", i):
+            j = src.find("\n", i)
+            i = n if j < 0 else j
+        elif src.startswith("/*", i):
+            j = src.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+ui_text = strip_dart_comments("".join(
     p.read_text() for p in __import__("pathlib").Path(UI).rglob("*.dart")
     if "/src/rust/" not in str(p)
-)
+))
 # 大小写不敏感匹配: frb 生成名不总是严格 camelCase(实测 lyric_lines_i18n -> lyricLinesI18N,
 # 大写 N), 按 camel 精确匹配会把它误判成"无 UI 入口"。这里统一小写化后比对标识符集合。
 # **只认「调用形态」**, 不认「类型注解里出现过」(2026-11-18 修):

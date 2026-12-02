@@ -1,4 +1,4 @@
-//! 搜索查询命令: search / searchall / search-mv / suggestkw / exact / hotdetail.
+//! 搜索查询命令: search / searchall(--mv 取 MV 分区) / suggestkw / exact / hotdetail.
 
 use super::super::{announce, provider, Args, BoxErr};
 use ncm_provider::{Capability, SearchQuery};
@@ -51,6 +51,22 @@ pub(crate) async fn searchall(core: &mut Core, args: &Args) -> Result<(), BoxErr
         q.limit = l.parse()?;
     }
     let b = p.search_all(&q).await?;
+    if args.has("--mv") {
+        // MV 分区(与 UI 同一条路径: cloudsearch type=1004 → 相关性过滤 → 排序).
+        // 2026-12-02: 原独立 search-mv 命令并入 --mv, 输出格式保持不变.
+        if args.has("--json") {
+            println!("{}", serde_json::to_string_pretty(&b.mvs)?);
+        } else {
+            println!("mvs={}", b.mvs.len());
+            for m in b.mvs.iter() {
+                println!(
+                    "  [{}] {} — {} (播放 {})",
+                    m.id, m.name, m.artist_name, m.play_count
+                );
+            }
+        }
+        return Ok(());
+    }
     if args.has("--json") {
         println!("{}", serde_json::to_string_pretty(&b)?);
     } else {
@@ -91,34 +107,6 @@ pub(crate) async fn searchall(core: &mut Core, args: &Args) -> Result<(), BoxErr
         }
         for u in b.users.iter().take(5) {
             println!("  user   [{}] {} {}", u.id, u.name, u.signature);
-        }
-    }
-    Ok(())
-}
-
-pub(crate) async fn search_mv(core: &mut Core, args: &Args) -> Result<(), BoxErr> {
-    // 排障用: 综合搜索的 MV 分区(与 UI 同一条路径: cloudsearch type=1004 →
-    // 相关性过滤 → 排序)。用户反馈「搜出来的 MV 不相关且只有一条」时用它复现。
-    let kw = args
-        .positional
-        .first()
-        .ok_or("usage: ncm search-mv <keywords>")?;
-    let mut q = SearchQuery::new(kw.clone());
-    if let Some(l) = args.value("--limit") {
-        q.limit = l.parse()?;
-    }
-    let p = provider(core, Capability::SearchAll)?;
-    announce(core);
-    let b = p.search_all(&q).await?;
-    if args.has("--json") {
-        println!("{}", serde_json::to_string_pretty(&b.mvs)?);
-    } else {
-        println!("mvs={}", b.mvs.len());
-        for m in b.mvs.iter() {
-            println!(
-                "  [{}] {} — {} (播放 {})",
-                m.id, m.name, m.artist_name, m.play_count
-            );
         }
     }
     Ok(())

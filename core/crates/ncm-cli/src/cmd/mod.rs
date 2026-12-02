@@ -148,6 +148,12 @@ pub(crate) async fn download(url: &str, path: &str) -> Result<(), BoxErr> {
 
 /// 排障命令(searchraw/detail/raw)共用的 vendor 直连客户端: 注入 cookie/device_id/UA,
 /// 与走 provider 的命令同身份口径.
+///
+/// `song::detail` / `search::searchraw` / `search::raw` 三处 `vendor_client()` 直连是
+/// **故意的排障通道**: 要看 vendor 的原始 JSON 与 privilege 位(st/pl/dl/fee/cp),
+/// provider 已把它们收敛成 DTO, 刻意不提供。这不是「重复实现」, 审计时不要归并。
+///
+/// 走 provider 的常规命令一律用上面的 `provider()`, 不要为了省字段而直连。
 pub(crate) fn vendor_client(core: &Core) -> ncm_api_rs::ApiClient {
     let cookie = core.session.cookie.clone();
     let mut client = ncm_api_rs::ApiClient::new(if cookie.is_empty() {

@@ -1,8 +1,7 @@
 //! 歌曲取链与本地播放: url / play(--download 下载到文件).
 
-use super::super::{announce, data_dir, download, provider, Args, BoxErr};
-use ncm_domain::TrackId;
-use ncm_provider::{AudioLevel, Capability, SongUrlRequest};
+use super::super::{data_dir, download, Args, BoxErr};
+use super::fetch_stream;
 use ncm_service::Core;
 
 pub(crate) async fn url(core: &mut Core, args: &Args) -> Result<(), BoxErr> {
@@ -11,20 +10,7 @@ pub(crate) async fn url(core: &mut Core, args: &Args) -> Result<(), BoxErr> {
         .first()
         .ok_or("usage: ncm url <id>")?
         .parse()?;
-    let level = args
-        .value("--level")
-        .as_deref()
-        .and_then(AudioLevel::parse)
-        .unwrap_or_default();
-    let p = provider(core, Capability::SongUrl)?;
-    announce(core);
-    let stream = p
-        .song_url(&SongUrlRequest {
-            track: TrackId::new(id),
-            level,
-            meta: None,
-        })
-        .await?;
+    let stream = fetch_stream(core, id, args).await?;
     if args.has("--json") {
         println!("{}", serde_json::to_string_pretty(&stream)?);
     } else {
@@ -68,21 +54,8 @@ pub(crate) async fn play(core: &mut Core, args: &Args) -> Result<(), BoxErr> {
         .first()
         .ok_or("usage: ncm play <id> [--level exhigh] [--seconds 8]")?
         .parse()?;
-    let level = args
-        .value("--level")
-        .as_deref()
-        .and_then(AudioLevel::parse)
-        .unwrap_or_default();
     let seconds: u64 = args.value("--seconds").as_deref().unwrap_or("8").parse()?;
-    let p = provider(core, Capability::SongUrl)?;
-    announce(core);
-    let stream = p
-        .song_url(&SongUrlRequest {
-            track: TrackId::new(id),
-            level,
-            meta: None,
-        })
-        .await?;
+    let stream = fetch_stream(core, id, args).await?;
     // 缓存键带实际档位(与桌面/FFI 同口径: cache.rs 的 level 参数).
     // 先取字符串再 move url(否则 stream 被部分 move 后不能再借用).
     let cache_level = stream.effective_level().to_string();
