@@ -22,9 +22,9 @@
     · 小尺寸可控: 16/48px 下的粗细、留白、符梁斜度是直接写的常量,
       不依赖字体 hinting, 也不会因为 glyph 自带留白而显得比别的图标小一圈。
 
-形状刻意保持"粗": 符干 ≈ 图宽 9.0%, 符梁 ≈ 8.8% ⇒ 最小画布 16px 下符干仍有
-实体像素(不是一条发丝线撑起来的)。不使用任何细描边/符尾, 否则在状态栏、
-任务栏尺度会糊成灰点。
+形状刻意保持"粗": 符干 ≈ 图宽 9.0%, 符梁 ≈ 8.8%; 整枚音符再乘 [NOTE_SCALE]
+(0.9) 后落笔, 16px 画布下符干仍有 ≈1.3px 实体像素(不是一条发丝线撑起来的)。
+不使用任何细描边/符尾, 否则在状态栏、任务栏尺度会糊成灰点。
 
 配色
     底: App 品牌绿 #16A34A(ui/lib/src/theme.dart 的 green 档), 同色系向下
@@ -102,6 +102,13 @@ BEAM_DROP = 46.0  # 符梁左→右下坠量: 与符头高差同向才读得出"
 BEAM_PAD = 1.10  # 符梁在两根符干外侧各探出的余量(倍符干宽): 1.05 时符梁会"咬进"
                  # 两根符干之间的空隙, 把两干连成一片; 实测 1.10 起才留得住缝
 
+# 白色音符相对画布再缩 10%(2026-12-02 用户口径「音符再小一点」): 上面那组几何常量是
+# 音符的**基准形状**, 真正落笔前整体乘 NOTE_SCALE, 缩放基准 = 音符外接框中心(由
+# _note_bbox() 从形状常量算出, 不手抄数字) —— 所以音符不会在画布里漂移, 只是变小。
+# 底色圆角方块(ICON_SCALE / CORNER_R)与四周留白**不跟着变**: 缩小的是「音符 vs 画布」
+# 的比例, 不是整个图标。三条产物(legacy / 自适应前景 / 桌面)共用 _draw_note, 一起生效。
+NOTE_SCALE = 0.90
+
 ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
 ANDROID_DENSITY = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
 
@@ -113,12 +120,14 @@ ANDROID_DENSITY = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi"
 #
 # 规范: 画布 108dp, 安全区 = 直径 66dp 的圆(72dp 见方的"关键区")。
 # 音符本身只占设计网格的 ~56%×61%, 直接铺满 108dp 会顶到安全圆边缘,
-# 所以再乘 0.90 留出生图余量(三端 launcher 的裁形各不相同)。
+# 所以前景层再乘 [FG_SCALE] 留出生图余量(三端 launcher 的裁形各不相同)。
 ADAPTIVE_DPI = 108  # 自适应图标前景/背景的基准 dp
 ANDROID_ADAPTIVE_DENSITY = {"mdpi": 108, "hdpi": 162, "xhdpi": 216, "xxhdpi": 324, "xxxhdpi": 432}
-# 0.78 是算出来的, 不是拍脑袋: 音符墨迹的外接框在 1000 网格里是 (231,226)-(786,790),
+# 0.78 是算出来的, 不是拍脑袋: 音符墨迹的外接框在 1000 网格里是 (226,224)-(786,790),
 # 相对画布中心的最远角 r≈384; 安全圆半径 = 66/108×500 ≈ 306 ⇒ 缩放上限 306/384 ≈ 0.796。
 # 取 0.78 留 2% 余量, 圆形/水滴裁形下音符的符梁端不会被切掉。
+# NOTE_SCALE 之后音符墨迹只有基准的 90%(上限抬到 ≈0.885), 这里**故意不跟着放大**:
+# 用户要的是「音符变小」, 把前景补回去等于在 Android 26+ 上撤销这次缩小。
 FG_SCALE = 0.78
 
 # 自适应图标的两个 XML 由脚本一起写/一起校验: 它们和 PNG 是同一份"图标事实",
@@ -177,38 +186,93 @@ def _gradient(px: int) -> Image.Image:
     return ramp.resize((px * SUPER, px * SUPER), Image.BILINEAR)
 
 
-def _draw_note(d: ImageDraw.ImageDraw, px: int) -> None:
-    """八分音符: 双符头 + 双符干 + 斜符梁。
+def _stem_tops() -> tuple[tuple[float, float], tuple[float, float]]:
+    """两根符干的顶端(设计网格坐标): 符梁轴线所在的高度。"""
+    return (HEAD_L[0], HEAD_L[1] - STEM_H), (HEAD_R[0], HEAD_R[1] - STEM_H)
 
-    顺序很重要: 先符干 → 再符梁 → 最后符头。符头压在符干底端上,
-    交接处不会出现台阶或缝隙。
+
+def _beam_quad() -> list[tuple[float, float]]:
+    """符梁四边形的四个角(设计网格坐标, 未缩放)。
+
+    两端各越过符干外沿(见 BEAM_PAD)盖住符干顶, 但中间的空隙保持开放 ——
+    缝一堵就变成"一个粗条 + 两个圆"而不是音符。
     """
-    stem_top_l = (HEAD_L[0], HEAD_L[1] - STEM_H)
-    stem_top_r = (HEAD_R[0], HEAD_R[1] - STEM_H)
-    stem_w = max(1, int(round(_len(STEM_W, px))))
-
-    for top, head in ((stem_top_l, HEAD_L), (stem_top_r, HEAD_R)):
-        d.line(
-            [_pt(top, px), _pt((head[0], head[1] - HEAD_RY * 0.4), px)],
-            fill=NOTE,
-            width=stem_w,
-        )
-
-    # 符梁: 一个四边形(不是两条线), 上下沿平行下坠 ⇒ 厚度恒定,
-    # 小尺寸下不会一头粗一头细。两端各越过符干外沿(见 BEAM_PAD)盖住符干顶,
-    # 但中间的空隙保持开放 —— 缝一堵就变成"一个粗条 + 两个圆"而不是音符。
+    stem_top_l, stem_top_r = _stem_tops()
     pad = STEM_W * BEAM_PAD
-    beam = [
+    return [
         (stem_top_l[0] - pad, stem_top_l[1] - BEAM_T * 0.5),
         (stem_top_r[0] + pad, stem_top_r[1] - BEAM_T * 0.5 + BEAM_DROP),
         (stem_top_r[0] + pad, stem_top_r[1] + BEAM_T * 0.5 + BEAM_DROP),
         (stem_top_l[0] - pad, stem_top_l[1] + BEAM_T * 0.5),
     ]
-    d.polygon([_pt(p, px) for p in beam], fill=NOTE)
+
+
+def _note_bbox() -> tuple[float, float, float, float]:
+    """音符墨迹的外接框 (x0, y0, x1, y1), 设计网格坐标。
+
+    由形状常量算出(符头椭圆 + 符梁四边形 + 符干线宽), 不手抄数字: 以后调 HEAD_*/BEAM_*
+    时 NOTE_SCALE 的缩放中心自动跟着走。
+    """
+    xs: list[float] = []
+    ys: list[float] = []
+    for head in (HEAD_L, HEAD_R):
+        xs += [head[0] - HEAD_RX, head[0] + HEAD_RX]
+        ys += [head[1] - HEAD_RY, head[1] + HEAD_RY]
+    for x, y in _beam_quad():
+        xs.append(x)
+        ys.append(y)
+    half = STEM_W * 0.5  # 符干线宽在轴两侧各占一半(PIL 的 line 不外扩线帽)
+    for x, _ in _stem_tops():
+        xs += [x - half, x + half]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _note_center() -> tuple[float, float]:
+    """NOTE_SCALE 的缩放中心 = 音符外接框中心。"""
+    x0, y0, x1, y1 = _note_bbox()
+    return (x0 + x1) / 2.0, (y0 + y1) / 2.0
+
+
+NOTE_CENTER = _note_center()
+
+
+def _shrink(p: tuple[float, float]) -> tuple[float, float]:
+    """基准形状坐标 → 实际落笔坐标: 绕音符外接框中心乘 [NOTE_SCALE]。"""
+    return (
+        NOTE_CENTER[0] + (p[0] - NOTE_CENTER[0]) * NOTE_SCALE,
+        NOTE_CENTER[1] + (p[1] - NOTE_CENTER[1]) * NOTE_SCALE,
+    )
+
+
+def _draw_note(d: ImageDraw.ImageDraw, px: int) -> None:
+    """八分音符: 双符头 + 双符干 + 斜符梁。
+
+    顺序很重要: 先符干 → 再符梁 → 最后符头。符头压在符干底端上,
+    交接处不会出现台阶或缝隙。
+
+    所有几何先过 [_shrink] 等比缩小(线宽也乘), 再换算成像素 —— 所以"音符小 10%"
+    就是一条常量, 不会出现笔画粗细与形状脱节的漂移。
+    """
+    stem_top_l, stem_top_r = _stem_tops()
+    stem_w = max(1, int(round(_len(STEM_W * NOTE_SCALE, px))))
+
+    for top, head in ((stem_top_l, HEAD_L), (stem_top_r, HEAD_R)):
+        d.line(
+            [_pt(_shrink(top), px), _pt(_shrink((head[0], head[1] - HEAD_RY * 0.4)), px)],
+            fill=NOTE,
+            width=stem_w,
+        )
+
+    # 符梁: 一个四边形(不是两条线), 上下沿平行下坠 ⇒ 厚度恒定,
+    # 小尺寸下不会一头粗一头细。
+    d.polygon([_pt(_shrink(p), px) for p in _beam_quad()], fill=NOTE)
 
     for head in (HEAD_L, HEAD_R):
         d.ellipse(
-            [_pt((head[0] - HEAD_RX, head[1] - HEAD_RY), px), _pt((head[0] + HEAD_RX, head[1] + HEAD_RY), px)],
+            [
+                _pt(_shrink((head[0] - HEAD_RX, head[1] - HEAD_RY)), px),
+                _pt(_shrink((head[0] + HEAD_RX, head[1] + HEAD_RY)), px),
+            ],
             fill=NOTE,
         )
 
