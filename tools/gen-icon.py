@@ -34,10 +34,19 @@
     (alpha 只出现 0/255 两级, 不做整图半透明、不做透明底 —— 未接入 adaptive icon
     时, 透明底会在部分 launcher 上露出黑底/棋盘格)。
 
+Android 自适应图标(API 26+)
+    `mipmap-anydpi-v26/ic_launcher.xml` 引 `@drawable/ic_launcher_background`(品牌绿
+    渐变) + `@mipmap/ic_launcher_foreground`(透明底音符 PNG, 5 档密度)。前景画在
+    108dp 画布上、音符再缩到 ~90% 以落在 66dp 安全圆内(launcher 会任意裁形状, 超出
+    安全区的部分会被切掉)。API<26 仍用 legacy `mipmap-*/ic_launcher.png`。
+
 可复现性
-    产物字节只由三样东西决定: 本脚本 + Pillow 版本 + 目标尺寸。PNG 不写时间戳
-    等易变字段, .ico 逐尺寸独立走同一条「4x 超采样 → LANCZOS」路径。
-    `--check` 在内存里重画一遍再与磁盘逐字节比对, 不一致退 1(可直接进 CI 门)。
+    产物字节只由三样东西决定: 本脚本 + Pillow 版本 + 目标尺寸(编码层还受 zlib 版本
+    影响, 换机器可能只差压缩策略)。PNG 不写时间戳等易变字段, .ico 逐尺寸独立走同
+    一条「4x 超采样 → LANCZOS」路径。
+    · `--check`        逐字节比对(本机口径, 进 `ci-gates verify`);
+    · `--check-pixels` 只比尺寸 + 解码后的像素(CI 口径: runner 的 zlib/Pillow 与本地
+      不完全一致时, 字节差异不代表图形漂移)。
 
 用法
     python3 tools/gen-icon.py            # = --write: 生成并写全部产物
@@ -87,6 +96,42 @@ BEAM_PAD = 1.10  # 符梁在两根符干外侧各探出的余量(倍符干宽): 
 
 ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
 ANDROID_DENSITY = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
+
+# --- Android 自适应图标(API 26+) -------------------------------------------
+# 规范: 画布 108dp, 安全区 = 直径 66dp 的圆(72dp 见方的"关键区")。
+# 音符本身只占设计网格的 ~56%×61%, 直接铺满 108dp 会顶到安全圆边缘,
+# 所以再乘 0.90 留出生图余量(三端 launcher 的裁形各不相同)。
+ADAPTIVE_DPI = 108  # 自适应图标前景/背景的基准 dp
+ANDROID_ADAPTIVE_DENSITY = {"mdpi": 108, "hdpi": 162, "xhdpi": 216, "xxhdpi": 324, "xxxhdpi": 432}
+# 0.78 是算出来的, 不是拍脑袋: 音符墨迹的外接框在 1000 网格里是 (231,226)-(786,790),
+# 相对画布中心的最远角 r≈384; 安全圆半径 = 66/108×500 ≈ 306 ⇒ 缩放上限 306/384 ≈ 0.796。
+# 取 0.78 留 2% 余量, 圆形/水滴裁形下音符的符梁端不会被切掉。
+FG_SCALE = 0.78
+
+# 自适应图标的两个 XML 由脚本一起写/一起校验: 它们和 PNG 是同一份"图标事实",
+# 手改 XML 而不改脚本同样应该被 `--check` 抓到。
+BACKGROUND_XML = """<?xml version="1.0" encoding="utf-8"?>
+<!-- 由 tools/gen-icon.py 生成, 不要手改。
+     自适应图标的背景层: 品牌绿竖向渐变(与 legacy 图标同一对颜色)。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="270"
+        android:endColor="#0C7A37"
+        android:startColor="#16A34A"
+        android:type="linear" />
+</shape>
+"""
+
+ADAPTIVE_ICON_XML = """<?xml version="1.0" encoding="utf-8"?>
+<!-- 由 tools/gen-icon.py 生成, 不要手改。
+     API 26+ 用自适应图标(launcher 自己裁圆/方/水滴), API<26 回落到
+     mipmap-*/ic_launcher.png 的 legacy 图标。 -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+</adaptive-icon>
+"""
 
 
 def _len(size: float, px: int) -> float:
@@ -173,6 +218,23 @@ def render(px: int, *, opaque_corner: bool) -> Image.Image:
     return out
 
 
+def render_foreground(px: int) -> Image.Image:
+    """自适应图标的前景层: 透明底 + 音符, 音符再缩 [FG_SCALE] 落在安全圆内。
+
+    做法是「在缩小后的内层画布上按同一套几何画, 再居中贴到大画布」——不缩放整张
+    位图, 所以小尺寸下的笔画粗细仍然由 [STEM_W] 等常量直接决定(与 legacy 图标
+    同一套形状, 不会出现"自适应版线条更细"的漂移)。
+    """
+    inner = max(8, int(round(px * FG_SCALE)))
+    layer = Image.new("RGBA", (inner * SUPER, inner * SUPER), (0, 0, 0, 0))
+    _draw_note(ImageDraw.Draw(layer), inner)
+    note = layer.resize((inner, inner), Image.LANCZOS)
+    out = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+    off = (px - inner) // 2
+    out.alpha_composite(note, (off, off))
+    return out
+
+
 def _png_bytes(img: Image.Image) -> bytes:
     """PNG: optimize 压缩。产物只含 IHDR/IDAT/IEND —— Pillow 不写 tIME/文本块,
     所以没有时间戳这类易变字段, 字节可复现。图形来源写在文件头与本脚本文档里,
@@ -213,17 +275,59 @@ def targets() -> list[dict]:
     out.append({"path": REPO_ROOT / "packaging/linux/minincm.png", "kind": "desktop", "px": 256})
     out.append({"path": REPO_ROOT / "packaging/windows/minincm.png", "kind": "desktop", "px": 256})
     out.append({"path": REPO_ROOT / "ui/windows/runner/resources/app_icon.ico", "kind": "ico", "px": None})
+    out += [
+        {"path": RES / f"mipmap-{d}" / "ic_launcher_foreground.png", "kind": "android_fg", "px": px}
+        for d, px in ANDROID_ADAPTIVE_DENSITY.items()
+    ]
+    out.append({"path": RES / "mipmap-anydpi-v26" / "ic_launcher.xml", "kind": "xml", "px": None,
+                "text": ADAPTIVE_ICON_XML})
+    out.append({"path": RES / "drawable" / "ic_launcher_background.xml", "kind": "xml", "px": None,
+                "text": BACKGROUND_XML})
     return out
 
 
 GROUPS = ("android", "linux", "windows")
-GROUP_OF = {"android": "android", "desktop": "linux", "ico": "windows"}
+GROUP_OF = {"android": "android", "android_fg": "android", "xml": "android",
+            "desktop": "linux", "ico": "windows"}
+
+
+def _same_pixels(a: bytes, b: bytes) -> bool:
+    """两份产物文件是否"图形相同": 尺寸一致 + 解码后像素逐点一致。
+
+    只覆盖 PNG/ICO; 其它类型(本脚本的 XML)走字节比对, 不进这里。
+    """
+    import io as _io
+
+    try:
+        ia = Image.open(_io.BytesIO(a))
+        ib = Image.open(_io.BytesIO(b))
+    except Exception:
+        return False
+    if ia.size != ib.size:
+        return False
+    if (ia.format or "") != (ib.format or ""):
+        return False
+    if ia.format == "ICO":
+        sa = {s for s in ia.info.get("sizes", ())}
+        sb = {s for s in ib.info.get("sizes", ())}
+        if sa != sb:
+            return False
+        for size in sorted(sa):
+            ia.size = ib.size = size
+            if ia.convert("RGBA").tobytes() != ib.convert("RGBA").tobytes():
+                return False
+        return True
+    return ia.convert("RGBA").tobytes() == ib.convert("RGBA").tobytes()
 
 
 def _atoms(t: dict) -> list[tuple[Path, bytes]]:
     """一个 target 展开成 (路径, 字节); --check 与 --write 共用同一条生成路径。"""
     if t["kind"] == "ico":
         return [(t["path"], _ico_bytes(ICO_SIZES))]
+    if t["kind"] == "xml":
+        return [(t["path"], t["text"].encode("utf-8"))]
+    if t["kind"] == "android_fg":
+        return [(t["path"], _png_bytes(render_foreground(t["px"])))]
     return [(t["path"], _png_bytes(render(t["px"], opaque_corner=t["kind"] == "android")))]
 
 
@@ -232,6 +336,11 @@ def main(argv: list[str]) -> int:
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--write", action="store_true", help="生成并写全部产物(默认)")
     mode.add_argument("--check", action="store_true", help="内存重生成后与磁盘逐字节比对, 不一致退 1")
+    mode.add_argument(
+        "--check-pixels",
+        action="store_true",
+        help="CI 口径: 只比尺寸与解码后的像素(编码层 zlib 差异不算漂移), 不一致退 1",
+    )
     ap.add_argument("--only", default=",".join(GROUPS), help=f"逗号分隔子集(默认全部): {','.join(GROUPS)}")
     ap.add_argument("--out", default=None, help="改写到该目录下的同构路径, 不碰仓库产物")
     ap.add_argument("--dry-run", action="store_true", help="只打印清单与哈希, 不写盘")
@@ -244,7 +353,8 @@ def main(argv: list[str]) -> int:
 
     ts = [t for t in targets() if GROUP_OF[t["kind"]] in groups]
     out_root = Path(args.out).expanduser() if args.out else None
-    checking, dry = args.check, args.dry_run
+    checking, dry = (args.check or args.check_pixels), args.dry_run
+    pixel_mode = args.check_pixels
 
     bad = 0
     for t in ts:
@@ -258,8 +368,12 @@ def main(argv: list[str]) -> int:
             if checking:
                 if not path.exists():
                     print(f"MISSING  {shown}")
+                    bad += 1 if pixel_mode else 0
                 elif path.read_bytes() == data:
                     print(f"OK       {shown}  {len(data):>7} B  sha256:{digest}")
+                elif pixel_mode and _same_pixels(path.read_bytes(), data):
+                    # 字节不同但图形一致: 只可能是编码器(zlib/Pillow)差异, 记为 INFO
+                    print(f"OK*      {shown}  像素一致/字节不同(编码器差异)  {len(data):>7} B")
                 else:
                     print(f"DIFF     {shown}  磁盘 {path.stat().st_size} B / 期望 {len(data)} B")
                     bad += 1

@@ -79,6 +79,15 @@ jobs:
         run: bash tools/ci-gates.sh row-padding
       - name: 全局槽位门 (全局槽位只许声明方/home_wiring 写)
         run: bash tools/ci-gates.sh global-slots
+      # 应用图标复现门(2026-12-02): 三端图标 + Android 自适应图标的 XML 都是
+      # tools/gen-icon.py 的产物, 手改 PNG/XML 必须红。CI 用 --check-pixels:
+      # runner 的 zlib/Pillow 与本机不一致时字节可能不同, 但图形一致就不算漂移。
+      # Pillow 钉 13.0.0(与本机同一版本), 否则 LANCZOS 采样结果会变。
+      - name: 图标复现门 (gen-icon.py --check-pixels)
+        run: |
+          python3 -m pip install --quiet --user pillow==13.0.0 \
+            || python3 -m pip install --quiet --break-system-packages pillow==13.0.0
+          bash tools/ci-gates.sh icons-pixels
       # 唯一的全量测试入口: 含 golden(18 张整屏像素)。只排除 network —— CI 没有
       # 出口网络与凭据。golden 的渲染环境靠上一步的 fonts-noto-cjk + 固定的
       # Flutter 3.50.1 对齐本地。口径与 release.yml / tools/ci.sh 完全一致(P-13)。

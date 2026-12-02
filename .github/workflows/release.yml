@@ -104,6 +104,13 @@ jobs:
         run: bash tools/ci-gates.sh row-padding
       - name: 全局槽位门 (全局槽位只许声明方/home_wiring 写)
         run: bash tools/ci-gates.sh global-slots
+      # 图标复现门(2026-12-02): 与 ci.yml 同口径(产物必须是 gen-icon.py 的输出,
+      # 只比尺寸+像素, 见 tools/ci-gates.sh icons-pixels)。
+      - name: 图标复现门 (gen-icon.py --check-pixels)
+        run: |
+          python3 -m pip install --quiet --user pillow==13.0.0 \
+            || python3 -m pip install --quiet --break-system-packages pillow==13.0.0
+          bash tools/ci-gates.sh icons-pixels
       # 唯一测试入口: 只排 network, **含 golden**(与 ci.yml / tools/ci.sh 同口径)
       - name: widget/unit tests + golden (offline)
         run: bash tools/ci-gates.sh flutter-test

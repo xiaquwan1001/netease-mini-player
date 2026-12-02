@@ -18,6 +18,7 @@
 #   tools/ci-gates.sh lock-poison          # tools/check-lock-poison.sh(生产代码里禁 lock().unwrap())
 #   tools/ci-gates.sh tokens               # tools/check-tokens.sh --strict
 #   tools/ci-gates.sh icons                # tools/gen-icon.py --check(应用图标产物必须可由脚本复现)
+#   tools/ci-gates.sh icons-pixels         # 同上但只比尺寸+像素(CI 口径: runner 的 zlib 可能不同)
 #   (虚拟屏统一走 ~/bin/vscreen: 桌面 GUI 腿用 `ncm-ui`(sway), 窗口几何腿用 `geom-ci`(无 WM 裸 X))
 #   tools/ci-gates.sh row-padding          # tools/check-row-padding.sh --strict(行留白只许用具名口径)
 #   tools/ci-gates.sh sheet-entry          # tools/check-sheet-entry.sh(浮层只许经 app_sheet.dart 入口)
@@ -266,6 +267,13 @@ cmd_icons() {
   python3 "$ROOT/tools/gen-icon.py" --check
 }
 
+# CI 口径: 只比尺寸 + 解码像素。理由: PNG 的压缩字节取决于 zlib 版本, 本机与
+# runner 的 zlib 不同就会"字节不同但图形完全一样"—— 那不是漂移, 不该红。
+cmd_icons_pixels() {
+  echo "+ python3 tools/gen-icon.py --check-pixels"
+  python3 "$ROOT/tools/gen-icon.py" --check-pixels
+}
+
 cmd_verify() {
   cmd_rust_lint
   cmd_rust_test
@@ -306,6 +314,7 @@ case "$sub" in
   lock-poison)   cmd_lock_poison ;;
   tokens)        cmd_tokens ;;
   icons)         cmd_icons ;;
+  icons-pixels)  cmd_icons_pixels ;;
   row-padding)   cmd_row_padding ;;
   sheet-entry)   cmd_sheet_entry ;;
   global-slots)  cmd_global_slots ;;
