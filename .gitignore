@@ -32,3 +32,6 @@ tools/diag-worker/.dev.vars.*
 tools/diag-worker/.wrangler/
 tools/diag-worker/node_modules/
 tools/diag-worker/*.secret
+
+# Python 缓存(tools/*.py 会用: gen-icon.py 等)
+__pycache__/
