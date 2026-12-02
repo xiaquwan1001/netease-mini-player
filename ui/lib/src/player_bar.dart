@@ -295,8 +295,9 @@ const double kCoverGraphicSize = 40;
 
 /// 见 [kCoverGraphicSize]: 按可用宽返回封面图形边长(拿不到有限宽时给基准值)。
 double playerBarCoverSize(double availableWidth) {
-  if (!availableWidth.isFinite || availableWidth.isNaN)
+  if (!availableWidth.isFinite || availableWidth.isNaN) {
     return kCoverGraphicSize;
+  }
   return availableWidth < kCoverGraphicSize
       ? availableWidth
       : kCoverGraphicSize;
