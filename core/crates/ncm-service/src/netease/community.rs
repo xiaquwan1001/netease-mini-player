@@ -227,28 +227,9 @@ impl NeteaseProvider {
         })
     }
 
-    /// 关注动态: /api/v1/event/get 返回"我关注的人"的动态(含艺人发布).
-    pub(super) fn feed_events(
-        &self,
-        limit: u32,
-        last_time: i64,
-    ) -> BoxFuture<'_, ProviderResult<Vec<FeedEvent>>> {
-        Box::pin(async move {
-            let (client, q) = self.authed_query("查看关注动态需要登录").await?;
-            let q = q
-                .param("pagesize", &limit.max(1).to_string())
-                .param("lasttime", &last_time.to_string());
-            let resp = client.event(&q).await.map_err(map_error)?;
-            check_body(&resp.body)?;
-            Ok(parse_feed_events(&resp.body))
-        })
-    }
-
     /// 关注动态的一页: 除事件外还带回**真实翻页游标**(lasttime/more).
     ///
-    /// 旧接口 feed_events 只返回 Vec, 调用方拿不到 lasttime, 只能每次都请求
-    /// 最新一页("下拉刷新永远看到同一条"). 这里把上游的 lasttime/more 原样带出去,
-    /// UI 翻页时把 last_time 传回来即可.
+    /// UI 翻页时把上游返回的 last_time 原样传回来即可.
     pub(super) fn feed_page(
         &self,
         limit: u32,

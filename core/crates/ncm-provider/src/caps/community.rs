@@ -7,15 +7,6 @@ use crate::error::{ProviderError, ProviderResult};
 use crate::params::BoxFuture;
 use ncm_domain::{CommentPage, FeedEvent, FeedPage};
 pub trait CommunityProvider: Send + Sync {
-    /// 关注动态(关注的人/艺人发布的内容, 需要登录)
-    fn feed_events(
-        &self,
-        _limit: u32,
-        _last_time: i64,
-    ) -> BoxFuture<'_, ProviderResult<Vec<FeedEvent>>> {
-        Box::pin(async { Err(ProviderError::unsupported("no feed")) })
-    }
-
     /// 关注动态的一页(带真实游标, 见 FeedPage). 默认实现退化成一页无游标.
     fn feed_page(&self, _limit: u32, _last_time: i64) -> BoxFuture<'_, ProviderResult<FeedPage>> {
         Box::pin(async { Err(ProviderError::unsupported("no feed page")) })

@@ -15,17 +15,7 @@ import 'podcast.dart';
 
 // These functions are ignored because they are not marked as `pub`: `feed_event_dto`
 
-/// 关注动态(需登录): 关注的人/艺人发布的单曲、歌单、专辑、节目或文字动态
-Future<List<FeedEventDto>> feedEvents({
-  required int limit,
-  required PlatformInt64 lastTime,
-}) => RustLib.instance.api.crateApiSocialFeedEvents(
-  limit: limit,
-  lastTime: lastTime,
-);
-
-/// 关注动态的一页(带游标). 与 feedEvents 并存:
-/// feedEvents 只给第一页(老调用方兼容), 需要"加载更多"的界面用这个.
+/// 关注动态的一页(带游标). 需要"加载更多"的界面用这个.
 Future<FeedPageDto> feedPage({
   required int limit,
   required PlatformInt64 lastTime,
@@ -133,10 +123,6 @@ Future<List<UserItem>> userFolloweds({
 /// 关注/取关某人(需登录)
 Future<bool> setFollow({required BigInt uid, required bool follow}) =>
     RustLib.instance.api.crateApiSocialSetFollow(uid: uid, follow: follow);
-
-/// 我的关注/粉丝数(需登录)
-Future<FollowCount> followCounts() =>
-    RustLib.instance.api.crateApiSocialFollowCounts();
 
 /// 最近播放的专辑(需登录)
 Future<List<AlbumItem>> recentAlbums({required int limit}) =>
@@ -332,25 +318,6 @@ class FeedPageDto {
           events == other.events &&
           lastTime == other.lastTime &&
           more == other.more;
-}
-
-/// 关注/粉丝数: 直接镜像 domain 类型 `FollowCount`.
-class FollowCount {
-  final BigInt follows;
-  final BigInt fans;
-
-  const FollowCount({required this.follows, required this.fans});
-
-  @override
-  int get hashCode => follows.hashCode ^ fans.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is FollowCount &&
-          runtimeType == other.runtimeType &&
-          follows == other.follows &&
-          fans == other.fans;
 }
 
 class ForwardItem {

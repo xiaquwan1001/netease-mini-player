@@ -10,7 +10,7 @@ import 'rust/api_all.dart' as rust;
 ///
 /// 关注/取关动作不在本组件内(发生在关注/粉丝列表页), 成功后由持有
 /// [GlobalKey<ProfileHeaderState>] 的一方调用 [ProfileHeaderState.refreshCounts]
-/// 重拉 [loadDetail](默认可接 rust.profileDetail / rust.followCounts)刷新
+/// 重拉 [loadDetail](默认可接 rust.profileDetail) 带回关注/粉丝数刷新
 /// 「关注 N / 粉丝 M」, 不必等重进页面。
 class ProfileHeader extends StatefulWidget {
   const ProfileHeader({

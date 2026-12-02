@@ -58,7 +58,7 @@ class FeedView extends StatefulWidget {
     this.loadSubscribedArtists, // 测试注入(关注艺人, 用于"全部艺人"面板)
     this.likeEvent, // 测试注入(列表行点赞, 默认 rust.likeEvent)
     this.forwardEvent, // 测试注入(列表行转发, 默认 rust.forwardEvent)
-    this.loadOlder, // 测试注入(滚动到底加载更早一页, 默认 rust.feedEvents)
+    this.loadOlder, // 测试注入(滚动到底加载更早一页, 默认 rust.feedPage)
     this.loadArtistEvents, // 测试注入(选中艺人后的历史流, 默认 rust.userEvents)
   });
 
@@ -81,7 +81,7 @@ class FeedView extends StatefulWidget {
   forwardEvent;
 
   /// 更早一页的加载器: lastTime = 当前列表最后一条的 time_ms(unix 毫秒)。
-  /// 不传就用现有 FFI 签名 rust.feedEvents(limit, lastTime) 当游标 ——
+  /// 不传就用现有 FFI 签名 rust.feedPage(limit, lastTime) 当游标 ——
   /// 后端提供专门的分页游标后只需替换这一处。
   final FeedPageLoader? loadOlder;
 

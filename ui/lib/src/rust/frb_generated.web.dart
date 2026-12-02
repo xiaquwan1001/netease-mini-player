@@ -173,9 +173,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FfiError dco_decode_ffi_error(dynamic raw);
 
   @protected
-  FollowCount dco_decode_follow_count(dynamic raw);
-
-  @protected
   ForwardItem dco_decode_forward_item(dynamic raw);
 
   @protected
@@ -805,9 +802,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FfiError sse_decode_ffi_error(SseDeserializer deserializer);
-
-  @protected
-  FollowCount sse_decode_follow_count(SseDeserializer deserializer);
 
   @protected
   ForwardItem sse_decode_forward_item(SseDeserializer deserializer);
@@ -1576,9 +1570,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_ffi_error(FfiError self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_follow_count(FollowCount self, SseSerializer serializer);
 
   @protected
   void sse_encode_forward_item(ForwardItem self, SseSerializer serializer);

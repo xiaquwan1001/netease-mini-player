@@ -774,15 +774,6 @@ impl RadioProvider for NeteaseProvider {
 }
 
 impl CommunityProvider for NeteaseProvider {
-    /// 关注动态: /api/v1/event/get 返回"我关注的人"的动态(含艺人发布).
-    fn feed_events(
-        &self,
-        limit: u32,
-        last_time: i64,
-    ) -> BoxFuture<'_, ProviderResult<Vec<FeedEvent>>> {
-        NeteaseProvider::feed_events(self, limit, last_time)
-    }
-
     /// 关注动态的一页(带 lasttime/more 游标, 见 FeedPage)
     fn feed_page(&self, limit: u32, last_time: i64) -> BoxFuture<'_, ProviderResult<FeedPage>> {
         NeteaseProvider::feed_page(self, limit, last_time)

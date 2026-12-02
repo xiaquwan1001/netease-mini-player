@@ -32,16 +32,6 @@ pub struct FeedEventDto {
     pub comment_count: u64,
 }
 
-/// 关注动态(需登录): 关注的人/艺人发布的单曲、歌单、专辑、节目或文字动态
-pub async fn feed_events(limit: u32, last_time: i64) -> Result<Vec<FeedEventDto>, FfiError> {
-    let provider = with_provider(Capability::Feed)?;
-    let list = provider
-        .feed_events(limit, last_time)
-        .await
-        .map_err(FfiError::from)?;
-    Ok(list.into_iter().map(feed_event_dto).collect())
-}
-
 /// 关注动态的一页: 事件 + 真实翻页游标.
 pub struct FeedPageDto {
     pub events: Vec<FeedEventDto>,
@@ -51,8 +41,7 @@ pub struct FeedPageDto {
     pub more: bool,
 }
 
-/// 关注动态的一页(带游标). 与 feedEvents 并存:
-/// feedEvents 只给第一页(老调用方兼容), 需要"加载更多"的界面用这个.
+/// 关注动态的一页(带游标). 需要"加载更多"的界面用这个.
 pub async fn feed_page(limit: u32, last_time: i64) -> Result<FeedPageDto, FfiError> {
     let provider = with_provider(Capability::Feed)?;
     let page = provider
@@ -204,18 +193,6 @@ pub async fn set_follow(uid: u64, follow: bool) -> Result<bool, FfiError> {
         .set_follow(uid, follow)
         .await
         .map_err(FfiError::from)
-}
-
-/// 关注/粉丝数: 直接镜像 domain 类型 `FollowCount`.
-#[frb(mirror(FollowCount))]
-pub struct _FollowCount {
-    pub follows: u64,
-    pub fans: u64,
-}
-
-/// 我的关注/粉丝数(需登录)
-pub async fn follow_counts() -> Result<FollowCount, FfiError> {
-    ffi_forward!(Capability::Follow, provider.follow_counts())
 }
 
 /// 最近播放的专辑(需登录)

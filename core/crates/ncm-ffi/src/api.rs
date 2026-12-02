@@ -11,7 +11,7 @@ use flutter_rust_bridge::frb;
 pub use ncm_domain::{
     AlbumBrief, AlbumItem, Artist, ChartSummary, CloudPage, CloudSong, CloudUploadResult, Comment,
     CommentPage, CommentStats, DefaultSearch, DigitalAlbumDetail, DigitalAlbumPurchased,
-    DigitalAlbumPurchasedEntry, DigitalAlbumSalesEntry, FollowCount, ForwardItem, HotArtist,
+    DigitalAlbumPurchasedEntry, DigitalAlbumSalesEntry, ForwardItem, HotArtist,
     HotSearchDetailItem, HotSearchTerm, InboxItem, MvItem, PhoneLoginResult, Playlist,
     PlaylistCategory, PlaylistDetail, PodcastRadio, PrivateMessage, PrivateSession, ProfileDetail,
     PurchasedSongEntry, QrLoginCheck, QrLoginKey, QrLoginState, RadioCategory, RadioExploreHome,
