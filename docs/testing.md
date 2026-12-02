@@ -25,7 +25,7 @@
 |---|---|
 | Android | AVD **两台**: `a34`(API 34) / `a36`(API 36 / Android 16), x86_64 google_apis, 无窗口启动。
 先启的那台占 5554, 第二台 5556; 命令一律带 `adb -s emulator-XXXX`。两台可并行跑不同批次(写操作别抢同一账号) |
-| Linux | Xvfb `:99`(1280x720)+ `GDK_BACKEND=x11`,`flutter build linux --debug` |
+| Linux | 虚拟屏 = `~/bin/vscreen` 的 **`ncm-ui`** profile(headless sway + Xwayland, 1280x720)+ `GDK_BACKEND=x11`,`flutter build linux --debug`。**不要**再自己起 `Xvfb :99`(2026-12-02 迁移) |
 | **Linux arm64 真机** | 平板 `elden`(TB322FC / Debian trixie / phosh): `ssh elden`, Flutter 3.47.9 在 `~/flutter`、Rust 在 `~/.cargo`、桌面构建依赖(clang/cmake/ninja/gtk3/alsa/dbus)已装。源码同步 `rsync -az --exclude build/ --exclude .tar* ~/netease-mini-player/ elden:~/ncm-src/` 后在平板 `cd ~/ncm-src/ui && flutter build linux --release`(arm64 只能原生编)。见 §1.1 |
 
 ### 1.1 Linux arm64 真机(平板 elden)
@@ -34,7 +34,7 @@
 引擎不链 `libfontconfig.so.1`, 所以设备上「中文全空 / 部分拉丁变豆腐块」是引擎属性而不是
 我们的 bug(同机 Bettbox 同症状, 上游 flutter/flutter#90951)。本项目随包一份
 WenQuanYi Micro Hei, 只在 `Platform.isLinux && Abi.current() == Abi.linuxArm64` 当主字体
-(`ui/lib/src/platform_font.dart`), 所以**这条腿必须真机跑**, Xvfb/x64 覆盖不到。
+(`ui/lib/src/platform_font.dart`), 所以**这条腿必须真机跑**, 虚拟屏/x64 覆盖不到。
 
 ```bash
 # 1) 平板侧: 构建(第一次 ~1.5 min, 8 核)
@@ -125,11 +125,19 @@ Linux(注意先清代理,见第 5 节):
 
 ```bash
 unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
-Xvfb :99 -screen 0 1280x720x24 &
-DISPLAY=:99 GDK_BACKEND=x11 NCM_DATA_DIR=/tmp/ncm-a36 \
+# 虚拟屏: 唯一入口 vscreen(profile ncm-ui = headless sway + Xwayland)。--env-out 把
+# DISPLAY 落盘, 因为 `vscreen exec` 的 export 只进它自己的 subshell。
+~/bin/vscreen start ncm-ui --res 1280x720
+~/bin/vscreen exec ncm-ui --env-out /tmp/vs.sh -- true
+. /tmp/vs.sh
+GDK_BACKEND=x11 NCM_DATA_DIR=/tmp/ncm-a36 \
   ui/build/linux/x64/debug/bundle/minincm
-# 截图(按实际屏幕尺寸)
-ffmpeg -y -f x11grab -video_size 1280x720 -i :99.0 -frames:v 1 /tmp/linux.png
+# 截图: 应用是 X11 客户端(xdotool/xwininfo 可用), 所以仍可对它的窗口抓帧;
+# 整屏抓帧在 sway 下要 grim(wlroots screenshot) —— 本机没装, 需要整屏时先装 grim。
+xdotool search --name '轻音 MiniNCM' | head -1     # 取窗口 id
+ffmpeg -y -f x11grab -video_size 1280x720 -i "$DISPLAY.0" -frames:v 1 /tmp/linux.png
+# 用完收屏
+~/bin/vscreen stop ncm-ui
 ```
 
 ## 2. 用模拟器登录态验证 Linux(不碰真实数据目录)
@@ -152,12 +160,14 @@ NCM_DATA_DIR=/tmp/ncm-a36 ./core/target/debug/ncm whoami
   `error sending request for url (...)`,GUI 上表现为热词/推荐一直转圈。
   跑 Linux 前后都要 `unset` 大小写全部代理变量;CLI 可加
   `curl --noproxy '*' ` 对照。
-- **Xvfb 尺寸**:`ffmpeg -video_size` 必须和 Xvfb 启动尺寸一致,否则报
+- **虚拟屏尺寸**:`ffmpeg -video_size` 必须和 profile 启动分辨率一致(`ncm-ui` = 1280x720),否则报
   `Capture area ... outside the screen size`。
 - **模拟器截图坐标换算**:截图显示 900x2000、实际 1080x2400 时,点击坐标 ×1.2。
 - **封面在模拟器上显示音符占位**是模拟器 TLS 问题,不是代码:
   同一 guest 里 Rust 接口正常,Flutter `Image.network` 拉封面域名被重置;真机/Linux 正常。
-- **Xvfb + Impeller 下 modal bottom sheet 可能停在屏幕外**(无 DRI3),弹层类交互要上模拟器验证。
+- **虚拟屏 + Impeller 下 modal bottom sheet 可能停在屏幕外**(合成器没有 DRI3),弹层类交互要上模拟器验证。
+- **窗口几何回归必须走 `geom-ci`(无 WM 裸 X)** 而不是 `ncm-ui`(sway): sway 作为真 WM 会接管
+  ConfigureRequest, 那时量到的就不是客户端的 PMinSize 行为了(见 tools/verify-window-geometry.sh 头注释)。
 - **杀进程不要用 `pkill -f bundle/minincm`**(会匹配到发起命令的 shell);用具体 PID 或
   `pkill -x minincm`。
 

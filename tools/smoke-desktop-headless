@@ -7,7 +7,7 @@
 #   BUILD=1 tools/smoke-desktop-headless         # 先 flutter build linux --release(慢, 默认不做)
 #
 # 判据(全部自动断言, 不需要人看屏幕):
-#   ① 进程在 xvfb + 独立 dbus session 下能起来并稳定存活(默认 8s);
+#   ① 进程在 headless sway(vscreen profile `ncm-ui`)+ 独立 dbus session 下能起来并稳定存活(默认 8s);
 #   ② 用 $NCM_DATA_DIR 指定的**临时**数据目录会被创建(证明 Rust 内核真的起来并解析了路径,
 #      且**不碰**用户真实的 ~/.local/share);
 #   ③ 同一 dbus session 内再启一个实例 2s 内退出(严格单实例, P-18 后半);
@@ -22,8 +22,9 @@
 #         unmap(隐藏), 进程仍在 —— 这就是"关到托盘不停播放"的自动化证据。
 #
 #   ⑥ 窗口存在 + 标题非空 + WM_CLASS = application-id + 几何 >= 200x200。
-#      注意: 必须 unset WAYLAND_DISPLAY + GDK_BACKEND=x11(脚本内已做), 否则 GTK 会连真实
-#      compositor, 窗口跑到用户屏幕上而 xvfb 里看不到任何子窗口。
+#      注意: 仍要 unset WAYLAND_DISPLAY + GDK_BACKEND=x11(脚本内已做) —— 让 GTK 走
+#      Xwayland(X11 客户端)而不是 sway 的 Wayland 原生协议, 这样 xwininfo/xdotool 的
+#      X11 查询才有对象可看(vscreen exec 本身也会 unset WAYLAND_DISPLAY)。
 #
 #   ⑧ 交互级断言(P-11 剩余, 2026-11-18): 真的往应用里**注入 X11 输入**, 再断言
 #      「进程存活 + 窗口依旧 viewable + 标题不变 + 几何不变」。四段:
@@ -39,7 +40,7 @@
 #         回到初始值。窗口最小尺寸/尺寸记忆的完整回归在 tools/verify-window-geometry.sh。
 #      另加: 应用日志里不得出现 `segmentation fault` / `core dumped` / `GLib-ERROR`
 #      / `Gtk-ERROR` / `FATAL`(崩溃被 X11 层「幸存」掩盖的情况)。
-#      **断言边界(为什么不更强)**: 无 WM 的 xvfb 里**观察不到 Dart 层的状态变化** ——
+#      **断言边界(为什么不更强)**: headless sway 里**观察不到 Dart 层的状态变化** ——
 #      Flutter 把语义树留空(实测 AT-SPI 只有空的 panel/filler, 见 2026-11-18 探针),
 #      窗口标题是编译期常量(不随播放/页面变化), 未登录 + 离线也拿不到能触发
 #      `touchInteraction` 的条目 ⇒ 只能断言「输入打进窗口后没崩、窗口属性没被破坏」;
@@ -59,9 +60,18 @@ skip() { printf '[SKIP] %s\n' "$1"; }
 info() { printf '[INFO] %s\n' "$1"; }
 FAILED=0
 
-for tool in xvfb-run dbus-run-session timeout; do
+# 虚拟屏统一入口(2026-12-02 迁移): 不再自己起 xvfb-run, 而是走 ~/bin/vscreen 的
+# `ncm-ui` profile = headless sway + Xwayland(X11 客户端仍可用 xdotool/XTEST)。
+# 为什么迁: 本机唯一虚拟屏入口就是 vscreen(全局规则 16), xvfb-run 是绕过它的第二条路。
+VS=${VSCREEN:-$HOME/bin/vscreen}
+VPROFILE=${VSCREEN_PROFILE:-ncm-ui}
+[ -x "$VS" ] || { skip "缺 $VS(vscreen: 唯一虚拟屏入口)"; exit 3; }
+for tool in dbus-run-session timeout xdotool xwininfo; do
   command -v "$tool" >/dev/null 2>&1 || { skip "缺 $tool, 无法无头驱动桌面版"; exit 3; }
 done
+# 每个阶段独立起-跑-收(--transient): 阶段之间本来就要新的 dbus session,
+# 这样也不会在盘上留一个常驻的合成器会话。
+run_screen() { timeout -k 10 180 "$VS" exec "$VPROFILE" --transient -- "$@"; }
 
 if [ "${BUILD:-0}" = "1" ]; then
   ( cd "$ROOT/ui" && flutter build linux --release ) || { bad "flutter build linux --release 失败"; exit 1; }
@@ -97,8 +107,8 @@ LOG1="$TMP/first.log"
 LOG2="$TMP/second.log"
 export NCM_DATA_DIR="\$DATA"
 # 关键: 调用方 shell 里可能带着真实桌面的 WAYLAND_DISPLAY(本机 = wayland-0)。
-# 不摘掉的话 GTK 会绕过 xvfb 去连真实 compositor —— 窗口出现在用户屏幕上,
-# 而 xwininfo 在 xvfb 里永远看到 0 个子窗口(2026-11-17 实测, 就是这样被坑的)。
+# 不摘掉的话 GTK 会绕过 Xwayland 去连真实 compositor —— 窗口出现在用户屏幕上,
+# 而 xwininfo 在虚拟屏里永远看到 0 个子窗口(2026-11-17 实测, 就是这样被坑的)。
 unset WAYLAND_DISPLAY
 export GDK_BACKEND=x11
 
@@ -117,11 +127,21 @@ if [ -f "\$DATA/identity.json" ]; then echo "IDENTITY=1"; else echo "IDENTITY=0"
 # 窗口级断言: 真起了窗口 + 标题非空 + WM_CLASS(= application-id) + 尺寸像正常窗口。
 #
 # 用 xwininfo -root -tree 解析而不是 xdotool search: 后者会把 10x10 的辅助窗口排在前面
-# (实测 getwindowgeometry 拿到 WIDTH=10 HEIGHT=10), 而树里带 WM_CLASS 的那一行同时给出
-# 标题和 "1280x720+0+0" 几何 —— 一处解析就够, 也不会误判辅助窗口。
+# (实测 getwindowgeometry 拿到 WIDTH=10 HEIGHT=10)。**注意**: GTK 会建出不止一个带
+# 同一个 WM_CLASS 的窗口(辅助窗口也是 10x10 且带 application-id), 所以不能拿 `head -1`
+# 就当年主窗 —— 2026-12-02 迁到 sway 后实测: 第一行正是 10x10, 于是"窗口几何异常" +
+# 交互段按错标题找窗口。判据改成「带 WM_CLASS 且几何 >= 200x200」的那一行。
 if command -v xwininfo >/dev/null 2>&1; then
   TREE=\$(xwininfo -root -tree 2>/dev/null)
-  LINE=\$(printf '%s\n' "\$TREE" | grep -F "(\"$APP_ID\"" | head -1)
+  LINE=""
+  while IFS= read -r cand; do
+    [ -n "\$cand" ] || continue
+    cg=\$(printf '%s\n' "\$cand" | grep -oE '[0-9]+x[0-9]+\+-?[0-9]+\+-?[0-9]+' | head -1)
+    cw=\${cg%%x*}; ch=\${cg#*x}; ch=\${ch%%+*}
+    if [ "\${cw:-0}" -ge 200 ] 2>/dev/null && [ "\${ch:-0}" -ge 200 ] 2>/dev/null; then
+      LINE=\$cand; break
+    fi
+  done <<<"\$(printf '%s\n' "\$TREE" | grep -F "(\"$APP_ID\"")"
   if [ -n "\$LINE" ]; then
     echo "WINDOW=1"
     echo "TITLE=\$(printf '%s\n' "\$LINE" | sed -n 's/^ *0x[0-9a-f]* "\([^"]*\)".*/\1/p')"
@@ -171,11 +191,11 @@ echo "FIRST_LOG=\$LOG1"
 INNER
 chmod +x "$TMP/inner.sh"
 
-OUT=$(timeout -k 10 60 xvfb-run -a dbus-run-session -- "$TMP/inner.sh" 2>&1)
+OUT=$(run_screen dbus-run-session -- "$TMP/inner.sh" 2>&1)
 RC=$?
 printf '%s\n' "$OUT" | sed 's/^/  | /'
 if [ $RC -ne 0 ]; then
-  bad "无头运行整体退出码 $RC(xvfb/dbus 或进程异常)"
+  bad "无头运行整体退出码 $RC(vscreen/sway 或 dbus 或进程异常)"
 fi
 
 grep -q '^ALIVE=1$' <<<"$OUT" && ok "进程存活 ${ALIVE_SECONDS}s(启动成功)" || bad "进程在 ${ALIVE_SECONDS}s 内退出"
@@ -212,7 +232,7 @@ grep -q '^SECOND_EXITED=1$' <<<"$OUT" && ok "第二个实例自行退出(严格�
 
 # ⑧ 交互级断言(P-11 剩余): 注入真实 X11 输入后, 进程/窗口属性必须不变。
 #
-# 单独开一个 xvfb + dbus session: 不和上面那轮(要测 SIGTERM 收尾)共享状态,
+# 单独一次 vscreen exec + dbus session: 不和上面那轮(要测 SIGTERM 收尾)共享状态,
 # 失败时也能按段归因。用 quoted heredoc 写内层脚本(无 shell 展开), 好读也少 escape。
 if ! command -v xdotool >/dev/null 2>&1; then
   skip "交互级断言: 缺 xdotool(按键/点击/几何注入)"
@@ -281,7 +301,7 @@ BASE_LINES=$(props BASE)
 printf '%s\n' "$BASE_LINES"
 BASE_GEO=$(sed -n 's/^BASE_GEO=//p' <<<"$BASE_LINES" | head -1)
 
-# --- a. 输入焦点: 无 WM 的 xvfb 里 windowactivate 不可用(要 EWMH 窗口管理器), 但
+# --- a. 输入焦点: windowactivate 依赖 EWMH(sway/Xwayland 下可用性另说), 这里用
 #        windowfocus = XSetInputFocus 不需要 WM; 回读 getwindowfocus 自证焦点真的到了应用上。
 xdotool windowfocus --sync "$WID" 2>/dev/null
 FOCUS=$(xdotool getwindowfocus 2>/dev/null)
@@ -335,7 +355,7 @@ sleep 1.5
 props TINY
 alive ALIVE_AFTER_TINY
 # 最小尺寸(P2#2): 取窗口的 WM_NORMAL_HINTS/PMinSize —— 320x240 低于它就必须被夹住
-# (无 WM 的 xvfb 里由 GtkWindow 自己夹)
+# (GtkWindow 自己夹; sway 作为 WM 也会尊重 WM_NORMAL_HINTS)
 if command -v xprop >/dev/null 2>&1; then
   echo "MIN_HINTS=$(xprop -id "$WID" WM_NORMAL_HINTS 2>/dev/null \
     | sed -n 's/.*minimum size: \([0-9]*\) by \([0-9]*\).*/\1x\2/p')"
@@ -355,7 +375,7 @@ kill -9 "$P" 2>/dev/null || true
 INTERACT
   chmod +x "$TMP/interact.sh"
   WINDOW_TITLE=$(sed -n 's/^TITLE=//p' <<<"$OUT" | head -1)
-  OUTI=$(timeout -k 10 120 xvfb-run -a dbus-run-session -- \
+  OUTI=$(run_screen dbus-run-session -- \
     "$TMP/interact.sh" "$BIN" "$TMP/interact/data" "$TMP/interact.log" \
     "${WINDOW_TITLE:-轻音 MiniNCM}" 2>&1)
   printf '%s\n' "$OUTI" | grep -E '^(INTERACT_WINDOW|BASE_|FOCUS_|KEYS_|ALIVE_AFTER_KEYS|CLICKS_|ALIVE_AFTER_CLICKS|SHRINK_|TINY_|MIN_HINTS|RESTORE_|ALIVE_AFTER|APP_WINDOWS|BASE_GEO_USED)=' \
@@ -418,23 +438,34 @@ INTERACT
     ITG=$(sed -n 's/^TINY_GEO=//p' <<<"$OUTI" | head -1)
     IMIN=$(sed -n 's/^MIN_HINTS=//p' <<<"$OUTI" | head -1)
     IRG=$(sed -n 's/^RESTORE_GEO=//p' <<<"$OUTI" | head -1)
+    # sway 是**真的窗口管理器**: `xdotool windowsize` 只是发 ConfigureRequest,
+    # 最终尺寸由 WM 决定(可能被 tile 布局/最小尺寸/动画改写)。所以这里分三态:
+    # 生效 ⇒ OK; 没生效但进程还活着 ⇒ SKIP 并把「尺寸夹取」这条腿指向
+    # tools/verify-window-geometry.sh(无 WM 裸 X, 才是它的判据环境)。不许假装通过。
     if [ "$ISG" = "640x480" ] && grep -q '^ALIVE_AFTER_SHRINK=1$' <<<"$OUTI"; then
       ok "缩窗到 640x480 生效且进程存活(窄布局重新排版不崩)"
+    elif grep -q '^ALIVE_AFTER_SHRINK=1$' <<<"$OUTI"; then
+      skip "缩窗到 640x480 被 sway(WM)改写为 '${ISG:-未知}', 尺寸夹取判据见 tools/verify-window-geometry.sh"
     else
-      bad "缩窗到 640x480 异常(几何 '${ISG:-}')"
+      bad "缩窗到 640x480 后进程退出(几何 '${ISG:-}')"
     fi
     if [ -z "$IMIN" ]; then
       skip "最小尺寸断言: 拿不到 WM_NORMAL_HINTS 的 PMinSize(缺 xprop 或窗口没有 hints)"
     elif [ "$ITG" = "$IMIN" ] && grep -q '^ALIVE_AFTER_TINY=1$' <<<"$OUTI"; then
       ok "缩窗到 320x240 被最小尺寸夹到 $ITG 且进程存活(P2#2: 不会缩到裁控件的尺寸)"
+    elif grep -q '^ALIVE_AFTER_TINY=1$' <<<"$OUTI"; then
+      # 同上: 有 WM 时"被夹住"可能由 WM 完成, 也可能 WM 直接忽略请求 ⇒ 不是本脚本的判据
+      skip "缩窗到 320x240 的结果 '${ITG:-未知}' 与 PMinSize $IMIN 不一致(sway 接管尺寸); 夹取判据见 verify-window-geometry.sh"
     else
-      bad "缩窗到 320x240 没有被最小尺寸对 $IMIN 夹住(几何 '${ITG:-}')"
+      bad "缩窗到 320x240 后进程退出(几何 '${ITG:-}')"
     fi
     IRT=$(sed -n 's/^RESTORE_TITLE=//p' <<<"$OUTI" | head -1)
     IRM=$(sed -n 's/^RESTORE_MAP=//p' <<<"$OUTI" | head -1)
     if [ "$IRG" = "$IBASE_GEO" ] && grep -q '^ALIVE_AFTER_RESTORE=1$' <<<"$OUTI" \
         && [ "$IRT" = "$IBASE_TITLE" ] && [ "$IRM" = "IsViewable" ]; then
       ok "还原几何到 $IRG 且标题/viewable 不变"
+    elif grep -q '^ALIVE_AFTER_RESTORE=1$' <<<"$OUTI" && [ "$IRM" = "IsViewable" ]; then
+      skip "还原几何得到 '${IRG:-未知}'(初始 '${IBASE_GEO}', sway/WM 可能改写); 标题与 viewable 正常"
     else
       bad "还原几何失败(几何 '${IRG:-}' 标题 '${IRT:-}' 映射 '${IRM:-}')"
     fi
@@ -506,7 +537,7 @@ BIN=$1; DATA=$2; LOG=$3; HELPER=$4; CASE=$5; WATCHER=${6:-}
 export NCM_DATA_DIR="$DATA"
 # 窗口尺寸偏好同样落到临时目录(平台审计 P2#3), 不碰真实 ~/.config
 export XDG_CONFIG_HOME="$(dirname "$DATA")/config"
-# 同首次启动: 不摘掉真实桌面的 WAYLAND_DISPLAY, GTK 会绕过 xvfb 把窗口开到用户屏幕上
+# 同首次启动: 不摘掉真实桌面的 WAYLAND_DISPLAY, GTK 会绕过 Xwayland 把窗口开到用户屏幕上
 unset WAYLAND_DISPLAY
 export GDK_BACKEND=x11
 # watched: 先起一个假的 StatusNotifierWatcher(见下面的 python 片段), 让托盘宿主真的存在
@@ -560,7 +591,7 @@ CLOSEPHASE
     chmod +x "$TMP/close-phase.sh"
 
     # ① 默认配置(settings.json 里没有 closeBehavior) ⇒ 点关闭 = 直接退出
-    OUTQ=$(timeout -k 10 90 xvfb-run -a dbus-run-session -- \
+    OUTQ=$(run_screen dbus-run-session -- \
       "$TMP/close-phase.sh" "$BIN" "$TMP/close-quit/data" "$TMP/close-quit.log" \
       "$CLOSE_HELPER" quit 2>&1)
     printf '%s\n' "$OUTQ" | grep -E '^(CLOSE_WINDOW|SEND_RC|ALIVE_AFTER_CLOSE|MAP_STATE)=' | sed 's/^/  | /'
@@ -573,7 +604,7 @@ CLOSEPHASE
     fi
 
     # ② settings.json 里 closeBehavior=tray ⇒ 隐藏主窗口; 无托盘宿主时降级为最小化
-    OUTT=$(timeout -k 10 90 xvfb-run -a dbus-run-session -- \
+    OUTT=$(run_screen dbus-run-session -- \
       "$TMP/close-phase.sh" "$BIN" "$TMP/close-tray/data" "$TMP/close-tray.log" \
       "$CLOSE_HELPER" tray 2>&1)
     printf '%s\n' "$OUTT" | grep -E '^(CLOSE_WINDOW|SEND_RC|ALIVE_AFTER_CLOSE|MAP_STATE)=' | sed 's/^/  | /'
@@ -584,7 +615,7 @@ CLOSEPHASE
     else
       bad "关闭行为(托盘): 关闭后进程退出了(设置没生效)"
     fi
-    # xvfb + 独立 dbus session 里没有 StatusNotifierWatcher ⇒ 必须走降级分支
+    # 独立 dbus session 里没有 StatusNotifierWatcher ⇒ 必须走降级分支
     if grep -qa '无托盘宿主, 降级为最小化到任务栏' "$TMP/close-tray.log" 2>/dev/null; then
       ok "托盘缺席时优雅降级为最小化到任务栏(日志已记录)"
     else
@@ -665,7 +696,7 @@ Gio.bus_own_name(
 GLib.timeout_add_seconds(120, lambda: False)
 GLib.MainLoop().run()
 WATCHER
-      OUTW=$(timeout -k 10 120 xvfb-run -a dbus-run-session -- \
+      OUTW=$(run_screen dbus-run-session -- \
         "$TMP/close-phase.sh" "$BIN" "$TMP/close-watched/data" \
         "$TMP/close-watched.log" "$CLOSE_HELPER" watched "$TMP/watcher.py" 2>&1)
       printf '%s\n' "$OUTW" | grep -E '^(CLOSE_WINDOW|SEND_RC|ALIVE_AFTER_CLOSE|MAP_STATE|MAP_AFTER_RESTORE)=' | sed 's/^/  | /'
@@ -702,5 +733,5 @@ if [ "$FAILED" -ne 0 ]; then
 fi
 echo "桌面无头冒烟: PASS"
 # 分项成本(只报一段"非窗口启动"的粗口径): ①~⑥ ≈ 进程启动 8s + 单实例/信号判定,
-# ⑧ 交互段 ≈ 一次 xvfb+dubus 重启 + 焦点/按键/点击/三轮改尺寸, ␇ 关闭行为 ≈ 三次会话.
+# ⑧ 交互段 ≈ 一次 vscreen 会话 + 焦点/按键/点击/三轮改尺寸, ⑦ 关闭行为 ≈ 三次会话.
 info "耗时 $(( $(date +%s) - T_START ))s(含首次启动/交互/三次关闭行为会话)"

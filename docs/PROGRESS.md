@@ -89,6 +89,7 @@ golden 只重出 recommend 2 张(8/12 二分取消后日推预览行左移 4dp�
 
 | 版本 | 日期 | 里程碑 |
 |---|---|---|
+| **v0.45.6(未发)** | **2026-12-02** | **播放条三处排版 + 原创音乐图标 + 虚拟屏迁移**: ① 手机窄档播放条改为 **7 个等宽槽位**(封面/红心/上一首/播放/下一首/播放顺序/队列), 槽内居中 ⇒ 均匀等距且播放键是第 4/7 个、与条中心偏差 ≤1.5dp(用户口径「播放键居中, 左右是切歌, 最右是播放列表」; 多出来的红心/播放顺序拆到播放键两侧); ② 进度条盒高 `kProgressHitHeight` **48 → 32**(轨道仍 2dp+10dp 拇指, 上下各 15dp 仍是真命中带), 播放条总高 98 → 82; ③ 换掉 Flutter 默认 logo: 新增 `tools/gen-icon.py`(Pillow 自绘原创音符标, 4× 超采样), 重出 Android 5 档 mipmap / Windows `.ico`(7 帧) / packaging 两处 256px, `--check` 可复现; ④ 桌面 GUI 测试腿从 `xvfb-run` 迁到 `~/bin/vscreen` 的 **`ncm-ui`**(headless sway + Xwayland): `smoke-desktop-headless` 与 `smoke-appimage.sh` 的运行期改走它, 窗口几何回归仍走 `geom-ci`(无 WM 裸 X, 按能力选后端) 并顺带修掉 `pkill -f`; 实测: `smoke-desktop-headless` **PASS 58s**(0 SKIP)、`verify-window-geometry.sh` **PASS 5/5**、`flutter test test/player_bar_*` **80 passed**、`dart analyze` 0 issue、`check-tokens --strict` OK、`gen-icon.py --check` 8/8 |
 | **v0.45.2** | **2026-12-01** | **第二轮复查**(一个 UI 负责一件事 + 缓存时效): 推荐页下拉刷新真取数 / 切号串号(`accountEpoch`)/ 历史日推跟 `DailyRefresh.tick` / `AsyncView` 失败不丢内容; 缓存上限与清凭据文案补准 |
 | **v0.45.1** | **2026-11-29** | **= v0.45.0 内容首发**(v0.45.0 的 tag 因 Release Tests gate 的 teardown 竞态无产物) + 测试临时目录清理改有界重试 |
 | **v0.45.0** | **2026-11-29** | **下载续传 + 曲目层账号缓存**: `<part>.meta` 身份门(总长+ETag+md5)+ 206/200/416 状态机 + 收尾校验(a10); 「我喜欢的音乐」按 uid 键缓存 32 批/32MB/10min, 红心与切号即失效(a9 方案 B) |

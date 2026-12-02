@@ -2,20 +2,24 @@
 # 桌面窗口几何回归(平台审计 P2#2 最小尺寸 / P2#3 尺寸记忆) —— 真跑 GUI 的验收脚本。
 #
 # 用法: bash tools/verify-window-geometry.sh [bundle 路径]
-#   默认 bundle = ui/build/linux/x64/release/bundle; 显示号用 DISPLAY_NUM 覆盖(默认 :91)。
+#   默认 bundle = ui/build/linux/x64/release/bundle。
 #
 # 断言(全部是"量出来的数字", 不是读码):
 #   A. 冷启动(还没有 window.ini) ⇒ 1280x720;
 #   B. `xdotool windowsize 200 300` ⇒ 实际几何不得小于 420x480 —— GTK 按
-#      WM_NORMAL_HINTS 的 PMinSize 夹住(GtkWindow 自己就夹, 所以无 WM 的 Xvfb 里也生效),
+#      WM_NORMAL_HINTS 的 PMinSize 夹住(GtkWindow 自己就夹, 所以无 WM 的裸 X 里也生效),
 #      这就是 P2#2 的现场: 修之前这里会真的变成 200x300 把播放条按钮裁掉;
 #   C. 改成 900x600 → 停手 4s(size-allocate 去抖 2s)⇒ 退出后
 #      `$XDG_CONFIG_HOME/minincm/window.ini` 里 width=900 / height=600;
 #   D. 用同一份配置重启 ⇒ 几何回到 900x600(窗口边框容差 ±40);
 #   E. window.ini 里塞非法尺寸(100x50) ⇒ 回落 1280x720。
 #
-# 为什么自带 Xvfb 而不是 xvfb-run: 三个用例要在**同一块屏**上先后启动同一个二进制
-# (A 冷启动 / D 恢复 / E 非法回落), 每段都重新起 server 只会更慢。
+# 为什么走 vscreen 的 `geom-ci`(xvfb 后端)而不是 `ncm-ui`(sway):
+# 这条腿量的**正是「客户端自己按 PMinSize 夹尺寸」**。sway 作为真 WM 会接管 ConfigureRequest
+# (tile 布局 / 自己夹 / 自己改写), 那时窗口几何就不再是客户端的行为了 ⇒ 判据失效。
+# 所以这是**按能力选后端**, 不是漏迁: vscreen 里 geom-ci 就是给「无 WM 裸 X」留的那一档
+# (见 `vscreen list`)。三个用例要在**同一块屏**上先后启动同一个二进制(A 冷启动 /
+# D 恢复 / E 非法回落), 所以 start 一次、exec 取 DISPLAY、最后 stop。
 #
 # 退出码: 0 全通过 / 1 有断言失败 / 3 缺工具或 bundle。
 set -uo pipefail
@@ -23,7 +27,7 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BUNDLE=${1:-${BUNDLE:-$ROOT/ui/build/linux/x64/release/bundle}}
 BIN="$BUNDLE/minincm"
-DST=${DISPLAY_NUM:-:91}
+STARTED_SCREEN=0
 # 与 ui/linux/runner/my_application.cc 的 kMinWindowWidth/kMinWindowHeight 同一对数
 MIN_W=420
 MIN_H=480
@@ -39,27 +43,31 @@ skip() { printf '[SKIP] %s\n' "$1"; }
 info() { printf '[INFO] %s\n' "$1"; }
 FAILED=0
 
-for tool in Xvfb xdpyinfo xdotool xwininfo timeout; do
+VS=${VSCREEN:-$HOME/bin/vscreen}
+VPROFILE=${VSCREEN_PROFILE:-geom-ci}
+[ -x "$VS" ] || { skip "缺 $VS(vscreen: 唯一虚拟屏入口)"; exit 3; }
+for tool in xdpyinfo xdotool xwininfo timeout; do
   command -v "$tool" >/dev/null 2>&1 || { skip "缺 $tool"; exit 3; }
 done
 [ -x "$BIN" ] || { skip "没有可执行的 bundle($BIN): 先 flutter build linux --release"; exit 3; }
-case "$DST" in
-  # :94~:98 是别的车道的自测显示号, 别抢
-  :94|:95|:96|:97|:98) echo "[FAIL] 显示号 $DST 已被其它车道占用, 换一个(DISPLAY_NUM=:91)" >&2; exit 2 ;;
-esac
+# 别人正在用这块屏(另一个仓的几何 CI)就不抢: 直接 SKIP, 不 hijack 别人的会话。
+if timeout -k 5 20 "$VS" status "$VPROFILE" 2>/dev/null | grep -q '在跑'; then
+  skip "$VPROFILE 已被占用(另一次几何 CI 在跑?)—— 不接管别人的屏"
+  exit 3
+fi
 
 TMP=$(mktemp -d)
-XVFB_PID=""
 APP_PID=""
 cleanup() {
   [ -n "$APP_PID" ] && kill -9 "$APP_PID" 2>/dev/null
-  pkill -9 -f "$BIN" 2>/dev/null
-  [ -n "$XVFB_PID" ] && kill -9 "$XVFB_PID" 2>/dev/null
+  # 只按我们自己的 pid 收进程: 不 `pkill -f`(它会把调用方 shell / 别的车道一起打死)
+  if [ "$STARTED_SCREEN" = "1" ]; then
+    timeout -k 5 20 "$VS" stop "$VPROFILE" >/dev/null 2>&1 || true
+  fi
   rm -rf "$TMP"
 }
 trap cleanup EXIT
 
-export DISPLAY="$DST"
 unset WAYLAND_DISPLAY
 export GDK_BACKEND=x11
 export NCM_DATA_DIR="$TMP/data"
@@ -69,16 +77,20 @@ WINDOW_INI="$XDG_CONFIG_HOME/minincm/window.ini"
 mkdir -p "$NCM_DATA_DIR" "$XDG_CONFIG_HOME"
 
 info "bundle: $BIN"
-info "display: $DST / XDG_CONFIG_HOME: $XDG_CONFIG_HOME"
+info "XDG_CONFIG_HOME: $XDG_CONFIG_HOME"
 
-timeout -k 10 20 Xvfb "$DST" -screen 0 1366x900x24 -nolisten tcp >"$TMP/xvfb.log" 2>&1 &
-XVFB_PID=$!
-for _ in $(seq 1 50); do
-  timeout -k 5 10 xdpyinfo >/dev/null 2>&1 && break
-  sleep 0.2
-done
-timeout -k 5 10 xdpyinfo >/dev/null 2>&1 || { skip "Xvfb $DST 起不来(见 $TMP/xvfb.log)"; exit 3; }
-ok "Xvfb $DST 已就绪"
+# 起 vscreen 的裸 X profile(1366x900, 窗口默认 1280x720 放得下), 再把 DISPLAY 落盘取回
+# 调用方 shell —— vscreen exec 的 `export DISPLAY=` 只进它自己的 subshell。
+timeout -k 10 90 "$VS" start "$VPROFILE" --res 1366x900 >"$TMP/vscreen.log" 2>&1 || true
+STARTED_SCREEN=1
+timeout -k 10 60 "$VS" exec "$VPROFILE" --env-out "$TMP/venv.sh" -- true >>"$TMP/vscreen.log" 2>&1 || true
+if [ -s "$TMP/venv.sh" ]; then . "$TMP/venv.sh"; fi
+if [ -z "${DISPLAY:-}" ] || ! timeout -k 5 10 xdpyinfo >/dev/null 2>&1; then
+  sed 's/^/  | /' "$TMP/vscreen.log" >&2
+  skip "$VPROFILE 起不来(vscreen 日志见上)"
+  exit 3
+fi
+ok "vscreen $VPROFILE 已就绪(DISPLAY=$DISPLAY, 无 WM 裸 X)"
 
 # ---------------------------------------------------------------------------
 # 起停应用 + 量几何
@@ -106,7 +118,7 @@ find_window() {
   return 1
 }
 
-# 窗口客户区几何 "宽x高"(无 WM 的 Xvfb 里就是窗口本身, 有 WM 时是客户区)
+# 窗口客户区几何 "宽x高"(无 WM 的裸 X 里就是窗口本身)
 window_geometry() {
   timeout -k 5 10 xwininfo -id "$WID" 2>/dev/null |
     awk '/^  Width:/{w=$2} /^  Height:/{h=$2} END{print w"x"h}'
@@ -135,11 +147,6 @@ stop_app() {
   done
   kill -9 "$APP_PID" 2>/dev/null
   wait "$APP_PID" 2>/dev/null
-  pkill -f "$BIN" 2>/dev/null
-  for _ in $(seq 1 30); do
-    pgrep -f "$BIN" >/dev/null 2>&1 || break
-    sleep 0.1
-  done
   APP_PID=""
 }
 

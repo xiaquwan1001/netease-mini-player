@@ -17,6 +17,8 @@
 #   tools/ci-gates.sh write-guard          # tools/check-write-guard.sh
 #   tools/ci-gates.sh lock-poison          # tools/check-lock-poison.sh(生产代码里禁 lock().unwrap())
 #   tools/ci-gates.sh tokens               # tools/check-tokens.sh --strict
+#   tools/ci-gates.sh icons                # tools/gen-icon.py --check(应用图标产物必须可由脚本复现)
+#   (虚拟屏统一走 ~/bin/vscreen: 桌面 GUI 腿用 `ncm-ui`(sway), 窗口几何腿用 `geom-ci`(无 WM 裸 X))
 #   tools/ci-gates.sh row-padding          # tools/check-row-padding.sh --strict(行留白只许用具名口径)
 #   tools/ci-gates.sh sheet-entry          # tools/check-sheet-entry.sh(浮层只许经 app_sheet.dart 入口)
 #   tools/ci-gates.sh global-slots         # tools/check-global-slots.sh(全局槽位只许声明方/home_wiring 写)
@@ -27,7 +29,8 @@
 #   tools/ci-gates.sh android-test-emu     # 【可选】同上但**钉本项目的 emulator-5554**(a34); 不在线就 SKIP 退 0,
 #                                          # 不进 verify, 必须显式调用(2026-11-19 实测 6 例/0 失败/1 assume-skip/15.9s)
 #   tools/ci-gates.sh android-lint         # :app:lintDebug(AGP 自带 lint; 已 0 error, 在 verify 里)
-#   tools/ci-gates.sh desktop-smoke        # 桌面无头冒烟(xvfb+dbus; 没 bundle / 缺工具就 SKIP 退 0)
+#   tools/ci-gates.sh desktop-smoke        # 桌面无头冒烟(headless sway = vscreen profile `ncm-ui` + dbus;
+#                                          # 没 bundle / 缺 vscreen 或工具就 SKIP 退 0)
 #                                          # 含**交互级断言**(X11 注入焦点/按键/点击/改尺寸后断言存活+窗口属性不变,
 #                                          # 见 tools/smoke-desktop-headless 头注释), 本机约 **60s**
 #                                          # (vs 只有启动/单实例/信号时的 45s; 交互段 +15s)
@@ -251,9 +254,16 @@ cmd_desktop_smoke() {
   echo "desktop-smoke 耗时 $(( $(date +%s) - t0 ))s(rc=$rc)"
   case $rc in
     0) : ;;
-    3) echo "SKIP desktop-smoke: 缺 bundle 或 xvfb/dbus(不是失败)" ;;
+    3) echo "SKIP desktop-smoke: 缺 bundle 或 vscreen(ncm-ui)/dbus(不是失败)" ;;
     *) die "desktop-smoke 失败(rc=$rc)" ;;
   esac
+}
+
+# 应用图标复现门(2026-12-02): 图标不是手拖进仓库的 PNG, 而是 tools/gen-icon.py 的产物。
+# `--check` 在内存里重画一遍再逐字节比对 ⇒ 有人手工改图标/脚本漂移会当场红。
+cmd_icons() {
+  echo "+ python3 tools/gen-icon.py --check"
+  python3 "$ROOT/tools/gen-icon.py" --check
 }
 
 cmd_verify() {
@@ -264,6 +274,7 @@ cmd_verify() {
   cmd_write_guard
   cmd_lock_poison
   cmd_tokens
+  cmd_icons
   cmd_row_padding
   cmd_sheet_entry
   cmd_global_slots
@@ -294,6 +305,7 @@ case "$sub" in
   write-guard)   cmd_write_guard ;;
   lock-poison)   cmd_lock_poison ;;
   tokens)        cmd_tokens ;;
+  icons)         cmd_icons ;;
   row-padding)   cmd_row_padding ;;
   sheet-entry)   cmd_sheet_entry ;;
   global-slots)  cmd_global_slots ;;

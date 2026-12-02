@@ -21,7 +21,7 @@
 #    ⑥ GLib 基线: minincm 不得引用 g_once_init_*_pointer(否则 Ubuntu 22.04 起不来, issue #2);
 #    ⑦ 版本一致: 文件名 / .desktop / metainfo 与 ui/pubspec.yaml 同一个版本。
 #
-#  B. 运行期(xvfb-run + 独立 dbus session, 临时 HOME, 不碰真实用户目录):
+#  B. 运行期(headless sway = vscreen profile `ncm-ui` + 独立 dbus session, 临时 HOME, 不碰真实用户目录):
 #    ⑧ 进程存活 N 秒(默认 8s); 有 FUSE 走真实挂载, 否则退到 APPIMAGE_EXTRACT_AND_RUN=1;
 #    ⑨ 默认数据目录 $HOME/.local/share/<application-id> 自动创建 + identity.json/settings.json 落地
 #       (证明 Rust 内核起来且路径确实跟着 application-id 走);
@@ -219,7 +219,12 @@ if [ "$STATIC_ONLY" = "1" ]; then
 fi
 
 # ---------- B/C 运行期所需工具 ----------
-for tool in xvfb-run dbus-run-session timeout; do
+# 虚拟屏统一入口(2026-12-02 迁移): vscreen profile `ncm-ui`(headless sway + Xwayland),
+# 与应用一起收尾(--transient), 不再自己起 xvfb-run。
+VS=${VSCREEN:-$HOME/bin/vscreen}
+VPROFILE=${VSCREEN_PROFILE:-ncm-ui}
+[ -x "$VS" ] || { skip "缺 $VS(vscreen: 唯一虚拟屏入口)"; exit 3; }
+for tool in dbus-run-session timeout; do
   command -v "$tool" >/dev/null 2>&1 || { skip "缺 $tool, 无法无头驱动 AppImage"; exit 3; }
 done
 # 注意: 不要写成 `ldconfig -p | grep -q` —— pipefail 下 grep 提前退出会让 ldconfig 吃 SIGPIPE(141),
@@ -396,7 +401,7 @@ if [ "$RUN_MODE" = "fuse" ]; then export APPIMAGE_EXTRACT_AND_RUN=0; else export
 info "--- B. 运行期断言($RUN_MODE 方式, 临时 HOME) ---"
 run_phase() { # <name> <home> <data|-> <case>
   local name=$1 home=$2 data=$3 case_=$4
-  timeout -k 10 180 xvfb-run -a dbus-run-session -- \
+  timeout -k 10 180 "$VS" exec "$VPROFILE" --transient -- dbus-run-session -- \
     "$TMP/inner.sh" "$APPIMAGE" "$home" "$data" "$TMP/$name.log" "$case_" "$ALIVE_SECONDS" 2>&1
 }
 
@@ -457,7 +462,7 @@ else
   bad "运行日志出现崩溃痕迹:$CRASH"
 fi
 if grep -qa 'libEGL warning: DRI3' "$TMP/first.log" 2>/dev/null; then
-  info "日志有 libEGL DRI3 告警(xvfb 无 GPU 加速, 与产物质量无关)"
+  info "日志有 libEGL DRI3 告警(虚拟屏合成器没有 DRI3, 与产物质量无关)"
 fi
 
 # ---------- C. 托盘菜单 ----------
