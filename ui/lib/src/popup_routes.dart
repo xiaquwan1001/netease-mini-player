@@ -32,7 +32,8 @@ ModalBottomSheetRoute<T> buildAppSheetRoute<T>({
     ),
     isScrollControlled: isScrollControlled,
     showDragHandle: showDragHandle,
-    // 与 showModalBottomSheet 的默认一致(false); 全仓没有调用点开过它
+    // 与 showModalBottomSheet 的默认一致(false); 目前只有播放队列面板打开它
+    // (拖拽条是 route 自己画的, 面板长到顶时得避开状态栏, 见 queue_sheet_controller)
     useSafeArea: useSafeArea,
     barrierLabel: l10n.scrimLabel,
     barrierOnTapHint: l10n.scrimOnTapHint(l10n.bottomSheetLabel),

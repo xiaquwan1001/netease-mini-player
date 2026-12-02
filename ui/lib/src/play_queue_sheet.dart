@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'rust/api_all.dart' as rust;
 
 import 'package:material_ui/material_ui.dart';
@@ -5,12 +7,33 @@ import 'package:flutter/services.dart' show HapticFeedback;
 
 import 'app_sheet.dart';
 import 'layout.dart'
-    show kCardRowPadding, kQueueRowExtent, kRowTitleGap, rowExtentFor;
+    show
+        AppMetrics,
+        kCardRowPadding,
+        kQueueRowExtent,
+        kRowTitleGap,
+        rowExtentFor;
 import 'platform_is.dart' show isAndroidPlatform;
 import 'queue.dart';
 import 'sheet_header.dart';
 import 'song_tile.dart' show SongTitleWithBadges;
 import 'toast.dart' show showUndoToast;
+
+// 面板高度口径用到的三个常量(见 build 里的「高度内容驱动」注记)。
+
+/// 面板标题区占掉的竖向空间: `SheetHeader` 在 1.0 字号下的高(52, 见
+/// sheet_header.dart 的 `minHeight: 52`)+ 下面那条 `Divider(height: 1)` = 53。
+///
+/// 算面板高度时必须用同一个数, 否则算出来的面板高会和真实内容差几 dp ——
+/// 差多少就又是一条黑带。
+const double _kChromeHeight = 53;
+
+/// 队列列表自身的底部 padding。内容高与列表布局共用这一个数(理由同上)。
+const double _kListBottomPadding = 8;
+
+/// 面板高度下限: 空队列提示(2 行文字 + 24 内边距)与单行队列要放得下。
+/// 内容高由行数决定, 没有下限时 0 首/1 首的面板会被压成一条缝。
+const double _kMinPanelHeight = 160;
 
 /// 当前播放队列面板(播放条上的 Icons.queue_music 打开)。
 ///
@@ -294,177 +317,210 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
     // 根 ScaffoldMessenger 的 SnackBar 画在面板**底下**的页面里(400x800 实测落在
     // y=740~800, 正好被面板盖死), 左滑删除的撤销条就完全看不见。自带一层后
     // 撤销条浮在面板内部(悬浮条本来就不占体高度, 面板尺寸不变)。
-    return ScaffoldMessenger(
-      child: Scaffold(
-        // 面板自己的背景/圆角由 ModalBottomSheet 的 Material 画, 这里只当宿主
-        backgroundColor: Colors.transparent,
-        body: SizedBox(
-          height: MediaQuery.of(context).size.height * 0.6,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                // 8 而不是 12: 标题行与下面列表的左右边缘对齐(列表行 4dp + 图标内缩)
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: SheetHeader(
-                  // 单行标题(不放 subtitle): 队列面板在 300dp/矮视口下高度很紧,
-                  // 双行标题会顶出 2px 纵向溢出(见 narrow_width_audit_test)
-                  title: '当前播放队列',
-                  // 标题区曾被行尾挤成"当前播…"(用户 2026-11-15 截图)。
-                  // 三处一起收: 计数降字号 + 动作按钮收到 40dp(见 [_SheetIconButton])
-                  // + 标题栏横向留白 12→8。只改其中一处仍会截断, 所以三条都在这里。
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        // '共 N 首' → 'N 首': 大字号下「共」和一个空格要吃掉 ~33dp,
-                        // 正好是 6 字标题是否被截断的那一段(1.5× / 360dp 实测)。
-                        '${_items.length} 首',
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      if (_items.isNotEmpty && widget.onClear != null)
-                        _SheetIconButton(
-                          icon: Icons.delete_sweep_outlined,
-                          tooltip: '清空队列',
-                          onPressed: _confirmClear,
-                        ),
-                      // 「定位当前播放歌曲」: 长队列里当前项常在屏幕外, 以前只能自己往下翻。
-                      // 位置在「清空」**后面**(用户 2026-11-18 指定), 无当前项时置灰。
-                      if (_items.isNotEmpty)
-                        _SheetIconButton(
-                          icon: Icons.my_location,
-                          tooltip: '定位当前播放歌曲',
-                          onPressed: _index < 0
-                              ? null
-                              : () => _scrollToCurrent(),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: _items.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text(
-                            '播放队列是空的\n在列表里点一首歌就会入队',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.bodyMedium?.copyWith(
+    //
+    // 高度口径(2026-12-02 真机回归): 定高必须包在 Scaffold **外面**。
+    // 以前那个“0.6 屏高”的定高盒子是 Scaffold 的 body —— Scaffold 自己按
+    // `constraints.biggest` 撑满 bottom sheet 给的 loose 约束(实测 362x797 上
+    // sheet 高 797、body 只有 478), 于是 route 画的拖拽条被钉在屏幕最顶(顶到状态栏/
+    // 前摄像头), 内容又顶对齐, 面板下方留一条空面板(用户截图里进度条上方那条黑带)。
+    // 这正是 `app_sheet.dart` 里 [SheetMessenger] 注记的那条硬伤: "Scaffold 必须放在
+    // 定高容器里", 队列面板当时写在相反的顺序上。
+    //
+    // 高度**内容驱动**(2026-12-02 自适应留白): 以前是死板的 0.6 屏高, 6 首队列在
+    // 362x797 上留 129dp 纯黑、800x1280 平板上留 419dp(屏高 33%)。现在交给
+    // [AppMetrics.sheetHeightFor]: 内容高(标题栏 + 分割线 + 行数 × 行高)决定, 只有
+    // 队列长到超过 0.6 屏时才退回比例上限 ⇒ 长队列几何不变, 只有短队列收身。
+    // 再与宿主给的约束取小(横屏/矮窗口/以后若有调用点自己定高), 面板跟着变矮、
+    // 列表一起变; 定高盒仍包住 Scaffold(见上), 列表才能吃满面板。
+    final metrics = AppMetrics.of(context);
+    final contentHeight =
+        _kChromeHeight + _kListBottomPadding + _items.length * extent;
+    final target = metrics.sheetHeightFor(
+      contentHeight: contentHeight,
+      minHeight: _kMinPanelHeight,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final height = constraints.hasBoundedHeight
+            ? math.min(constraints.maxHeight, target)
+            : target;
+        return SizedBox(
+          height: height,
+          child: ScaffoldMessenger(
+            child: Scaffold(
+              // 面板自己的背景/圆角由 ModalBottomSheet 的 Material 画, 这里只当宿主
+              backgroundColor: Colors.transparent,
+              body: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    // 8 而不是 12: 标题行与下面列表的左右边缘对齐(列表行 4dp + 图标内缩)
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: SheetHeader(
+                      // 单行标题(不放 subtitle): 队列面板在 300dp/矮视口下高度很紧,
+                      // 双行标题会顶出 2px 纵向溢出(见 narrow_width_audit_test)
+                      title: '当前播放队列',
+                      // 标题区曾被行尾挤成"当前播…"(用户 2026-11-15 截图)。
+                      // 三处一起收: 计数降字号 + 动作按钮收到 40dp(见 [_SheetIconButton])
+                      // + 标题栏横向留白 12→8。只改其中一处仍会截断, 所以三条都在这里。
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            // '共 N 首' → 'N 首': 大字号下「共」和一个空格要吃掉 ~33dp,
+                            // 正好是 6 字标题是否被截断的那一段(1.5× / 360dp 实测)。
+                            '${_items.length} 首',
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
                               color: scheme.onSurfaceVariant,
                             ),
                           ),
-                        ),
-                      )
-                    : ReorderableListView.builder(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        scrollController: _scroll,
-                        // 定高行: 「定位当前曲目」靠 index × 行高算偏移, 也顺带收掉行间空白
-                        // (用户 2026-11-18: 队列行间距过大 —— 基准 56 → 48, 见 kQueueRowExtent)
-                        itemExtent: extent,
-                        // 拖拽手柄只在自己的行上(整行长按不再有动作: 移除只保留左滑,
-                        // 与左滑重复的垃圾桶按钮 + 二次确认已于 2026-11-18 移除)
-                        buildDefaultDragHandles: false,
-                        itemCount: _items.length,
-                        // onReorderItem 已按"移除后"修正过 newIndex, 直接用;
-                        // (旧的 onReorder 是"插入到该下标之前", 需自己 to>from ? to-1 : to)
-                        onReorderItem: _move,
-                        itemBuilder: (context, i) {
-                          final song = _items[i];
-                          final current = i == _index;
-                          return Dismissible(
-                            key: _keys[i],
-                            direction: DismissDirection.endToStart,
-                            background: Container(
-                              color: scheme.errorContainer,
-                              alignment: Alignment.centerRight,
-                              padding: const EdgeInsets.only(right: 20),
-                              child: Icon(
-                                Icons.delete_outline,
-                                color: scheme.onErrorContainer,
-                              ),
+                          if (_items.isNotEmpty && widget.onClear != null)
+                            _SheetIconButton(
+                              icon: Icons.delete_sweep_outlined,
+                              tooltip: '清空队列',
+                              onPressed: _confirmClear,
                             ),
-                            onDismissed: (_) => _dismissAt(context, i),
-                            child: ListTile(
-                              dense: true,
-                              selected: current,
-                              // 行铺满: 序号贴左 4dp、拖拽手柄贴右 4dp,
-                              // 中间(歌名+徽标)因此多出 ~34dp(用户 2026-11-15:
-                              // "数字序号左移、删除和移动 icon 右移, 为中间内容腾空间")。
-                              // 与 SongTile 用同一套 token: 不再出现 16+28+16+76 的
-                              // 四段固定留白。
-                              contentPadding: kCardRowPadding,
-                              horizontalTitleGap: kRowTitleGap,
-                              leading: SizedBox(
-                                // token-ok: 队列序号列宽(两位数字 + 播放图标)的内容宽度
-                                width: 28,
-                                child: Center(
-                                  child: current
-                                      ? Icon(
-                                          Icons.volume_up,
-                                          size: 18,
-                                          color: scheme.primary,
-                                        )
-                                      : Text(
-                                          '${i + 1}',
-                                          style: theme.textTheme.labelSmall
-                                              ?.copyWith(color: scheme.outline),
-                                        ),
-                                ),
-                              ),
-                              // 歌名 + VIP/付费/无版权标记(VIP 之前在这里完全看不到)
-                              title: SongTitleWithBadges(
-                                song: song,
-                                marquee: true,
-                                style: current
-                                    ? TextStyle(
-                                        color: scheme.primary,
-                                        fontWeight: FontWeight.w600,
-                                      )
-                                    : null,
-                              ),
-                              subtitle: Text(
-                                song.artist,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              // 行尾只剩拖拽手柄: 「从队列移除」的垃圾桶与二次确认已删除
-                              // (与左滑删除功能重复, 用户 2026-11-18)
-                              trailing: ReorderableDragStartListener(
-                                index: i,
-                                child: Padding(
-                                  // 拖拽手柄贴到行右边缘(触控区由行高决定)
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                    vertical: 10,
-                                  ),
-                                  child: Icon(
-                                    Icons.drag_handle,
-                                    size: 20,
-                                    color: scheme.outline,
-                                  ),
-                                ),
-                              ),
-                              onTap: () {
-                                // 面板自己先跟着切(独立/常开使用时一致; 宿主一般会顺手关掉面板)
-                                setState(() => _index = i);
-                                widget.onSelect(song);
-                              },
+                          // 「定位当前播放歌曲」: 长队列里当前项常在屏幕外, 以前只能自己往下翻。
+                          // 位置在「清空」**后面**(用户 2026-11-18 指定), 无当前项时置灰。
+                          if (_items.isNotEmpty)
+                            _SheetIconButton(
+                              icon: Icons.my_location,
+                              tooltip: '定位当前播放歌曲',
+                              onPressed: _index < 0
+                                  ? null
+                                  : () => _scrollToCurrent(),
                             ),
-                          );
-                        },
+                        ],
                       ),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: _items.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(
+                                '播放队列是空的\n在列表里点一首歌就会入队',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          )
+                        : ReorderableListView.builder(
+                            padding: const EdgeInsets.only(
+                              bottom: _kListBottomPadding,
+                            ),
+                            scrollController: _scroll,
+                            // 定高行: 「定位当前曲目」靠 index × 行高算偏移, 也顺带收掉行间空白
+                            // (用户 2026-11-18: 队列行间距过大 —— 基准 56 → 48, 见 kQueueRowExtent)
+                            itemExtent: extent,
+                            // 拖拽手柄只在自己的行上(整行长按不再有动作: 移除只保留左滑,
+                            // 与左滑重复的垃圾桶按钮 + 二次确认已于 2026-11-18 移除)
+                            buildDefaultDragHandles: false,
+                            itemCount: _items.length,
+                            // onReorderItem 已按"移除后"修正过 newIndex, 直接用;
+                            // (旧的 onReorder 是"插入到该下标之前", 需自己 to>from ? to-1 : to)
+                            onReorderItem: _move,
+                            itemBuilder: (context, i) {
+                              final song = _items[i];
+                              final current = i == _index;
+                              return Dismissible(
+                                key: _keys[i],
+                                direction: DismissDirection.endToStart,
+                                background: Container(
+                                  color: scheme.errorContainer,
+                                  alignment: Alignment.centerRight,
+                                  padding: const EdgeInsets.only(right: 20),
+                                  child: Icon(
+                                    Icons.delete_outline,
+                                    color: scheme.onErrorContainer,
+                                  ),
+                                ),
+                                onDismissed: (_) => _dismissAt(context, i),
+                                child: ListTile(
+                                  dense: true,
+                                  selected: current,
+                                  // 行铺满: 序号贴左 4dp、拖拽手柄贴右 4dp,
+                                  // 中间(歌名+徽标)因此多出 ~34dp(用户 2026-11-15:
+                                  // "数字序号左移、删除和移动 icon 右移, 为中间内容腾空间")。
+                                  // 与 SongTile 用同一套 token: 不再出现 16+28+16+76 的
+                                  // 四段固定留白。
+                                  contentPadding: kCardRowPadding,
+                                  horizontalTitleGap: kRowTitleGap,
+                                  leading: SizedBox(
+                                    // token-ok: 队列序号列宽(两位数字 + 播放图标)的内容宽度
+                                    width: 28,
+                                    child: Center(
+                                      child: current
+                                          ? Icon(
+                                              Icons.volume_up,
+                                              size: 18,
+                                              color: scheme.primary,
+                                            )
+                                          : Text(
+                                              '${i + 1}',
+                                              style: theme.textTheme.labelSmall
+                                                  ?.copyWith(
+                                                    color: scheme.outline,
+                                                  ),
+                                            ),
+                                    ),
+                                  ),
+                                  // 歌名 + VIP/付费/无版权标记(VIP 之前在这里完全看不到)
+                                  title: SongTitleWithBadges(
+                                    song: song,
+                                    marquee: true,
+                                    style: current
+                                        ? TextStyle(
+                                            color: scheme.primary,
+                                            fontWeight: FontWeight.w600,
+                                          )
+                                        : null,
+                                  ),
+                                  subtitle: Text(
+                                    song.artist,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  // 行尾只剩拖拽手柄: 「从队列移除」的垃圾桶与二次确认已删除
+                                  // (与左滑删除功能重复, 用户 2026-11-18)
+                                  trailing: ReorderableDragStartListener(
+                                    index: i,
+                                    child: Padding(
+                                      // 拖拽手柄贴到行右边缘(触控区由行高决定)
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                        vertical: 10,
+                                      ),
+                                      child: Icon(
+                                        Icons.drag_handle,
+                                        size: 20,
+                                        color: scheme.outline,
+                                      ),
+                                    ),
+                                  ),
+                                  onTap: () {
+                                    // 面板自己先跟着切(独立/常开使用时一致; 宿主一般会顺手关掉面板)
+                                    setState(() => _index = i);
+                                    widget.onSelect(song);
+                                  },
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

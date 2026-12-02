@@ -226,6 +226,12 @@ class QueueSheetController extends ChangeNotifier {
     final navigator = Navigator.of(context);
     final route = buildAppSheetRoute<void>(
       context: context,
+      // route 级安全区(2026-12-02 真机回归): 拖拽条是 **route 自己**画的
+      // (`BottomSheet` 在 builder 之外再包一层 Stack + _DragHandle), 所以 builder 里的
+      // `SafeArea` 管不到它 —— 面板长到顶时那条拖拽条就顶在状态栏/前摄像头下面。
+      // 开 useSafeArea 后 sheet 的可用区从 `padding.top` 下沿算起, route 画的拖拽条
+      // 落不进状态栏。只开这一条 route: 登录弹层等其它面板的几何零变化。
+      useSafeArea: true,
       builder: (sheetContext) => SafeArea(
         child: PlayQueueSheet(
           items: queue.items,

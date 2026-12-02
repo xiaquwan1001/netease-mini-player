@@ -74,6 +74,17 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
+/// 播放条上"开浮层"的前置动作: 先收掉在场的浮层, 保证**同一时刻最多一层**。
+///
+/// 为什么播放条要单独一道: 它挂在根 Overlay(Navigator 之外, 见 app_shell.dart 的
+/// `PlayerBarHost`), 浮层开着时队列键/右键仍然可点 —— 直接开就会叠出第二层,
+/// 关掉上层会"露出旧面板", 用户常以为点错了(2026-12-02 P2-2)。
+///
+/// 队列面板自己开着时的「再点=收起」不归这里([QueueSheetController.open] 判 `_open`) ——
+/// 先收再开会把"收起"变成"关一条再开一条", 多了 300ms 的重复入场动画。
+/// 返回是否真的收了浮层(排查/测试用)。
+bool dismissPopupsBeforePlayerBarPopup() => dismissAllPopups() > 0;
+
 class _HomePageState extends State<HomePage> {
   final _controller = TextEditingController();
   final _playback = Playback();
@@ -318,12 +329,10 @@ class _HomePageState extends State<HomePage> {
       }),
       onSeekChanging: (v) => setState(() => _dragMs = v),
       onSeekEnd: _seekTo,
-      // 首页被压住时先回首页再展开歌词: 否则切换的是看不见的那一页,
-      // 用户只会觉得"点了没反应"
+      // 首页被压住 / 浮层开着时先回到"干净的首屏"再展开歌词: 否则切换的是看不见的
+      // 那一层, 用户只会觉得"点了没反应"
       onToggleLyrics: () {
-        if (pageDepth.value > 1) {
-          Navigator.of(context).popUntil((route) => route.isFirst);
-        }
+        _revealHomeView();
         _lyric.toggle();
       },
       // 播放条封面点击 = 在「歌词 ⇄ 封面」两面之间切换(用户 2026-11-19 口径:
@@ -331,9 +340,7 @@ class _HomePageState extends State<HomePage> {
       // 未显示时先显示面板 —— 面板按记忆面初始化, 所以先把记忆面翻成相反的一面。
       // 歌词按钮(onToggleLyrics)语义不变, 仍然是"展开/收起歌词"。
       onOpenDetail: () {
-        if (pageDepth.value > 1) {
-          Navigator.of(context).popUntil((route) => route.isFirst);
-        }
+        _revealHomeView();
         final next = oppositeDetailFace(_detailFace.value);
         _detailFace.value = next;
         // 播放条点封面同样算"用户切面" ⇒ 写回记忆面(否则重启后回到旧的那一面)
@@ -345,13 +352,23 @@ class _HomePageState extends State<HomePage> {
       onPrevious: _previous,
       onNext: _next,
       onCycleMode: _queueUI.cycleMode,
-      onOpenQueue: _queueUI.open,
+      // 同一时刻**最多一层浮层**(P2-2): 播放条挂在根 Overlay(Navigator 之外),
+      // 面板/对话框开着时队列键仍然可点 —— 不设防就会叠出第二层(关掉上层会
+      // "露出旧面板", 用户常以为点错了)。
+      // 队列自己开着时交给 controller 的「再点=收起」([QueueSheetController.open]);
+      // 这里不再先收, 否则会把它一起关掉再重开一条新的入场动画。
+      onOpenQueue: () {
+        if (!_queueUI.isOpen) dismissPopupsBeforePlayerBarPopup();
+        _queueUI.open();
+      },
       // 播放条右键 = 当前曲目的「歌曲操作」菜单: 与列表行右键/行尾「...」同一个
       // 面板(`showSongActionsSheet` + 现成的动作宿主), 不另写菜单；
       // source 跟着当前队列来源(决定「不感兴趣」等项是否出现)。
+      // 同上一条(最多一层浮层): 先收掉在场的浮层, 再开自己这一层。
       onMenu: () {
         final song = _current;
         if (song == null) return;
+        dismissPopupsBeforePlayerBarPopup();
         showSongActionsSheet(
           context,
           song,
@@ -535,6 +552,23 @@ class _HomePageState extends State<HomePage> {
     searchActive: _searchActive,
   );
 
+  /// 切"首页内视图"(歌词/封面详情面、搜索页)之前的一次清屏: 退全屏页 + 收掉**所有**浮层。
+  ///
+  /// 为什么浮层也得收: 详情面是**首页内换页**(`_lyric` / `_detailFace`), 不是 route。
+  /// 队列面板/登录弹层这类 modal 浮层一压在上面, 换页只发生在它们**底下** —— 而播放条
+  /// 挂在根 Overlay(Navigator 之外), 浮层开着时仍可点 ⇒ 用户看到的是"点封面/歌词键
+  /// 画面不动"(2026-12-02 真机反馈)。
+  ///
+  /// 口径: 收的是**全部**浮层, 不只是"播放条下面那一层"—— 播放条上这一下表达的是
+  /// "我要看那个视图", 与切 tab 同一口径(干净的新视图); 遮罩本来就盖着页面, 留着
+  /// 任何一层都只会让这次点击看起来没生效。
+  void _revealHomeView() {
+    if (pageDepth.value > 1) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
+    dismissAllPopups();
+  }
+
   /// 桌面 Ctrl+F / `/` 的落点: 把用户送到搜索框(2026-11-26 审查, 用户拍板要做)。
   ///
   /// 顺序 = "干净地回到搜索页": 先退全屏页(否则聚焦的是看不见的那一页), 再收掉浮层
@@ -542,10 +576,7 @@ class _HomePageState extends State<HomePage> {
   /// [_onTabSelected] 自己 early return, 不会平白清空搜索结果), 最后聚焦输入框。
   void _focusSearch() {
     if (!mounted) return;
-    if (pageDepth.value > 1) {
-      Navigator.of(context).popUntil((route) => route.isFirst);
-    }
-    dismissAllPopups();
+    _revealHomeView();
     if (_lyric.visible) _lyric.collapse();
     if (_tab != 0) _onTabSelected(0);
     _searchFocus.requestFocus();
@@ -1145,6 +1176,11 @@ class _HomePageState extends State<HomePage> {
     if (isDesktopPlatform && pageDepth.value > 1) {
       Navigator.of(context).popUntil((route) => route.isFirst);
     }
+    // 点 tab = 回到该 tab 的**干净视图**, 点**当前** tab 也算(2026-12-02 P2-1):
+    // 浮层不进 `pageDepth`(它恒为 1), 所以收浮层必须在这句早退**之前** ——
+    // 否则队列面板/登录弹层开着时点当前 tab 什么都不发生, 用户读成"点导航没反应"。
+    // 同 tab 只收浮层: 下面的早退保证 tab 内状态(搜索结果/错误/歌词面)不被重建。
+    dismissAllPopups();
     if (_tab == index) return;
     // 切 tab = 一个"干净的新视图": 收掉**所有**浮层(底部面板 / 对话框)。
     //
@@ -1153,8 +1189,8 @@ class _HomePageState extends State<HomePage> {
     // (`dismissLoginSheet()` + `_queueUI.close()`), 只补了 2 类 —— 歌曲动作面板 /
     // 收藏到歌单 / 分享面板 / 关注页艺人筛选 / 更新弹窗 都还挂着。
     // 现在只有一个入口: 按 NavigatorObserver 的浮层登记表逐条摘除
-    // (见 app_shell.dart 的 dismissAllPopups / popup_routes.dart)。
-    dismissAllPopups();
+    // (见 app_shell.dart 的 dismissAllPopups / popup_routes.dart); 调用已提到上面的
+    // 早退之前, 同 tab 与换 tab 共用同一次。
     // 右栏详情属于"上一屏的左栏": 切 tab 等于换一个干净视图, 右栏一并清掉
     // (与收浮层同一个语义 —— 否则右栏会挂在新 tab 上, 左栏却已经不是它的列表)
     closeDetailPane();
