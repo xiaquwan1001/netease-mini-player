@@ -12,6 +12,7 @@ import 'update_checker.dart' show compareVersions;
 ///
 /// 发版时在这里加一条即可; 没有条目的版本不显示公告(不是每个 patch 都值得说)。
 const Map<String, List<String>> kReleaseHighlights = <String, List<String>>{
+  'v0.45.7': <String>['安卓图标改用自适应图标: 圆形/方形/水滴形启动器都能正常裁切, 不再把绿色方图周围裁出黑边或压扁'],
   'v0.45.6': <String>[
     '播放条底部按钮重新排过: 播放键回到正中间, 左右两侧是上一首/下一首, 最右边是播放列表',
     '播放条不再一边挤一边空: 封面与各个按钮按等宽槽位均匀分开, 手机上不再出现中间一大片空白',
