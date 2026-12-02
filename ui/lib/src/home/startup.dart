@@ -92,6 +92,12 @@ class HomeStartup {
   /// 已经弹过更新提示的版本 tag(同一次运行只弹一次, 避免重复打扰)
   String? _promptedUpdateTag;
 
+  /// 因为"有浮层在场"被推迟的更新提示所挂的一次性重试(见 [onUpdatePrompt]).
+  ///
+  /// 非 null = 监听已挂在 `modalRouteOpen` 上, 收浮层时经它把提示补上;
+  /// 重复调用 [onUpdatePrompt] 不会挂第二条。
+  VoidCallback? _updatePromptRetry;
+
   /// 播放参数变化时才真的调 FFI(设置页里每拖一格 Slider 都会 notifyListeners)
   AudioTuningRequest? _lastTuning;
   int? _lastCacheLimitMb;
@@ -238,10 +244,19 @@ class HomeStartup {
   }
 
   /// 启动自动检查发现新版本时的弹窗(每天/每周/每月由 AppSettings 决定)。
+  ///
+  /// 用户**正在用**浮层(队列面板/登录弹层/歌曲操作…)时先不弹(2026-12-02 P3-6):
+  /// 这条提示不是用户主动要求的, 压在面板上只会叠成两层并打断手里的事。
+  /// 推迟而不是丢弃: `pendingPrompt` 槽位保持原值(值没变 ⇒ 不会重复通知),
+  /// 挂一次性监听等 `modalRouteOpen` 落回 false, 再走一遍本方法。
   void onUpdatePrompt() {
     final info = UpdateCheckHost.pendingPrompt.value;
     if (info == null || !info.isNewer) return;
     if (info.latest == _promptedUpdateTag) return;
+    if (modalRouteOpen.value) {
+      _retryUpdatePromptWhenPopupsClose();
+      return;
+    }
     _promptedUpdateTag = info.latest;
     // 立即清掉, 避免同一次通知重入; 红点仍由 pendingUpdate 维护。
     UpdateCheckHost.pendingPrompt.value = null;
@@ -250,6 +265,23 @@ class HomeStartup {
       if (!isMounted()) return;
       await showUpdateDialog(contextOf(), info);
     });
+  }
+
+  /// 等浮层收干净再弹一次更新提示(只挂一条, 页面没了就只摘监听)。
+  void _retryUpdatePromptWhenPopupsClose() {
+    if (_updatePromptRetry != null) return;
+    void retry() {
+      // 收掉一层后用户又开了一层: 继续等这一次(监听还挂着)
+      if (modalRouteOpen.value) return;
+      modalRouteOpen.removeListener(retry);
+      _updatePromptRetry = null;
+      // 页面已销毁: 提示留在槽位里, 下次启动/下次检查自然会再走一遍
+      if (!isMounted()) return;
+      onUpdatePrompt();
+    }
+
+    _updatePromptRetry = retry;
+    modalRouteOpen.addListener(retry);
   }
 
   void onAudioSettingsChanged() {
