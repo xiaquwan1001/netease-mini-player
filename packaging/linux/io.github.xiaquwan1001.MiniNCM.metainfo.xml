@@ -28,7 +28,17 @@
   <!-- launchable 必须指向真实装上的 .desktop 文件名(P-18 后半: 文件名 = 本 <id>.desktop,
        与 ui/linux/CMakeLists.txt 的 APPLICATION_ID / g_set_prgname 的 WM_CLASS 同一个串)。 -->
   <launchable type="desktop-id">io.github.xiaquwan1001.MiniNCM.desktop</launchable>
+  <!-- 图标两条腿, 各自解决一半(2026-12-02 用户口径: 现象是**双击 .deb 预览**时安装器 GUI 没图标):
+       · stock: 名字 = .desktop 的 Icon= = hicolor 里的文件名(minincm)。装包后 DE 的
+         图标主题/任务栏走这一条(hicolor/256x256/apps/minincm.png + build-deb.sh 生成的
+         DEBIAN/postinst 刷图标缓存)。
+       · remote: 按 AppStream 规范, **未安装的组件只有 remote 图标可消费**(图标此刻还没落到
+         系统图标主题里, 本地路径无处可查)⇒ 包安装器/软件中心的"装前预览"只能从 URL 取图。
+         指向**本仓库里同一份 PNG**(发布前会随 tag 一起变), 不引入第二个图标资产。
+       不要改成 type="local"/"cached": 实测 appstreamcli 1.1.2 对 metainfo 里这两种类型直接
+       报 `metainfo-invalid-icon-type`(校验失败)。 -->
   <icon type="stock">minincm</icon>
+  <icon type="remote" width="256" height="256" scale="100">https://raw.githubusercontent.com/xiaquwan1001/netease-mini-player/main/packaging/linux/minincm.png</icon>
   <url type="homepage">https://github.com/xiaquwan1001/netease-mini-player</url>
   <url type="bugtracker">https://github.com/xiaquwan1001/netease-mini-player/issues</url>
   <url type="vcs-browser">https://github.com/xiaquwan1001/netease-mini-player</url>

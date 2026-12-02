@@ -111,6 +111,52 @@ Keywords[zh_CN]=音乐;网易云;播放器;
 StartupWMClass=${APPID}
 DESKTOP
 
+# 断言: .desktop 的 Icon= 必须能在本包里按文件名解析到(P-19 同口径 — 三者任一改名
+# 而另两处没跟, 装上也只是一块空白图标, 而流水线照样全绿).
+ICON_NAME=minincm
+grep -qx "Icon=${ICON_NAME}" "$PKG/usr/share/applications/${APPID}.desktop" || {
+  echo "ERROR: .desktop 里没有 Icon=${ICON_NAME}" >&2; exit 1; }
+for ICON_PATH in "usr/share/icons/hicolor/256x256/apps/${ICON_NAME}.png" "usr/share/pixmaps/${ICON_NAME}.png"; do
+  [ -f "$PKG/${ICON_PATH}" ] || { echo "ERROR: 缺少图标 ${ICON_PATH}(与 Icon=${ICON_NAME} 不一致)" >&2; exit 1; }
+done
+
+# 装前预览图标(metainfo 的 `<icon type="remote">`, 包安装器/软件中心看未安装包时**只有**这一条能用):
+# URL 指回仓库里的 PNG, 所以必须断言那个仓库内路径真的存在 —— 否则流水线全绿而预览是个 404 空图。
+REMOTE_ICON=$(sed -n 's|^.*<icon type="remote"[^>]*>\(https://raw\.githubusercontent\.com[^<]*\)</icon>.*$|\1|p' "$ROOT/packaging/linux/$APPID.metainfo.xml" | head -1)
+[ -n "$REMOTE_ICON" ] || {
+  echo "ERROR: metainfo 里没有 <icon type=\"remote\">(双击 .deb 预览就没图标)" >&2; exit 1; }
+# 去掉 scheme/host/owner/repo/**分支** 五段(切 ?/- 后的第 7 段起才是仓库内路径)
+REMOTE_REPO_PATH=$(printf '%s' "$REMOTE_ICON" | cut -d/ -f7-)
+[ -f "$ROOT/$REMOTE_REPO_PATH" ] || {
+  echo "ERROR: metainfo 的 remote 图标指向仓库内不存在的文件: $REMOTE_ICON -> $REMOTE_REPO_PATH" >&2; exit 1; }
+
+# 图标缓存刷新(DEBIAN/postinst, 0755).
+# 用户反馈「deb 装完看不到图标」: 包里的图标本体、文件名与 .desktop 的 Icon=minincm
+# 已经对得上(hicolor/256x256/apps/minincm.png + pixmaps/minincm.png), 缺的是装完后让
+# 图标主题库重新扫一遍 —— 没有这一步, 已经启动过的 DE 会话仍按旧缓存找图标.
+# Debian 系的 hicolor-icon-theme 有 `interest-noawait /usr/share/icons/hicolor` trigger,
+# 会自己跑 gtk-update-icon-cache(本机实测 icon-theme.cache 里已有 minincm), 所以这段是
+# **幂等兜底**: 每个命令都 command -v 判存在 + `|| true`, 不会挡住 configure.
+cat > "$PKG/DEBIAN/postinst" <<'POSTINST'
+#!/bin/sh
+# 由 packaging/linux/build-deb.sh 生成, 不要手改.
+set -e
+
+if [ "$1" = "configure" ]; then
+  if command -v update-icon-caches >/dev/null 2>&1; then
+    update-icon-caches /usr/share/icons/hicolor || true
+  elif command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -f -t /usr/share/icons/hicolor || true
+  fi
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications || true
+  fi
+fi
+
+exit 0
+POSTINST
+chmod 0755 "$PKG/DEBIAN/postinst"
+
 # 依赖: Flutter Linux 桌面壳 + 音频(ALSA) + 压缩解码 + D-Bus(secret-service 凭据后端, keyring)
 #
 # libayatana-appindicator3-1 放在 Recommends 而不是 Depends: runner 是**运行期 dlopen**
