@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../adaptive_text.dart';
 import '../app_sheet.dart';
 import '../async_view.dart';
+import '../layout.dart' show AppMetrics;
 import '../net_retry.dart' show friendlyError;
 import '../rust/api_all.dart' as rust;
 import '../section_header.dart';
@@ -14,6 +15,12 @@ import '../toast.dart' show showToast;
 
 /// 本页展示判定视图的能力标签(与 `ncm_provider::Capability::as_str` 同一份字符串)。
 const List<String> _routeCaps = ['songUrl', 'search'];
+
+/// 插件导入对话框里「正文之外」的竖向预算: 标题行 + 按钮行 + 上下留白。
+///
+/// token-ok: 这是"键盘之上留给正文的高度预算", 不是间距 token(不进 layout.dart 的
+/// 间距集合)。
+const double _kImportDialogChrome = 120;
 
 /// 路由表里的一项: 稳定标签 + 展示名 + 一句解释。
 typedef _RouteOption = ({String mode, String title, String? subtitle});
@@ -978,14 +985,14 @@ class _ImportPluginDialogState extends State<_ImportPluginDialog> {
       title: const Text('导入音源插件'),
       content: ConstrainedBox(
         // 长表单(5 个单行输入 + 6~12 行脚本正文)不封顶时对话框顶出屏幕, 键盘弹出后
-        // 「导入」整行被压在键盘下面(审查 P1-3)。120 = 标题 + 按钮行 + 上下留白的预算,
-        // token-ok: 这是“键盘之上留给正文的高度预算”, 不是间距 token。
+        // 「导入」整行被压在键盘下面(审查 P1-3)。`_kImportDialogChrome` = 标题 + 按钮行
+        // + 上下留白的预算; 上限取 AppMetrics 的屏幕可用高(屏高 − 系统竖向内缩 −
+        // 键盘)再减这个预算 —— 形状与改动前一致, 只是不再自己碰 `size.height`, 并且
+        // 3 键导航/横屏时会跟着让位。
         constraints: BoxConstraints(
           maxHeight: math.max(
             160.0,
-            MediaQuery.sizeOf(context).height -
-                MediaQuery.viewInsetsOf(context).bottom -
-                120,
+            AppMetrics.of(context).screenAvailHeight - _kImportDialogChrome,
           ),
         ),
         child: SingleChildScrollView(

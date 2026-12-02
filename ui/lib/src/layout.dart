@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, immutable;
 import 'package:material_ui/material_ui.dart';
 
 import 'app_settings.dart';
@@ -217,10 +217,8 @@ const double kQueueRowExtent = 48;
 ///
 /// 只在 `itemExtent` / 需要按行数算滚动偏移的地方用; 普通 `ListView`(不设
 /// itemExtent)让行自己撑高即可, 不需要缩放。
-double rowExtentFor(BuildContext context, [double base = kRowExtent]) {
-  final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
-  return base * scale;
-}
+double rowExtentFor(BuildContext context, [double base = kRowExtent]) =>
+    AppMetrics.of(context).rowExtent(base);
 
 // ───────────────────────────────────────────────────────────────────────────
 // 列表行的纵向口径(列表行审计 C 级 · 纵向 pitch, 2026-11-17)
@@ -719,3 +717,215 @@ const double kTextScaleSliderTrackHeight = 4;
 double textScaleSliderEndInset(double thumbRadius) =>
     math.max(kTextScaleSliderOverlayRadius, thumbRadius) +
     kTextScaleSliderTrackHeight / 2;
+
+// ───────────────────────────────────────────────────────────────────────────
+// 自适应留白 AppMetrics(2026-12-02 · 设计稿 `.pi/plans/adaptive-metrics-20261202.md`)
+//
+// 用户投诉「很多地方黑边上下比视觉元素还多」的根因**不是**页面 padding(顶 8 + 底 24
+// 在 362x797 上只占屏高 4%), 而是**按屏高百分比定高的面板族**(`size.height * 0.6/0.75`):
+// 内容比百分比短, 多出来的就是一整条黑带, 而且随屏幕变高线性增长 —— 800x1280 平板上
+// 6 首队列 `0.6H = 768` 而内容只要 349 ⇒ **419dp 纯黑 = 屏高 33%**。
+// 参考项目(PiliPlus)的做法是「内容驱动 + min(可用, 固定上限)」, 所以这里收两个入口:
+//   · 面板高度 = [sheetHeightFor](内容高 → 比例上限 → 可用高, 三段夹取);
+//   · 页面呼吸量 = 屏高的**亚线性**曲线(sqrt + clamp, 锚点 800dp = 旧常量)。
+//
+// 呼吸量曲线(改之前先读这段算式):
+//
+//      scale(H)            = sqrt(max(1, H / 800))          // 锚点 800dp
+//      pageTopInset        = clamp(round(8  * scale),  8, 16)
+//      listBottomBreathing = clamp(round(24 * scale), 24, 40)
+//      sectionGap          = clamp(round(16 * scale), 16, 24)
+//
+//   · **单向** `max(1, …)`: H < 800 时恒等于旧常量 ⇒ 小屏/窄屏(300dp 审计口径)不被挤,
+//     22 张 golden 的视口(360x800 / 300x640 / 1280x720)逐字节不变;
+//   · **sqrt 而不是线性**: 「空得慌」是跟**固定 dp 的元素**比出来的, 线性缩放等于等比
+//     放大 ⇒ 等于没解决投诉; sqrt 让 1280 屏只涨 26%(24→30)而不是 60%;
+//   · **clamp 上限**: 4K 竖屏窗口也不会出现半屏空白。
+//
+// 取用形状: `final m = AppMetrics.of(context); padding: m.pageInsets`。
+// 不做 InheritedWidget —— [MediaQuery.sizeOf] 本身就是 aspect 级依赖, 再包一层只会
+// 多一次通知; 纯函数入口 [fromMediaQuery] 让单测/黄金测试不用 pump widget。
+//
+// **面板一律传已乘过 textScaler 的内容高**(用 [rowExtentFor] 算行高, 不要用基准
+// 48/56): 否则 1.625 字号下面板比内容矮, 最后一行被裁掉 —— 不会报 overflow,
+// 只是"看不见"(设计稿 ④ 记过这条)。算不出内容高的面板传 `double.infinity`,
+// 退回"比例上限与可用高取小"的旧行为。
+// ───────────────────────────────────────────────────────────────────────────
+
+/// 面板顶部拖拽条(route 自己画的 `_DragHandle`)占掉的竖向空间。
+///
+/// 拖拽条在 builder **之外**, 所以面板自己算"能用多高"时必须把它让出来,
+/// 否则面板 + 拖拽条会顶出屏幕(实测 sheet 高 = 面板高 + 48)。
+const double kSheetDragHandleHeight = 48;
+
+/// 面板可用高最多占屏高的多少(再高就连拖拽条都贴到状态栏了)。
+const double kSheetMaxScreenRatio = 0.92;
+
+/// 设备实际尺寸驱动的一组留白/面板高度口径。
+///
+/// 唯一的取用入口是 [of](或测试里的 [fromMediaQuery]); 内部只依赖
+/// `MediaQuery.sizeOf / viewPaddingOf / viewInsetsOf / textScalerOf`。
+@immutable
+class AppMetrics {
+  const AppMetrics._({
+    required this.size,
+    required this.viewPadding,
+    required this.viewInsets,
+    required this.textScaler,
+  });
+
+  /// 纯函数入口: 单测/黄金测试直接喂 [MediaQueryData], 不需要 pump widget。
+  factory AppMetrics.fromMediaQuery(MediaQueryData mq) => AppMetrics._(
+    size: mq.size,
+    viewPadding: mq.viewPadding,
+    viewInsets: mq.viewInsets,
+    textScaler: mq.textScaler,
+  );
+
+  /// 页面内的唯一取用入口。
+  static AppMetrics of(BuildContext context) => AppMetrics._(
+    size: MediaQuery.sizeOf(context),
+    viewPadding: MediaQuery.viewPaddingOf(context),
+    viewInsets: MediaQuery.viewInsetsOf(context),
+    textScaler: MediaQuery.textScalerOf(context),
+  );
+
+  /// 视口逻辑尺寸。
+  final Size size;
+
+  /// 系统竖向内缩(状态栏 / 导航栏 / 手势条), **不随键盘变化**。
+  final EdgeInsets viewPadding;
+
+  /// 键盘等屏幕内输入区的内缩(面板要避开它)。
+  final EdgeInsets viewInsets;
+
+  /// 当前系统字号(含应用内「界面字号」的乘法叠加)。
+  final TextScaler textScaler;
+
+  /// 布局档位(只管"排几栏、导航在哪", 与呼吸量互不调用)。
+  LayoutTier get tier => layoutTierFor(size.width);
+
+  /// 屏高的亚线性系数(见类头的三条算式)。
+  double get _heightScale {
+    final h = size.height;
+    // 错误约束(NaN)/ 零高: 退回锚点 ⇒ 几何等于旧常量, 与 [layoutTierFor] 的 NaN 口径同源
+    if (h.isNaN || h <= 0) return 1;
+    return math.sqrt(math.max(1, h / 800)); // 无限高 ⇒ 无限大, 由各 getter 的 clamp 封顶
+  }
+
+  /// `round(base × scale)` 并夹在 `[min, max]`; 非有限输入一律取封顶值。
+  double _breathing(double base, double min, double max) {
+    final v = base * _heightScale;
+    if (!v.isFinite) return max;
+    return v.roundToDouble().clamp(min, max);
+  }
+
+  /// 页面顶部留白: 8 @797/800, 10 @1280, 8 @640。
+  double get pageTopInset => _breathing(8, 8, 16);
+
+  /// 整页列表底部呼吸量(不含系统手势区, 见 [listBottomPadding]): 24 @797/800,
+  /// 30 @1280, 24 @640。
+  double get listBottomBreathing =>
+      _breathing(kListBottomBreathing, kListBottomBreathing, 40);
+
+  /// 区块之间的垂直间距: 16 @797/800, 20 @1280, 16 @640。
+  double get sectionGap => _breathing(kSectionGap, kSectionGap, 24);
+
+  /// 可滚动页面的标准 padding(与 [kPageInsets] 同形, 只是顶部/底部跟着屏高走)。
+  EdgeInsets get pageInsets => EdgeInsets.fromLTRB(
+    kPagePadding,
+    pageTopInset,
+    kPagePadding,
+    listBottomBreathing,
+  );
+
+  /// 网格页的内边距(与 [kGridInsets] 同形: 顶部固定 4, 底部是呼吸量)。
+  EdgeInsets get gridInsets =>
+      EdgeInsets.fromLTRB(kPagePadding, 4, kPagePadding, listBottomBreathing);
+
+  /// 整页列表的底部留白 = 呼吸量 + **本页还没被吃掉的**系统手势区。
+  ///
+  /// 语义与 [listBottomPadding] 完全相同(底部 inset 的归属见那里的注释), 只是呼吸量
+  /// 换成本档的值。新代码优先用这个, 不要手抄 `24 + viewPaddingOf(context).bottom`。
+  double listBottomPadding(BuildContext context) =>
+      listBottomBreathing + MediaQuery.viewPaddingOf(context).bottom;
+
+  /// 固定行高(与 [rowExtentFor] 同一口径: 基准 × 系统字号, 上限 2 倍)。
+  /// 内容高要按行数算时用它, 不要自己乘 textScaler。
+  double rowExtent([double base = kRowExtent]) =>
+      base * textScaler.scale(1).clamp(1.0, 2.0);
+
+  /// 浮层正文可用的最大高: 屏高 − 系统竖向内缩 − 键盘(不预留拖拽条)。
+  ///
+  /// 对话框(没有拖拽条)的正文预算用它, 面板用 [sheetAvailHeight]。
+  double get screenAvailHeight {
+    final h = _heightForSheets;
+    if (h <= 0) return 0;
+    final avail = h - viewPadding.vertical - _keyboardInset;
+    if (!avail.isFinite) return avail > 0 ? avail : 0; // 无限高保持无限, -inf/NaN 当 0
+    return math.max(0.0, avail);
+  }
+
+  /// 面板能用的最大高: 屏高 − 系统竖向内缩 − 键盘 − 拖拽条, 且 ≤ [kSheetMaxScreenRatio] × 屏高。
+  ///
+  /// 3 键导航(48)/ 手势条(24)/ 键盘弹起的三种机器都靠这一条兜住: 面板永远不会顶到
+  /// 屏幕底边(被系统键压住)也不会被键盘埋掉。
+  double get sheetAvailHeight {
+    final avail = screenAvailHeight - kSheetDragHandleHeight;
+    if (!avail.isFinite) return avail;
+    final cap = _heightForSheets * kSheetMaxScreenRatio;
+    return math.max(0.0, math.min(avail, cap));
+  }
+
+  /// 键盘内缩(负值/NaN 当 0; 无限大当整屏 ⇒ 比例上限归零)。
+  double get _keyboardInset {
+    final v = viewInsets.bottom;
+    if (v.isNaN || v <= 0) return 0;
+    return v;
+  }
+
+  /// 面板高度(内容驱动 + 双夹), 这是「修黑边」的主入口:
+  ///
+  ///     比例上限 = ratio × 屏高 − 键盘        (旧代码的 0.6H / 0.75H − 键盘)
+  ///     下限     = min(minHeight, 比例上限, 可用高)
+  ///     面板高   = clamp( max( min(内容高, 比例上限), 下限 ), 0, 可用高 )
+  ///
+  /// 也就是「内容驱动 → 比例上限 → 下限 → 可用高」四段, 每一项都只能把高度往小改。
+  ///
+  /// 取值顺序(改顺序会溢出, 见设计稿 ④ 的横屏例子):
+  ///  1. [contentHeight] 先与**比例上限**取小: `ratio × 屏高 − 键盘`, 与旧代码
+  ///     `0.6H` / `0.75H − 键盘` 逐 dp 相同 ⇒ 长列表(内容超过比例上限)几何零变化,
+  ///     只有短内容收身;
+  ///  2. 再与下限取大([minHeight], 但下限本身也不许超过比例上限与可用高 —— 否则
+  ///     300dp 高的小窗口上 240 的下限会把面板撑到 80% 屏高);
+  ///  3. 最后与 [sheetAvailHeight] 取小(横屏 360 高、3 键导航、键盘都在这一步兜住)。
+  ///
+  /// [contentHeight] 必须是**已乘 textScaler** 的内容高; 算不出来就传
+  /// `double.infinity` ⇒ 结果 = `min(比例上限, 可用高)`, 即"旧行为再夹一道可用高"。
+  double sheetHeightFor({
+    required double contentHeight,
+    double ratio = 0.6,
+    double minHeight = 240,
+  }) {
+    final avail = sheetAvailHeight;
+    final h = _heightForSheets;
+    final ratioCap = math.max(0.0, ratio * h - _keyboardInset);
+    final wanted = contentHeight.isNaN ? double.infinity : contentHeight;
+    final floor = math.min(
+      minHeight.isFinite ? minHeight : 0.0,
+      math.min(ratioCap, avail),
+    );
+    final target = math.max(math.min(wanted, ratioCap), floor);
+    if (!target.isFinite) return avail; // 屏高与内容高都无限: 只能退回可用高
+    return target.clamp(0.0, avail);
+  }
+
+  /// 面板算式里的"屏高": NaN 退回锚点 800(几何等于旧常量), 零/负高当 0,
+  /// 无限高保持无限(由各处的 clamp 封顶)。
+  double get _heightForSheets {
+    final h = size.height;
+    if (h.isNaN) return 800;
+    if (h <= 0) return 0;
+    return h;
+  }
+}

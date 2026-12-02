@@ -1,9 +1,8 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../app_sheet.dart';
 import '../comment_thread.dart';
+import '../layout.dart' show AppMetrics;
 import '../sheet_header.dart';
 
 /// 评论底部面板(歌曲/歌单/专辑/播客通用): "..." 菜单里的"查看评论"走这里
@@ -33,10 +32,19 @@ Future<void> showCommentsSheet(
     builder: (sheetContext) {
       // 键盘避让: 根节点按 viewInsets.bottom 抬升, 同时把面板高度压掉同样的量,
       // 保证输入框可见、列表可滚、收起键盘后高度回弹(不留白)。
-      final insets = MediaQuery.of(sheetContext).viewInsets.bottom;
-      final height = math.max(
-        200.0,
-        MediaQuery.of(sheetContext).size.height * 0.75 - insets,
+      //
+      // 高度口径(2026-12-02 自适应留白): 评论内容高由分页决定(算不出来), 所以传
+      // double.infinity = "比例上限 0.75 屏高与可用高取小"; 比例上限沿用旧口径
+      // `0.75H − 键盘`(下限仍按 AppMetrics.sheetHeightFor 的 minHeight 给, 默认 240
+      // 在这里换成 200, 与改动前的 200 地板同口径), 而可用高
+      // (AppMetrics.sheetAvailHeight)额外扣掉系统竖向内缩与拖拽条 48 ——
+      // 3 键导航 / 横屏 / 键盘弹起时面板都比以前矮一点, 不会顶出屏幕。
+      final metrics = AppMetrics.of(sheetContext);
+      final insets = metrics.viewInsets.bottom;
+      final height = metrics.sheetHeightFor(
+        contentHeight: double.infinity,
+        ratio: 0.75,
+        minHeight: 200,
       );
       return Padding(
         key: const ValueKey('b2-sheet-root'),

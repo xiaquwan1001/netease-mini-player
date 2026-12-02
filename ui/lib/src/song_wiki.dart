@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app_sheet.dart';
 import 'cover_art.dart';
 import 'error_views.dart' show InlineError;
+import 'layout.dart' show AppMetrics;
 import 'net_retry.dart';
 import 'rust/api_all.dart' as rust;
 import 'sheet_header.dart';
@@ -25,10 +26,15 @@ Future<void> showSongWiki(
     isScrollControlled: true,
     // 这个面板一直没拖拽条(自带 SheetHeader 的关闭键); 入口默认是 true, 显式写回来
     showDragHandle: false,
+    // 百科面板本来就是**内容驱动**的: 内部是 `Column(mainAxisSize: min)`,
+    // 这里给的只是“最多多高”。所以把旧的定比 maxHeight(0.75 屏高)换成
+    // AppMetrics 的同一道比例上限 + 可用高夹取(矮窗口 / 3 键导航 / 键盘下会比
+    // 以前矮一点, 但内容少的时候的高度由内容自己决定, 不留黑带)。
     builder: (sheetContext) => SafeArea(
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(sheetContext).size.height * 0.75,
+          maxHeight: AppMetrics.of(sheetContext)
+              .sheetHeightFor(contentHeight: double.infinity, ratio: 0.75),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,

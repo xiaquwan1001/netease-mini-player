@@ -13,6 +13,7 @@ import '../daily_cache.dart' show DailyPlaylistCache;
 import '../daily_refresh.dart' show DailyRefresh;
 import '../detail/comments_sheet.dart' show showCommentsSheet;
 import '../format.dart' show formatCountMagnitude;
+import '../layout.dart' show AppMetrics;
 import '../lru.dart' show LruMap;
 import '../mv_page.dart' show showMvPage;
 import '../net_retry.dart' show friendlyError, retryNetwork;
@@ -259,7 +260,13 @@ class SongActionWiring {
       isScrollControlled: false,
       builder: (sheetContext) => SafeArea(
         child: SizedBox(
-          height: MediaQuery.of(sheetContext).size.height * 0.6,
+          // 0.6 屏高的**上限**保留(调用点开了 `isScrollControlled: false`, route 本来就
+          // 把面板夹在 9/16 屏内), 但不再自己乘屏高: 交给 AppMetrics 再与“可用高”
+          // 取小 —— 3 键导航 / 键盘弹起时不会顶出屏幕。歌单行高由 ListTile 的
+          // dense/visualDensity 隐式规则决定(算不出可靠内容高), 所以传
+          // double.infinity = "比例上限与可用高取小"。
+          height: AppMetrics.of(sheetContext)
+              .sheetHeightFor(contentHeight: double.infinity, ratio: 0.6),
           child: Column(
             children: [
               SheetHeader(title: '收藏到歌单', subtitle: song.name),

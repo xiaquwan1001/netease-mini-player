@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_sheet.dart';
 import 'cover_art.dart';
+import 'layout.dart' show AppMetrics;
 import 'net_retry.dart';
 import 'toast.dart' show showToastWith;
 import 'rust/api_all.dart' as rust;
@@ -241,11 +242,19 @@ class _SongActionsSheetState extends State<_SongActionsSheet> {
   @override
   Widget build(BuildContext context) {
     return SafeArea(
-      // 固定 0.6 屏高(与"收藏到歌单"/播放队列面板一致): 之前是 maxHeight 0.8,
+      // 固定 0.6 屏高的**上限**(与“收藏到歌单”/播放队列面板一致): 之前是 maxHeight 0.8,
       // 内容多的歌单会把面板顶到接近状态栏, 顶部拖拽条几乎贴着手机顶边,
       // 想下拉收起容易误触成系统状态栏(用户反馈)。内容超过高度就在面板内滚动。
+      //
+      // 2026-12-02 自适应留白: 这里是**唯一保留比例上限**的面板 —— 菜单项数随歌单/评论/
+      // MV 解锁变化(7~14 行), 行高由 ListTile 的 dense/visualDensity 隐式规则决定, 本轮
+      // 没有可靠的内容高(传 double.infinity 即“比例上限与可用高取小”)。可接受的理由:
+      // 13 行 × 56 + 标题 52 ≈ 780dp, 在 362x797(0.6H=478)与 1280x800 上本来就超过上限
+      // ⇒ 比例上限本身就是内容驱动的结果, 不是凭空多出的黑带。新增的只有“不超过
+      // 可用高”这道夹取(3 键导航 / 键盘 / 横屏)。
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.6,
+        height: AppMetrics.of(context)
+            .sheetHeightFor(contentHeight: double.infinity, ratio: 0.6),
         child: Column(
           children: [
             const SheetHeader(title: '歌曲操作'),
