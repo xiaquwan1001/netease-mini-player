@@ -7,6 +7,36 @@ part of 'feed_view_body.dart';
 /// 一个作者 chip 的宽度(头像 40 + 边框 4 + 文字列的实际占位)。
 const double kAuthorChipWidth = 64;
 
+// ───────────────────────────────────────────────────────────────────────────
+// 「全部艺人」面板的高度口径(内容驱动, 算法见 [_AllArtistsSheetState._contentHeight])
+// ───────────────────────────────────────────────────────────────────────────
+
+/// 标题区固定高: `SheetHeader` 的 52(1.0 字号) + 下面那条 `Divider(height: 1)`。
+const double _kSheetChromeHeight = 53;
+
+/// 列表自己的底部 padding(`ListView(padding: EdgeInsets.only(bottom: 16))`)。
+const double _kListBottomPadding = 16;
+
+/// 一行艺人/「全部动态」的行高基准: 裸双行 `ListTile`(头像 40 + 名字 + 副标题)
+/// 在 1.0 字号下是 72(见 layout.dart 列表行审计的行高表), 大字号下跟着涨。
+const double _kListTileRowExtent = 72;
+
+/// 「本页动态 · 按互动频率排序」标题行: `Padding(16, 12, 16, 4)` + 11sp 单行(≈16)。
+const double _kAuthorsLabelHeight = 12 + 4 + 16;
+
+/// 「已关注 · 本页暂无动态」标题行: `Padding(16, 0, 16, 4)` + 11sp 单行(≈16)。
+const double _kOthersLabelHeight = 4 + 16;
+
+/// 两个区块之间的分割线(`Divider(height: 24)`)。
+const double _kSectionDividerHeight = 24;
+
+/// 面板高度下限: 空列表(只剩「全部动态」一行)也不被压成一条缝。
+const double _kMinPanelHeight = 200;
+
+/// 原实现的比例上限(0.75 屏高)。**必须与原值一致**: 艺人多(内容超过它)时
+/// 几何与改前逐 dp 相同 —— 这次只让艺人少的面板收身。
+const double _kPanelRatio = 0.75;
+
 /// "进入全部"这类文字更长的入口 chip 宽度。
 const double kAuthorChipWideWidth = 84;
 
@@ -268,12 +298,39 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
     ];
   }
 
+  /// 面板内容高: 标题区 + 「全部动态」行 + 本页艺人区块 + 已关注区块。
+  ///
+  /// 已关注列表还没回来时行数不可知 ⇒ 返回 null, 调用方传 `double.infinity`,
+  /// 即「0.75 屏高与可用高取小」的旧行为(取回来之后才收身到内容高)。
+  double? _contentHeight(AppMetrics metrics) {
+    if (_subscribed == null && _error == null) return null; // 取数中: 行数不可知
+    final row = metrics.rowExtent(_kListTileRowExtent);
+    final others = _others.length;
+    // 固定区 + 「全部动态」行 + 它下面那条 `Divider(height: 1)`
+    var height = _kSheetChromeHeight + _kListBottomPadding + row + 1;
+    if (widget.authors.isNotEmpty) {
+      height += _kAuthorsLabelHeight + widget.authors.length * row;
+    }
+    if (others > 0) {
+      height += _kSectionDividerHeight + _kOthersLabelHeight + others * row;
+    }
+    return height;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final others = _others;
-    final height = MediaQuery.of(context).size.height * 0.75;
+    // 高度内容驱动(2026-12-02 自适应留白): 以前是死板的 0.75 屏高, 本页只有
+    // 2~3 位艺人时底部空 ~160dp。现在 = 标题 + 行数 × 行高 + 两处区块标题;
+    // 比例上限仍是 0.75 屏高 ⇒ 艺人多的面板几何与改前逐 dp 相同。
+    final metrics = AppMetrics.of(context);
+    final height = metrics.sheetHeightFor(
+      contentHeight: _contentHeight(metrics) ?? double.infinity,
+      ratio: _kPanelRatio,
+      minHeight: _kMinPanelHeight,
+    );
     return SizedBox(
       height: height,
       child: Column(

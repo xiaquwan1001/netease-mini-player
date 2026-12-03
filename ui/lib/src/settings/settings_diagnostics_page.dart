@@ -381,8 +381,9 @@ class _ChannelSelfCheckTileState extends State<ChannelSelfCheckTile> {
 ///
 /// 2026-12-01 用户反馈: 这一块以前只有「歌单 + 单曲」两字和一颗「立即清理」,
 /// 用户不知道——
-/// - **存的是什么**: 是每日推荐的**歌单清单与曲目清单**(用来"同一天只拉一次"
-///   与离线查看), 不是音频文件、不是本地歌单/收藏, 也不含登录凭据;
+/// - **存的是什么**: 是每日推荐的**曲目清单**(用来"同一天只拉一次"与离线查看),
+///   **不含歌单**(歌单每次现取, 2026-12-03 用户口径), 也不是音频文件/本地歌单/
+///   收藏, 不含登录凭据;
 /// - **多大**: 以前不显示占用, 用户只能靠"删了才变"感知;
 /// - **删到哪**: 「立即清理」其实只是"按保留天数删更早的", 保留天数下拉框一改
 ///   **还会立刻触发一次删除** —— 调一个范围却顺带删东西, 违反一控件一职责。
@@ -421,11 +422,11 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
   /// 当前账号的缓存分区键; null = 还没解析出来(此时按钮不可用, 不会误清别的账号)。
   String? _accountKey;
 
-  DailyPlaylistCache? get _cache {
+  DailySongsCache? get _cache {
     final dir = widget.dataDir;
     final key = _accountKey;
     if (dir == null || dir.isEmpty || key == null) return null;
-    return DailyPlaylistCache(dataDir: dir, accountKey: key);
+    return DailySongsCache(dataDir: dir, accountKey: key);
   }
 
   @override
@@ -435,7 +436,7 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
   }
 
   Future<void> _resolveAccount() async {
-    final key = await DailyPlaylistCache.resolveAccountKey();
+    final key = await DailySongsCache.resolveAccountKey();
     if (!mounted) return;
     setState(() => _accountKey = key);
     await _refresh();
@@ -454,8 +455,8 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
     });
   }
 
-  /// 占用统一由 [DailyPlaylistCache.usage] 量(与「清理」扫的是同一批文件)。
-  Future<_CacheUsage> _measure(DailyPlaylistCache cache) async {
+  /// 占用统一由 [DailySongsCache.usage] 量(与「清理」扫的是同一批文件)。
+  Future<_CacheUsage> _measure(DailySongsCache cache) async {
     final usage = await cache.usage();
     return _CacheUsage(days: usage.days, bytes: usage.bytes);
   }
@@ -526,7 +527,7 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
     if (ok != true || !mounted) return;
     setState(() => _cleaning = true);
     try {
-      await DailyPlaylistCache.purgeAccount(dataDir: dir, accountKey: key);
+      await DailySongsCache.purgeAccount(dataDir: dir, accountKey: key);
       await _refresh();
       // 当前账号的清单没了: 让已经打开的推荐页/日推页重新取一次。
       DailyRefresh.bump();
@@ -560,7 +561,7 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
         '占用 ${_CacheUsage.sizeLabel(usage.bytes)} · ${usage.days} 天记录',
     ];
     return [
-      '每日推荐的歌单清单与曲目清单(不含音频文件、登录凭据与云端收藏)',
+      '每日推荐的曲目清单(不含歌单, 不含音频文件、登录凭据与云端收藏)',
       if (meta.isNotEmpty) meta.join(' · '),
     ].join('\n');
   }

@@ -36,18 +36,39 @@ const double kVibrantMaxValue = 0.95;
 /// 低于该饱和度视为「无彩」(灰/黑/白封面) → 回退主题
 const double kFallbackMaxSaturation = 0.15;
 
-/// 深色主题下渐变颜色的亮度上限(避免刺眼)
-const double kMaxGradientLightness = 0.30;
+/// 渐变颜色的亮度上限(避免刺眼)。
+///
+/// 上限本身是硬约束: 深色主题的歌词文字是 onSurface(#E6E6E6) 一类的浅色,
+/// 背景越亮对比越低。
+/// 2026-12 由 0.30 提到 0.34: 用户仍觉得背景「整体偏暗」—— 0.30 在 OLED 纯黑底上
+/// 和导航栏几乎糊成一块, 封面的色调只在宽容的屏幕上勉强看得出。0.34 仍远低于
+/// 中间灰(0.5); 最亮的情况(暖黄色相, WCAG 相对亮度置最高)下与 #E6E6E6 的
+/// 对比度仍有 ≈4.6:1, 不牺牲歌词可读性。
+const double kMaxGradientLightness = 0.34;
+
+/// 渐变颜色的亮度下限。
+///
+/// 选色结果常落在 DarkVibrant 一类很暗的色上(l 能低到 0.1): 原样压到背景里,
+/// 背景就和纯黑底色糊成一片 —— 用户的「偏暗」感知里有一半来自这里。
+/// 只把下限抬到 0.16(「从看不见变成看得见」), 上限仍由 [kMaxGradientLightness] 管。
+const double kMinGradientLightness = 0.16;
 
 /// 背景混合比例: primary 参与背景的比例。
 ///
 /// 2026-11-23 从 0.18 提到 0.42: 用户反馈「歌曲详情的背景板颜色发灰」—— 实测取色后
 /// 的背景是 `rgb(74,71,62)`(饱和度只有 ~0.09), 肉眼就是一块灰橄榄, 封面是什么颜色
-/// 完全看不出来。柔化仍然保留(不超过 s=0.27 / l=0.30), 暗色主题下不刺眼, 但色调可辨。
-const double kBackdropPrimaryMix = 0.42;
+/// 完全看不出来。
+/// 2026-12 再提到 0.58: 0.42 下高饱和封面(黄昏黄/荧光绿)出来的背景依然只剩一层
+/// 灰调, 看不出是谁的封面。0.58 让色相真正透出来, 但饱和度仍被 [buildGradient]
+/// 的 0.6 上限与亮度上限一起压住, 不是原色直接刷上屏。
+const double kBackdropPrimaryMix = 0.58;
 
-/// 背景渐变的最小饱和度(低于它的输出视为"发灰", 由单测兜住)。
-const double kBackdropMinSaturation = 0.15;
+/// 背景渐变的最小饱和度(低于它的输出会被 [buildGradient] 抬到该值)。
+///
+/// 2026-12 从 0.15 提到 0.24: 0.15 是「肉眼勉强能分出不是灰」的临界值, 低于它
+/// 在 OLED/低亮度屏上就是纯灰。抬到 0.24 后输出仍是深色低饱和(不刺眼), 但色调可辨。
+/// 单测 `buildGradient` 盯着这条下限。
+const double kBackdropMinSaturation = 0.24;
 
 /// LRU 缓存上限
 const int kPaletteCacheMax = 32;
@@ -234,23 +255,28 @@ PaletteSwatch? _bestWhere(
   return best;
 }
 
-/// 生成深色友好的背景渐变: primary 以 [kBackdropPrimaryMix] 比例参与,
-/// 每个颜色亮度都被压到 [maxLightness] 以下。
+/// 生成深色友好的背景渐变: primary 以 [primaryMix] 比例参与, 每个颜色亮度被夹在
+/// [minLightness]~[maxLightness] 之间, 饱和度不低于 [kBackdropMinSaturation]。
 ///
-/// 不变量(单测 `buildGradient 不能把颜色压成灰` 盯着): 输出饱和度 >=
-/// [kBackdropMinSaturation] —— 否则深色背景会和封面毫无关系, 看起来像"发灰"。
-/// 纯函数。
+/// 三个不变量(单测盯着):
+/// 1. 输出饱和度 >= [kBackdropMinSaturation] —— 否则背景与封面毫无关系, 看起来像"发灰";
+/// 2. 输出亮度 <= [maxLightness] —— 否则浅色歌词(深色主题)读不出来, 也刺眼;
+/// 3. 输出亮度 >= [minLightness] —— 否则深色封面压出来的背景与纯黑底糊在一起。
+/// 纯函数(不读主题、不碰 BuildContext), 便于单测。
 List<Color> buildGradient(
   Color primary,
   Color secondary, {
   double maxLightness = kMaxGradientLightness,
+  double minLightness = kMinGradientLightness,
   double primaryMix = kBackdropPrimaryMix,
 }) {
   Color soften(Color c) {
     final (h, s, l) = rgbToHsl(_r(c), _g(c), _b(c));
-    final s2 = s > 0.6 ? 0.6 : s; // 柔化: 低饱和
-    final l2 = math.min(l, maxLightness);
-    return _hslToColor(h, s2 * primaryMix + 0.02, l2);
+    final s2 = s > 0.6 ? 0.6 : s; // 柔化: 饱和度封顶, 不让封面原色直接刷上屏
+    final l2 = l.clamp(minLightness, maxLightness);
+    // 混色后仍可能低于可辨下限(暗淡封面): 保留色相、把饱和度抬回下限。
+    final mixedS = (s2 * primaryMix + 0.02).clamp(kBackdropMinSaturation, 0.6);
+    return _hslToColor(h, mixedS, l2);
   }
 
   return [soften(primary), soften(secondary)];

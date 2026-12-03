@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../async_view.dart';
+import '../daily_cache.dart' show DailySongsCache;
 import '../daily_refresh.dart' show DailyRefresh;
 import '../error_views.dart' show FullError;
 import '../layout.dart' show rowExtentFor;
@@ -36,30 +37,42 @@ class DailySongsTab extends StatelessWidget {
       errorBuilder: (_, error, retry) =>
           FullError(message: friendlyError(error), onRetry: retry),
       // 非分页: 每日推荐歌曲一次全量返回, 接口无分页
-      builder: (context, songs, _) => ListView.builder(
-        // 行是定高 SongRow(rowHeightBox = 56 × 系统字号): 给 itemExtent 让
-        // sliver 直接算总高, 不必逐行实测/估算滚动范围。
-        itemExtent: rowExtentFor(context),
-        itemCount: songs.length,
-        itemBuilder: (context, i) {
-          final s = songs[i];
-          return SongRow.pageIndexed(
-            song: s,
-            indexText: '${i + 1}',
-            // 每日推荐 tab: "..."菜单同样允许"不感兴趣"
-            menuSource: SongActionSource.dailyRecommend,
-            // 点歌只开始播放, 不退出日推页(与歌单详情页一致)。
-            // 点播走全局 PlaybackBridge; 队列来源标记为每日推荐
-            // (歌曲菜单据此决定"不感兴趣"走哪条接口)
-            onTap: s.playable
-                ? () => PlaybackBridge.instance.playSongs(
-                    songs,
-                    i,
-                    source: SongActionSource.dailyRecommend,
-                  )
-                : null,
-          );
+      //
+      // 下拉刷新必须真的联网(用户 2026-12-03 反馈「刷了还是旧清单」):
+      // 先发一个一次性刷新信号让缓存旁路, 再走 [AsyncView] 的 reload。
+      // reload 只换 future 不重挂载, 旧列表保留到新结果到达 ⇒ 不闪加载态。
+      builder: (context, songs, reload) => RefreshIndicator(
+        onRefresh: () {
+          DailySongsCache.requestFreshFetch();
+          // reload 只换 future, 旧列表保留到新结果到达; 新结果自己到达时更新。
+          reload();
+          return Future<void>.value();
         },
+        child: ListView.builder(
+          // 行是定高 SongRow(rowHeightBox = 56 × 系统字号): 给 itemExtent 让
+          // sliver 直接算总高, 不必逐行实测/估算滚动范围。
+          itemExtent: rowExtentFor(context),
+          itemCount: songs.length,
+          itemBuilder: (context, i) {
+            final s = songs[i];
+            return SongRow.pageIndexed(
+              song: s,
+              indexText: '${i + 1}',
+              // 每日推荐 tab: "..."菜单同样允许"不感兴趣"
+              menuSource: SongActionSource.dailyRecommend,
+              // 点歌只开始播放, 不退出日推页(与歌单详情页一致)。
+              // 点播走全局 PlaybackBridge; 队列来源标记为每日推荐
+              // (歌曲菜单据此决定"不感兴趣"走哪条接口)
+              onTap: s.playable
+                  ? () => PlaybackBridge.instance.playSongs(
+                      songs,
+                      i,
+                      source: SongActionSource.dailyRecommend,
+                    )
+                  : null,
+            );
+          },
+        ),
       ),
     );
   }

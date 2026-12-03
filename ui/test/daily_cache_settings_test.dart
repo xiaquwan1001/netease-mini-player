@@ -26,9 +26,9 @@ Future<void> _seed(Directory dataDir) async {
   await dir.create(recursive: true);
   // 一份很早的 + 一份今天的(内容不重要, 只数文件)
   await File('${dir.path}/2026-01-01.json')
-      .writeAsString('{"version":2,"playlists":[],"songs":[]}');
+      .writeAsString('{"version":3,"songs":[]}');
   await File('${dir.path}/${DailyRefresh.todayKey()}.json')
-      .writeAsString('{"version":2,"playlists":[],"songs":[]}');
+      .writeAsString('{"version":3,"songs":[]}');
 }
 
 List<String> _dayFiles(Directory dataDir) {
@@ -79,10 +79,11 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('写清了存什么: 不是音频、不是本地歌单、哪个账号', (tester) async {
+  testWidgets('写清了存什么: 只存曲目、不是音频、哪个账号', (tester) async {
     await pumpPage(tester);
-    // 范围与内容: 明确"不是音频文件、不含登录凭据与云端收藏"
-    expect(find.textContaining('每日推荐的歌单清单与曲目清单'), findsOneWidget);
+    // 范围与内容: 只存曲目(歌单不再落盘), 不含音频/凭据/云端收藏
+    expect(find.textContaining('每日推荐的曲目清单'), findsOneWidget);
+    expect(find.textContaining('不含歌单'), findsOneWidget);
     expect(find.textContaining('不含音频文件'), findsOneWidget);
     expect(find.textContaining('当前账号: anonymous'), findsOneWidget);
     // 两个删除动作各自说明了范围

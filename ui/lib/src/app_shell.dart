@@ -5,7 +5,13 @@ import 'package:material_ui/material_ui.dart';
 import 'app_settings.dart';
 import 'desktop_keys.dart' show DesktopKeys;
 import 'home/home_page.dart' show HomePage;
-import 'layout.dart' show ContentWidthLimit, kRailWidth;
+import 'layout.dart'
+    show
+        ContentWidthLimit,
+        bottomChromeInset,
+        kBottomNavHeight,
+        kBottomNavLabelPadding,
+        kRailWidth;
 import 'lifecycle_guard.dart' show runPostFrameIfAlive;
 import 'now_playing.dart' show nowPlayingSongId;
 import 'player_bar.dart';
@@ -319,9 +325,11 @@ class _PlayerBarChrome extends StatelessWidget {
               // (它默认同时吃 top), 不剥掉就会在导航栏顶部多出一条状态栏高的空白,
               // 表现为"播放条与底部导航之间有一段空", 同时整块底栏变高挤压内容区。
               //
-              // 2026-11-13: 底部手势区原样(~24dp)全部被导航栏吃掉, 视觉上底部留白过大
-              // (用户反馈"略微下移底部导航栏, 减少到底部的空白")。这里把 bottom inset
-              // 夹到 8dp(仍高于手势条本体, 不挡点击), 导航栏整体下移约 16dp。
+              // 底部 inset 的口径(2026-12-03 用户裁决, 见 layout.dart 的
+              // [bottomChromeInset]): 手势条**不与**底部导航的点击槽位冲突 ⇒ 手势机
+              // 只留 4dp 视觉呼吸(旧值 8 是 2026-11-13 「底部留白过大」的修复, 仍让整条
+              // 底栏浮起 8dp, 与导航默认 80 的高度叠起来就是用户看到的「播放条悬浮在一条
+              // 空白上」); 三键导航(实体按钮区)则原样让出整条, 否则图标被系统按钮盖住。
               final mq = MediaQuery.of(context);
               // 键盘弹出时底部导航也一起让位(2026-11-14 用户反馈 4/6):
               // 搜索联想面板下方总有一段"跟随输入法出现"的空缺, 高度≈底部导航栏,
@@ -336,14 +344,26 @@ class _PlayerBarChrome extends StatelessWidget {
                       data: mq.copyWith(
                         padding: mq.padding.copyWith(
                           top: 0,
-                          bottom: mq.padding.bottom.clamp(0.0, 8.0),
+                          bottom: bottomChromeInset(mq.padding.bottom),
                         ),
                         viewPadding: mq.viewPadding.copyWith(
                           top: 0,
-                          bottom: mq.viewPadding.bottom.clamp(0.0, 8.0),
+                          bottom: bottomChromeInset(mq.viewPadding.bottom),
                         ),
                       ),
-                      child: navBar,
+                      // 高度与标签间距只在这里收紧(Material 3 默认 80 / top 4), 投递方
+                      // (HomePage)不动: 高度口径见 layout.dart 的 [kBottomNavHeight]。
+                      // copyWith 而不是整份替换: 保留环境里已有的 NavigationBarTheme
+                      // (品牌色/指示器形状), 本处只改几何。
+                      child: NavigationBarTheme(
+                        data: NavigationBarTheme.of(context).copyWith(
+                          height: kBottomNavHeight,
+                          labelPadding: const EdgeInsets.only(
+                            top: kBottomNavLabelPadding,
+                          ),
+                        ),
+                        child: navBar,
+                      ),
                     );
               // 宽屏内容限宽(lane/ui-adaptive P2): 可用宽 > kContentMaxWidth 时
               // 内容居中限宽, 两侧留出与 Scaffold 同色的空白。窄屏/中屏完全不插入

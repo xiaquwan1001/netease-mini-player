@@ -36,7 +36,7 @@ class _FakeApi implements RustLibApi {
   /// 进程内唯一替身(RustLib.initMock 每个进程只能调一次)。
   static final _FakeApi instance = _FakeApi._();
 
-  /// 当前会话 uid(`DailyPlaylistCache.resolveAccountKey` 的第 1 信源)。
+  /// 当前会话 uid(`DailySongsCache.resolveAccountKey` 的第 1 信源)。
   BigInt currentUid = BigInt.one;
 
   bool initLoggedIn = true;

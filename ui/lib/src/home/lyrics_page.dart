@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 
 import '../app_settings.dart';
 import '../auth.dart';
@@ -11,6 +12,12 @@ import '../song_actions.dart';
 import '../word_lyric_view.dart';
 import 'account_actions.dart';
 import 'lyric_controller.dart';
+
+/// 深色封面渐变上的前景色(标题/图标)。
+///
+/// 不跟主题走: 浅色主题的 onSurface 是深色, 压在渐变上读不出来; 而渐变永远在
+/// cover_palette.dart 的亮度上限以下(恒为深底), 浅灰就是两边都对的选择。
+const Color _kBackdropOnDarkForeground = Color(0xFFF2F2F2);
 
 /// 首页的**歌词全屏页 + 顶栏装配**(拆 `home_page.dart` §7.7 第二刀)。
 ///
@@ -86,20 +93,50 @@ class HomeLyricsPage {
   ///   ②搜索页顶部的品牌横幅只是装饰, 用户明确要求去掉 —— 省下的 56dp 全给内容。
   ///   没有 AppBar 时也不再有顶部「登录」动作: 未登录引导在「我的」页(mine_view 的登录按钮)
   ///   与资料头点击(审查 P1-7.10 已定: 账号入口 3→1)。
+  /// [overBackdrop]: 页面背景铺到**顶部标题栏与状态栏后面**时为 true。
+  /// AppBar 必须全透明(连 M3 的 surfaceTint / 滚动后的 elevation 也不能留),
+  /// 否则顶部会留一条色带, 把封面渐变切断。
+  /// [darkBackdrop]: 背景是深色封面渐变时为 true —— 前景与状态栏图标改浅色,
+  /// 不跟主题走: 浅色主题的 onSurface 是深色, 压在深色渐变上读不出来。
+  /// 取色回退主题(渐变未生效)时保持主题前景/主题图标的原有行为。
   PreferredSizeWidget? buildTopBar(
     BuildContext context,
-    rust.SongDto? current,
-  ) {
+    rust.SongDto? current, {
+    bool overBackdrop = false,
+    bool darkBackdrop = false,
+  }) {
     final showBar = lyric.visible || account.libraryOpen;
     if (!showBar) return null;
+    // 渐变永远在亮度上限(cover_palette.dart 的 kMaxGradientLightness)以下
+    // ⇒ "铺了封面背景"和"深底"是同一件事。
+    final darkBar = overBackdrop && darkBackdrop;
     return AppBar(
+      backgroundColor: overBackdrop ? Colors.transparent : null,
+      surfaceTintColor: overBackdrop ? Colors.transparent : null,
+      elevation: overBackdrop ? 0 : null,
+      scrolledUnderElevation: overBackdrop ? 0 : null,
+      foregroundColor: darkBar ? _kBackdropOnDarkForeground : null,
+      // AppBar 自己的 AnnotatedRegion 盖在 SystemUiOverlay 之上: 不显式给,
+      // 它按"透明底色 = 黑"算出浅色图标 —— 浅色主题 + 回退主题时会白图标压白底。
+      systemOverlayStyle: overBackdrop
+          ? (darkBar || Theme.of(context).brightness == Brightness.dark
+                ? SystemUiOverlayStyle.light
+                : SystemUiOverlayStyle.dark)
+          : null,
       // 大字号 + 动作图标会把默认 22sp 的标题挤成 "轻音 Mi…"(vivo 1440px 实测),
       // 标题固定用 titleMedium, 让品牌字至少完整显示
       // 详情页(歌词页)标题: 保留 titleLarge 的字重观感, 但显式 20sp + height 1.25。
       // 22sp 默认行高下中文歌名在 56dp AppBar 里下半段会被裁掉(用户反馈);
       // 20sp 仍明显大于 titleMedium(16sp), 不会退回"字号特别小"。
-      titleTextStyle: Theme.of(context).textTheme.titleLarge
-          ?.copyWith(fontSize: 20, height: 1.25, fontWeight: FontWeight.w600),
+      titleTextStyle: Theme.of(context).textTheme.titleLarge?.copyWith(
+        fontSize: 20,
+        height: 1.25,
+        fontWeight: FontWeight.w600,
+        // 深色渐变上标题也得是浅色: AppBar **只在 titleTextStyle 为 null 时**
+        // 把 foregroundColor 合进标题样式(见 material/app_bar.dart), 这里显式
+        // 给了字型就必须自己带上颜色。copyWith(color: null) = 不发主题色。
+        color: darkBar ? _kBackdropOnDarkForeground : null,
+      ),
       // 长歌名横向滚动播放(marquee); 放不下不再 FittedBox 缩成小字
       title: MarqueeText(
         lyric.visible

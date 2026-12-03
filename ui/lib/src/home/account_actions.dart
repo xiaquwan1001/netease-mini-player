@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_settings.dart' show AppSettings;
 import '../auth.dart' show Auth;
-import '../daily_cache.dart' show DailyCacheDay, DailyPlaylistCache;
+import '../daily_cache.dart' show DailyCacheDay, DailySongsCache;
 import '../daily_refresh.dart' show DailyRefresh;
 import '../detail_page.dart' show showPlaylistDetail;
 import '../keystore.dart' show credentialSync;
@@ -296,7 +296,7 @@ class AccountActions extends ChangeNotifier {
         // 隐私动作一并清掉日推缓存(所有账号 + 匿名), 不留推荐痕迹。
         final dir = infoOf()?.dataDir;
         if (dir != null && dir.isNotEmpty) {
-          await DailyPlaylistCache.purgeAll(dataDir: dir);
+          await DailySongsCache.purgeAll(dataDir: dir);
           // 已经打开的推荐页/历史日推还挂着清掉之前的清单: 发一次刷新信号让它们重取
           // (缓存已关或账号已变, 重取不会把旧数据读回来)。
           DailyRefresh.bump();
@@ -317,11 +317,11 @@ class AccountActions extends ChangeNotifier {
         : account.nickname;
     try {
       // 切号前先记下**上一个账号**的缓存键: accountSwitch 之后就变成新账号了。
-      final previousKey = await DailyPlaylistCache.resolveAccountKey();
+      final previousKey = await DailySongsCache.resolveAccountKey();
       final ok = await rust.accountSwitch(userId: account.userId);
       // 切到同一个账号(重复点同一行)什么都不用做: 不用清缓存, 也不用重挂载页面。
       final changed =
-          previousKey != DailyPlaylistCache.accountKeyFor(account.userId);
+          previousKey != DailySongsCache.accountKeyFor(account.userId);
       if (ok && changed) {
         unawaited(purgeDailyCache(previousKey));
       }
@@ -381,10 +381,10 @@ class AccountActions extends ChangeNotifier {
   Future<void> logout({bool thenLogin = false}) async {
     try {
       // 同 switchAccount: 先抓上一个账号的缓存键, 登出后 session 里就查不到了。
-      final previousKey = await DailyPlaylistCache.resolveAccountKey();
+      final previousKey = await DailySongsCache.resolveAccountKey();
       await auth.logout();
       // 本来就没登录时 previousKey 是匿名分区: 没别人的数据要清, 留着还省一次网络。
-      if (previousKey != DailyPlaylistCache.anonymousKey) {
+      if (previousKey != DailySongsCache.anonymousKey) {
         unawaited(purgeDailyCache(previousKey));
       }
       // 同上: 登出后 loggedIn 通常会变 false 从而重挂载, 但登录态刷新失败时 key
@@ -411,24 +411,15 @@ class AccountActions extends ChangeNotifier {
 
   // ---------------- 日推缓存(按账号分区) ----------------
 
-  /// 每日推荐歌单(带本地缓存): 同一天第二次进页面直接读缓存, 离线也能出内容。
+  /// 每日推荐歌单: **不落盘, 每次现取**(2026-12-03 用户口径)。
   ///
-  /// 缓存口径见 `daily_cache.dart` 与 设置 → 缓存(保留天数 / 立即清理)。
-  /// 未初始化(dataDir 未知)或用户关掉缓存时原样透传, 行为与没有缓存一致。
-  Future<List<rust.Playlist>> dailyPlaylists() async {
-    final dir = infoOf()?.dataDir;
-    if (dir == null || dir.isEmpty) return rust.dailyRecommendPlaylists();
-    // 缓存目录按账号分区: 日推是账号相关的, 不能把 A 的清单给 B 看。
-    return DailyPlaylistCache(
-      dataDir: dir,
-      accountKey: await DailyPlaylistCache.resolveAccountKey(),
-    ).load(
-      fetch: rust.dailyRecommendPlaylists,
-      keepDays: AppSettings.instance.dailyCacheDays,
-    );
-  }
+  /// 以前歌单也按天缓存, 但上游这份清单高度稳定(「私人雷达」这类常驻歌单天天在),
+  /// 缓存只让「历史日推」里多出一堆和曲目无关、逐天重复的歌单条目。现在歌单只由
+  /// 这一页现取, 缓存模块(`daily_cache.dart`)只存曲目。
+  Future<List<rust.Playlist>> dailyPlaylists() =>
+      rust.dailyRecommendPlaylists();
 
-  /// 每日推荐**歌曲**(带本地缓存): 与 [dailyPlaylists] 同一个日期文件的另一节。
+  /// 每日推荐**歌曲**(带本地缓存)。
   ///
   /// 为什么首页也要走这里(2026-11 用户反馈⑥): 以前只有「每日推荐」页的加载器
   /// 写单曲缓存, 用户不进那个页面的那天就**一首也没缓存**。首页推荐区块本来就
@@ -437,35 +428,35 @@ class AccountActions extends ChangeNotifier {
   Future<List<rust.SongDto>> dailySongs() async {
     final dir = infoOf()?.dataDir;
     if (dir == null || dir.isEmpty) return rust.dailyRecommendSongs();
-    return DailyPlaylistCache(
+    return DailySongsCache(
       dataDir: dir,
-      accountKey: await DailyPlaylistCache.resolveAccountKey(),
+      accountKey: await DailySongsCache.resolveAccountKey(),
     ).loadSongs(
       fetchSongs: rust.dailyRecommendSongs,
       keepDays: AppSettings.instance.dailyCacheDays,
     );
   }
 
-  /// 历史日推里要合并的本地缓存天(设置 → 每日推荐歌单缓存; 0 天 = 关闭时返回空)。
+  /// 历史日推里要合并的本地缓存天(设置 → 日推缓存; 0 天 = 关闭时返回空)。
   Future<List<DailyCacheDay>> dailyLocalDays() async {
     final dir = infoOf()?.dataDir;
     if (dir == null || dir.isEmpty) return const [];
     if (AppSettings.instance.dailyCacheDays <= 0) return const [];
     // 历史日推只合并**当前账号**的本地天: 别的账号的天不算"我的历史"。
-    return DailyPlaylistCache(
+    return DailySongsCache(
       dataDir: dir,
-      accountKey: await DailyPlaylistCache.resolveAccountKey(),
+      accountKey: await DailySongsCache.resolveAccountKey(),
     ).days();
   }
 
-  /// 清掉**某个账号**的每日推荐歌单缓存(登出/切号时对上一个账号做一次)。
+  /// 清掉**某个账号**的每日推荐曲目缓存(登出/切号时对上一个账号做一次)。
   ///
   /// 缓存本身已按 uid 分区(见 `daily_cache.dart`), 这里再删一遍是为了不把上一个
   /// 账号的日推清单留在这台设备上 —— 换人用同一台机器时不该翻得到别人的推荐。
   Future<void> purgeDailyCache(String accountKey) async {
     final dir = infoOf()?.dataDir;
     if (dir == null || dir.isEmpty) return;
-    await DailyPlaylistCache.purgeAccount(dataDir: dir, accountKey: accountKey);
+    await DailySongsCache.purgeAccount(dataDir: dir, accountKey: accountKey);
   }
 
   // ---------------- 二级页导航(原 G9) ----------------

@@ -8,33 +8,27 @@ import 'package:minincm/src/rust/api_all.dart' as rust;
 
 import 'support/fakes.dart';
 
-/// 造一个歌单(只需要渲染字段)。
-// 共享工厂 + 缓存口径(每张歌单有自己的封面 URL、30 首、已收藏)。
-rust.Playlist _playlist(int id, String name) => fakePlaylist(
-  id: id,
-  name: name,
-  coverUrl: 'https://p1.music.126.net/$id.jpg',
-  trackCount: 30,
-  subscribed: true,
-);
-
-/// 等某天文件里某一节达到 [length] 条（有界轮询）。
+/// 造 [n] 首曲目(id 从 1 开始)。
 ///
-/// "只增不减" 那两条用例需要**确定的提交顺序**: 两个 fetch 互等只保证都过了读盘阶段
+/// 默认取 6 首: 高于 [DailySongsCache.kMinPlausibleSongs], 这样"同日命中缓存"
+/// 的用例不会被"曲目太少 ⇒ 可疑 ⇒ 重取"这条新纪律误伤。
+List<rust.SongDto> _songs(int n, {String prefix = '歌', int from = 1}) => [
+  for (var i = from; i < from + n; i++) fakeSong(id: i, name: '$prefix$i'),
+];
+
+/// 等某天文件里 `songs` 达到 [length] 条(有界轮询)。
+///
+/// "只增不减" 用例需要**确定的提交顺序**: 两个 fetch 互等只保证都过了读盘阶段
 /// (否则慢的一方会命中缓存而不 fetch), 真正的先后要靠落盘后的内容来判 —— 用固定
 /// `delay` 赌时序已经让 CI 随机变红过一次(2026-11-29)。
-Future<void> _waitForSection(
-  DailyPlaylistCache cache,
-  String key,
-  int length,
-) async {
+Future<void> _waitForSongs(DailySongsCache cache, int length) async {
   final file = File('${cache.dir.path}/2026-03-10.json');
   for (var i = 0; i < 600; i++) {
     if (await file.exists()) {
       try {
         final decoded = jsonDecode(await file.readAsString());
         if (decoded is Map<String, dynamic>) {
-          final section = decoded[key];
+          final section = decoded['songs'];
           if (section is List && section.length == length) return;
         }
       } catch (_) {
@@ -43,35 +37,26 @@ Future<void> _waitForSection(
     }
     await Future<void>.delayed(const Duration(milliseconds: 5));
   }
-  fail('等待 $key 落盘到 $length 条超时');
+  fail('等待 songs 落盘到 $length 条超时');
 }
 
 void main() {
   late Directory tmp;
-  late DailyPlaylistCache cache;
+  late DailySongsCache cache;
 
   /// 假时钟: 数值可变, 模拟跨天/跨周。
   late DateTime clock;
   DateTime now() => clock;
 
   /// 计数器: 断言"有没有真的走 fetch"。
-  late int fetchCount;
-  late List<rust.Playlist> fetched;
-  late Object? fetchError;
-
-  Future<List<rust.Playlist>> doFetch() async {
-    fetchCount += 1;
-    final err = fetchError;
-    if (err != null) throw err;
-    return fetched;
-  }
-
-  /// 单曲侧的计数器/假数据(问题⑤的缓存口径与歌单同一套纪律)。
   late int songFetchCount;
   late List<rust.SongDto> songFetched;
+  late Object? fetchError;
 
   Future<List<rust.SongDto>> doFetchSongs() async {
     songFetchCount += 1;
+    final err = fetchError;
+    if (err != null) throw err;
     return songFetched;
   }
 
@@ -87,56 +72,58 @@ void main() {
       ..sort();
   }
 
+  String dayFile(String day) => '${cache.dir.path}/$day.json';
+
   setUp(() async {
+    DailySongsCache.resetFreshRequests();
     tmp = await Directory.systemTemp.createTemp('minincm-daily-cache');
     addTearDown(() async {
       if (tmp.existsSync()) await tmp.delete(recursive: true);
     });
     // 账号隔离后构造函数必须带账号键: 这里固定用 A 的键, 分区行为另见
     // daily_cache_account_test.dart。
-    cache = DailyPlaylistCache(dataDir: tmp.path, accountKey: 'uid-1');
+    cache = DailySongsCache(dataDir: tmp.path, accountKey: 'uid-1');
     clock = DateTime(2026, 3, 10, 9, 30);
-    fetchCount = 0;
-    fetched = [_playlist(1, '每日推荐')];
-    fetchError = null;
     songFetchCount = 0;
-    songFetched = [fakeSong(id: 7, name: '晴天')];
+    songFetched = _songs(6);
+    fetchError = null;
   });
 
-  test('首次 load 走 fetch 并落盘; 第二次 load 读缓存不再 fetch', () async {
-    final first = await cache.load(fetch: doFetch, keepDays: 3, now: now);
-    expect(fetchCount, 1);
-    expect(first.map((p) => p.name), ['每日推荐']);
+  test('首次 loadSongs 走 fetch 并落盘; 同日再读命中缓存', () async {
+    final first = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+    );
+    expect(songFetchCount, 1);
+    expect(first.map((s) => s.name), _songs(6).map((s) => s.name));
     expect(cacheFiles(), ['2026-03-10.json']);
 
-    final second = await cache.load(fetch: doFetch, keepDays: 3, now: now);
-    expect(fetchCount, 1, reason: '同日第二次必须命中缓存');
-    expect(second, first, reason: '读回的歌单字段应与写入时一致');
+    songFetched = _songs(6, prefix: '不该被拉到');
+    final second = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+    );
+    expect(songFetchCount, 1, reason: '同日第二次必须命中缓存');
+    expect(second.first.id, BigInt.from(1));
+    expect(second.first.artist, '艺人');
+    expect(second.first.playable, isTrue);
   });
 
-  test('落盘 JSON 只含渲染字段且不含凭据(v2: 歌单 + 单曲同文件)', () async {
-    await cache.load(fetch: doFetch, keepDays: 3, now: now);
-    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 3, now: now);
-    final file = File('${cache.dir.path}/2026-03-10.json');
-    final decoded =
-        jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-    expect(decoded['version'], DailyPlaylistCache.formatVersion);
-    // 歌单: 只有渲染字段(与 v1 一致), 没有 device_id / cookie / token
-    final playlists = decoded['playlists'] as List<dynamic>;
-    expect(playlists, hasLength(1));
-    final playlist = playlists.single as Map<String, dynamic>;
-    expect(playlist.keys.toSet(), {
-      'id',
-      'name',
-      'coverUrl',
-      'trackCount',
-      'special',
-      'subscribed',
-    });
-    // 单曲: 只留渲染 + 点播必需字段, 直链/凭据一律不落盘
+  test('落盘格式 v3 只含曲目与写入时间(歌单不再入盘, 也不含凭据)', () async {
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+    final decoded = jsonDecode(
+      await File(dayFile('2026-03-10')).readAsString(),
+    ) as Map<String, dynamic>;
+    expect(decoded['version'], DailySongsCache.formatVersion);
+    expect(decoded.containsKey('playlists'), isFalse, reason: '只存曲目');
+    expect(decoded['fetchedAt'], clock.millisecondsSinceEpoch);
     final songs = decoded['songs'] as List<dynamic>;
-    expect(songs, hasLength(1));
-    final song = songs.single as Map<String, dynamic>;
+    expect(songs, hasLength(6));
+    final song =
+        songs.singleWhere((s) => s['id'] == '1') as Map<String, dynamic>;
+    // 只留渲染 + 点播必需字段, 直链/凭据一律不落盘
     expect(song.keys.toSet(), {
       'id',
       'name',
@@ -155,113 +142,296 @@ void main() {
   });
 
   test('keepDays=0: 不落盘, 每次都 fetch', () async {
-    await cache.load(fetch: doFetch, keepDays: 0, now: now);
-    await cache.load(fetch: doFetch, keepDays: 0, now: now);
-    expect(fetchCount, 2, reason: '缓存关闭时必须直连 fetch');
-    expect(cacheFiles(), isEmpty);
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 0, now: now);
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 0, now: now);
+    expect(songFetchCount, 2, reason: '缓存关闭时必须直连 fetch');
     expect(cache.dir.existsSync(), isFalse, reason: '关闭缓存连目录都不建');
   });
 
   test('跨天: 注入第二天 ⇒ 重新 fetch 并生成新文件', () async {
-    await cache.load(fetch: doFetch, keepDays: 3, now: now);
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
     clock = DateTime(2026, 3, 11, 8, 0);
-    fetched = [_playlist(2, '第二天的推荐')];
-    final second = await cache.load(fetch: doFetch, keepDays: 3, now: now);
-    expect(fetchCount, 2);
-    expect(second.single.name, '第二天的推荐');
+    songFetched = _songs(6, prefix: '第二天');
+    final second = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+    );
+    expect(songFetchCount, 2);
+    expect(second.first.name, '第二天1');
     expect(cacheFiles(), ['2026-03-10.json', '2026-03-11.json']);
-  });
-
-  test('fetch 抛错 + 今日缓存命中 ⇒ 返回缓存(离线可用)', () async {
-    final first = await cache.load(fetch: doFetch, keepDays: 3, now: now);
-    expect(fetchCount, 1);
-
-    fetchError = StateError('网络断了');
-    final offline = await cache.load(fetch: doFetch, keepDays: 3, now: now);
-    expect(offline, first, reason: '离线时必须回落到当天缓存');
-    // 缓存优先 ⇒ 根本不会再调 fetch, 这里一并钉住这个行为
-    expect(fetchCount, 1);
   });
 
   test('fetch 抛错且无可用缓存 ⇒ 错误原样抛出(交给 UI 进 error 四态)', () async {
     fetchError = StateError('网络断了');
     await expectLater(
-      cache.load(fetch: doFetch, keepDays: 3, now: now),
+      cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now),
       throwsA(isA<StateError>()),
     );
     expect(cacheFiles(), isEmpty);
-    // 昨天的缓存不能兜今天: 每日推荐是当日内容, 拿旧的会误导
+    // 昨天的缓存不能兜今天: 每日推荐是当日内容, 拿旧的会误导。
     fetchError = null;
     clock = DateTime(2026, 3, 11, 9, 0);
-    await cache.load(fetch: doFetch, keepDays: 3, now: now);
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
     fetchError = StateError('网络断了');
     clock = DateTime(2026, 3, 12, 9, 0);
     await expectLater(
-      cache.load(fetch: doFetch, keepDays: 3, now: now),
+      cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now),
       throwsA(isA<StateError>()),
     );
   });
 
-  // -------------------------------------------------------------------------
-  // 问题⑤: 每日推荐**单曲**按天落盘(不再只有歌单)
-  // -------------------------------------------------------------------------
-
-  test('单曲: 首次 loadSongs 走 fetch 并落盘; 同日再读命中缓存', () async {
+  test('离线且当天缓存可信 ⇒ 直接命中缓存, 压根不联网', () async {
     final first = await cache.loadSongs(
       fetchSongs: doFetchSongs,
       keepDays: 7,
       now: now,
     );
     expect(songFetchCount, 1);
-    expect(first.map((s) => s.name), ['晴天']);
+
+    fetchError = StateError('网络断了');
+    final offline = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+    );
+    expect(offline, first);
+    expect(songFetchCount, 1);
+  });
+
+  test('强制刷新失败 + 有缓存 ⇒ 返回缓存(别把页面打成错误态)', () async {
+    final first = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+    );
+    fetchError = StateError('网络断了');
+    final offline = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+      force: true,
+    );
+    expect(songFetchCount, 2, reason: 'force 必须真的联网');
+    expect(offline, first);
+  });
+
+  // -------------------------------------------------------------------------
+  // 2026-12-03 用户反馈: 历史日推"某天只有两三首歌"
+  // -------------------------------------------------------------------------
+
+  test('短响应不被"锁死": 少于 kMinPlausibleSongs 的缓存下次加载会重取并长回来', () async {
+    // 当天第一次取到的就是 2 首(上游风控截断/半截响应)。
+    songFetched = _songs(2);
+    final first = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+    );
+    expect(first, hasLength(2));
+    expect(songFetchCount, 1);
+
+    // 旧实现: 命中缓存 ⇒ 一整天都是 2 首。现在: 数量可疑 ⇒ 再取一次。
+    songFetched = _songs(30);
+    final healed = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+    );
+    expect(songFetchCount, 2, reason: '可疑缓存必须重取');
+    expect(healed, hasLength(30), reason: '重取是单调合并, 旧的 2 首也不丢');
+    expect(
+      DailySongsCache.kMinPlausibleSongs,
+      lessThanOrEqualTo(30),
+      reason: '阈值必须远低于正常的 30 首',
+    );
+
+    // 长回来之后就是可信缓存, 再读不再联网。
+    final cached = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+    );
+    expect(songFetchCount, 2);
+    expect(cached, hasLength(30));
+  });
+
+  test('上游短响应不截断已落盘索引(只增不减)', () async {
+    // 场景: 首页区块 + 日推页同时加载, 一个拿到完整的 30 首, 另一个拿到上游截断
+    // 的 2 首。锁 + 单调合并之后, 最终索引必须是两者的并集, 而不是"后写的那个"。
+    final full = [for (var i = 1; i <= 30; i++) fakeSong(id: i, name: '歌$i')];
+    final short = [fakeSong(id: 1, name: '歌1'), fakeSong(id: 31, name: '新歌31')];
+
+    // 两个 fetch 必须**都已经进场**才放行: `loadSongs` 命中缓存就不 fetch, 用固定
+    // delay 赌时序会让断言随机器负载随机变红(CI 已踩过)。用两个 Completer 互等。
+    final fullEntered = Completer<void>();
+    final shortEntered = Completer<void>();
+
+    Future<List<rust.SongDto>> fetchFull() async {
+      fullEntered.complete();
+      await shortEntered.future;
+      return full;
+    }
+
+    Future<List<rust.SongDto>> fetchShort() async {
+      shortEntered.complete();
+      await fullEntered.future;
+      // 顺序确定: 等 30 首真的落盘再返回, 合并基线一定是 30 首。
+      await _waitForSongs(cache, 30);
+      return short;
+    }
+
+    final results = await Future.wait([
+      cache.loadSongs(fetchSongs: fetchFull, keepDays: 7, now: now),
+      cache.loadSongs(fetchSongs: fetchShort, keepDays: 7, now: now),
+    ]);
+    expect(results.first, hasLength(30));
+    expect(results.last, hasLength(31), reason: '短响应只做增量补充, 已缓存的不丢');
+
+    final days = await cache.days();
+    expect(days.single.songs, hasLength(31));
+    expect(days.single.songs.map((s) => s.id).toSet(), hasLength(31));
+  });
+
+  test('并发 loadSongs 同一实例不抛异常, 只出一个文件', () async {
+    final results = await Future.wait([
+      cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now),
+      cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now),
+      cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now),
+    ]);
+    expect(results, hasLength(3));
+    expect(results.every((list) => list.length == 6), isTrue);
     expect(cacheFiles(), ['2026-03-10.json']);
-
-    songFetched = [fakeSong(id: 99, name: '不该被拉到')];
-    final second = await cache.loadSongs(
-      fetchSongs: doFetchSongs,
-      keepDays: 7,
-      now: now,
-    );
-    expect(songFetchCount, 1, reason: '同日第二次必须命中缓存');
-    expect(second.single.name, '晴天');
-    // 写完再读, 渲染 + 点播字段都要原样回来
-    expect(second.single.id, BigInt.from(7));
-    expect(second.single.artist, '艺人');
-    expect(second.single.playable, isTrue);
   });
 
-  test('歌单与单曲共用一天的同一文件, 互不覆盖', () async {
-    await cache.load(fetch: doFetch, keepDays: 7, now: now);
-    final songs = await cache.loadSongs(
-      fetchSongs: doFetchSongs,
-      keepDays: 7,
-      now: now,
-    );
-    expect(songs, hasLength(1));
-    // 歌单那一节必须还在(没被单曲写入的清空)
-    final afterSongs = await cache.load(
-      fetch: () async => throw StateError('不该再 fetch'),
-      keepDays: 7,
-      now: now,
-    );
-    expect(afterSongs.single.name, '每日推荐');
+  // -------------------------------------------------------------------------
+  // 2026-12-03 用户反馈: 刷新"有概率不是最新"
+  // -------------------------------------------------------------------------
 
-    // 反方向: 先有单曲, 再写入歌单, 单曲还在
-    clock = DateTime(2026, 3, 11, 8);
+  test('requestFreshFetch: 下一次加载必须联网(一次性信号)', () async {
     await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
-    await cache.load(fetch: doFetch, keepDays: 7, now: now);
-    final readBack = await cache.loadSongs(
-      fetchSongs: () async => throw StateError('不该再 fetch'),
+    expect(songFetchCount, 1);
+
+    DailySongsCache.requestFreshFetch();
+    songFetched = _songs(6, prefix: '刷新后');
+    final refreshed = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
       keepDays: 7,
       now: now,
     );
-    expect(readBack.single.name, '晴天');
+    expect(songFetchCount, 2, reason: '下拉刷新必须真的联网, 不能命中缓存');
+    // 单调合并: 同 id 保留旧条目 ⇒ 名字还是旧的, 但新 id 会补进来。
+    expect(refreshed, hasLength(6));
+
+    // 信号只兑现一次: 紧接着的加载回到缓存, 不重复烧风控。
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+    expect(songFetchCount, 2);
   });
 
-  test('旧格式(v1 裸数组)兼容: 歌单照读, 单曲未知 ⇒ 取一次后原地升 v2, 旧歌单不丢', () async {
+  test('零点窗口内写下的缓存视为可疑: 过了窗口会再取一次', () async {
+    // 00:03 取数: 服务端可能还没翻篇(返回的还是昨天那份)。
+    clock = DateTime(2026, 3, 10, 0, 3);
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+    expect(songFetchCount, 1);
+
+    expect(DailySongsCache.inBoundaryGuard(clock), isTrue);
+    // 09:30 再进页面: 窗口已过 ⇒ 重取(单调合并不会丢东西)。
+    clock = DateTime(2026, 3, 10, 9, 30);
+    songFetched = _songs(6, prefix: '翻篇后');
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+    expect(songFetchCount, 2, reason: '零点窗口内的缓存不能锁定一整天');
+
+    // 这次写入在 09:30(窗口外) ⇒ 之后照常命中缓存。
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+    expect(songFetchCount, 2);
+  });
+
+  test('零点窗口内取到的其实是昨天那份 ⇒ 可信的新清单**替换**它, 不并成 60 首', () async {
+    // 00:03 取到昨天的清单(6 首)。
+    clock = DateTime(2026, 3, 10, 0, 3);
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+
+    // 09:30 服务端已翻篇, 给的是今天那份(完全不重叠的 6 首)。
+    clock = DateTime(2026, 3, 10, 9, 30);
+    songFetched = _songs(6, prefix: '今天', from: 11);
+    final replaced = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+    );
+    expect(songFetchCount, 2);
+    expect(
+      replaced.map((s) => s.id),
+      [11, 12, 13, 14, 15, 16].map(BigInt.from).toList(),
+      reason: '昨天那份必须被替换掉(否则历史日推里一天 12 首、隔天整份重复)',
+    );
+    final days = await cache.days();
+    expect(days.single.songs, hasLength(6));
+  });
+
+  test('零点窗口内 + 新清单也不完整 ⇒ 仍合并, 且缓存保持"可疑"等下次再取', () async {
+    clock = DateTime(2026, 3, 10, 0, 3);
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+
+    clock = DateTime(2026, 3, 10, 9, 30);
+    songFetched = _songs(2, prefix: '截断', from: 11);
+    final partial = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+    );
+    expect(partial, hasLength(8), reason: '不完整的响应不许把已有索引截短');
+
+    // fetchedAt 仍是 00:03(在窗口内) ⇒ 下一次加载还会再取, 不会被洗白。
+    final decoded = jsonDecode(
+      await File(dayFile('2026-03-10')).readAsString(),
+    ) as Map<String, dynamic>;
+    expect(
+      DailySongsCache.inBoundaryGuard(
+        DateTime.fromMillisecondsSinceEpoch(decoded['fetchedAt'] as int),
+      ),
+      isTrue,
+    );
+
+    // 之后拿到完整清单: 替换成今天这份。
+    clock = DateTime(2026, 3, 10, 10, 0);
+    songFetched = _songs(6, prefix: '今天', from: 11);
+    final healed = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+    );
+    expect(songFetchCount, 3, reason: '第三次加载(10:00)才拿到完整清单');
+    expect(healed, hasLength(6));
+    expect(healed.first.name, '今天11');
+  });
+
+  test('inBoundaryGuard: 纯函数边界(窗口内/窗口外)', () {
+    expect(
+      DailySongsCache.inBoundaryGuard(DateTime(2026, 3, 10, 0, 0)),
+      isTrue,
+    );
+    expect(
+      DailySongsCache.inBoundaryGuard(DateTime(2026, 3, 10, 0, 9, 59)),
+      isTrue,
+    );
+    expect(
+      DailySongsCache.inBoundaryGuard(DateTime(2026, 3, 10, 0, 10)),
+      isFalse,
+    );
+    expect(
+      DailySongsCache.inBoundaryGuard(DateTime(2026, 3, 10, 9, 30)),
+      isFalse,
+    );
+  });
+
+  // -------------------------------------------------------------------------
+  // 旧格式 / 坏数据
+  // -------------------------------------------------------------------------
+
+  test('v1(只有歌单的裸数组)已无可用内容 ⇒ 删文件并回落 fetch', () async {
     await cache.dir.create(recursive: true);
-    final file = File('${cache.dir.path}/2026-03-10.json');
-    // v1: 顶层裸数组, 只有歌单, 没有 songs 字段
+    final file = File(dayFile('2026-03-10'));
     await file.writeAsString(
       jsonEncode([
         {
@@ -275,177 +445,150 @@ void main() {
       ]),
     );
 
-    final playlists = await cache.load(
-      fetch: () async => throw StateError('旧格式的歌单还算数, 不该重新拉'),
-      keepDays: 7,
-      now: now,
-    );
-    expect(playlists.single.name, '旧格式歌单', reason: '旧格式文件不能删, 也不能当成没缓存');
-
-    final days = await cache.days();
-    expect(days.single.songs, isEmpty, reason: 'v1 文件读成"单曲未知"(空表)');
-
-    // 单曲未知 ⇒ 走一次 fetch 并把文件升成 v2
-    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
-    expect(songFetchCount, 1);
-    final decoded =
-        jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-    expect(decoded['version'], DailyPlaylistCache.formatVersion);
-    expect((decoded['playlists'] as List).single['name'], '旧格式歌单');
-    expect((decoded['songs'] as List).single['name'], '晴天');
-  });
-
-  test('单曲按 id 去重: 写入时与读取时都不重复', () async {
-    songFetched = [
-      fakeSong(id: 7, name: '晴天'),
-      fakeSong(id: 7, name: '晴天(重复条目)'),
-      fakeSong(id: 8, name: '七里香'),
-    ];
     final songs = await cache.loadSongs(
       fetchSongs: doFetchSongs,
       keepDays: 7,
       now: now,
     );
-    expect(songs.map((s) => s.id), [BigInt.from(7), BigInt.from(8)]);
-    expect(songs.first.name, '晴天', reason: '保留首次出现的那条');
+    expect(songFetchCount, 1, reason: 'v1 没有曲目 ⇒ 必须联网');
+    expect(songs, hasLength(6));
+    final decoded =
+        jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+    expect(decoded['version'], DailySongsCache.formatVersion);
+    expect(decoded.containsKey('playlists'), isFalse);
   });
 
-  test('歌单按 id 去重: 上游重复返回同一歌单只留一条', () async {
-    fetched = [
-      _playlist(1, '私人雷达'),
-      _playlist(2, '独立乐队'),
-      _playlist(1, '私人雷达(重复)'),
-    ];
-    final playlists = await cache.load(fetch: doFetch, keepDays: 7, now: now);
-    expect(playlists.map((p) => p.name), ['私人雷达', '独立乐队']);
-    final days = await cache.days();
-    expect(days.single.playlists, hasLength(2));
-  });
-
-  test('keepDays 清理对歌单+单曲同时生效(同一个日期文件)', () async {
+  test('v2(歌单 + 曲目)只取曲目, 不因歌单字段缺失而丢缓存', () async {
     await cache.dir.create(recursive: true);
-    for (final day in ['2026-03-06', '2026-03-07', '2026-03-10']) {
-      final file = File('${cache.dir.path}/$day.json');
-      await file.writeAsString(
-        jsonEncode({
-          'version': DailyPlaylistCache.formatVersion,
-          'playlists': [
-            {
-              'id': 1,
-              'name': '歌单 $day',
-              'coverUrl': null,
-              'trackCount': 1,
-              'special': false,
-              'subscribed': false,
-            },
-          ],
-          'songs': [
-            {
-              'id': 7,
-              'name': '单曲 $day',
-              'artist': '艺人',
-              'artistId': 1,
-              'album': '专辑',
-              'albumId': 1,
-              'coverUrl': null,
-              'durationMs': 1000,
-              'fee': 0,
-              'vip': false,
-              'paid': false,
-              'playable': true,
-            },
-          ],
-        }),
-      );
-    }
-
-    // keepDays=3 ⇒ 保留今天(03-10)及前三天的 03-07, 只删 03-06
-    expect(await cache.cleanup(keepDays: 3, now: now), 1);
-    final left = await cache.days();
-    expect(left.map((d) => d.date), ['2026-03-10', '2026-03-07']);
-    expect(left.first.playlists.single.name, '歌单 2026-03-10');
-    expect(left.first.songs.single.name, '单曲 2026-03-10');
-    expect(left.last.songs.single.name, '单曲 2026-03-07');
-  });
-
-  test('days() 带上当天单曲; 歌单与单曲都空的天不列(不伪造行)', () async {
-    clock = DateTime(2026, 3, 9, 8);
-    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
-    clock = DateTime(2026, 3, 10, 9);
-    await cache.dir.create(recursive: true);
-    // 空内容文件: 以前会被当成"有这一天"列出来
-    await File('${cache.dir.path}/2026-03-10.json').writeAsString(
+    await File(dayFile('2026-03-10')).writeAsString(
       jsonEncode({
-        'version': DailyPlaylistCache.formatVersion,
-        'playlists': <Object>[],
-        'songs': <Object>[],
+        'version': 2,
+        'playlists': [
+          {
+            'id': 1,
+            'name': '旧格式歌单',
+            'coverUrl': null,
+            'trackCount': 1,
+            'special': false,
+            'subscribed': false,
+          },
+        ],
+        'songs': _songs(6).map(_songToJson).toList(),
       }),
     );
 
-    final days = await cache.days();
-    expect(days.map((d) => d.date), ['2026-03-09']);
-    expect(days.single.songs.single.name, '晴天');
-    expect(days.single.playlists, isEmpty);
-    expect(
-      File('${cache.dir.path}/2026-03-10.json').existsSync(),
-      isTrue,
-      reason: '空内容是合法缓存, 不该被删',
-    );
-  });
-
-  test('keepDays=0 时单曲也不落盘(与歌单同一口径)', () async {
-    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 0, now: now);
-    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 0, now: now);
-    expect(songFetchCount, 2);
-    expect(cache.dir.existsSync(), isFalse);
-  });
-
-  test('单曲 fetch 抛错 ⇒ 原样抛出, 且不破坏当天已落盘的歌单', () async {
-    await cache.load(fetch: doFetch, keepDays: 7, now: now);
-    await expectLater(
-      cache.loadSongs(
-        fetchSongs: () async => throw StateError('网络断了'),
-        keepDays: 7,
-        now: now,
-      ),
-      throwsA(isA<StateError>()),
-    );
-    final playlists = await cache.load(
-      fetch: () async => throw StateError('不该再 fetch'),
+    final songs = await cache.loadSongs(
+      fetchSongs: () async => throw StateError('曲目已缓存, 不该联网'),
       keepDays: 7,
       now: now,
     );
-    expect(playlists.single.name, '每日推荐');
+    expect(songs, hasLength(6));
+    expect((await cache.days()).single.songs, hasLength(6));
   });
 
-  test('缓存 JSON 损坏 ⇒ 删文件并回落 fetch', () async {
-    await cache.load(fetch: doFetch, keepDays: 3, now: now);
-    final file = File('${cache.dir.path}/2026-03-10.json');
-    await file.writeAsString('{"oops": [1,2,');
+  test('v2 里"只有歌单没有 songs 一节"的那一天 ⇒ 删文件(对现在无价值)', () async {
+    await cache.dir.create(recursive: true);
+    final file = File(dayFile('2026-03-10'));
+    await file.writeAsString(
+      jsonEncode({
+        'version': 2,
+        'playlists': [
+          {
+            'id': 1,
+            'name': '只有歌单',
+            'coverUrl': null,
+            'trackCount': 1,
+            'special': false,
+            'subscribed': false,
+          },
+        ],
+      }),
+    );
 
-    fetched = [_playlist(9, '重新拉到的推荐')];
-    final fixed = await cache.load(fetch: doFetch, keepDays: 3, now: now);
-    expect(fetchCount, 2, reason: '坏缓存必须回落 fetch');
-    expect(fixed.single.name, '重新拉到的推荐');
-    // 坏文件被覆盖成新内容(v2: 歌单 + 单曲同文件), 不会残留
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+    expect(songFetchCount, 1);
     expect(await file.exists(), isTrue);
     final decoded =
         jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-    expect((decoded['playlists'] as List).single['name'], '重新拉到的推荐');
+    expect(decoded['songs'], hasLength(6));
   });
 
-  test('缓存字段缺失/旧格式 ⇒ 删文件并回落 fetch', () async {
-    await cache.dir.create(recursive: true);
-    final file = File('${cache.dir.path}/2026-03-10.json');
-    // 旧格式: 只有 id/name, 缺 trackCount/special/subscribed
-    await file.writeAsString('[{"id":1,"name":"旧格式"}]');
+  test('缓存 JSON 损坏 ⇒ 删文件并回落 fetch', () async {
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+    final file = File(dayFile('2026-03-10'));
+    await file.writeAsString('{"oops": [1,2,');
 
-    final fixed = await cache.load(fetch: doFetch, keepDays: 3, now: now);
-    expect(fetchCount, 1);
-    expect(fixed.single.name, '每日推荐');
+    songFetched = _songs(6, prefix: '重新拉到');
+    final fixed = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+    );
+    expect(songFetchCount, 2, reason: '坏缓存必须回落 fetch');
+    expect(fixed.first.name, '重新拉到1');
     final decoded =
         jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-    expect((decoded['playlists'] as List).single['name'], '每日推荐');
+    expect(decoded['songs'], hasLength(6));
+  });
+
+  test('曲目逐条容错: 一条脏歌只跳过它, 不拖掉当天全部索引', () async {
+    await cache.dir.create(recursive: true);
+    final good = _songs(6).map(_songToJson).toList();
+    await File(dayFile('2026-03-10')).writeAsString(
+      jsonEncode({
+        'version': DailySongsCache.formatVersion,
+        'fetchedAt': clock.millisecondsSinceEpoch,
+        'songs': [
+          ...good,
+          {'id': 'not-a-number', 'name': '脏数据'},
+        ],
+      }),
+    );
+
+    final songs = await cache.loadSongs(
+      fetchSongs: () async => throw StateError('不该联网'),
+      keepDays: 7,
+      now: now,
+    );
+    expect(songs, hasLength(6));
+  });
+
+  // -------------------------------------------------------------------------
+  // days() / 清理
+  // -------------------------------------------------------------------------
+
+  test('days() 列出磁盘上的缓存天(倒序), 坏文件跳过并删除, 无曲目的天不列', () async {
+    clock = DateTime(2026, 3, 9, 8);
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+    clock = DateTime(2026, 3, 10, 9);
+    songFetched = _songs(6, prefix: '十号');
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+    await File('${cache.dir.path}/2026-03-08.json').writeAsString('{not json');
+    // 空内容文件(合法但"这天没有内容")不该列出来
+    await File('${cache.dir.path}/2026-03-07.json').writeAsString(
+      jsonEncode({
+        'version': DailySongsCache.formatVersion,
+        'songs': <Object>[],
+      }),
+    );
+    await File('${cache.dir.path}/notes.txt').writeAsString('keep me');
+
+    final days = await cache.days();
+    expect(days.map((d) => d.date), ['2026-03-10', '2026-03-09']);
+    expect(days.first.songs.first.name, '十号1');
+    expect(days.last.songs, hasLength(6));
+    expect(
+      File('${cache.dir.path}/2026-03-08.json').existsSync(),
+      isFalse,
+      reason: '损坏的日期文件读不出来时顺手删掉',
+    );
+    expect(File('${cache.dir.path}/notes.txt').existsSync(), isTrue);
+  });
+
+  test('目录为空/不存在时 days() 返回空表', () async {
+    expect(await cache.days(), isEmpty);
+    await cache.dir.create(recursive: true);
+    expect(await cache.days(), isEmpty);
   });
 
   test('cleanup(3): 删 4 天前(及更早), 保留今天与 3 天内; lastCleanup 可读回', () async {
@@ -482,8 +625,7 @@ void main() {
     }
     await File('${cache.dir.path}/notes.txt').writeAsString('keep me');
 
-    final removed = await cache.cleanup(keepDays: 0, now: now);
-    expect(removed, 3);
+    expect(await cache.cleanup(keepDays: 0, now: now), 3);
     expect(cacheFiles(), isEmpty);
     expect(File('${cache.dir.path}/notes.txt').existsSync(), isTrue);
     expect(await cache.lastCleanup(), isNotNull);
@@ -494,153 +636,14 @@ void main() {
     expect(await cache.lastCleanup(), isNotNull);
   });
 
-  test('days() 列出磁盘上的缓存天(倒序), 坏文件跳过并删除', () async {
-    clock = DateTime(2026, 3, 9, 8);
-    fetched = [_playlist(1, '九号')];
-    await cache.load(fetch: doFetch, keepDays: 7, now: now);
-    clock = DateTime(2026, 3, 10, 9);
-    fetched = [_playlist(2, '十号')];
-    await cache.load(fetch: doFetch, keepDays: 7, now: now);
-    await File('${cache.dir.path}/2026-03-08.json').writeAsString('{not json');
-    await File('${cache.dir.path}/notes.txt').writeAsString('keep me');
-
-    final days = await cache.days();
-    expect(days.map((d) => d.date), ['2026-03-10', '2026-03-09']);
-    expect(days.first.playlists.single.name, '十号');
-    expect(days.last.playlists.single.name, '九号');
-    expect(
-      File('${cache.dir.path}/2026-03-08.json').existsSync(),
-      isFalse,
-      reason: '损坏的日期文件读不出来时顺手删掉',
-    );
-    expect(File('${cache.dir.path}/notes.txt').existsSync(), isTrue);
-  });
-
-  test('目录为空/不存在时 days() 返回空表', () async {
-    expect(await cache.days(), isEmpty);
-    await cache.dir.create(recursive: true);
-    expect(await cache.days(), isEmpty);
-  });
-
-  test('并发 load 同一实例不抛异常', () async {
-    final results = await Future.wait([
-      cache.load(fetch: doFetch, keepDays: 3, now: now),
-      cache.load(fetch: doFetch, keepDays: 3, now: now),
-      cache.load(fetch: doFetch, keepDays: 3, now: now),
-    ]);
-    expect(results, hasLength(3));
-    expect(results.every((list) => list.single.name == '每日推荐'), isTrue);
-    expect(cacheFiles(), ['2026-03-10.json']);
-  });
-
   // -------------------------------------------------------------------------
-  // 用户反馈⑥: 索引只增不减 —— 歌单与单曲并发写同一文件也不许互相抹掉
+  // C12(2026-11-28 缓存审计): loadSongs 距上次清理超过 1 天则顺手清理。
   // -------------------------------------------------------------------------
 
-  test('歌单与单曲并发写同一天: 两节都在, 谁先写都不丢', () async {
-    // 冷启动现场: 首页「每日推荐」区块拉歌单, 日推页同时拉单曲 ⇒ 两个日期文件
-    // 的读-改-写交错。旧实现后写者用自己那份旧快照整份覆盖 ⇒ 另一节变成 null,
-    // 表现为「某天只缓存了歌单 / 只缓存了一两首歌」。现在写入阶段串行 + 锁内重读。
-    songFetched = [fakeSong(id: 7, name: '晴天'), fakeSong(id: 8, name: '七里香')];
-    await Future.wait([
-      cache.load(fetch: doFetch, keepDays: 7, now: now),
-      cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now),
-      cache.load(fetch: doFetch, keepDays: 7, now: now),
-      cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now),
-    ]);
-
-    final decoded = jsonDecode(
-      await File('${cache.dir.path}/2026-03-10.json').readAsString(),
-    ) as Map<String, dynamic>;
-    expect(
-      (decoded['playlists'] as List).single['name'],
-      '每日推荐',
-      reason: '歌单那一节不能被并发的单曲写入抹掉',
-    );
-    expect((decoded['songs'] as List).map((s) => s['name']), [
-      '晴天',
-      '七里香',
-    ], reason: '单曲那一节不能被并发的歌单写入抹掉');
-  });
-
-  test('上游短响应不截断已落盘索引(只增不减)', () async {
-    // 场景: 两个调用方同时发起加载(首页区块 + 日推页), 一个拿到完整的 30 首,
-    // 另一个拿到上游截断的 2 首。锁 + 单调合并之后, 最终索引必须是两者的并集,
-    // 而不是"后写的那个" —— 用户当天不会重新打开日推页, 截断就再也回不来了。
-    final full = [for (var i = 1; i <= 30; i++) fakeSong(id: i, name: '歌$i')];
-    final short = [fakeSong(id: 1, name: '歌1'), fakeSong(id: 31, name: '新歌31')];
-
-    // 两个 fetch 必须**都已经进场**才放行: `load` 是"先读盘, 命中就直接返回,
-    // 不 fetch"的, 如果这里用固定 delay 赌时序, 快的一方先写完文件后, 慢的一方
-    // 会在读盘阶段就命中缓存 ⇒ 压根不 fetch, 断言随机器负载随机变红(CI 已踩过)。
-    // 用两个 Completer 互等, 保证两边都过了读盘阶段再返回数据。
-    final fullEntered = Completer<void>();
-    final shortEntered = Completer<void>();
-
-    Future<List<rust.SongDto>> fetchFull() async {
-      fullEntered.complete();
-      await shortEntered.future;
-      return full;
-    }
-
-    Future<List<rust.SongDto>> fetchShort() async {
-      shortEntered.complete();
-      await fullEntered.future;
-      // 顺序确定: 等 30 首真的落盘再返回, 于是合并基线一定是 30 首。
-      await _waitForSection(cache, 'songs', 30);
-      return short;
-    }
-
-    final results = await Future.wait([
-      cache.loadSongs(fetchSongs: fetchFull, keepDays: 7, now: now),
-      cache.loadSongs(fetchSongs: fetchShort, keepDays: 7, now: now),
-    ]);
-    expect(results.first, hasLength(30));
-    expect(results.last, hasLength(31), reason: '短响应只做增量补充, 已缓存的不丢');
-
-    final days = await cache.days();
-    expect(days.single.songs, hasLength(31));
-    expect(days.single.songs.map((s) => s.id).toSet(), hasLength(31));
-  });
-
-  test('上游短响应不截断已落盘歌单(只增不减)', () async {
-    fetched = [for (var i = 1; i <= 8; i++) _playlist(i, '歌单$i')];
-    // 同单曲那条用例: 用 Completer 互等代替固定 delay, 否则"慢的一方命中缓存
-    // 而不 fetch"会让这条断言随机变红(2026-11-29 CI 实测)。
-    final fullEntered = Completer<void>();
-    final shortEntered = Completer<void>();
-
-    Future<List<rust.Playlist>> fetchFull() async {
-      fullEntered.complete();
-      await shortEntered.future;
-      return fetched;
-    }
-
-    Future<List<rust.Playlist>> fetchShort() async {
-      shortEntered.complete();
-      await fullEntered.future;
-      await _waitForSection(cache, 'playlists', 8);
-      return [_playlist(1, '歌单1'), _playlist(9, '歌单9')];
-    }
-
-    final results = await Future.wait([
-      cache.load(fetch: fetchFull, keepDays: 7, now: now),
-      cache.load(fetch: fetchShort, keepDays: 7, now: now),
-    ]);
-    expect(results.first, hasLength(8));
-    expect(results.last, hasLength(9), reason: '新歌单追加, 已有的 8 个不丢');
-    expect((await cache.days()).single.playlists, hasLength(9));
-  });
-
-  // -------------------------------------------------------------------------
-  // C12(2026-11-28 缓存审计): load/loadSongs 距上次清理超过 1 天则顺手清理。
-  // 以前清理只有设置页手动一个入口, 从不打开设置的用户永远不删。
-  // -------------------------------------------------------------------------
-
-  test('load 时 lastCleanup 距今超过 1 天 ⇒ 顺手清理, 超期文件消失', () async {
+  test('loadSongs 时 lastCleanup 距今超过 1 天 ⇒ 顺手清理, 超期文件消失', () async {
     await cache.dir.create(recursive: true);
     // clock = 2026-03-10, keepDays = 7 ⇒ cutoff = 03-03:
-    // 02-28 / 03-01 / 03-02 超期(3 个), 其余 7 个在保留窗口内。
+    // 02-28 / 03-01 / 03-02 超期(3 个), 其余在保留窗口内。
     const days = [
       '2026-02-28',
       '2026-03-01',
@@ -654,28 +657,35 @@ void main() {
       '2026-03-10',
     ];
     for (final day in days) {
-      await File('${cache.dir.path}/$day.json').writeAsString('[]');
+      await File('${cache.dir.path}/$day.json').writeAsString(
+        jsonEncode({
+          'version': DailySongsCache.formatVersion,
+          'songs': _songs(6).map(_songToJson).toList(),
+        }),
+      );
     }
-    // 上次清理在 2 天前 ⇒ 距今 > 1 天, 触发顺手清理
     final twoDaysAgo = clock.subtract(const Duration(days: 2));
     await File('${cache.dir.path}/last-cleanup')
         .writeAsString('${twoDaysAgo.millisecondsSinceEpoch}');
 
-    final playlists = await cache.load(fetch: doFetch, keepDays: 7, now: now);
-    // 当天的 '[]' 是合法 v1 缓存(歌单空但已知), 直接命中, 不该触发 fetch
-    expect(fetchCount, 0);
-    expect(playlists, isEmpty);
+    // 当天的缓存(v2 无 fetchedAt, 6 首 ⇒ 可信)直接命中, 不该触发 fetch
+    final songs = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+    );
+    expect(songFetchCount, 0);
+    expect(songs, hasLength(6));
 
     expect(cacheFiles().contains('2026-02-28.json'), isFalse);
     expect(cacheFiles().contains('2026-03-01.json'), isFalse);
     expect(cacheFiles().contains('2026-03-02.json'), isFalse);
     expect(cacheFiles().length, 7, reason: '只保留窗口内的 7 天');
     expect(cacheFiles().contains('2026-03-10.json'), isTrue);
-    // 清理过要重写 last-cleanup 标记(幂等的依据)
     expect((await cache.lastCleanup())!.isAtSameMomentAs(clock), isTrue);
   });
 
-  test('load 时 lastCleanup 距今不足 1 天 ⇒ 不动目录(幂等)', () async {
+  test('loadSongs 时 lastCleanup 距今不足 1 天 ⇒ 不动目录(幂等)', () async {
     await cache.dir.create(recursive: true);
     await File('${cache.dir.path}/2026-02-28.json').writeAsString('[]');
     await File('${cache.dir.path}/2026-03-10.json').writeAsString('[]');
@@ -683,67 +693,57 @@ void main() {
     await File('${cache.dir.path}/last-cleanup')
         .writeAsString('${anHourAgo.millisecondsSinceEpoch}');
 
-    await cache.load(fetch: doFetch, keepDays: 7, now: now);
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
 
     expect(
       cacheFiles(),
       containsAll(['2026-02-28.json', '2026-03-10.json']),
-      reason: '清理剛做过就不重复扫目录',
+      reason: '清理刚做过就不重复扫目录',
     );
   });
 
-  test('loadSongs 同样会顺手清理', () async {
-    await cache.dir.create(recursive: true);
-    for (final day in ['2026-02-28', '2026-03-01', '2026-03-10']) {
-      await File('${cache.dir.path}/$day.json').writeAsString('[]');
-    }
-    final twoDaysAgo = clock.subtract(const Duration(days: 2));
-    await File('${cache.dir.path}/last-cleanup')
-        .writeAsString('${twoDaysAgo.millisecondsSinceEpoch}');
-
+  test('usage(): 只数日期文件与它们自己的字节(不含 last-cleanup/临时文件)', () async {
     await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
-
-    expect(cacheFiles().contains('2026-02-28.json'), isFalse);
-    expect(cacheFiles().contains('2026-03-01.json'), isFalse);
-    expect(cacheFiles().contains('2026-03-10.json'), isTrue);
+    await File('${cache.dir.path}/last-cleanup').writeAsString('123');
+    await File('${cache.dir.path}/2026-03-10.json.tmp')
+        .writeAsString('x' * 100);
+    final usage = await cache.usage();
+    expect(usage.days, 1);
+    final dayFile = File('${cache.dir.path}/2026-03-10.json');
+    expect(usage.bytes, await dayFile.length());
+    // 没有目录时是 (0, 0) 而不是抛异常
+    final empty = DailySongsCache(
+      dataDir: '${tmp.path}/nope',
+      accountKey: 'uid-1',
+    );
+    expect(await empty.usage(), (days: 0, bytes: 0));
   });
 
   // 2026-12-01 用户反馈: 在日推里点「不感兴趣」, 服务端成功了但列表里的歌仍在
   // (下一次读的是当天缓存, 而缓存是"只增不减"的)。修法 = 显式删当天缓存里的那一首。
   group('不感兴趣: 从当天缓存里删掉一首歌', () {
-    test('删掉后 loadSongs 读回不含它, 歌单那一节原样保留', () async {
-      await cache.load(fetch: doFetch, keepDays: 7, now: now);
-      songFetched = [fakeSong(id: 7, name: '晴天'), fakeSong(id: 8, name: '稻香')];
+    test('删掉后 loadSongs 读回不含它', () async {
+      songFetched = _songs(7);
       await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
 
       final removed = await cache.removeSong(BigInt.from(7), now: now);
       expect(removed, isTrue);
 
-      songFetchCount = 0;
+      // 删到 6 首仍然 >= kMinPlausibleSongs ⇒ 可信, 不该再联网
       final songs = await cache.loadSongs(
-        fetchSongs: doFetchSongs,
+        fetchSongs: () async => throw StateError('删完仍应命中缓存'),
         keepDays: 7,
         now: now,
       );
-      expect(songFetchCount, 0, reason: '删完仍命中当天缓存, 不重新联网');
-      expect(songs.map((s) => s.id), [BigInt.from(8)]);
-      final playlists = await cache.load(fetch: doFetch, keepDays: 7, now: now);
-      expect(playlists.map((p) => p.id), [BigInt.from(1)], reason: '歌单那一节不受影响');
+      expect(
+        songs.map((s) => s.id),
+        [1, 2, 3, 4, 5, 6].map(BigInt.from).toList(),
+      );
+      expect(songs.any((s) => s.id == BigInt.from(7)), isFalse);
     });
 
-    test('本来就没这首 / 没有单曲这一节 ⇒ 返回 false 且不改文件', () async {
-      await cache.load(fetch: doFetch, keepDays: 7, now: now);
-      expect(
-        await cache.removeSong(BigInt.from(9), now: now),
-        isFalse,
-        reason: '还没有单曲一节时不该凭空建一节',
-      );
-      final file = File('${cache.dir.path}/2026-03-10.json');
-      final decoded =
-          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-      expect(decoded.containsKey('songs'), isFalse);
-
-      songFetched = [fakeSong(id: 7, name: '晴天')];
+    test('本来就没这首 / 没有缓存 ⇒ 返回 false 且不改文件', () async {
+      expect(await cache.removeSong(BigInt.from(9), now: now), isFalse);
       await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
       expect(
         await cache.removeSong(BigInt.from(9), now: now),
@@ -752,34 +752,33 @@ void main() {
       );
     });
 
-    test('usage(): 只数日期文件与它们自己的字节(不含 last-cleanup/临时文件)', () async {
-      await cache.load(fetch: doFetch, keepDays: 7, now: now);
-      await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
-      await File('${cache.dir.path}/last-cleanup').writeAsString('123');
-      await File('${cache.dir.path}/2026-03-10.json.tmp')
-          .writeAsString('x' * 100);
-      final usage = await cache.usage();
-      expect(usage.days, 1);
-      final dayFile = File('${cache.dir.path}/2026-03-10.json');
-      expect(usage.bytes, await dayFile.length());
-      // 没有目录时是 (0, 0) 而不是抛异常
-      final empty = DailyPlaylistCache(
-        dataDir: '${tmp.path}/nope',
-        accountKey: 'uid-1',
-      );
-      expect(await empty.usage(), (days: 0, bytes: 0));
-    });
-
     test('跨天后删的是**今天**的文件, 昨天的索引不动', () async {
-      songFetched = [fakeSong(id: 7, name: '晴天')];
       await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
       clock = DateTime(2026, 3, 11, 8, 0);
-      songFetched = [fakeSong(id: 8, name: '稻香')];
+      songFetched = _songs(6, prefix: '稻香');
       await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
 
-      expect(await cache.removeSong(BigInt.from(7), now: now), isFalse);
-      final yesterday = File('${cache.dir.path}/2026-03-10.json');
-      expect(await yesterday.readAsString(), contains('晴天'));
+      expect(await cache.removeSong(BigInt.from(1), now: now), isTrue);
+      final today = await File(dayFile('2026-03-11')).readAsString();
+      expect(today, isNot(contains('"name":"稻香1"')));
+      final yesterday = await File(dayFile('2026-03-10')).readAsString();
+      expect(yesterday, contains('"name":"歌1"'));
     });
   });
 }
+
+/// 与 `playback_state.songToJson` 同口径的最小写入(测试里只需要回读)。
+Map<String, Object?> _songToJson(rust.SongDto s) => {
+  'id': s.id.toInt(),
+  'name': s.name,
+  'artist': s.artist,
+  'artistId': s.artistId.toInt(),
+  'album': s.album,
+  'albumId': s.albumId.toInt(),
+  'coverUrl': s.coverUrl,
+  'durationMs': s.durationMs.toInt(),
+  'fee': s.fee,
+  'vip': s.vip,
+  'paid': s.paid,
+  'playable': s.playable,
+};

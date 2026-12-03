@@ -2,89 +2,82 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import 'playback_state.dart' show songFromJson, songToJson;
 import 'rust/api_all.dart' as rust;
 
-/// 磁盘上某一天的每日推荐缓存(「历史日推」里合并展示用)。
+/// 磁盘上某一天的每日推荐**曲目**缓存(「历史日推」里按天展示用)。
 ///
-/// 2026-11: 除推荐**歌单**外补上推荐**单曲**(问题⑤), 两者同一天写同一个文件。
-/// [songs] 为空的语义要看来源: 旧格式文件(v1)里**根本没有单曲这一节**,
-/// 读出来是空表; 新格式文件(v2)里 `songs: []` 表示"当天确实没取到曲目"
-/// (当天已拉过, 不该再联网)。
+/// 2026-12-03 起**只存曲目**(用户口径): 每日推荐歌单由上游高度稳定、逐天整份
+/// 重复, 落盘既占地方又让「历史日推」的条目里塞满和曲目无关的歌单列表。歌单改为
+/// 每次现取(`AccountActions.dailyPlaylists` 直连接口, 不再读缓存)。
+///
+/// [songs] 为空的天不出现在历史里([DailySongsCache.days] 会跳过)。
 class DailyCacheDay {
   const DailyCacheDay({
     required this.date,
-    required this.playlists,
     this.songs = const <rust.SongDto>[],
   });
 
   /// `YYYY-MM-DD`(本地时区), 与历史日推接口返回的日期串同一格式。
   final String date;
 
-  final List<rust.Playlist> playlists;
-
-  /// 当天缓存的推荐单曲(按写入顺序; 已按 id 去重)。
+  /// 当天缓存的推荐曲目(按写入顺序; 已按 id 去重)。
   final List<rust.SongDto> songs;
 
-  /// 歌单与单曲都没有: 这种天不该在历史列表里凭空出现一行。
-  bool get isEmpty => playlists.isEmpty && songs.isEmpty;
+  bool get isEmpty => songs.isEmpty;
 }
 
-/// 每日推荐(歌单 + 单曲)的本地缓存(按天落盘, 保留 N 天)。
+/// 每日推荐曲目的本地缓存(按天落盘, 保留 N 天)。
 ///
 /// 为什么放在 Dart 侧而不是 Rust: 每日推荐本身要带账号身份, 但"今天这份已经
 /// 拿到了"这件事是纯 UI 层的显示状态, 落一份清单就够; 放 Dart 可以完全不碰
 /// 网络层, 也让离线冷启动能先出内容。
 ///
 /// 目录布局(都在 Rust 用的同一个 dataDir 下, 双端不依赖平台插件):
-/// - `<dataDir>/cache/daily-playlists/<账号键>/YYYY-MM-DD.json`: 当天的歌单 + 单曲
+/// - `<dataDir>/cache/daily-playlists/<账号键>/YYYY-MM-DD.json`: 当天的曲目
 /// - `<dataDir>/cache/daily-playlists/<账号键>/last-cleanup`: 上次清理时间(epoch ms)
 ///
-/// **文件格式**: v2 = `{"version":2,"playlists":[...],"songs":[...]}`;
-/// v1 = 顶层裸数组(只有歌单, 2026-11 之前的版本写的)。读取**两种都认**:
-/// v1 读成"歌单已知、单曲未知", 下次取到单曲时**原地升成 v2**, 不删用户已有数据。
+/// **目录名沿用 `daily-playlists`**(2026-12-03 起里面只有曲目): 改名会把升级前
+/// 的历史整批丢掉, 而目录名只是实现细节; 文件里不再有 `playlists` 这一节。
+///
+/// **文件格式**: v3 = `{"version":3,"fetchedAt":<epoch ms>,"songs":[...]}`;
+/// v2 = 歌单 + 曲目(旧版), v1 = 顶层裸数组(只有歌单, 2026-11 之前)。
+/// 读取时 v2 只取 `songs`(歌单不再需要, 也不重写文件); v1 **没有任何曲目**,
+/// 内容对我们已无用, 直接删掉(否则它会永远占着历史列表的一天)。
 /// 单曲里只留渲染 + 点播必需字段(见 `playback_state.dart` 的 `songToJson`):
 /// id/名字/艺人/专辑/时长/封面/版权标记, 直链与时链一律不落盘,
 /// 也不含 device_id / cookie / token 之类凭据。
 ///
-/// **账号隔离(2026-11 隐私修复)**: 每日推荐是**按账号算**的(日推接口带 uid 上下文,
-/// 见 Rust 侧 `read_cache` 的注释), 所以目录必须带账号维度 —— 否则切号后 B 会直接
-/// 读到 A 的日推清单。账号键由 [resolveAccountKey] 给出: `uid-<数字 uid>`,
-/// 未登录用 [anonymousKey]。登出/切号时由调用方删掉上一个账号的目录(见 [purgeAccount])。
+/// **账号隔离(2026-11 隐私修复)**: 每日推荐是**按账号算**的(日推接口带 uid 上下文),
+/// 所以目录必须带账号维度 —— 否则切号后 B 会直接读到 A 的日推清单。账号键由
+/// [resolveAccountKey] 给出: `uid-<数字 uid>`, 未登录用 [anonymousKey]。
+/// 登出/切号时由调用方删掉上一个账号的目录(见 [purgeAccount])。
 ///
 /// **旧布局(无账号维度)一律丢弃**: 早期写在 `daily-playlists/` 顶层的
 /// `YYYY-MM-DD.json` 属于哪个账号已无从判断, 既不能归给某个 uid 也不能算匿名,
 /// 因此 [_purgeLegacyOnce] 首次运行时就地删掉(留 `legacy-purged` 标记, 只扫一遍)。
-/// 取舍: 老用户升级后当天的离线缓存会丢一次(进推荐页重新拉), 但绝不会串号。
 ///
-/// **「历史日推每天内容重复」的判据(2026-11 问题④)**: 查过磁盘上的真实缓存
-/// (uid-1822714196: 11-17 / 11-18 / 11-19 三份, 写入时间各不相同 ⇒ 每天都是真的
-/// fetch 过一次, 不是复制): 11-18 与 11-19 的 id / 名字 / 首数**逐条相同**
-/// (只有封面 CDN 主机 p3/p4 不同)。也就是说**读写链路没有串天**, 重复来自两处:
-/// 1. 上游 `/api/v1/discovery/recommend/resource` 的每日推荐歌单本身就高度稳定
-///    (「私人雷达」这类常驻歌单天天在), 客户端只能如实记录当天结果;
-/// 2. 我们自己的展示层没有做任何收敛: 同一份清单在历史里逐天整份重复列出,
-///    同一天清单内部若有重复 id 也照原样列出。
-/// 于是修法是: 写入/读取/合并三处**都按 playlist id 去重**(见 [dedupePlaylists]),
-/// 历史页对"和更早某天完全相同"的清单加一句标注(见 `discover/history_tab.dart`),
-/// 并且**空天不再伪造一行**(文件在但歌单与单曲都空 ⇒ 不列, 而不是无条件占位)。
+/// **「索引只增不减」**: 上游偶发只回 1~2 首(风控截断/半截响应), 若直接覆盖,
+/// 已缓存的 30 首索引就被截成 2 首 —— 现场就是「历史日推某天只有两三首歌」。
+/// 所以写入是**按 id 单调合并**([_growById]): 新响应只做增量补充, 已落盘的索引
+/// 永远不被更短的响应截断。用户主动「不感兴趣」是**唯一例外**, 走 [removeSong]。
 ///
-/// **索引只增不减(2026-11 用户反馈⑥)**: 现场是"某天只缓存了 1~2 首歌甚至一首没有"。
-/// 查过链路, 当天的索引被截断只可能来自三处, 已逐一堵死:
-/// 1. **读-改-写互相覆盖**: 歌单([load])与单曲([loadSongs])共用同一个日期文件,
-///    各自"先读整份、只改自己那一节、再写整份"。两次调用交错时, 后写者手里的
-///    旧快照会把它没改的那一节写成 null(整节消失)或旧值。现在**写入阶段串行化**
-///    (每文件一把进程内锁)且**在锁内重读**文件再合并, 交错也只会互相补全。
-/// 2. **一次短响应把长索引覆盖掉**: 上游偶发只回 1~2 首(风控截断/半截响应),
-///    旧实现直接落盘。现在按 id **单调合并**([_growById]): 已落盘的索引永不被
-///    更短的响应截断, 新响应只做增量补充; 读回给 UI 的也是合并后的全集。
-/// 3. **"只有打开过每日推荐页才缓存"**: 单曲缓存原来只挂在每日推荐页的加载器上,
-///    首页「每日推荐」区块拉到的同一份清单从不落盘, 且 [loadSongsForActive] 在
-///    账号键对不上时直接透传 ⇒ 那些天历史里"一首也没有"。现在首页/日推页共用
-///    [AccountActions.dailySongs](带缓存), 账号键对不上时按**当前**账号键重建实例
-///    而不是放弃缓存 —— 索引与"当天听没听过"彻底解耦。
-class DailyPlaylistCache {
-  DailyPlaylistCache({required this.dataDir, required String accountKey})
+/// **短响应/零点边界不再被"锁死"(2026-12-03)**:
+/// 1. 单调合并只保证"不更短", 但如果**当天第一次**取到的就是 2 首, 旧实现会命中
+///    缓存直到零点 ⇒ 一整天都只有 2 首(用户反馈的「留档只有两三首」)。现在
+///    [_isTrustworthy] 把「曲目数 < [kMinPlausibleSongs]」的缓存当作**可疑**,
+///    下次加载会再取一次并合并 —— 上游恢复后索引自己长回来。
+/// 2. 本地零点刚过就取数时, 服务端可能还没翻篇(返回的还是昨天那份), 旧实现把
+///    它当成"今天的日推"缓存一整天 ⇒ 用户说的「刷新有概率不是最新」。现在
+///    `fetchedAt` 落在当天前 [kBoundaryGuard] 内的缓存也算可疑, 过了窗口再取一次;
+///    拿到**可信**的新清单时是**替换**这份可疑清单(不是并进去 —— 否则历史里会出现
+///    "一天 60 首、隔天整份重复")。
+/// 3. 用户主动下拉刷新([requestFreshFetch])必须真的联网: 旧实现下拉只是重建
+///    组件, 曲目仍然命中缓存 ⇒ 「刷新了还是旧清单」。
+class DailySongsCache {
+  DailySongsCache({required this.dataDir, required String accountKey})
     : accountKey = _safeSegment(accountKey) {
     // 记下最近一次由外壳接线创建的实例(带 dataDir + 账号键), 供 discover 页的
     // 默认单曲加载器复用同一分区 —— 见 [loadSongsForActive]。
@@ -99,17 +92,31 @@ class DailyPlaylistCache {
   /// 未登录时用的账号键。匿名日推是**另一份数据**, 不能和任何登录账号共用目录。
   static const String anonymousKey = 'anonymous';
 
-  /// 当前文件格式版本(v1 是顶层裸数组, 没有这个字段)。
-  static const int formatVersion = 2;
+  /// 当前文件格式版本(v1 是顶层裸数组, 没有这个字段; v2 带 playlists+songs)。
+  static const int formatVersion = 3;
+
+  /// 低于这个曲目数的当天缓存视为**可疑**(上游截断/半截响应), 下次加载重取。
+  ///
+  /// 实测正常日推是 30~33 首(本机 uid-1822714196 的 4 份缓存与匿名那份都是
+  /// 30/33), 所以 5 是个很宽松的下限: 它只拦"明显不完整", 不会把正常的小列表
+  /// 当成坏缓存反复重取。
+  static const int kMinPlausibleSongs = 5;
+
+  /// 本地零点后的「服务端还没翻篇」保护窗口。
+  ///
+  /// 客户端零点 = 本地时区零点; 服务端的日推在翻篇瞬间可能还返回上一份清单。
+  /// 这个窗口内取到的缓存标记为可疑, 窗口过后会再取一次(单调合并不会丢东西)。
+  /// 10 分钟只为覆盖"零点刚过就打开 App"这一种情况, 不影响正常使用。
+  static const Duration kBoundaryGuard = Duration(minutes: 10);
 
   /// 最近一次创建的实例(外壳接线时带真实 dataDir/账号键)。
   ///
   /// 用途只有一个: [loadSongsForActive] 让 `discover/` 的默认单曲加载器能在
   /// **不改动外壳接线**的前提下读写同一分区。null = 还没接线 ⇒ 缓存全透传。
-  static DailyPlaylistCache? _active;
+  static DailySongsCache? _active;
 
   /// 最近一次创建的实例(见 [loadSongsForActive])。
-  static DailyPlaylistCache? get active => _active;
+  static DailySongsCache? get active => _active;
 
   /// 缓存根目录(所有账号的父目录): `<dataDir>/cache/daily-playlists`
   Directory get root => Directory('$dataDir/cache/daily-playlists');
@@ -127,111 +134,125 @@ class DailyPlaylistCache {
   /// 通配删除会误伤。
   static final RegExp _dayFile = RegExp(r'^(\d{4})-(\d{2})-(\d{2})\.json$');
 
-  /// 取当日歌单: 今天已有缓存就直接读, 否则调 [fetch] 并写入。
+  // ---------------------------------------------------------------------------
+  // 读取 / 写入
+  // ---------------------------------------------------------------------------
+
+  /// 取当日推荐**曲目**: 今天已有一份可信缓存就直接读, 否则调 [fetchSongs] 并写入。
   ///
   /// [keepDays] <= 0 表示关闭缓存(直接透传 fetch, 不读不写)。
   /// [now] 供测试注入(判断"今天"以及日期文件的命名)。
+  /// [force] = true 时**跳过缓存**直接联网(用户主动刷新); 联网失败时若已有缓存,
+  /// 返回缓存而不是抛错(下拉刷新失败不该把已经看得好好的列表打成错误态)。
   ///
-  /// 命中缓存时**不重写文件**: 已落盘的单曲一节原样保留(见 [loadSongs])。
-  Future<List<rust.Playlist>> load({
-    required Future<List<rust.Playlist>> Function() fetch,
-    required int keepDays,
-    DateTime Function()? now,
-  }) async {
-    if (keepDays <= 0) {
-      // 用户关了缓存: 一次多余的读写都不要, 行为与没有这个模块完全一致。
-      return fetch();
-    }
-
-    // 老布局(无账号维度)的文件先一次性清掉: 它们读不得(不知道属于谁), 也不能留。
-    await _purgeLegacyOnce();
-
-    final clock = now ?? DateTime.now;
-    // 顺手清理(2026-11-28 缓存审计 C12): 上次清理超过 1 天才动目录,
-    // 幂等且失败静默 —— 清理永远不该拦住推荐页。
-    await _cleanupIfDue(keepDays, clock);
-
-    final file = _fileFor(clock());
-
-    final cached = await _readDay(file);
-    final cachedPlaylists = cached?.playlists;
-    if (cachedPlaylists != null) {
-      // 命中即返回, 不再 fetch: 每日推荐一天内不变, 省一次网络与风控风险。
-      return cachedPlaylists;
-    }
-
-    // 无缓存(或缓存已损坏被丢弃)才真正请求。
-    // fetch 失败时**不吞**: 缓存没有兜底内容, 吞掉会让 UI 停在空白页,
-    // 抛给调用方才能进 error 四态(重试按钮)。
-    final fresh = dedupePlaylists(await fetch());
-    // 写入阶段在锁内**重读**文件再按 id 单调合并:
-    // - 单曲那一节按原样保留(null = 这一天还没存过单曲, 就继续不存);
-    // - 与并发的 [loadSongs] 交错也不会互相抹掉对方那一节;
-    // - 已有索引不会被这次更短的响应截断(见类头注释第 2 条)。
-    final merged = await _commit(file, playlists: fresh);
-    return merged.playlists ?? fresh;
-  }
-
-  /// 取当日推荐**单曲**: 今天已有单曲缓存就直接读, 否则调 [fetchSongs] 并写入。
-  ///
-  /// 与 [load] 共用同一个日期文件, 互不覆盖: 命中一侧不会丢掉另一侧已落盘的内容。
-  /// 旧格式(v1, 只有歌单)读到的是"单曲未知", 于是会走一次 fetch 并原地升成 v2 ——
-  /// 旧文件不删、旧歌单不丢。
-  ///
-  /// 与 [load] 同一条纪律: fetch 失败原样抛出, 不用别的天的内容兜底。
+  /// 缓存是否可信见 [_isTrustworthy]: 曲目太少(上游截断)或零点窗口内写的
+  /// (服务端还没翻篇)都会重取, 读回给 UI 的永远是合并后的全集。
   Future<List<rust.SongDto>> loadSongs({
     required Future<List<rust.SongDto>> Function() fetchSongs,
     required int keepDays,
     DateTime Function()? now,
+    bool force = false,
   }) async {
     if (keepDays <= 0) return fetchSongs();
 
     await _purgeLegacyOnce();
 
     final clock = now ?? DateTime.now;
-    // 同 [load]: 距上次清理超过 1 天则顺手清理(幂等、失败静默)。
+    // 同旧实现: 距上次清理超过 1 天则顺手清理(幂等、失败静默)。
     await _cleanupIfDue(keepDays, clock);
 
-    final file = _fileFor(clock());
+    final at = clock();
+    final file = _fileFor(at);
 
     final cached = await _readDay(file);
-    if (cached != null && cached.songsKnown) {
+    // 用户刷新信号**只消费一次**: 无论本次是否命中缓存, 请求都已经兑现。
+    final wantFresh = force || _consumeFreshRequest();
+    if (!wantFresh && cached != null && _isTrustworthy(cached)) {
       return cached.songs;
     }
 
-    final fresh = dedupeSongs(await fetchSongs());
-    // 同 [load]: 锁内重读 + 单调合并。歌单那一节按原样保留
-    // (null = 这一天还没存过歌单, 就继续不存)。
-    final merged = await _commit(file, songs: fresh);
+    // 上一份是**零点窗口内**取的(可能是昨天那份清单): 这一份可信时应当**替换**
+    // 而不是合并 —— 合并会把"昨天那份"并进今天, 历史日推里就会看到一天 60 首、
+    // 隔天整份重复(用户反馈的那类观感)。
+    final staleBoundary = cached != null && _isBoundaryFetched(cached);
+
+    final List<rust.SongDto> fresh;
+    try {
+      fresh = dedupeSongs(await fetchSongs());
+    } catch (_) {
+      // 主动刷新失败但手里有缓存: 用缓存兜住, 别把页面打成错误态。
+      if (cached != null && cached.songs.isNotEmpty) return cached.songs;
+      rethrow;
+    }
+    final replace = staleBoundary && fresh.length >= kMinPlausibleSongs;
+    // 锁内重读 + 按 id 合并: 与并发的另一条加载器交错也不会互相截断。
+    // - 正常路径 = 单调合并(短响应不截断已落盘索引);
+    // - 零点窗口内的旧清单 = 替换(可信的新清单才允许);
+    //   **新清单也可疑时保留旧 fetchedAt**, 让缓存继续被视为可疑(下次再取),
+    //   不能把"可能是昨天的清单"洗白成今天的。
+    final merged = await _commit(
+      file,
+      songs: fresh,
+      fetchedAt: staleBoundary && !replace ? cached.fetchedAt! : at,
+      replace: replace,
+    );
     return merged.songs;
   }
 
-  /// 用 [active] 写/读"今天"的单曲; 没有接线或分区键已过期时**原样透传** [fetch]。
+  /// 用 [active] 写/读"今天"的曲目; 没有接线或分区键已过期时**按当前账号重建**。
   ///
   /// 为什么要比对账号键: [active] 是进程级静态指针, 切号后若外壳还没来得及重建
-  /// 推荐页, 它会短暂指向**上一个账号**的分区。**但此时不能直接放弃缓存**(2026-11
-  /// 用户反馈⑥: 那样这些天就"一首也没缓存"): 这里改用**当前账号键**新开一个实例
-  /// 读写今天的位置 —— 既不会把 B 的日推写进 A 的目录, 又不会漏掉当天的索引。
+  /// 推荐页, 它会短暂指向**上一个账号**的分区。这时不能直接放弃缓存(那样这些天
+  /// 就"一首也没缓存"): 用**当前账号键**新开一个实例读写今天的位置 —— 既不会把
+  /// B 的日推写进 A 的目录, 又不会漏掉当天的索引。
   static Future<List<rust.SongDto>> loadSongsForActive({
     required Future<List<rust.SongDto>> Function() fetch,
     required int keepDays,
+    bool force = false,
   }) async {
     final cache = _active;
     if (cache == null || keepDays <= 0) return fetch();
     final key = await resolveAccountKey();
-    if (key != cache.accountKey) {
-      // 分区键已变(切号/登出仍未重建): 按当前键重建, 不写错目录也不放弃缓存。
-      return DailyPlaylistCache(
-        dataDir: cache.dataDir,
-        accountKey: key,
-      ).loadSongs(fetchSongs: fetch, keepDays: keepDays);
-    }
-    return cache.loadSongs(fetchSongs: fetch, keepDays: keepDays);
+    final target = key == cache.accountKey
+        ? cache
+        : DailySongsCache(dataDir: cache.dataDir, accountKey: key);
+    return target.loadSongs(
+      fetchSongs: fetch,
+      keepDays: keepDays,
+      force: force,
+    );
+  }
+
+  /// 请求下一次 [loadSongs] **必须联网**(用户下拉刷新)。
+  ///
+  /// 为什么需要: 下拉刷新在旧实现里只是重建组件, 曲目加载器仍然命中当天缓存,
+  /// 于是"刷了还是旧清单"(用户 2026-12-03 反馈)。这是个一次性信号: 谁先读到谁
+  /// 兑现, 之后的加载照常走缓存, 不会一直联网烧风控。
+  static void requestFreshFetch() {
+    _freshGeneration += 1;
+  }
+
+  /// 信号代数(请求方 +1, 兑现方记下已读到的代数)。
+  static int _freshGeneration = 0;
+  static int _servedGeneration = 0;
+
+  /// 兑现一次刷新请求: 返回 true = 本次加载应当跳过缓存。
+  static bool _consumeFreshRequest() {
+    if (_freshGeneration <= _servedGeneration) return false;
+    _servedGeneration = _freshGeneration;
+    return true;
+  }
+
+  /// 清掉刷新信号(测试用; 生产代码不调)。
+  @visibleForTesting
+  static void resetFreshRequests() {
+    _freshGeneration = 0;
+    _servedGeneration = 0;
   }
 
   /// 把一首歌从 [active] 的**今天**那段索引里删掉(用户点了「不感兴趣」)。
   ///
-  /// 为什么必须动磁盘: 当天的单曲索引一旦落盘, [loadSongs] 就命中缓存不再联网,
+  /// 为什么必须动磁盘: 当天的曲目索引一旦落盘, [loadSongs] 就命中缓存不再联网,
   /// 而 "不感兴趣" 只对**当天**的日推有效(服务端只排掉未来的推荐)。
   /// 只删内存/界面上的那一行不够 —— 下次进页从缓存读回来它还在, 用户会觉得
   /// "点了没反应"; 过了零点它又成了"旧歌", 再点就会拿到 `code=432` 失败
@@ -245,11 +266,11 @@ class DailyPlaylistCache {
     final key = await resolveAccountKey();
     final target = key == cache.accountKey
         ? cache
-        : DailyPlaylistCache(dataDir: cache.dataDir, accountKey: key);
+        : DailySongsCache(dataDir: cache.dataDir, accountKey: key);
     return target.removeSong(songId);
   }
 
-  /// 从**今天**的日期文件里删掉一条单曲(歌单那一节原样保留)。
+  /// 从**今天**的日期文件里删掉一条曲目。
   ///
   /// 这是「按 id 单调合并」([_growById]) 的**唯一例外**, 而且是显式的: 合并只增
   /// 不减是为了不让上游的短响应把索引截短, 而这里是用户主动删掉一首歌 ——
@@ -259,13 +280,12 @@ class DailyPlaylistCache {
     final file = _fileFor(clock());
     return _withLock(file.path, () async {
       final current = await _readDay(file);
-      // 单曲这一节还没写过(v1 旧文件): 没有可删的东西, 也不凭空建一节。
-      if (current == null || !current.songsKnown) return false;
+      if (current == null) return false;
       final left = current.songs
           .where((song) => song.id != songId)
           .toList(growable: false);
       if (left.length == current.songs.length) return false;
-      await _write(file, playlists: current.playlists, songs: left);
+      await _write(file, songs: left, fetchedAt: current.fetchedAt);
       return true;
     });
   }
@@ -298,7 +318,7 @@ class DailyPlaylistCache {
   /// 距上次 [lastCleanup] 超过 1 天则顺手 [cleanup] 一次(2026-11-28 缓存审计 C12)。
   ///
   /// 以前清理只有一个入口(设置页手动), 从不打开设置的用户永远不删: 一天 1 个文件,
-  /// 三年 ≈ 1000 个文件, [days()] 每次全量解析。现在 load/loadSongs 都带一次:
+  /// 三年 ≈ 1000 个文件, [days] 每次全量解析。现在 loadSongs 也带一次:
   /// cleanup 内部会重写 `last-cleanup` 标记, 所以同一批并发/连续 load 只会真扫一遍
   /// (幂等); 任何失败都吞掉 —— 磁盘只读/占用不影响当天缓存的读写。
   Future<void> _cleanupIfDue(int keepDays, DateTime Function() clock) async {
@@ -309,14 +329,13 @@ class DailyPlaylistCache {
       }
       await cleanup(keepDays: keepDays, now: clock);
     } catch (_) {
-      // 顺手清理失败静默: 它是搭车做的, 不该影响 load/loadSongs 的主流程。
+      // 顺手清理失败静默: 它是搭车做的, 不该影响 loadSongs 的主流程。
     }
   }
 
   /// 删除早于 keepDays 天的缓存文件, 返回删除个数。keepDays<=0 时清理**全部**缓存。
   ///
   /// 边界按"天"算: keepDays=3 时保留今天及前 3 天, 4 天前(及更早)删除。
-  /// 歌单与单曲在同一个文件里, 所以一次清理两边同时生效。
   /// 这里不抛异常: 清理是后台顺带做的事, 磁盘只读/文件被占用都不该影响推荐页。
   Future<int> cleanup({required int keepDays, DateTime Function()? now}) async {
     // 只走设置页清理的用户也要能把旧布局的残留扫掉。
@@ -350,8 +369,8 @@ class DailyPlaylistCache {
   ///
   /// 损坏/旧格式/半截写入的文件由 [_readDay] 顺手删掉并跳过, 不会让整份清单报错:
   /// 这里的结果只用来在 UI 里多列几行, 任何一天读不出来都只是少一行。
-  /// **歌单与单曲都空的天不返回**(问题④): 文件存在不等于"这天有内容", 无条件占位
-  /// 会让历史里凭空多出一天空白行。
+  /// **没有曲目的天不返回**: 文件存在不等于"这天有内容", 无条件占位会让历史里
+  /// 凭空多出一天空白行。
   Future<List<DailyCacheDay>> days() async {
     final out = <DailyCacheDay>[];
     try {
@@ -366,14 +385,8 @@ class DailyPlaylistCache {
         final day = _parseDayFile(file.path);
         if (day == null) continue;
         final content = await _readDay(file);
-        if (content == null) continue;
-        final entry = DailyCacheDay(
-          date: _dayName(day),
-          playlists: content.playlists ?? const <rust.Playlist>[],
-          songs: content.songs,
-        );
-        if (entry.isEmpty) continue;
-        out.add(entry);
+        if (content == null || content.songs.isEmpty) continue;
+        out.add(DailyCacheDay(date: _dayName(day), songs: content.songs));
       }
     } on FileSystemException {
       // 列目录/读文件失败(权限/磁盘): 返回已读到的部分。
@@ -467,23 +480,13 @@ class DailyPlaylistCache {
   }
 
   // ---------------------------------------------------------------------------
-  // 去重(问题④: 同一份内容不该重复出现在一天/跨天的列表里)
+  // 去重
   // ---------------------------------------------------------------------------
 
   /// 按 id 去重, 保留首次出现的顺序。
   ///
-  /// 用在三处: 写入前(上游可能重复返回同一歌单)、读取时(手改文件/旧文件)、
-  /// 历史页合并时(在线 + 本地两份来源)。都用同一个函数, 口径不会各写一份。
-  static List<rust.Playlist> dedupePlaylists(Iterable<rust.Playlist> src) {
-    final seen = <BigInt>{};
-    final out = <rust.Playlist>[];
-    for (final playlist in src) {
-      if (seen.add(playlist.id)) out.add(playlist);
-    }
-    return out;
-  }
-
-  /// 按 id 去重, 保留首次出现的顺序(单曲同理)。
+  /// 用在写入前(上游可能重复返回同一首)、读取时(手改文件/旧文件)、历史页合并时
+  /// (在线 + 本地两份来源)。都用同一个函数, 口径不会各写一份。
   static List<rust.SongDto> dedupeSongs(Iterable<rust.SongDto> src) {
     final seen = <BigInt>{};
     final out = <rust.SongDto>[];
@@ -559,45 +562,66 @@ class DailyPlaylistCache {
     );
   }
 
-  /// 读一天的缓存; 缺失/损坏返回 null(损坏的文件顺手删掉)。
+  /// 当天的缓存是否可信(可信 ⇒ 命中即返回, 不联网)。
   ///
-  /// 之所以删: 不删的话每次冷启动都会重新解析同一个坏文件, 而 user 手改过的
-  /// 文件永远不会自己好起来。
+  /// 两种"可疑"情形(见类头第 2/3 条):
+  /// - **曲目太少**: 上游截断/半截响应, 下次加载再取一次(单调合并只增不减,
+  ///   所以重取不会丢已有条目, 上游恢复后索引会自己长回来);
+  /// - **零点窗口内取的**: 服务端可能还没翻篇, 返回的其实是昨天那份。
   ///
-  /// **容错分级**: 歌单解析失败 ⇒ 整天作废(它决定"要不要重新请求", 不能猜);
-  /// 单曲逐条容错 ⇒ 坏条目跳过, 不让一首脏歌拖掉当天全部歌单。
+  /// [fetchedAt] 缺失(旧版 v2 文件)时只看曲目数: 旧文件的写入时机已无从判断,
+  /// 但"数量正常"就够当一份可用缓存。
+  bool _isTrustworthy(_DayContent day) {
+    if (day.songs.length < kMinPlausibleSongs) return false;
+    return !_isBoundaryFetched(day);
+  }
+
+  /// 这份缓存是否是在零点保护窗口内写的([kBoundaryGuard]); 旧文件没有写入时间 ⇒ false。
+  bool _isBoundaryFetched(_DayContent day) {
+    final fetchedAt = day.fetchedAt;
+    return fetchedAt != null && inBoundaryGuard(fetchedAt);
+  }
+
+  /// [fetchedAt] 是否落在当天零点后的保护窗口内([kBoundaryGuard])。
+  ///
+  /// 纯函数(公开给单测): 生产代码只在 [_isTrustworthy] 里用。
+  @visibleForTesting
+  static bool inBoundaryGuard(DateTime fetchedAt) {
+    final dayStart = _dayStart(fetchedAt);
+    return fetchedAt.difference(dayStart) < kBoundaryGuard;
+  }
+
+  /// 读一天的缓存; 缺失/损坏/没有曲目返回 null(无可用的文件顺手删掉)。
+  ///
+  /// 之所以删: 不删的话每次冷启动都会重新解析同一个坏文件, 而用户手改过的
+  /// 文件永远不会自己好起来。**v1(只有歌单)与"没写 songs 一节"的 v2** 现在都
+  /// 没有可用内容(我们只存曲目), 留着只会在历史里占一天, 所以直接删。
+  ///
+  /// 容错: 曲目逐条容错 —— 一条脏歌只跳过它, 不拖掉当天全部索引。
   Future<_DayContent?> _readDay(File file) async {
     try {
       if (!await file.exists()) return null;
       final decoded = jsonDecode(await file.readAsString());
-      // v1: 顶层裸数组 = 只有歌单, 单曲未知(不删, 等下次取到单曲时升 v2)。
+      // v1: 顶层裸数组 = 只有歌单, 没有曲目 ⇒ 对现在的缓存没有价值。
       if (decoded is List) {
-        return _DayContent(
-          playlists: dedupePlaylists(decoded.map(_playlistFromJson)),
-          songs: const <rust.SongDto>[],
-          songsKnown: false,
-        );
+        await _deleteQuietly(file);
+        return null;
       }
       if (decoded is! Map) {
-        throw const FormatException('daily playlist cache: not list or object');
+        throw const FormatException('daily songs cache: not list or object');
       }
-      final rawPlaylists = decoded['playlists'];
       final rawSongs = decoded['songs'];
-      final playlists = rawPlaylists is List
-          ? dedupePlaylists(rawPlaylists.map(_playlistFromJson))
-          : null;
-      final songsKnown = rawSongs is List;
-      final songs = songsKnown
-          ? dedupeSongs(rawSongs.map(songFromJson).whereType<rust.SongDto>())
-          : const <rust.SongDto>[];
-      if (playlists == null && !songsKnown) {
-        // 既没歌单也没单曲: 这是一份不认识的文件, 当作损坏处理。
-        throw const FormatException('daily playlist cache: empty payload');
+      if (rawSongs is! List) {
+        // v2 里"只有歌单"的那一天: 曲目未知, 也没有留存价值。
+        await _deleteQuietly(file);
+        return null;
       }
+      final songs = dedupeSongs(
+        rawSongs.map(songFromJson).whereType<rust.SongDto>(),
+      );
       return _DayContent(
-        playlists: playlists,
         songs: songs,
-        songsKnown: songsKnown,
+        fetchedAt: _epochMs(decoded['fetchedAt']),
       );
     } catch (_) {
       // 解析失败/字段缺失/半截写入: 一律当没缓存, 回落到 fetch。
@@ -606,13 +630,18 @@ class DailyPlaylistCache {
     }
   }
 
+  static DateTime? _epochMs(Object? raw) {
+    final ms = raw is int ? raw : (raw is String ? int.tryParse(raw) : null);
+    if (ms == null || ms <= 0) return null;
+    return DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
   /// 把一个日期文件的进程内串行锁(key = 文件路径)。
   ///
-  /// 为什么需要: 歌单([load])与单曲([loadSongs])是**两条独立加载器**
-  /// (首页「每日推荐」区块与日推页各自拉取, 冷启动时几乎同时), 它们各自
-  /// "读整份 → 只改自己那一节 → 写整份"。不加锁就会时交错时把对方刚写好的
-  /// 那一节覆盖成 null/旧值 —— 现场就是"某天只缓存了 1~2 首(甚至一首没有)"。
-  /// 锁只在**写入阶段**拿, fetch 仍在锁外(不阻塞网络)。
+  /// 为什么需要: 首页「每日推荐」区块与日推页各自拉取, 冷启动时几乎同时, 它们
+  /// 各自"读整份 → 合并 → 写整份"。不加锁就会时交错时把对方刚写好的条目回退成
+  /// 旧快照 —— 现场就是"某天只缓存了 1~2 首"。锁只在**写入阶段**拿, fetch 仍在
+  /// 锁外(不阻塞网络)。
   static final Map<String, Future<void>> _fileLocks = <String, Future<void>>{};
 
   /// 按文件路径串行执行 [body]; 前一个任务结束(无论成败)才放行下一个。
@@ -630,12 +659,11 @@ class DailyPlaylistCache {
     }
   }
 
-  /// 按 id **单调合并**: 先老后新, id 重复只留首次出现。
+  /// 按 id **单调合并**: 先老后新, id 重复只留首次出现(即保留旧条目)。
   ///
   /// 为什么不是直接覆盖: 上游偶发只回 1~2 首(风控截断/半截响应), 若直接落盘,
-  /// 已缓存的 30 首索引就被截成 2 首 —— 而用户当天不会重新打开日推页。
-  /// 一天内的日推本来就是当日固定内容, 因此"只增不减"是安全的方向:
-  /// 新响应只做增量补充, 已落盘的索引永远不丢。
+  /// 已缓存的 30 首索引就被截成 2 首。一天内的日推本来就是当日固定内容, 因此
+  /// "只增不减"是安全的方向: 新响应只做增量补充, 已落盘的索引永远不丢。
   static List<T> _growById<T>(
     List<T>? old,
     Iterable<T> incoming,
@@ -649,49 +677,31 @@ class DailyPlaylistCache {
     return out;
   }
 
-  /// 锁内重读 → 单调合并 → 原子写, 返回落盘后的完整一天内容。
+  /// 锁内重读 → 合并(默认**单调只增**, [replace] 时替换) → 原子写。
   ///
-  /// [playlists] / [songs] 传 null 表示"这一次不提供这一节": 已有内容原样保留,
-  /// 原本就没有则继续不写(见 [_write] 的 null 语义)。
+  /// **必须重读**: 调用方手上的快照可能是在 fetch 之前拿的, 期间另一条加载器
+  /// 可能已经写过文件。
   Future<_DayContent> _commit(
     File file, {
-    List<rust.Playlist>? playlists,
-    List<rust.SongDto>? songs,
+    required List<rust.SongDto> songs,
+    required DateTime fetchedAt,
+    bool replace = false,
   }) {
     return _withLock(file.path, () async {
-      // **必须重读**: 调用方手上的快照可能是在 fetch 之前拿的, 期间另一条
-      // 加载器可能已经写过文件。
       final current = await _readDay(file);
-      final mergedPlaylists = playlists == null
-          ? current?.playlists
-          : _growById<rust.Playlist>(
-              current?.playlists,
-              playlists,
-              (p) => p.id,
-            );
-      final oldSongs = current != null && current.songsKnown
-          ? current.songs
-          : null;
-      final mergedSongs = songs == null
-          ? oldSongs
-          : _growById<rust.SongDto>(oldSongs, songs, (s) => s.id);
-      await _write(file, playlists: mergedPlaylists, songs: mergedSongs);
-      return _DayContent(
-        playlists: mergedPlaylists,
-        songs: mergedSongs ?? const <rust.SongDto>[],
-        songsKnown: mergedSongs != null,
-      );
+      final merged = replace
+          ? dedupeSongs(songs)
+          : _growById<rust.SongDto>(current?.songs, songs, (s) => s.id);
+      await _write(file, songs: merged, fetchedAt: fetchedAt);
+      return _DayContent(songs: merged, fetchedAt: fetchedAt);
     });
   }
 
   /// 原子写: 先写 .tmp 再 rename, 避免进程被杀留下半截 JSON 被当成有效缓存。
-  ///
-  /// [playlists] / [songs] 传 null 表示"这一节不写"(那一天还没取到这一类内容):
-  /// 写成空数组会被读回当成"当天就是空的", 于是永远不再请求。
   Future<void> _write(
     File file, {
-    required List<rust.Playlist>? playlists,
-    required List<rust.SongDto>? songs,
+    required List<rust.SongDto> songs,
+    required DateTime? fetchedAt,
   }) async {
     final tmp = File('${file.path}.tmp');
     try {
@@ -699,12 +709,8 @@ class DailyPlaylistCache {
       await tmp.writeAsString(
         jsonEncode({
           'version': formatVersion,
-          if (playlists != null)
-            'playlists': dedupePlaylists(playlists)
-                .map(_playlistToJson)
-                .toList(growable: false),
-          if (songs != null)
-            'songs': dedupeSongs(songs).map(songToJson).toList(growable: false),
+          if (fetchedAt != null) 'fetchedAt': fetchedAt.millisecondsSinceEpoch,
+          'songs': dedupeSongs(songs).map(songToJson).toList(growable: false),
         }),
         flush: true,
       );
@@ -713,54 +719,6 @@ class DailyPlaylistCache {
       // 落盘失败(磁盘满/只读)不该让推荐页报错: 本次结果照常返回给 UI。
       await _deleteQuietly(tmp);
     }
-  }
-
-  static Map<String, Object?> _playlistToJson(rust.Playlist playlist) => {
-    'id': playlist.id.toInt(),
-    'name': playlist.name,
-    'coverUrl': playlist.coverUrl,
-    'trackCount': playlist.trackCount.toInt(),
-    'special': playlist.special,
-    'subscribed': playlist.subscribed,
-  };
-
-  /// 字段缺失/类型不对一律抛 [FormatException], 由 [_readDay] 转成"无缓存"。
-  ///
-  /// id / trackCount 容忍字符串形式: 手改文件时把它们写成 "123" 很常见,
-  /// 没必要因此丢掉整天缓存。
-  static rust.Playlist _playlistFromJson(Object? raw) {
-    if (raw is! Map) {
-      throw const FormatException('daily playlist cache: item not object');
-    }
-    final id = _bigInt(raw['id']);
-    final trackCount = _bigInt(raw['trackCount']);
-    final name = raw['name'];
-    final special = raw['special'];
-    final subscribed = raw['subscribed'];
-    final coverUrl = raw['coverUrl'];
-    if (id == null || trackCount == null) {
-      throw const FormatException('daily playlist cache: bad id/trackCount');
-    }
-    if (name is! String || special is! bool || subscribed is! bool) {
-      throw const FormatException('daily playlist cache: missing fields');
-    }
-    if (coverUrl != null && coverUrl is! String) {
-      throw const FormatException('daily playlist cache: bad coverUrl');
-    }
-    return rust.Playlist(
-      id: id,
-      name: name,
-      coverUrl: coverUrl as String?,
-      trackCount: trackCount,
-      special: special,
-      subscribed: subscribed,
-    );
-  }
-
-  static BigInt? _bigInt(Object? raw) {
-    if (raw is int) return BigInt.from(raw);
-    if (raw is String) return BigInt.tryParse(raw);
-    return null;
   }
 
   static Future<bool> _deleteQuietly(File file) async {
@@ -786,20 +744,10 @@ class DailyPlaylistCache {
   }
 }
 
-/// 一个日期文件的解析结果。
-///
-/// [playlists] 用 null 区分"这一节没写"(未知)与"写了但是空", 这个区分决定当天
-/// 要不要再联网: 未知 ⇒ 请求; 已知空 ⇒ 就当没有。
+/// 一个日期文件的解析结果([fetchedAt] = 写入时间, 旧文件可能没有)。
 class _DayContent {
-  const _DayContent({
-    required this.playlists,
-    required this.songs,
-    required this.songsKnown,
-  });
+  const _DayContent({required this.songs, required this.fetchedAt});
 
-  final List<rust.Playlist>? playlists;
   final List<rust.SongDto> songs;
-
-  /// 文件里有没有单曲这一节(v1 旧文件 = false)。
-  final bool songsKnown;
+  final DateTime? fetchedAt;
 }

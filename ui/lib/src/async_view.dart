@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import 'error_views.dart' show InlineError;
@@ -80,7 +79,7 @@ class AsyncView<T> extends StatefulWidget {
   /// 每日推荐用它响应「跨天」和「用户点了不感兴趣」(见 `daily_refresh.dart`).
   /// 换 key 重挂载也能达到同样效果, 但会把整页(含滚动位置/页签)一起重建 ——
   /// 这里只换 future, 与下拉刷新同一条路径.
-  final ValueListenable<Object?>? refreshOn;
+  final Listenable? refreshOn;
 
   @override
   State<AsyncView<T>> createState() => _AsyncViewState<T>();

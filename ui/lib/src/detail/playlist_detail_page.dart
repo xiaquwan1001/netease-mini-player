@@ -10,6 +10,7 @@ import '../cover_palette.dart';
 import '../library_view.dart';
 import '../layout.dart'
     show
+        AppMetrics,
         kCardRowPadding,
         kTwoColumnGap,
         kTwoColumnListWidth,
@@ -617,22 +618,18 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     );
   }
 
-  /// 评论入口的图标与 tooltip: 有评论数时挂数字徽标(详情未到/0 条时不挂)。
+  /// 评论入口的图标与 tooltip: **不挂数字徽标**。
   ///
-  /// 大字号下退回纯图标(审查 P2-10, 2026-11-28): `Badge.count` 的小标签在 1.3 以上
-  /// 要 ~30dp 宽, 会越过本按钮的 48dp 命中框压到右边「搜索本页」上 —— 计数改进
-  /// tooltip, 信息不丢。阈值 1.3 与 layout.dart 里字号分级同一口径。
+  /// 2026-12-03 用户口径: 歌单/专辑等页面的评论数不能再以右上角红色数字徽标
+  /// 常驻 —— 红色角标只用于与用户直接相关的沟通信息(未读消息/回复)。评论数
+  /// 仍然保留在 tooltip 里(读屏/悬停/长按都拿得到), 信息不丢。
   ({Widget icon, String tooltip}) _commentsEntry() {
     const icon = Icon(Icons.mode_comment_outlined);
     final count = _detail?.commentCount.toInt() ?? 0;
     if (count <= 0) {
       return (icon: icon, tooltip: '查看评论');
     }
-    final scale = MediaQuery.textScalerOf(context).scale(1);
-    if (scale >= 1.3) {
-      return (icon: icon, tooltip: '查看评论($count)');
-    }
-    return (icon: Badge.count(count: count, child: icon), tooltip: '查看评论');
+    return (icon: icon, tooltip: '查看评论($count)');
   }
 
   /// AppBar 动作(内嵌形态里挪到顶部一行): 评论 / 搜索 / 收藏 / 管理 / 分享。
@@ -699,7 +696,14 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
       if (_hiddenCount > 0) SliverToBoxAdapter(child: _buildHiddenNote()),
       _buildSongs(display),
       _buildComments(),
-      const SliverToBoxAdapter(child: SizedBox(height: 24)),
+      // 尾部呼吸量跟屏高走: 800dp 锚点上 listBottomBreathing 恰好是旧常量 24 ⇒
+      // 这一页几何逐像素不变, 1280 高的屏才涨到 30(高屏下单栏不再显得尾巴被裁)。
+      // **不叠 `viewPaddingOf().bottom`**: 屏幕底边的系统手势区由壳层底部条吃
+      // (app_shell 已 removePadding), 叠上去就是双算 —— 口径见 layout.dart 的
+      // listBottomPadding 注释。横向/顶部留白本页由头部卡片自理, 不动。
+      SliverToBoxAdapter(
+        child: SizedBox(height: AppMetrics.of(context).listBottomBreathing),
+      ),
     ],
   );
 
@@ -730,7 +734,10 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
         if (_hiddenCount > 0) SliverToBoxAdapter(child: _buildHiddenNote()),
         _buildSongs(display),
         _buildComments(),
-        const SliverToBoxAdapter(child: SizedBox(height: 24)),
+        // 与单列分支同一口径(理由见 _buildSingleColumnBody 的注释)
+        SliverToBoxAdapter(
+          child: SizedBox(height: AppMetrics.of(context).listBottomBreathing),
+        ),
       ],
     );
     return Row(

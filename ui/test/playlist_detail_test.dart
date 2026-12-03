@@ -260,13 +260,13 @@ void main() {
     expect(
       find.descendant(
         of: find.byType(AppBar),
-        matching: find.byTooltip('查看评论'),
+        matching: find.byTooltip('查看评论(88)'),
       ),
       findsOneWidget,
     );
     expect(find.byType(CommentThread), findsNothing, reason: '评论区在 20 首曲目之后');
 
-    await tester.tap(find.byTooltip('查看评论'));
+    await tester.tap(find.byTooltip('查看评论(88)'));
     await tester.pumpAndSettle();
 
     // 评论区整块落进视口(假数据的评论数为 0, 评论区到头了, 会被
@@ -280,7 +280,7 @@ void main() {
     await _pumpPage(tester, const Size(1280, 720));
 
     expect(find.byType(CommentThread), findsNothing);
-    await tester.tap(find.byTooltip('查看评论'));
+    await tester.tap(find.byTooltip('查看评论(88)'));
     await tester.pumpAndSettle();
 
     final rect = tester.getRect(find.byType(CommentThread));
@@ -310,34 +310,19 @@ void main() {
     expect(find.byType(UserPage), findsNothing);
   });
 
-  // 审查 P2-10(2026-11-28): 评论入口的数字徽标在大字号下会越过自己的 48dp 命中框,
-  // 压到右边「搜索本页」上。现在 >=1.3 退回纯图标 + 计数进 tooltip。
-  // 量的是**徽标标签**的右边界(它画在 Badge 盒子外面), 与右邻居的左边界比。
-  testWidgets('评论徽标 1.0: 挂计数, 且不压右边的搜索按钮', (tester) async {
-    await _pumpPage(tester, const Size(360, 800));
-
-    final label = find.descendant(
-      of: find.byTooltip('查看评论'),
-      matching: find.text('88'),
-    );
-    expect(label, findsOneWidget, reason: '常规字号下计数就在徽标里');
-    expect(
-      tester.getRect(label).right,
-      lessThanOrEqualTo(tester.getRect(find.byTooltip('搜索本页')).left),
-      reason: '徽标不许越过评论按钮压到「搜索本页」',
-    );
-  });
-
-  testWidgets('评论徽标 1.3/1.625: 退回纯图标, 计数进 tooltip, 不压邻居', (tester) async {
-    for (final scale in const [1.3, 1.625]) {
+  // 2026-12-03 用户口径: 歌单/专辑的评论数**不再**用右上角红色数字徽标(红色角标
+  // 只用于与用户直接相关的沟通信息); 计数改由 tooltip 承载, 信息不丢。
+  // 量的是按钮右边界与右邻居左边界的关系(徽标是否越界这一族问题一并失效)。
+  testWidgets('评论入口不挂计数徽标, 计数只在 tooltip, 不压右边的搜索按钮', (tester) async {
+    for (final scale in const [1.0, 1.3, 1.625]) {
       tester.view.platformDispatcher.textScaleFactorTestValue = scale;
       await _pumpPage(tester, const Size(360, 800));
-      final tag = '评论徽标 scale=$scale';
+      final tag = '评论入口 scale=$scale';
 
       expect(
         find.descendant(of: find.byType(AppBar), matching: find.byType(Badge)),
         findsNothing,
-        reason: '$tag 大字号下不再挂徽标',
+        reason: '$tag 不许再出现评论数角标',
       );
       expect(find.byTooltip('查看评论(88)'), findsOneWidget, reason: '$tag 计数不丢');
       expect(

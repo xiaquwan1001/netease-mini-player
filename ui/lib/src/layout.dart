@@ -61,6 +61,66 @@ const EdgeInsets kPageInsets = EdgeInsets.fromLTRB(
 double listBottomPadding(BuildContext context) =>
     kListBottomBreathing + MediaQuery.viewPaddingOf(context).bottom;
 
+// ───────────────────────────────────────────────────────────────────────────
+// 底部导航栏的高度与系统手势区归属(2026-12-03 用户口径)
+//
+// 症状: 播放条看起来「悬浮」在一条大空白上, 底部导航栏离屏幕底边也还有一截。
+// 两笔冗余叠在一起:
+//   · Material 3 `NavigationBar` 默认内容高 80 —— 指示器 32 + 标签行(12sp ≈ 16,
+//     系统字号上限 1.3 倍时 ≈ 21) + 标签间距 4, 实际只用到约 57, 余下 ~23 全是空白;
+//   · 2026-11-13 为了消「底部留白过大」把导航的 bottom inset 夹到 8(手势条本体
+//     只有 ~4dp 高的 pill), 于是导航栏又整体离屏幕底边 8dp。
+// 现在导航高收到 [kBottomNavHeight], 手势区按 [bottomChromeInset] 让 —— 手势机只留
+// 4dp 视觉呼吸, 导航栏贴住屏幕底边。
+// ───────────────────────────────────────────────────────────────────────────
+
+/// 底部导航栏(Material 3 `NavigationBar`)的**内容高度**, 不含系统 inset。
+///
+/// M3 默认 80(spec 也是 80)。取 64 的依据: 指示器(固定 32) + 标签间距
+/// [kBottomNavLabelPadding](2) + 标签行(12sp × 1.33 ≈ 16, 系统字号被 NavigationBar
+/// 自己夹到 1.3 倍时 ≈ 21) ≈ 55, 上下各剩 ~4.5dp 呼吸 —— 再矮(60)在 1.3 倍字号下
+/// 就只剩 2dp, 一改字号就贴边。**整条导航的点击目标是这一整高**(InkWell 撑满
+/// 每个 destination), 64 >= 48 的触控下限, 比 M3 的 80 只少一圈纯空白。
+const double kBottomNavHeight = 64;
+
+/// 底部导航标签行与指示器之间的间距(NavigationBar 默认 `only(top: 4)`)。
+///
+/// 高度收到 64 之后标签也要跟着收紧, 否则「指示器 + 4 + 标签」会把呼吸量吃光。
+const double kBottomNavLabelPadding = 2;
+
+/// 手势条口径下, 底部导航自己吃掉多少系统 inset(见 [bottomChromeInset])。
+///
+/// 4 = 手势条 pill 的高度量级: 让出这一点是为了让 pill 不压在导航标签的方框上,
+/// 多让就是白给一条空白。
+const double kBottomNavGestureInsetCap = 4;
+
+/// 三键导航 inset 的下界: 到这里就当成**实体按钮区**(典型 48), 整条让出去。
+///
+/// 与手势条的分界: 手势条 inset 实测 16~28(24 最常见), 三键导航固定 48; 32 落在
+/// 两者之间的空档里, 归到按钮区(宁可多让一点, 也不要让图标被实体按钮盖住)。
+const double kBottomNavButtonInsetMin = 32;
+
+/// 底部导航栏给屏幕底边的系统 inset 让出多少(dp) —— 纯函数, 可直接单测。
+///
+/// 手势机口径(2026-12-03 用户裁决): **手势条不与底部导航的点击槽位冲突** ——
+/// 手势条只有屏底一条 ~4dp 的 pill, 上方的滑动判定由系统按方向与普通点击分流,
+/// 实测点导航不会误触发返回桌面/多任务。所以只留 [kBottomNavGestureInsetCap] 的
+/// 视觉呼吸, 让导航栏贴住屏幕底边(旧的 `clamp(0, 8)` 让整条底栏浮起 8dp, 正是
+/// 「播放条悬浮在一条空白上」的观感来源之一)。
+///
+/// 三键导航(inset >= [kBottomNavButtonInsetMin])是另一回事: 那里是 48dp 高的**真
+/// 按钮**, 只让 4dp 等于把导航图标和标签塞到系统按钮底下(点不到), 所以**原样让出
+/// 整条**, 与手势机不同口径。
+///
+/// 非理想输入(与 [layoutTierFor] 的保守口径同源): NaN / 负值 ⇒ 0; 无限大 ⇒ 当成
+/// 手势机取上限(NavigationBar 不能因为一个错误的 MediaQuery 就消失半屏)。
+double bottomChromeInset(double systemBottomInset) {
+  if (systemBottomInset.isNaN || systemBottomInset <= 0) return 0;
+  if (!systemBottomInset.isFinite) return kBottomNavGestureInsetCap;
+  if (systemBottomInset >= kBottomNavButtonInsetMin) return systemBottomInset;
+  return math.min(systemBottomInset, kBottomNavGestureInsetCap);
+}
+
 /// 卡片内的行相对卡片边缘再内缩的量。
 /// 目标距屏 = [kPagePadding] + 本值 = 16; 取 4 而不是 0 是为了不被卡片圆角切到。
 const double kCardRowInset = 4;

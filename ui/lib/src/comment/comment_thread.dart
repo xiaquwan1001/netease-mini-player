@@ -21,6 +21,7 @@ import '../cover_art.dart';
 import '../error_views.dart' show InlineError;
 import '../feed_share.dart' show showCommentShareSheet;
 import '../format.dart' show relativeTime;
+import '../layout.dart' show AppMetrics;
 import '../net_retry.dart';
 import '../sheet_header.dart';
 import '../rust/api_all.dart' as rust;

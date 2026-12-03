@@ -426,4 +426,75 @@ void main() {
       expect(loads, 2, reason: '未 keepAlive 时被回收, 回来必须重新取数');
     });
   });
+
+  // 2026-12-03 用户反馈「每日推荐刷新过程画面闪烁」: 刷新信号只换 future, 旧内容
+  // 必须留到新结果到达 —— 中间不许退回加载态(那会让整块列表被卸载再重建)。
+  group('refreshOn: 后台刷新不闪加载态', () {
+    testWidgets('信号触发期间旧内容仍在(不出现转圈)', (tester) async {
+      final tick = ValueNotifier<int>(0);
+      addTearDown(tick.dispose);
+      var loads = 0;
+      final pending = Completer<String>();
+
+      await tester.pumpWidget(
+        host(
+          AsyncView<String>(
+            load: () {
+              loads += 1;
+              if (loads == 1) return Future<String>.value('昨天的清单');
+              return pending.future;
+            },
+            refreshOn: tick,
+            builder: (_, data, _) => Text(data),
+            emptyText: '暂无',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('昨天的清单'), findsOneWidget);
+
+      tick.value += 1;
+      // 让通知后的异步加载跑起来, 但新结果还没回来
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(loads, 2, reason: '信号必须真的重新取数');
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('昨天的清单'), findsOneWidget, reason: '旧内容保留到新结果到达');
+
+      pending.complete('今天的清单');
+      await tester.pumpAndSettle();
+      expect(find.text('今天的清单'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    });
+
+    testWidgets('刷新失败: 保留旧内容, 不把列表打成错误态', (tester) async {
+      final tick = ValueNotifier<int>(0);
+      addTearDown(tick.dispose);
+      var loads = 0;
+
+      await tester.pumpWidget(
+        host(
+          AsyncView<String>(
+            load: () {
+              loads += 1;
+              if (loads == 1) return Future<String>.value('昨天的清单');
+              return failLater(StateError('断网'));
+            },
+            refreshOn: tick,
+            builder: (_, data, _) => Text(data),
+            emptyText: '暂无',
+            errorBuilder: (_, error, retry) => Text('错误: $error'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      tick.value += 1;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(loads, 2);
+      expect(find.text('昨天的清单'), findsOneWidget, reason: '自动刷新失败不惩罚用户');
+      expect(find.textContaining('错误:'), findsNothing);
+    });
+  });
 }

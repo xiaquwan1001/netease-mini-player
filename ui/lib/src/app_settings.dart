@@ -535,9 +535,10 @@ class AppSettings extends ChangeNotifier {
   set skipVipSongs(bool value) =>
       _update(_snapshot.copyWith(skipVipSongs: value));
 
-  /// 每日推荐歌单的本地缓存天数: 0 = 关闭, 3/7/30 = 保留天数.
+  /// 每日推荐**曲目**的本地缓存天数: 0 = 关闭, 3/7/30 = 保留天数.
   ///
-  /// 缓存的是歌单列表本身(不含歌曲/凭据), 关掉后下次进推荐页就要联网拉。
+  /// 缓存的是当天的曲目清单(不含歌单、音频与凭据, 见 `daily_cache.dart`),
+  /// 关掉后下次进推荐页就要联网拉。
   int get dailyCacheDays => _snapshot.dailyCacheDays;
   set dailyCacheDays(int value) =>
       _update(_snapshot.copyWith(dailyCacheDays: value));
@@ -1002,7 +1003,7 @@ class AppSettings extends ChangeNotifier {
     }
   }
 
-  /// 每日推荐歌单缓存的可选天数(0 = 关闭)。
+  /// 每日推荐曲目缓存的可选天数(0 = 关闭)。
   /// 放在 AppSettings 里而不是缓存模块里: 设置页与缓存模块都要用同一组口径。
   static const List<int> dailyCacheOptions = [0, 3, 7, 30];
 

@@ -251,7 +251,7 @@ void main() {
     expect(find.text('七里香'), findsOneWidget);
   });
 
-  testWidgets('历史日推: 日期列表 → 某天的歌单', (tester) async {
+  testWidgets('历史日推: 日期列表 → 某天的曲目', (tester) async {
     List<rust.SongDto>? played;
     installPlaybackSpy((songs, _) => played = songs);
     addTearDown(resetPlaybackSpy);
@@ -287,13 +287,12 @@ void main() {
   });
 
   testWidgets('历史日推: 本地缓存天与在线日期合并去重, 并标「本地」', (tester) async {
-    final opened = <String>[];
     await tester.pumpWidget(
       host(() {
         showDiscoverPage(
           tester.element(find.text('open')),
 
-          onOpenPlaylist: (pl) => opened.add(pl.name),
+          onOpenPlaylist: (_) {},
           loadSongs: () async => const [],
           loadPlaylists: () async => const [],
           loadHistoryDates: () async => ['2024-06-20'],
@@ -301,11 +300,11 @@ void main() {
           loadLocalDays: () async => [
             DailyCacheDay(
               date: '2024-06-21',
-              playlists: [playlist(5, '本地歌单', 8)],
+              songs: [fakeSong(id: 3, name: '本地缓存的歌')],
             ),
             DailyCacheDay(
               date: '2024-06-20',
-              playlists: [playlist(6, '重复日的缓存', 3)],
+              songs: [fakeSong(id: 7, name: '重复日的缓存')],
             ),
           ],
         );
@@ -321,17 +320,15 @@ void main() {
     expect(find.text('2024-06-21'), findsOneWidget);
     expect(find.text('本地'), findsNWidgets(2));
 
-    // 纯本地日期: 直接展示缓存的推荐歌单, 点开回调给上层
+    // 纯本地日期: 直接展示缓存的曲目
     await tester.tap(find.text('2024-06-21'));
     await tester.pumpAndSettle();
     expect(find.text('2024-06-21 的日推'), findsOneWidget);
-    expect(find.text('本地缓存的推荐歌单(1)'), findsOneWidget);
-    await tester.tap(find.widgetWithText(ListTile, '本地歌单'));
-    await tester.pumpAndSettle();
-    expect(opened, ['本地歌单']);
+    expect(find.text('缓存 1 首'), findsOneWidget);
+    expect(find.text('本地缓存的歌'), findsOneWidget);
   });
 
-  testWidgets('历史日推: 在线日期同时有本地缓存时曲目与歌单都展示', (tester) async {
+  testWidgets('历史日推: 在线日期同时有本地缓存时只出一份在线曲目', (tester) async {
     await tester.pumpWidget(
       host(() {
         showDiscoverPage(
@@ -345,7 +342,7 @@ void main() {
           loadLocalDays: () async => [
             DailyCacheDay(
               date: '2024-06-20',
-              playlists: [playlist(6, '重复日的缓存', 3)],
+              songs: [fakeSong(id: 7, name: '缓存曲目')],
             ),
           ],
         );
@@ -359,11 +356,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('2024-06-20 的歌'), findsOneWidget);
-    expect(find.text('本地缓存的推荐歌单(1)'), findsOneWidget);
-    expect(find.text('重复日的缓存'), findsOneWidget);
+    expect(find.text('缓存曲目'), findsNothing, reason: '同一天不列两份曲目');
   });
 
-  testWidgets('历史日推: 纯本地日期也能列出当天缓存的单曲并点播(问题⑤)', (tester) async {
+  testWidgets('历史日推: 纯本地日期也能列出当天缓存的曲目并点播', (tester) async {
     List<rust.SongDto>? played;
     int? playedIndex;
     installPlaybackSpy((songs, index) {
@@ -385,7 +381,6 @@ void main() {
           loadLocalDays: () async => [
             DailyCacheDay(
               date: '2024-06-21',
-              playlists: const [],
               songs: [
                 fakeSong(id: 3, name: '缓存的晴天'),
                 fakeSong(id: 4, name: '缓存的七里香'),
@@ -400,12 +395,12 @@ void main() {
     await tester.tap(find.text('历史日推'));
     await tester.pumpAndSettle();
 
-    // 本地天也要在日期列表里出现(以前只有歌单会)
+    // 本地天要出现在日期列表里
     expect(find.text('2024-06-21'), findsOneWidget);
     await tester.tap(find.text('2024-06-21'));
     await tester.pumpAndSettle();
 
-    expect(find.text('缓存的推荐单曲(2)'), findsOneWidget);
+    expect(find.text('缓存 2 首'), findsOneWidget);
     expect(find.text('缓存的晴天'), findsOneWidget);
     expect(find.text('缓存的七里香'), findsOneWidget);
 
@@ -416,43 +411,7 @@ void main() {
     expect(playedIndex, 1);
   });
 
-  testWidgets('历史日推: 同一天在线与本地只出一份曲目(问题④)', (tester) async {
-    await tester.pumpWidget(
-      host(() {
-        showDiscoverPage(
-          tester.element(find.text('open')),
-
-          onOpenPlaylist: (_) {},
-          loadSongs: () async => const [],
-          loadPlaylists: () async => const [],
-          loadHistoryDates: () async => ['2024-06-20'],
-          loadHistorySongs: (date) async => [fakeSong(id: 7, name: '在线曲目')],
-          loadLocalDays: () async => [
-            DailyCacheDay(
-              date: '2024-06-20',
-              playlists: [playlist(6, '当天的缓存歌单', 3)],
-              songs: [fakeSong(id: 7, name: '缓存曲目')],
-            ),
-          ],
-        );
-      }),
-    );
-    await tester.tap(find.text('open'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('历史日推'));
-    await tester.pumpAndSettle();
-    // 在线 + 本地只合成一行
-    expect(find.text('2024-06-20'), findsOneWidget);
-
-    await tester.tap(find.text('2024-06-20'));
-    await tester.pumpAndSettle();
-    expect(find.text('在线曲目'), findsOneWidget);
-    expect(find.text('缓存曲目'), findsNothing, reason: '同一天不列两份曲目');
-    // 歌单侧只有本地有, 照常展示
-    expect(find.text('当天的缓存歌单'), findsOneWidget);
-  });
-
-  testWidgets('历史日推: 歌单按 id 去重、空天不列、相同清单标出更早那天(问题④)', (tester) async {
+  testWidgets('历史日推: 没有曲目的天不列, 同一天内部按 id 去重', (tester) async {
     await tester.pumpWidget(
       host(() {
         showDiscoverPage(
@@ -464,18 +423,14 @@ void main() {
           loadHistoryDates: () async => const [],
           loadHistorySongs: (date) async => const [],
           loadLocalDays: () async => [
-            DailyCacheDay(
-              date: '2024-06-22',
-              playlists: const [],
-              songs: const [],
-            ),
+            // 空天(文件在但没有曲目)不该凭空出现一行
+            const DailyCacheDay(date: '2024-06-22'),
             DailyCacheDay(
               date: '2024-06-21',
-              playlists: [playlist(5, '私人雷达', 55), playlist(5, '私人雷达', 55)],
-            ),
-            DailyCacheDay(
-              date: '2024-06-20',
-              playlists: [playlist(5, '私人雷达', 55)],
+              songs: [
+                fakeSong(id: 5, name: '私人雷达'),
+                fakeSong(id: 5, name: '私人雷达(重复)'),
+              ],
             ),
           ],
         );
@@ -486,74 +441,14 @@ void main() {
     await tester.tap(find.text('历史日推'));
     await tester.pumpAndSettle();
 
-    // 歌单与单曲都空的天不该凭空出现一行
     expect(find.text('2024-06-22'), findsNothing);
     expect(find.text('2024-06-21'), findsOneWidget);
 
     await tester.tap(find.text('2024-06-21'));
     await tester.pumpAndSettle();
-    // 同一天清单内部重复 id 只留一条
-    expect(find.text('本地缓存的推荐歌单(1)'), findsOneWidget);
+    expect(find.text('缓存 1 首'), findsOneWidget);
     expect(find.text('私人雷达'), findsOneWidget);
-    // 与更早那天完全相同: 明说, 免得用户以为本地串了号
-    expect(find.textContaining('推荐歌单与 2024-06-20 相同'), findsOneWidget);
-  });
-
-  testWidgets('历史日推: 跨天重复的曲目折叠成一行, 当天新增的正常列出(用户反馈⑥)', (tester) async {
-    await tester.pumpWidget(
-      host(() {
-        showDiscoverPage(
-          tester.element(find.text('open')),
-
-          onOpenPlaylist: (_) {},
-          loadSongs: () async => const [],
-          loadPlaylists: () async => const [],
-          loadHistoryDates: () async => const [],
-          loadHistorySongs: (date) async => const [],
-          // 两天几乎一样: 21 号是「晴天 + 七里香」, 22 号多了「稻香」。
-          // 本地缓存保留 7 天, 以前会把同一批 30 首逐天整份重列。
-          loadLocalDays: () async => [
-            DailyCacheDay(
-              date: '2024-06-22',
-              playlists: const [],
-              songs: [
-                fakeSong(id: 3, name: '缓存的晴天'),
-                fakeSong(id: 4, name: '缓存的七里香'),
-                fakeSong(id: 5, name: '缓存的稻香'),
-              ],
-            ),
-            DailyCacheDay(
-              date: '2024-06-21',
-              playlists: const [],
-              songs: [
-                fakeSong(id: 3, name: '缓存的晴天'),
-                fakeSong(id: 4, name: '缓存的七里香'),
-              ],
-            ),
-          ],
-        );
-      }),
-    );
-    await tester.tap(find.text('open'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('历史日推'));
-    await tester.pumpAndSettle();
-
-    // 日期列表直接标出重复数量(用户一眼能看出"这天没什么新东西")
-    expect(find.textContaining('2 首与更早重复'), findsOneWidget);
-    await tester.tap(find.text('2024-06-22'));
-    await tester.pumpAndSettle();
-
-    // 只有当天新增的那首正常列出, 重复的两首折叠(不是删掉)
-    expect(find.text('缓存的稻香'), findsOneWidget);
-    expect(find.text('缓存的晴天'), findsNothing);
-    expect(find.text('与更早的日推重复的 2 首'), findsOneWidget);
-
-    // 展开后重复曲目仍在, 点播队列是当天完整曲目、下标为当天真实顺序
-    await tester.tap(find.text('与更早的日推重复的 2 首'));
-    await tester.pumpAndSettle();
-    expect(find.text('缓存的晴天'), findsOneWidget);
-    expect(find.text('缓存的七里香'), findsOneWidget);
+    expect(find.text('私人雷达(重复)'), findsNothing);
   });
 
   testWidgets('历史日推: 在线接口失败但本地有缓存时仍列出(不整屏报错)', (tester) async {
@@ -570,7 +465,7 @@ void main() {
           loadLocalDays: () async => [
             DailyCacheDay(
               date: '2024-06-21',
-              playlists: [playlist(5, '本地歌单', 8)],
+              songs: [fakeSong(id: 3, name: '本地缓存的歌')],
             ),
           ],
         );

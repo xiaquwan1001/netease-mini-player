@@ -152,7 +152,8 @@ class HomeTabBuilder {
             'recommend-${info?.loggedIn}-${info?.vip}-${account.accountEpoch}',
           ),
           loggedIn: info?.loggedIn == true,
-          // 每日推荐歌单/歌曲都走本地缓存(同一天只拉一次; 设置里可关/改保留天数)
+          // 日推曲目走本地缓存(同一天只拉一次, 设置里可关/改保留天数);
+          // 歌单不落盘, 每次现取(见 daily_cache.dart 头注释)
           loadDailySongs: account.dailySongs,
           loadDailyPlaylists: account.dailyPlaylists,
           onOpenPlaylist: account.openPlaylist,

@@ -4,7 +4,9 @@ import 'app_settings.dart';
 import 'async_view.dart';
 import 'cover_art.dart';
 import 'cover_row.dart';
+import 'daily_cache.dart' show DailySongsCache;
 import 'daily_refresh.dart' show DailyRefresh;
+import 'layout.dart' show AppMetrics;
 import 'section_header.dart';
 import 'net_retry.dart';
 import 'playback_bridge.dart';
@@ -82,8 +84,28 @@ Widget _hPad(Widget child) =>
     Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: child);
 
 class _RecommendViewState extends State<RecommendView> {
-  /// 手动刷新的代数(只有下拉刷新会 +1); 见 [_buildBody] 里的 KeyedSubtree。
-  int _refreshEpoch = 0;
+  /// 用户下拉刷新的信号(只有下拉会 +1)。
+  ///
+  /// 以前这里是 `_refreshEpoch` + `KeyedSubtree`, 下拉时把整棵 body 重挂载 ⇒
+  /// 所有区块一起退回加载态、滚动位置归零 —— 用户看到的「刷新过程画面闪烁」
+  /// (2026-12-03 反馈)。现在改成广播信号: 各区块的 [AsyncView] 只换 future,
+  /// 旧内容保留到新结果到达。
+  final ValueNotifier<int> _manualRefresh = ValueNotifier<int>(0);
+
+  /// 日推区块的合并信号(手动刷新 + 跨天/不感兴趣)。
+  ///
+  /// 在 initState 阶段建一次而不是每次 build 新建: `AsyncView.didUpdateWidget`
+  /// 按 refreshOn 的身份决定是否重挂监听, 每帧新建会让它每帧都退订再订阅。
+  late final Listenable _dailyRefreshOn = Listenable.merge([
+    DailyRefresh.tick,
+    _manualRefresh,
+  ]);
+
+  @override
+  void dispose() {
+    _manualRefresh.dispose();
+    super.dispose();
+  }
 
   Future<List<rust.SongDto>> Function() get _dailySongs =>
       widget.loadDailySongs ?? rust.dailyRecommendSongs;
@@ -110,80 +132,94 @@ class _RecommendViewState extends State<RecommendView> {
     );
   }
 
+  /// 下拉刷新: 发一个一次性"绕开缓存"信号 + 广播给各区块。
+  ///
+  /// **不在这里 await 任何东西**: 各区块自己换 future, 新结果到达时自行更新;
+  /// RefreshIndicator 只负责收起手势。等一个固定时长的 delay 会在 widget 测试里
+  /// 让 `await onRefresh()` 与 pump 互相等死(假时钟不会自己走)。
+  Future<void> _onPullRefresh() {
+    // 日推曲目缓存必须**旁路一次**(否则联网都省了, 刷新等于没刷)。
+    DailySongsCache.requestFreshFetch();
+    // 所有区块收到同一个信号各自重取; 不再重挂载 body(无闪烁、不丢滚动位置)。
+    _manualRefresh.value += 1;
+    return Future<void>.value();
+  }
+
   Widget _buildBody() {
+    // 呼吸量跟屏高走, 不再手抄 8 / 16 / 24: 1280 高的屏上旧常量显得「黑边比内容
+    // 还多」(用户投诉的同一类问题), AppMetrics 的 sqrt 曲线在那里给出 10 / 20 / 30。
+    // 800dp 及以下(含 golden 的 360x800 / 300x640)曲线恒等于旧常量 ⇒ 几何逐像素
+    // 不变; 这里只换取值来源, 不动语义(顶留白 / 区块间距 / 底部呼吸量)。
+    final m = AppMetrics.of(context);
     return RefreshIndicator(
-      // 下拉刷新必须**真的重新取数**。以前这里只 `setState(() {})`: 重新 build 只
-      // 会生成新闭包, 而 `AsyncView` 的 future 活到组件销毁为止(它刻意不比 load 的
-      // 函数身份, 否则每帧都重取) ⇒ 手指下拉只是转了个圈, 一个请求都没发。
-      // 现在换掉整块 body 的 key: 各区块重挂载 = 重新走一次四态, 语义就是"刷新整页"。
-      // (跨天与"不感兴趣"不走这条: 它们只换日推区块的 future, 不动滚动位置。)
-      onRefresh: () async => setState(() => _refreshEpoch += 1),
+      onRefresh: _onPullRefresh,
       // 2026-11 用户反馈: 推荐页歌曲行左右仍有空隙。页面横向留白改为 0,
       // 歌曲卡片直接铺满屏宽(行内只留 kPageRowPadding); 其它区块各自补 12dp。
-      child: KeyedSubtree(
-        // 只在手动刷新时变化: 手动刷新本来就发生在列表顶部, 重挂载不丢"阅读位置"。
-        key: ValueKey<String>('recommend-body-$_refreshEpoch'),
-        child: ListView(
-          padding: const EdgeInsets.only(top: 8, bottom: 24),
-          // 审查 P1-7.8 / §5.5: 首屏平级模块 8 个 + 1 个游离按钮 → 5 个。
-          //  - 每日推荐歌曲 + 每日推荐歌单      → 合并为「每日推荐」(歌单在落地页第二个 tab)
-          //  - 新歌速递 + 新碟上架              → 合并为「新歌新碟」(同一个「全部」)
-          //  - 风格推荐                        → 排行榜区块内一行配图窗格(不再独占区块)
-          //  - 歌单广场(游离按钮)              → 提升为「推荐歌单」标题右侧的「全部」
-          //  - 推荐播客                        → 保留, 降到最底(第 2 屏)
-          // 每个模块的落地页/回调都保持原样, 可达性零损失(见 test/ui_batch_c_ia_test.dart)。
-          children: [
-            _hPad(
-              _QuickActions(
-                onOpenPlaylist: widget.onOpenPlaylist,
-                onPlayFm: _playFm,
-                onHeartMode: widget.onHeartMode,
-              ),
+      child: ListView(
+        padding: m.pageInsets.copyWith(left: 0, right: 0),
+        // 审查 P1-7.8 / §5.5: 首屏平级模块 8 个 + 1 个游离按钮 → 5 个。
+        //  - 每日推荐歌曲 + 每日推荐歌单      → 合并为「每日推荐」(歌单在落地页第二个 tab)
+        //  - 新歌速递 + 新碟上架              → 合并为「新歌新碟」(同一个「全部」)
+        //  - 风格推荐                        → 排行榜区块内一行配图窗格(不再独占区块)
+        //  - 歌单广场(游离按钮)              → 提升为「推荐歌单」标题右侧的「全部」
+        //  - 推荐播客                        → 保留, 降到最底(第 2 屏)
+        // 每个模块的落地页/回调都保持原样, 可达性零损失(见 test/ui_batch_c_ia_test.dart)。
+        children: [
+          _hPad(
+            _QuickActions(
+              onOpenPlaylist: widget.onOpenPlaylist,
+              onPlayFm: _playFm,
+              onHeartMode: widget.onHeartMode,
             ),
-            const SizedBox(height: 16),
-            _DailySongsSection(
-              load: _dailySongs,
-              onOpenAll: widget.onOpenDaily,
+          ),
+          SizedBox(height: m.sectionGap),
+          _DailySongsSection(
+            load: _dailySongs,
+            onOpenAll: widget.onOpenDaily,
+            refreshOn: _dailyRefreshOn,
+          ),
+          SizedBox(height: m.sectionGap),
+          // 排行榜(含「全部榜单」)已按用户要求移到搜索页;
+          // 风格推荐留在推荐页, 现在是排行榜搬走后的独立单元。
+          _hPad(
+            _StylesSection(
+              load: _styles,
+              onOpenPlaylist: widget.onOpenPlaylist,
+              refreshOn: _manualRefresh,
             ),
-            const SizedBox(height: 16),
-            // 排行榜(含「全部榜单」)已按用户要求移到搜索页;
-            // 风格推荐留在推荐页, 现在是排行榜搬走后的独立单元。
-            _hPad(
-              _StylesSection(
-                load: _styles,
-                onOpenPlaylist: widget.onOpenPlaylist,
-              ),
-            ),
-            const SizedBox(height: 16),
-            _hPad(
-              _DailyPlaylistsSection(
-                load: _dailyPlaylists,
-                loggedIn: widget.loggedIn,
-                onOpen: widget.onOpenPlaylist,
-                onOpenAll: () => showPlaylistSquare(
-                  context,
-                  onOpenPlaylist: widget.onOpenPlaylist,
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            _NewReleaseSection(
-              loadSongs: _newSongs,
-              loadAlbums: widget.onOpenAlbum == null ? null : _newAlbums,
+          ),
+          SizedBox(height: m.sectionGap),
+          _hPad(
+            _DailyPlaylistsSection(
+              load: _dailyPlaylists,
               loggedIn: widget.loggedIn,
-              onOpenAlbum: widget.onOpenAlbum,
-              onMore: widget.onOpenNewRelease,
-            ),
-            const SizedBox(height: 16),
-            _hPad(
-              _PodcastSection(
-                load: _podcasts,
-                loggedIn: widget.loggedIn,
-                onOpen: widget.onOpenPodcast,
+              onOpen: widget.onOpenPlaylist,
+              refreshOn: _dailyRefreshOn,
+              onOpenAll: () => showPlaylistSquare(
+                context,
+                onOpenPlaylist: widget.onOpenPlaylist,
               ),
             ),
-          ],
-        ),
+          ),
+          SizedBox(height: m.sectionGap),
+          _NewReleaseSection(
+            loadSongs: _newSongs,
+            loadAlbums: widget.onOpenAlbum == null ? null : _newAlbums,
+            loggedIn: widget.loggedIn,
+            refreshOn: _manualRefresh,
+            onOpenAlbum: widget.onOpenAlbum,
+            onMore: widget.onOpenNewRelease,
+          ),
+          SizedBox(height: m.sectionGap),
+          _hPad(
+            _PodcastSection(
+              load: _podcasts,
+              loggedIn: widget.loggedIn,
+              refreshOn: _manualRefresh,
+              onOpen: widget.onOpenPodcast,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -317,9 +353,12 @@ class _ActionCard extends StatelessWidget {
 
 /// 新歌速递: 一排歌曲(点任意一首按这个列表起播)
 class _NewSongsSection extends StatelessWidget {
-  const _NewSongsSection({required this.load});
+  const _NewSongsSection({required this.load, this.refreshOn});
 
   final Future<List<rust.SongDto>> Function() load;
+
+  /// 下拉刷新信号(见 _RecommendViewState._manualRefresh)
+  final Listenable? refreshOn;
 
   @override
   Widget build(BuildContext context) {
@@ -330,6 +369,7 @@ class _NewSongsSection extends StatelessWidget {
         _hPad(const _Caption('新歌速递', icon: Icons.new_releases_outlined)),
         AsyncView<List<rust.SongDto>>(
           load: load,
+          refreshOn: refreshOn,
           emptyText: '暂时没有新歌',
           // 收敛: 原来这里有一份私有 _AsyncSection + _InlineError, 现统一到 AsyncView。
           // 加载留白沿用它原来的 24(「我的」页那份是 20)。
@@ -378,11 +418,13 @@ class _NewAlbumsSection extends StatelessWidget {
     required this.load,
     required this.onOpen,
     required this.loggedIn,
+    this.refreshOn,
   });
 
   final Future<List<rust.AlbumItem>> Function() load;
   final void Function(rust.AlbumItem album) onOpen;
   final bool loggedIn;
+  final Listenable? refreshOn;
 
   @override
   Widget build(BuildContext context) {
@@ -393,6 +435,7 @@ class _NewAlbumsSection extends StatelessWidget {
         const _Caption('新碟上架', icon: Icons.album_outlined),
         AsyncView<List<rust.AlbumItem>>(
           load: load,
+          refreshOn: refreshOn,
           emptyText: loggedIn ? '暂时没有新碟' : '暂时没有新碟',
           loadingPadding: const EdgeInsets.symmetric(vertical: 24),
           builder: (context, albums, reload) => CoverRow(
@@ -460,6 +503,7 @@ class _NewReleaseSection extends StatelessWidget {
     required this.loadSongs,
     required this.loadAlbums,
     required this.loggedIn,
+    this.refreshOn,
     this.onOpenAlbum,
     this.onMore,
   });
@@ -469,6 +513,7 @@ class _NewReleaseSection extends StatelessWidget {
   /// 为 null 表示不显示新碟(上层没给 onOpenAlbum)
   final Future<List<rust.AlbumItem>> Function()? loadAlbums;
   final bool loggedIn;
+  final Listenable? refreshOn;
   final void Function(rust.AlbumItem album)? onOpenAlbum;
 
   /// "全部"入口(新歌/新碟/艺人分类页)
@@ -490,11 +535,16 @@ class _NewReleaseSection extends StatelessWidget {
                 : TextButton(onPressed: onMore, child: const Text('全部')),
           ),
         ),
-        _NewSongsSection(load: loadSongs),
+        _NewSongsSection(load: loadSongs, refreshOn: refreshOn),
         if (albums != null && open != null) ...[
           const SizedBox(height: 10),
           _hPad(
-            _NewAlbumsSection(load: albums, onOpen: open, loggedIn: loggedIn),
+            _NewAlbumsSection(
+              load: albums,
+              onOpen: open,
+              loggedIn: loggedIn,
+              refreshOn: refreshOn,
+            ),
           ),
         ],
       ],
@@ -506,10 +556,15 @@ class _NewReleaseSection extends StatelessWidget {
 
 /// 风格推荐区块(排行榜搬到搜索页之后独立成块)。
 class _StylesSection extends StatelessWidget {
-  const _StylesSection({required this.load, required this.onOpenPlaylist});
+  const _StylesSection({
+    required this.load,
+    required this.onOpenPlaylist,
+    this.refreshOn,
+  });
 
   final Future<List<rust.StyleTag>> Function() load;
   final void Function(rust.Playlist playlist) onOpenPlaylist;
+  final Listenable? refreshOn;
 
   @override
   Widget build(BuildContext context) {
@@ -517,7 +572,11 @@ class _StylesSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SectionHeader(title: '风格推荐', icon: Icons.category_outlined),
-        _StyleTiles(load: load, onOpenPlaylist: onOpenPlaylist),
+        _StyleTiles(
+          load: load,
+          onOpenPlaylist: onOpenPlaylist,
+          refreshOn: refreshOn,
+        ),
       ],
     );
   }
@@ -533,10 +592,15 @@ class _StylesSection extends StatelessWidget {
 /// 每个风格是一块「配图 + 名字」的窗格(与详情页头部的同一张图),
 /// 仍然是排行榜下方的次级内容, 不新起平级区块。
 class _StyleTiles extends StatelessWidget {
-  const _StyleTiles({required this.load, required this.onOpenPlaylist});
+  const _StyleTiles({
+    required this.load,
+    required this.onOpenPlaylist,
+    this.refreshOn,
+  });
 
   final Future<List<rust.StyleTag>> Function() load;
   final void Function(rust.Playlist playlist) onOpenPlaylist;
+  final Listenable? refreshOn;
 
   /// 窗格边长: 比歌单封面(118)小一档, 一行能看 3~4 个, 不把排行榜区块撑太高。
   static const double _tileSize = 88;
@@ -548,6 +612,7 @@ class _StyleTiles extends StatelessWidget {
       children: [
         AsyncView<List<rust.StyleTag>>(
           load: load,
+          refreshOn: refreshOn,
           emptyText: '暂时没有风格推荐',
           loadingPadding: const EdgeInsets.symmetric(vertical: 24),
           // 横滑而不是 Wrap: 窗格高度(图 + 名字)本来就不固定, 交给 Row 自己撑,
@@ -613,10 +678,17 @@ class _StyleTiles extends StatelessWidget {
 // ---------------- 每日推荐歌曲 ----------------
 
 class _DailySongsSection extends StatelessWidget {
-  const _DailySongsSection({required this.load, required this.onOpenAll});
+  const _DailySongsSection({
+    required this.load,
+    required this.onOpenAll,
+    this.refreshOn,
+  });
 
   final Future<List<rust.SongDto>> Function() load;
   final VoidCallback onOpenAll;
+
+  /// 手动下拉刷新 + 跨天/「不感兴趣」的合并信号
+  final Listenable? refreshOn;
 
   @override
   Widget build(BuildContext context) {
@@ -635,8 +707,8 @@ class _DailySongsSection extends StatelessWidget {
         ),
         AsyncView<List<rust.SongDto>>(
           load: load,
-          // 跨天/「不感兴趣」后自动重取(见 daily_refresh.dart)
-          refreshOn: DailyRefresh.tick,
+          // 跨天/「不感兴趣」+ 手动下拉刷新后自动重取(见 daily_refresh.dart)
+          refreshOn: refreshOn,
           emptyText: '今天没有推荐歌曲',
           loadingPadding: const EdgeInsets.symmetric(vertical: 24),
           builder: (context, songs, reload) {
@@ -686,12 +758,14 @@ class _DailyPlaylistsSection extends StatelessWidget {
     required this.load,
     required this.loggedIn,
     required this.onOpen,
+    this.refreshOn,
     this.onOpenAll,
   });
 
   final Future<List<rust.Playlist>> Function() load;
   final bool loggedIn;
   final void Function(rust.Playlist playlist) onOpen;
+  final Listenable? refreshOn;
 
   /// 「全部」出口: 歌单广场(原先是区块下方一枚游离的「歌单广场」按钮,
   /// 审查 §5.5 要求提到标题右侧, 与其它区块一致)
@@ -731,7 +805,7 @@ class _DailyPlaylistsSection extends StatelessWidget {
         ),
         AsyncView<List<rust.Playlist>>(
           load: load,
-          refreshOn: DailyRefresh.tick,
+          refreshOn: refreshOn,
           emptyText: '今天没有推荐歌单',
           loadingPadding: const EdgeInsets.symmetric(vertical: 24),
           builder: (context, lists, reload) => CoverRow(
@@ -758,11 +832,13 @@ class _PodcastSection extends StatelessWidget {
     required this.load,
     required this.loggedIn,
     required this.onOpen,
+    this.refreshOn,
   });
 
   final Future<List<rust.PodcastRadio>> Function() load;
   final bool loggedIn;
   final void Function(rust.PodcastRadio radio) onOpen;
+  final Listenable? refreshOn;
 
   @override
   Widget build(BuildContext context) {
@@ -787,6 +863,7 @@ class _PodcastSection extends StatelessWidget {
         ),
         AsyncView<List<rust.PodcastRadio>>(
           load: load,
+          refreshOn: refreshOn,
           emptyText: '暂无推荐播客',
           loadingPadding: const EdgeInsets.symmetric(vertical: 24),
           // 播客卡副标题是「作者 · 集数」, 窄屏(300dp/1.25)一行放不下 ⇒

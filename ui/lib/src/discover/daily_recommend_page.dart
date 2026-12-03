@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app_settings.dart' show AppSettings;
-import '../daily_cache.dart' show DailyPlaylistCache;
+import '../daily_cache.dart' show DailySongsCache;
 import '../rust/api_all.dart' as rust;
 import 'daily_playlists_tab.dart' show DailyPlaylistsTab;
 import 'daily_songs_tab.dart' show DailySongsTab;
@@ -44,16 +44,16 @@ Future<void> showDiscoverPage(
   );
 }
 
-/// 「推荐歌曲」页签的默认加载器: 走到本地日推缓存(歌单 + 单曲同一天一个文件)。
+/// 「推荐歌曲」页签的默认加载器: 走到本地日推曲目缓存(一天一个文件, 只存曲目)。
 ///
-/// 为什么要自己拼一层: 外壳只把「推荐歌单」的读取接进了缓存
-/// (`AccountActions.dailyPlaylists`), 单曲一直直连 `rust.dailyRecommendSongs`,
-/// 于是历史日推里"某一天"只有歌单没有曲目(问题⑤)。这里用
-/// [DailyPlaylistCache.loadSongsForActive] 复用外壳已经建好的同一分区
-/// (dataDir + 账号键), 不改外壳接线: 打开本页 = 当天(歌单 + 单曲)落一次盘,
-/// 当天再进直接读缓存。没有接线/账号键对不上时它原样透传 fetch, 行为与改造前一致。
+/// 为什么要自己拼一层: 外壳把首页「每日推荐」区块接的是 `AccountActions.dailySongs`
+/// (同一个分区), 而日推页的默认加载器在本文件里 —— 两者必须落到**同一个**
+/// dataDir + 账号键, 否则「打开过日推页」和「只打开过首页」会写出两份天。
+/// [DailySongsCache.loadSongsForActive] 复用外壳已经建好的分区实例; 没有接线/
+/// 账号键对不上时按当前账号重建实例(不放弃缓存)。
+/// 曲目缓存是否可信(太少/零点窗口内存的)由 `daily_cache.dart` 判定。
 Future<List<rust.SongDto>> dailySongsWithCache() =>
-    DailyPlaylistCache.loadSongsForActive(
+    DailySongsCache.loadSongsForActive(
       fetch: rust.dailyRecommendSongs,
       keepDays: AppSettings.instance.dailyCacheDays,
     );
@@ -77,7 +77,7 @@ class DailyRecommendPage extends StatelessWidget {
   final DateListLoader loadHistoryDates;
   final HistorySongsLoader loadHistorySongs;
 
-  /// 本地缓存的每日推荐歌单(设置里关掉缓存时为 null: 历史日推只列在线日期)
+  /// 本地缓存的每日推荐**曲目**(设置里关掉缓存时为 null: 历史日推只列在线日期)
   final LocalDaysLoader? loadLocalDays;
   final void Function(rust.Playlist playlist) onOpenPlaylist;
 
@@ -125,7 +125,6 @@ class DailyRecommendPage extends StatelessWidget {
               loadDates: loadHistoryDates,
               loadSongs: loadHistorySongs,
               loadLocalDays: loadLocalDays,
-              onOpenPlaylist: onOpenPlaylist,
             ),
           ],
         ),

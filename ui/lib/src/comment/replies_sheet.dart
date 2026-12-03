@@ -1,5 +1,38 @@
 part of 'comment_thread.dart';
 
+// ───────────────────────────────────────────────────────────────────────────
+// 楼层面板的高度口径(内容驱动, 算法见 build 里的 AppMetrics.sheetHeightFor)
+//
+// 以前是死板的「0.6 屏高」: 3 条回复在 362x797 上要 478dp, 内容只占 ~320dp,
+// 底部空出 ~160dp 纯黑, 而且屏幕越高空得越多。现在高度 = 标题 + 行数 × 行高 +
+// 底部输入框, 只有内容超过比例上限(仍是 0.6 屏高)时才回到旧几何。
+// ───────────────────────────────────────────────────────────────────────────
+
+/// 标题区固定高: `SheetHeader` 在 1.0 字号下的 52 + 下面那条 `Divider(height: 1)`。
+const double _kRepliesChromeHeight = 53;
+
+/// 回复列表自己的上下 padding(`ListView(padding: EdgeInsets.symmetric(vertical: 8))`)。
+const double _kRepliesListPadding = 16;
+
+/// 一条回复的行高基准(`ListTile(dense: true)` 双行: 昵称 + 正文 = 64 @ 1.0 字号)。
+///
+/// 这里的行高由 ListTile 决定, 不写死 —— 大字号下它跟着涨, 内容高也必须跟着涨,
+/// 否则面板比内容矮, 最后一条回复会被裁掉(不会报 overflow, 只是看不见)。
+const double _kReplyRowExtent = 64;
+
+/// 底部输入框固定区: 输入行的 `Padding(12, 4, 12, 8)`(12) + 输入框/按钮(48)。
+///
+/// 系统手势区不在这里加: [AppMetrics.sheetAvailHeight] 已经扣过 `viewPadding.vertical`,
+/// 重复加会把面板顶出屏幕。
+const double _kReplyComposerHeight = 60;
+
+/// 面板高度下限: 标题 + 输入框 + 一行回复放得下(空楼层不被压成一条缝)。
+const double _kRepliesMinHeight = 240;
+
+/// 原实现的比例上限(0.6 屏高)。**必须与原值一致**: 长楼层(内容高超过它)的
+/// 几何才能与改前逐 dp 相同 —— 这次只让短楼层收身。
+const double _kRepliesRatio = 0.6;
+
 /// 楼层: 某条评论的回复列表 + 底部输入框发回复
 class _RepliesSheet extends StatefulWidget {
   const _RepliesSheet({
@@ -29,6 +62,12 @@ class _RepliesSheetState extends State<_RepliesSheet> {
   String? _sendError;
   bool _sending = false;
 
+  /// 已取到的回复条数(null = 还在取数, 行数不可知)。
+  ///
+  /// 面板高度按它算, 而列表本身的四态由 [AsyncView] 管 —— 后者重建时**不会**重建
+  /// 外层的定高盒, 所以取数完成时要自己 setState 一次把条数递上来。
+  int? _replyCount;
+
   @override
   void dispose() {
     _controller.dispose();
@@ -39,7 +78,21 @@ class _RepliesSheetState extends State<_RepliesSheet> {
   /// 无游标不分页。
   Future<List<rust.Comment>> _load() async {
     final page = await widget.load(widget.parent.id, _limit);
+    if (mounted) setState(() => _replyCount = page.comments.length);
     return page.comments;
+  }
+
+  /// 面板内容高: 标题区 + 回复行 + 底部输入框。
+  ///
+  /// 行数还没拿到(首次取数中)时返回 null ⇒ 调用方传 `double.infinity`, 退回
+  /// 「0.6 屏高与可用高取小」的旧行为。
+  double? _contentHeight(AppMetrics metrics) {
+    final count = _replyCount;
+    if (count == null) return null;
+    return _kRepliesChromeHeight +
+        _kRepliesListPadding +
+        count * metrics.rowExtent(_kReplyRowExtent) +
+        _kReplyComposerHeight;
   }
 
   Future<void> _send() async {
@@ -68,12 +121,22 @@ class _RepliesSheetState extends State<_RepliesSheet> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // 高度内容驱动(2026-12-02 自适应留白): 3 条回复在 797 屏上曾占满 478dp,
+    // 底部空 ~160dp 纯黑。现在由 [AppMetrics.sheetHeightFor] 按「标题 + 行数 × 行高
+    // + 输入框」定高, 比例上限仍是 0.6 屏高 ⇒ 长楼层的几何与改前逐 dp 相同,
+    // 只有短楼层收身。输入框留在 Column 末尾(贴着面板底), 列表在中间 Expanded 里滚。
+    final metrics = AppMetrics.of(context);
+    final height = metrics.sheetHeightFor(
+      contentHeight: _contentHeight(metrics) ?? double.infinity,
+      ratio: _kRepliesRatio,
+      minHeight: _kRepliesMinHeight,
+    );
     return Padding(
       padding: EdgeInsets.only(
         bottom: MediaQuery.of(context).viewInsets.bottom,
       ),
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.6,
+        height: height,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

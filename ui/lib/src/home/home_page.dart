@@ -1042,78 +1042,127 @@ class _HomePageState extends State<HomePage> {
   Widget _buildPage(BuildContext context) {
     final player = _coordinator.player;
     final current = _current;
-    final topBar = _buildTopBar(context, current);
+    // 歌词/封面详情页在场 = 背景要铺到顶部标题栏与状态栏后面(用户要求
+    // 「背景边界含状态栏区域」)。普通 tab(topBar == null)与歌单浏览态
+    // (只有 topBar、没有歌词页)都不走这条路 ⇒ 几何零变化。
+    final lyricShown = _lyric.visible;
+    final paletteActive = _coverPalette != null && !_coverPalette!.isFallback;
+    final topBar = _buildTopBar(
+      context,
+      current,
+      overBackdrop: lyricShown,
+      // 取色回退主题(= 渐变不生效)时 AppBar 仍是"主题底色上的主题前景",
+      // 不能因为"铺到状态栏后面"就强行把前景改浅色。
+      darkBackdrop: lyricShown && paletteActive,
+    );
     // 播放条数据快照 + 底部导航由根布局渲染(MaterialApp.builder 的 PlayerBarHost):
     // 二级路由压上来时播放条仍然在场, 这里只负责把当前数据投递过去.
     _publishPlayerBar(context, player, current);
     publishBottomBar(context, _buildBottomBar(context));
+    final pane = DetailPaneSplit(
+      master: (context, selectedKey) => Padding(
+        // 没有 AppBar 时自己吃掉状态栏安全区(放在最外层, 搜索框/内容都不会顶到状态栏下)。
+        // 左右也一律吃: 横屏刘海/扶着孔在左/右时, 纵向 inset 为 0 而 left/right
+        // 非 0, 只吃 top 会把搜索框与列表压到挖孔下面。
+        padding: EdgeInsets.only(
+          top: topBar == null ? MediaQuery.paddingOf(context).top : 0,
+          left: MediaQuery.paddingOf(context).left,
+          right: MediaQuery.paddingOf(context).right,
+        ),
+        child: Column(
+          children: [
+            if (!_lyric.visible && _tab == 0) _buildSearchBar(),
+            // 有输入时给输入联想(原版交互); 历史/热词在搜索落地页里
+            if (!_lyric.visible && _tab == 0 && _search.exact != null)
+              SearchExactBar(
+                view: _search.exactView!,
+                onPickArtist: _nav.openExactArtist,
+                onPickPlaylist: _nav.openExactPlaylist,
+                onPickRadio: _nav.openExactRadio,
+              ),
+            if (!_lyric.visible &&
+                _tab == 0 &&
+                _search.suggestions.isEmpty &&
+                _search.exact == null &&
+                _search.keywordSuggestions.isNotEmpty)
+              KeywordSuggestBar(
+                keywords: _search.keywordSuggestions,
+                onSelected: _search.searchKeyword,
+              ),
+            if (!_lyric.visible && _tab == 0 && _error != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                    if (_retryLast != null)
+                      TextButton(
+                        onPressed: () {
+                          final retry = _retryLast;
+                          setState(() => _error = null);
+                          retry?.call();
+                        },
+                        child: const Text('重试'),
+                      ),
+                  ],
+                ),
+              ),
+            // 左栏 = tab 区(歌词页/输入联想都盖在它上面); 槽位一变它跟着重建,
+            // 才能画出"右栏正在看哪一条"的选中外框。
+            Expanded(child: _buildTabArea(context, selectedKey)),
+          ],
+        ),
+      ),
+    );
     return Scaffold(
+      // 歌词/详情页在场时 body 顶到屏幕顶端: 背景(CoverBackdrop)才能铺满
+      // AppBar 与状态栏区域。下面的 Padding 把**内容**整块推回标题栏下 ——
+      // 前景位置与改前完全一致, 只是背景多盖了顶部一条。
+      extendBodyBehindAppBar: lyricShown,
       appBar: topBar,
       // 主从分栏(方案 B · S4): 右栏有详情时**整页正文都在左栏**(搜索框/联想/tab 树),
       // 让位给 420 的右栏; 没有右栏时 [DetailPaneSplit] 原样返回 —— 几何零变化。
       // AppBar(歌词页/歌单浏览态才有)仍通栏, 与页内双列(S1)同一口径。
-      body: DetailPaneSplit(
-        master: (context, selectedKey) => Padding(
-          // 没有 AppBar 时自己吃掉状态栏安全区(放在最外层, 搜索框/内容都不会顶到状态栏下)。
-          // 左右也一律吃: 横屏刘海/扶着孔在左/右时, 纵向 inset 为 0 而 left/right
-          // 非 0, 只吃 top 会把搜索框与列表压到挖孔下面。
-          padding: EdgeInsets.only(
-            top: topBar == null ? MediaQuery.paddingOf(context).top : 0,
-            left: MediaQuery.paddingOf(context).left,
-            right: MediaQuery.paddingOf(context).right,
-          ),
-          child: Column(
-            children: [
-              if (!_lyric.visible && _tab == 0) _buildSearchBar(),
-              // 有输入时给输入联想(原版交互); 历史/热词在搜索落地页里
-              if (!_lyric.visible && _tab == 0 && _search.exact != null)
-                SearchExactBar(
-                  view: _search.exactView!,
-                  onPickArtist: _nav.openExactArtist,
-                  onPickPlaylist: _nav.openExactPlaylist,
-                  onPickRadio: _nav.openExactRadio,
-                ),
-              if (!_lyric.visible &&
-                  _tab == 0 &&
-                  _search.suggestions.isEmpty &&
-                  _search.exact == null &&
-                  _search.keywordSuggestions.isNotEmpty)
-                KeywordSuggestBar(
-                  keywords: _search.keywordSuggestions,
-                  onSelected: _search.searchKeyword,
-                ),
-              if (!_lyric.visible && _tab == 0 && _error != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _error!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                      ),
-                      if (_retryLast != null)
-                        TextButton(
-                          onPressed: () {
-                            final retry = _retryLast;
-                            setState(() => _error = null);
-                            retry?.call();
-                          },
-                          child: const Text('重试'),
-                        ),
-                    ],
+      body: lyricShown
+          ? Stack(
+              fit: StackFit.expand,
+              children: [
+                // 背景层: 铺满整个 body(含状态栏/标题栏区域), 位于所有前景之下。
+                // 180ms 淡入与前景那层同步开始(两者同在这一次 build 里重新插入),
+                // 收起/切 tab 时整层一起消失, 不会闪。
+                TweenAnimationBuilder<double>(
+                  tween: Tween<double>(begin: 0, end: 1),
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  builder: (context, t, child) =>
+                      Opacity(opacity: t, child: child),
+                  child: CoverBackdrop(
+                    palette: _coverPalette,
+                    // 与常驻播放条的交界做柔化过渡(过渡带在背景层内部).
+                    bottomFadeHeight: kBackdropBottomFadeHeight,
+                    child: const SizedBox.expand(),
                   ),
                 ),
-              // 左栏 = tab 区(歌词页/输入联想都盖在它上面); 槽位一变它跟着重建,
-              // 才能画出"右栏正在看哪一条"的选中外框。
-              Expanded(child: _buildTabArea(context, selectedKey)),
-            ],
-          ),
-        ),
-      ),
+                // 内容让出状态栏 + 标题栏的高度: SliverAppBar/AppBar 的高度由它自己
+                // 报(preferredSize), 不在这里硬编 56 + 状态栏。
+                Padding(
+                  padding: EdgeInsets.only(
+                    top:
+                        MediaQuery.paddingOf(context).top +
+                        (topBar?.preferredSize.height ?? kToolbarHeight),
+                  ),
+                  child: pane,
+                ),
+              ],
+            )
+          : pane,
     );
   }
 
@@ -1144,7 +1193,9 @@ class _HomePageState extends State<HomePage> {
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOut,
             builder: (context, t, child) => Opacity(opacity: t, child: child),
-            child: CoverBackdrop(palette: _coverPalette, child: _buildLyrics()),
+            // 背景不在这里: 它铺在 Scaffold body 的最底层(见 [_buildPage]),
+            // 才能盖住标题栏与状态栏区域。这里只剩歌词/封面正文。
+            child: _buildLyrics(),
           ),
         ),
       // 输入联想盖在 tab 内容之上并**占满剩余高度**(需求 14):
@@ -1223,10 +1274,20 @@ class _HomePageState extends State<HomePage> {
 
   /// 顶部栏: 只在它承载了导航里没有的信息时才出现(歌词页 / 歌单浏览态),
   /// 其余情况整条不出现。装配在 [HomeLyricsPage.buildTopBar](src/home/lyrics_page.dart)。
+  ///
+  /// [overBackdrop] / [darkBackdrop] 由调用方按"背景是否铺到顶部 / 背景是否为
+  /// 深色封面渐变"现取, 本层不推断。
   PreferredSizeWidget? _buildTopBar(
     BuildContext context,
-    rust.SongDto? current,
-  ) => _lyrics.buildTopBar(context, current);
+    rust.SongDto? current, {
+    bool overBackdrop = false,
+    bool darkBackdrop = false,
+  }) => _lyrics.buildTopBar(
+    context,
+    current,
+    overBackdrop: overBackdrop,
+    darkBackdrop: darkBackdrop,
+  );
 
   /// 搜索输入条(装配在 [HomeSearchBarHost.build], 见 src/home/search_bar_host.dart)
   Widget _buildSearchBar() => _searchBar.build();

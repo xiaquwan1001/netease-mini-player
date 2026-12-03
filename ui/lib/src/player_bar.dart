@@ -602,7 +602,10 @@ class MiniPlayerBar extends StatelessWidget {
           ]
         : const <Widget>[];
     return Material(
-      elevation: 8,
+      // 8 → 4(2026-12-03): 播放条与底部导航现在是**相邻**的两块(不再是漂浮在一条
+      // 大留白上的孤岛), 原来 8 那一档阴影会把两者之间刻出一道深沟, 观感就是
+      // 「悬浮」。4 仍高于下方导航栏的默认 3(M3 NavigationBar), 层次还在但不像浮岛。
+      elevation: 4,
       // 有底部导航时, 底部的系统安全区由 NavigationBar 自己的 SafeArea 负责,
       // 这里再吃一次 bottom inset 会在播放条与底栏之间留出一条空白(R4);
       // 二级页上没有导航栏, 就得自己吃掉这块(否则被系统手势条压住一条)。

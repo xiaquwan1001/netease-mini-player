@@ -156,6 +156,65 @@ void main() {
     });
   });
 
+  group('背景亮度/饱和度区间(2026-12「背景偏暗偏灰」)', () {
+    test('暗色封面: 输出亮度不低于 kMinGradientLightness', () {
+      // 选主色常落在 DarkVibrant(l≈0.13) 上: 原样压进背景就和 OLED 纯黑底糊
+      // 成一块(用户的「偏暗」感知)。下限只负责「看得见」, 上限仍管「不刺眼」。
+      const darkCover = Color.fromARGB(255, 20, 26, 46);
+      for (final c in buildGradient(darkCover, darkCover)) {
+        final (_, _, l) = rgbToHsl(_cR(c), _cG(c), _cB(c));
+        expect(
+          l,
+          greaterThanOrEqualTo(kMinGradientLightness - 0.01),
+          reason: '深色封面压出来的背景看不见色: $c',
+        );
+        expect(l, lessThanOrEqualTo(kMaxGradientLightness + 0.01));
+      }
+    });
+
+    test('低饱和但非回退的封面: 饱和度被抬到 kBackdropMinSaturation', () {
+      // s≈0.21(高于 kFallbackMaxSaturation 0.15, 所以会真的被拿来做背景):
+      // 混色后只剩 ≈0.14, 必须抬回可辨下限, 否则就是一块灰。
+      const dimCover = Color.fromARGB(255, 140, 120, 80);
+      for (final c in buildGradient(dimCover, dimCover)) {
+        final (_, s, _) = rgbToHsl(_cR(c), _cG(c), _cB(c));
+        expect(
+          s,
+          greaterThanOrEqualTo(kBackdropMinSaturation - 0.01),
+          reason: '背景饱和度不足 = 发灰: $c',
+        );
+      }
+    });
+
+    test('彩色封面: 亮度夹在 [min, max] 之间, 饱和度不超过柔化上限', () {
+      for (final cover in [
+        const Color.fromARGB(255, 240, 240, 240), // 极亮(会被上限压)
+        const Color.fromARGB(255, 255, 0, 255), // 高饱和
+        const Color.fromARGB(255, 60, 110, 210), // 中亮蓝
+      ]) {
+        for (final c in buildGradient(cover, cover)) {
+          final (_, s, l) = rgbToHsl(_cR(c), _cG(c), _cB(c));
+          expect(l, greaterThanOrEqualTo(kMinGradientLightness - 0.01));
+          expect(l, lessThanOrEqualTo(kMaxGradientLightness + 0.01));
+          expect(s, lessThanOrEqualTo(0.6 + 0.01));
+        }
+      }
+    });
+
+    test('底部过渡色标: 同色 alpha 0 → 1(不是透明黑)', () {
+      const scaffold = Color(0xFF121212);
+      final colors = bottomFadeColors(scaffold);
+      expect(colors.length, 2);
+      // 透明端必须与不透明端**同 RGB**: 透明黑会让渐变中段揎黑/发灰。
+      expect(colors.first.a, 0);
+      expect(colors.last.a, 1);
+      expect(colors.first.r, colors.last.r);
+      expect(colors.first.g, colors.last.g);
+      expect(colors.first.b, colors.last.b);
+      expect(colors.last, scaffold);
+    });
+  });
+
   group('paletteFromBytes / paletteFromImage', () {
     test('红色系封面: 主色 hue∈[340,20], 非 fallback', () async {
       final img = await _solidImage(220, 30, 40);
@@ -310,6 +369,71 @@ void main() {
       // 过渡动画: 先未到 300ms 再 pump 到结束, 不抛异常
       await tester.pump(const Duration(milliseconds: 150));
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('底部过渡带: 开启时贴底 96dp, 终点是 Scaffold 底色', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CoverBackdrop(
+            palette: palette,
+            bottomFadeHeight: kBackdropBottomFadeHeight,
+            child: const SizedBox(
+              key: Key('fade-inner'),
+              width: 200,
+              height: 400,
+            ),
+          ),
+        ),
+      );
+
+      final fadeFinder = find.byKey(kCoverBackdropBottomFadeKey);
+      expect(fadeFinder, findsOneWidget);
+      final deco =
+          tester.widget<DecoratedBox>(fadeFinder).decoration as BoxDecoration;
+      final gradient = deco.gradient! as LinearGradient;
+      final scaffold = Theme.of(tester.element(fadeFinder))
+          .scaffoldBackgroundColor;
+      // 端点与 Scaffold 底色同色: 播放条边界才不割裂。
+      expect(gradient.colors, bottomFadeColors(scaffold));
+      expect(gradient.begin, Alignment.topCenter);
+      expect(gradient.end, Alignment.bottomCenter);
+      expect(tester.getSize(fadeFinder).height, kBackdropBottomFadeHeight);
+      expect(
+        tester.getRect(fadeFinder).bottom,
+        tester.getRect(find.byKey(const Key('fade-inner'))).bottom,
+        reason: '过渡带必须贴底(跟播放条交界处)',
+      );
+    });
+
+    testWidgets('底部过渡带: 默认不开(普通容器里的旧行为)', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CoverBackdrop(
+            palette: palette,
+            child: const SizedBox(
+              key: Key('nofade-inner'),
+              width: 200,
+              height: 400,
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(kCoverBackdropBottomFadeKey), findsNothing);
+      // 前景仍原样在
+      expect(find.byKey(const Key('nofade-inner')), findsOneWidget);
+    });
+
+    testWidgets('底部过渡带: 无 palette(回退主题)时不画', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CoverBackdrop(
+            palette: null,
+            bottomFadeHeight: kBackdropBottomFadeHeight,
+            child: const SizedBox(width: 200, height: 400),
+          ),
+        ),
+      );
+      expect(find.byKey(kCoverBackdropBottomFadeKey), findsNothing);
     });
 
     testWidgets('300dp + 1.25 字号: 渐变背景正常渲染不溢出', (tester) async {
