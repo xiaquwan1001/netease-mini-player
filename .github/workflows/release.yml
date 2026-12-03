@@ -19,12 +19,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # Android JVM 单测(:app:testDebugUnitTest)要 JDK21 + Android SDK 的 platform/build-tools。
       # 命令仍由 tools/ci-gates.sh 实现, 这里只准备工具链。
       # NDK 28.2 + libclang 是 2026-11-21 起必须的: android-unit/android-lint 会触发 cargokit
       # 编 Android 目标, 而插件宿主的 rquickjs 走构建期 bindgen(见 ncm-plugin/Cargo.toml target 段)。
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -69,7 +69,7 @@ jobs:
       # Gradle 依赖缓存: verify job 以前没有任何 Gradle 缓存, 每次都要现下 AGP/Kotlin 插件,
       # 任何一次 Google Maven 抖动就整个 Release 失败(2026-11-26 v0.41.6/v0.41.7 实锤,
       # 同一时刻有缓存的 CI android job 反而绿)。这里只缓存, 不改门禁口径。
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: |
             ~/.gradle/caches
@@ -130,9 +130,9 @@ jobs:
     timeout-minutes: 60
     needs: [verify]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -270,7 +270,7 @@ jobs:
           bash packaging/linux/build-appimage.sh "$PWD/dist"
           ls -lh dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: assets-android-linux
           path: dist/*
@@ -285,7 +285,7 @@ jobs:
     timeout-minutes: 90
     needs: [verify]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: System deps (Linux build + alsa for cpal)
         # 一行写完: YAML 普通标量会把行尾 \\ 折叠成 " \\ ", bash 解析出带前导空格的
@@ -345,7 +345,7 @@ jobs:
           bash packaging/linux/build-deb.sh "$PWD/dist"
           ls -lh dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: assets-linux-arm64
           path: dist/*
@@ -358,7 +358,7 @@ jobs:
     timeout-minutes: 60
     needs: [verify]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -436,7 +436,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ISCC 失败: $LASTEXITCODE" }
           Get-ChildItem dist | Format-Table Name, Length
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: assets-windows
           path: dist/*
@@ -449,7 +449,7 @@ jobs:
     needs: [build, build-windows, build-linux-arm64]
     if: startsWith(github.ref, 'refs/tags/')
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: dist
           merge-multiple: true
@@ -462,7 +462,7 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Attach assets to release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/*.apk
@@ -475,7 +475,7 @@ jobs:
           fail_on_unmatched_files: true
           overwrite_files: true
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: release-assets
           path: dist/*

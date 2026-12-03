@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: System deps (alsa for cpal)
         run: bash tools/apt-install.sh libasound2-dev libdbus-1-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -103,9 +103,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -147,7 +147,7 @@ jobs:
 
       - name: upload lint report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: android-lint-report
           path: |
@@ -169,9 +169,9 @@ jobs:
     timeout-minutes: 45
     needs: [rust, flutter]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -243,7 +243,7 @@ jobs:
           check app-x86_64-debug.apk    MiniNCM-debug-x86_64.apk lib/x86_64/libncm_ffi.so        lib/arm64-v8a/libncm_ffi.so
           check app-arm64-v8a-debug.apk MiniNCM-debug-arm64.apk  lib/arm64-v8a/libncm_ffi.so     lib/x86_64/libncm_ffi.so
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: minincm-debug-apk
           path: |
@@ -267,7 +267,7 @@ jobs:
           - runner: ubuntu-24.04-arm
             arch: arm64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: System deps
         # 一行写完: YAML 普通标量会把行尾 \\ 折叠成 " \\ ", bash 解析出带前导空格的
         # " libasound2-dev" 参数 ⇒ apt 报 'Unable to locate package  libasound2-dev'
@@ -304,7 +304,7 @@ jobs:
       - name: verify arch
         run: |
           file ui/build/linux/${{ matrix.arch }}/debug/bundle/minincm
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: linux-debug-bundle-${{ matrix.arch }}
           path: ui/build/linux/${{ matrix.arch }}/debug/bundle
