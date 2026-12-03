@@ -64,4 +64,23 @@ beforeSettings { settings ->
         depRepos.mavenCentral()
         depRepos.google()
     }
+
+    // ---- 项目级 buildscript 解析链(2026-12-03 v0.47.1 CI 429 的第 5 次) ----
+    // `ui/rust_builder/android/build.gradle` 自己写了一份
+    //   buildscript { repositories { google(); mavenCentral() } }
+    // 这段 classpath 解析走的是 **project.buildscript.repositories**, 上面 settings 级的
+    // 两条镜像对它完全不生效 ⇒ 配错时日志正是
+    //   `buildscript of project ':rust_lib_minincm' > ... → repo.maven.apache.org 429`。
+    // 用 beforeProject 在项目脚本求值**之前**注入, 镜像于是排在该脚本自己的
+    // google()/mavenCentral() 之前(命中不了就走下一个, 顺序纪律同文件头: 只追加不删不重排)。
+    settings.gradle.beforeProject { project ->
+        project.buildscript.repositories.maven {
+            name = 'ciMavenCentralGcsMirror'
+            url = gcsMirror
+        }
+        project.buildscript.repositories.maven {
+            name = 'ciGoogleAliyunMirror'
+            url = googleMirror
+        }
+    }
 }
