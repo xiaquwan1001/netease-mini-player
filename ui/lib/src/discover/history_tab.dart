@@ -286,17 +286,25 @@ class _HistoryDayView extends StatelessWidget {
     );
   }
 
-  /// 当天头部副标题: 在线日期报接口给的曲目数; 纯本地日期报缓存里的曲目数。
-  String _headerSubtitle(List<rust.SongDto> songs) {
-    if (entry.remote) return '${songs.length} 首';
-    return '缓存 ${entry.songs.length} 首';
+  /// 当天头部副标题: 在线日期报接口给的曲目数(本地补上在线缺的时说明来源);
+  /// 纯本地日期报缓存里的曲目数。
+  String _headerSubtitle(List<rust.SongDto> songs, int remoteCount) {
+    if (!entry.remote) return '缓存 ${entry.songs.length} 首';
+    if (songs.length > remoteCount) {
+      // 在线这天的接口会截断(2026-12-07 现场 12-06 只回了 2 首, 本地有 34 首),
+      // 补上后曲目数大于在线返回的条数 —— 说清楚数字从哪来。
+      return '${songs.length} 首（本地缓存补 ${songs.length - remoteCount} 首）';
+    }
+    return '${songs.length} 首';
   }
 
   Widget _content(BuildContext context, List<rust.SongDto> remoteSongs) {
-    // 同一天只出一份曲目: 在线日期以接口结果为准, 本地缓存里那份是同一天的
-    // 旧副本, 两边都列会让「某一天」看起来重复; 只有纯本地日期才用缓存曲目。
+    // 同一天只出一份曲目: 在线在前, **本地缓存补上在线缺的**(按 id 去重)。
+    // 不能只信在线: 这天的历史接口会截断(现场只回 2 首), 而列表行还写着
+    // 「含缓存曲目」—— 点进去只有 2 首, 用户看到的就是「存储错位」。
+    // 也不能只信本地: 在线结果更新(含「不感兴趣」删掉的那首)。
     final songs = entry.remote
-        ? remoteSongs
+        ? DailySongsCache.dedupeSongs([...remoteSongs, ...entry.songs])
         : DailySongsCache.dedupeSongs(entry.songs);
     final rows = <Widget>[];
     if (entry.remote && songs.isEmpty) {
@@ -329,7 +337,7 @@ class _HistoryDayView extends StatelessWidget {
             onPressed: onClose,
           ),
           title: Text('${entry.date} 的日推'),
-          subtitle: Text(_headerSubtitle(songs)),
+          subtitle: Text(_headerSubtitle(songs, remoteSongs.length)),
         ),
         const Divider(height: 1),
         Expanded(child: ListView(children: rows)),

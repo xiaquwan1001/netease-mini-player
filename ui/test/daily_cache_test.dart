@@ -320,8 +320,10 @@ void main() {
       now: now,
     );
     expect(songFetchCount, 2, reason: '下拉刷新必须真的联网, 不能命中缓存');
-    // 单调合并: 同 id 保留旧条目 ⇒ 名字还是旧的, 但新 id 会补进来。
+    // 2026-12-07 起: 主动刷新以新清单为准(同 id 的条目也换成新响应的),
+    // 不再"保留旧条目" —— 那正是「刷了还是旧清单」/一天两份日推的来源。
     expect(refreshed, hasLength(6));
+    expect(refreshed.first.name, '刷新后1');
 
     // 信号只兑现一次: 紧接着的加载回到缓存, 不重复烧风控。
     await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
@@ -404,6 +406,104 @@ void main() {
     expect(songFetchCount, 3, reason: '第三次加载(10:00)才拿到完整清单');
     expect(healed, hasLength(6));
     expect(healed.first.name, '今天11');
+  });
+
+  // -------------------------------------------------------------------------
+  // 2026-12-07 现场: 历史日推里 2026-12-07 显示「68 首」(= 34 + 34),
+  // 点进去前 34 首全是 12-06 的歌; 同时「每日推荐」一整天不刷新。
+  // 根因两件: 翻篇延迟超过 kBoundaryGuard 就锁一整天; 下拉刷新只会把新清单
+  // **并**进旧索引(旧索引其实是昨天那份)。
+  // -------------------------------------------------------------------------
+
+  test('用户主动刷新(force)拿到今天那份 ⇒ 替换, 不并成两份(68 首现场)', () async {
+    // 零点后 20 分钟取到的是**昨天那份**(翻篇延迟 > kBoundaryGuard)。
+    clock = DateTime(2026, 3, 11, 0, 20);
+    songFetched = _songs(30, prefix: '昨天');
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+    expect(songFetchCount, 1);
+
+    // 15:10 用户下拉刷新: 服务端已经翻篇, 给的是今天那份(完全不重叠)。
+    clock = DateTime(2026, 3, 11, 15, 10);
+    songFetched = _songs(30, prefix: '今天', from: 101);
+    final refreshed = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+      force: true,
+    );
+    expect(songFetchCount, 2, reason: 'force 必须真的联网');
+    expect(
+      refreshed.map((s) => s.name),
+      _songs(30, prefix: '今天', from: 101).map((s) => s.name),
+      reason: '主动刷新要以新清单为准(旧索引里的错日子数据不能继续并着)',
+    );
+    final days = await cache.days();
+    expect(days.single.songs, hasLength(30), reason: '一天只能有一份日推');
+  });
+
+  test('与昨天逐 id 相同 ⇒ 视为可疑, 不必等用户刷新也会重取并替换', () async {
+    // 12-06 22:00: 正常取到 12-06 那份。
+    clock = DateTime(2026, 3, 10, 22, 0);
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+    expect(songFetchCount, 1);
+
+    // 12-07 00:20(已过零点窗口): 服务端还没翻篇, 返回的还是昨天那份。
+    clock = DateTime(2026, 3, 11, 0, 20);
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+    expect(songFetchCount, 2);
+
+    // 09:30 再进页面: 手里这份与昨天逐 id 相同 ⇒ 不能当今天的缓存用。
+    clock = DateTime(2026, 3, 11, 9, 30);
+    songFetched = _songs(30, prefix: '今天', from: 101);
+    final healed = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+    );
+    expect(songFetchCount, 3, reason: '与昨天一样的缓存必须重取(否则一整天不刷新)');
+    expect(healed.first.name, '今天101');
+    expect(healed, hasLength(30), reason: '替换, 不是并成 60 首');
+  });
+
+  test('当天索引被叠成两天的量(超 kMaxPlausibleSongs) ⇒ 下次加载替换回一份', () async {
+    clock = DateTime(2026, 3, 11, 9, 0);
+    // 已被污染的现场: 昨天 34 + 今天 34 = 68 首。
+    songFetched = [
+      ..._songs(34, prefix: '昨天'),
+      ..._songs(34, prefix: '今天', from: 101),
+    ];
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+    expect(songFetchCount, 1);
+
+    songFetched = _songs(34, prefix: '今天', from: 101);
+    final healed = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+    );
+    expect(songFetchCount, 2, reason: '超量的当天缓存不可信');
+    expect(healed, hasLength(34));
+    expect(
+      healed.every((s) => s.name.startsWith('今天')),
+      isTrue,
+      reason: '错日子的那 34 首必须被替换掉',
+    );
+  });
+
+  test('主动刷新遇到明显更短的响应(风控截断)仍只合并, 不拿 20 首换掉 34 首', () async {
+    clock = DateTime(2026, 3, 10, 9, 0);
+    songFetched = _songs(34);
+    await cache.loadSongs(fetchSongs: doFetchSongs, keepDays: 7, now: now);
+
+    songFetched = _songs(20, prefix: '截断', from: 101);
+    final merged = await cache.loadSongs(
+      fetchSongs: doFetchSongs,
+      keepDays: 7,
+      now: now,
+      force: true,
+    );
+    expect(songFetchCount, 2);
+    expect(merged, hasLength(54), reason: '截断响应只做增量补充');
   });
 
   test('inBoundaryGuard: 纯函数边界(窗口内/窗口外)', () {
@@ -656,11 +756,13 @@ void main() {
       '2026-03-09',
       '2026-03-10',
     ];
-    for (final day in days) {
+    for (final (i, day) in days.indexed) {
+      // 每天都给**不同**的曲目 id: 这是真实情况, 也让「与昨天逐 id 相同 ⇒ 可疑」
+      // (2026-12-07 修的翻篇判据)不会误伤这几份测试文件。
       await File('${cache.dir.path}/$day.json').writeAsString(
         jsonEncode({
           'version': DailySongsCache.formatVersion,
-          'songs': _songs(6).map(_songToJson).toList(),
+          'songs': _songs(6, from: 1 + i * 10).map(_songToJson).toList(),
         }),
       );
     }

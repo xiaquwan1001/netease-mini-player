@@ -71,11 +71,19 @@ class DailyCacheDay {
 ///    下次加载会再取一次并合并 —— 上游恢复后索引自己长回来。
 /// 2. 本地零点刚过就取数时, 服务端可能还没翻篇(返回的还是昨天那份), 旧实现把
 ///    它当成"今天的日推"缓存一整天 ⇒ 用户说的「刷新有概率不是最新」。现在
-///    `fetchedAt` 落在当天前 [kBoundaryGuard] 内的缓存也算可疑, 过了窗口再取一次;
-///    拿到**可信**的新清单时是**替换**这份可疑清单(不是并进去 —— 否则历史里会出现
-///    "一天 60 首、隔天整份重复")。
+///    两条判据都算可疑: `fetchedAt` 落在当天前 [kBoundaryGuard] 内, 或**内容跟
+///    昨天那份逐 id 相同**([_repeatsPreviousDay]); 拿到**可信**的新清单时是
+///    **替换**这份可疑清单(不是并进去 —— 否则历史里会出现"一天 60 首、隔天整份重复")。
 /// 3. 用户主动下拉刷新([requestFreshFetch])必须真的联网: 旧实现下拉只是重建
 ///    组件, 曲目仍然命中缓存 ⇒ 「刷新了还是旧清单」。
+/// 4. **刷新/翻篇都必须以新清单为准(2026-12-07 现场「每日不刷新 + 存储错位」)**:
+///    历史日推里 2026-12-07 显示「68 首」= 昨天 34 + 今天 34, 点进去前 34 首
+///    全是 12-06 的歌。根因两件:
+///    (a) 翻篇延迟超过 [kBoundaryGuard] 就锁一整天(时间窗口猜不准服务端行为);
+///    (b) 下拉刷新只把新清单**并**进旧索引 —— 旧索引若其实是昨天那份, 于是一天
+///        里出现两份日推。现在: 可疑类型决定方向([loadSongs] 的 `staleDay`),
+///        "太短"才合并(不截断已落盘索引), "不是今天这份/明显超量"一律替换;
+///        用户主动刷新只要响应不像截断, 同样以新清单为准。
 class DailySongsCache {
   DailySongsCache({required this.dataDir, required String accountKey})
     : accountKey = _safeSegment(accountKey) {
@@ -101,6 +109,12 @@ class DailySongsCache {
   /// 30/33), 所以 5 是个很宽松的下限: 它只拦"明显不完整", 不会把正常的小列表
   /// 当成坏缓存反复重取。
   static const int kMinPlausibleSongs = 5;
+
+  /// 高于这个曲目数的当天缓存视为**可疑**(多半是两天的清单被叠加在一起)。
+  ///
+  /// 实测正常日推是 30~33 首, 60 已经很宽松; 2026-12-07 现场那份 68 首正是
+  /// 34 + 34 —— 它一旦落盘就既不该继续信任, 也不该被继续合并, 只能替换。
+  static const int kMaxPlausibleSongs = 60;
 
   /// 本地零点后的「服务端还没翻篇」保护窗口。
   ///
@@ -145,8 +159,8 @@ class DailySongsCache {
   /// [force] = true 时**跳过缓存**直接联网(用户主动刷新); 联网失败时若已有缓存,
   /// 返回缓存而不是抛错(下拉刷新失败不该把已经看得好好的列表打成错误态)。
   ///
-  /// 缓存是否可信见 [_isTrustworthy]: 曲目太少(上游截断)或零点窗口内写的
-  /// (服务端还没翻篇)都会重取, 读回给 UI 的永远是合并后的全集。
+  /// 缓存是否可信见 [_isTrustworthy]: 曲目太少(上游截断)、曲目明显超量(两天叠加)、
+  /// 零点窗口内写的或与昨天逐 id 相同(服务端还没翻篇)都会重取。
   Future<List<rust.SongDto>> loadSongs({
     required Future<List<rust.SongDto>> Function() fetchSongs,
     required int keepDays,
@@ -167,14 +181,24 @@ class DailySongsCache {
     final cached = await _readDay(file);
     // 用户刷新信号**只消费一次**: 无论本次是否命中缓存, 请求都已经兑现。
     final wantFresh = force || _consumeFreshRequest();
-    if (!wantFresh && cached != null && _isTrustworthy(cached)) {
+    // 今天这份是不是**昨天那份的复印件**(服务端还没翻篇)。纯内容判据, 不依赖
+    // 时间窗口, 见 [_repeatsPreviousDay]。
+    final repeatsPrev = cached != null && await _repeatsPreviousDay(at, cached);
+    if (!wantFresh &&
+        cached != null &&
+        _isTrustworthy(cached, repeatsPrev: repeatsPrev)) {
       return cached.songs;
     }
 
-    // 上一份是**零点窗口内**取的(可能是昨天那份清单): 这一份可信时应当**替换**
-    // 而不是合并 —— 合并会把"昨天那份"并进今天, 历史日推里就会看到一天 60 首、
-    // 隔天整份重复(用户反馈的那类观感)。
-    final staleBoundary = cached != null && _isBoundaryFetched(cached);
+    // 上一份**不是今天这份**: 零点窗口内取的(可能是昨天那份)、与昨天逐 id 相同,
+    // 或明显超量(两天叠加)。这一份可信时应当**替换**而不是合并 —— 合并会把
+    // "昨天那份"并进今天, 历史日推里就会看到一天 60 首、隔天整份重复(用户反馈
+    // 的那类观感)。
+    final staleDay =
+        cached != null &&
+        (_isBoundaryFetched(cached) ||
+            repeatsPrev ||
+            cached.songs.length > kMaxPlausibleSongs);
 
     final List<rust.SongDto> fresh;
     try {
@@ -184,16 +208,28 @@ class DailySongsCache {
       if (cached != null && cached.songs.isNotEmpty) return cached.songs;
       rethrow;
     }
-    final replace = staleBoundary && fresh.length >= kMinPlausibleSongs;
+    // 响应明显比已落盘的索引短(不到 80%)⇒ 大概率是上游截断, 这种仍然合并,
+    // 免得把已经存好的 34 首换成风控截断的 20 首。
+    final looksTruncated =
+        cached != null &&
+        cached.songs.length >= kMinPlausibleSongs &&
+        fresh.length < cached.songs.length * 4 ~/ 5;
+    // 替换的两种来源:
+    // - `staleDay`: 手里这份根本不是今天那份(时间窗口/昨天复印件/两天叠加);
+    // - `wantFresh`: 用户主动刷新 = "以这次响应为准"(否则旧索引里的错日子数据
+    //   永远并着不走, 就是 68 首那种错位)。
+    final replace =
+        (staleDay || (wantFresh && !looksTruncated)) &&
+        fresh.length >= kMinPlausibleSongs;
     // 锁内重读 + 按 id 合并: 与并发的另一条加载器交错也不会互相截断。
     // - 正常路径 = 单调合并(短响应不截断已落盘索引);
-    // - 零点窗口内的旧清单 = 替换(可信的新清单才允许);
+    // - 不是今天那份 = 替换(可信的新清单才允许);
     //   **新清单也可疑时保留旧 fetchedAt**, 让缓存继续被视为可疑(下次再取),
     //   不能把"可能是昨天的清单"洗白成今天的。
     final merged = await _commit(
       file,
       songs: fresh,
-      fetchedAt: staleBoundary && !replace ? cached.fetchedAt! : at,
+      fetchedAt: staleDay && !replace ? cached.fetchedAt! : at,
       replace: replace,
     );
     return merged.songs;
@@ -571,9 +607,32 @@ class DailySongsCache {
   ///
   /// [fetchedAt] 缺失(旧版 v2 文件)时只看曲目数: 旧文件的写入时机已无从判断,
   /// 但"数量正常"就够当一份可用缓存。
-  bool _isTrustworthy(_DayContent day) {
+  bool _isTrustworthy(_DayContent day, {required bool repeatsPrev}) {
     if (day.songs.length < kMinPlausibleSongs) return false;
+    // 明显多过一份日推 ⇒ 多半是两天的清单叠加(见 [kMaxPlausibleSongs])。
+    if (day.songs.length > kMaxPlausibleSongs) return false;
+    // 与昨天那份逐 id 相同 ⇒ 服务端还没翻篇, 不能当今天的缓存锁一整天。
+    if (repeatsPrev) return false;
     return !_isBoundaryFetched(day);
+  }
+
+  /// 今天这份缓存是否**逐 id 等于昨天那份**(= 服务端日推还没翻篇)。
+  ///
+  /// 为什么不能只靠 [kBoundaryGuard] 那 10 分钟: 上游翻篇延迟常常超过 10 分钟
+  /// (2026-12-07 现场: 零点刚过取到昨天的清单, 20 分钟后重取仍是它 ⇒ 被当成
+  /// 可信缓存锁一整天, 用户看到的就是「每日推荐不刷新」)。内容比对不依赖时间
+  /// 也不依赖客户端时钟, 只要今天这份和昨天那份一模一样就继续当可疑, 翻篇后
+  /// 自然被替换掉。昨天文件不存在(首次使用/已被清理)时返回 false —— 没有参照
+  /// 就不下结论, 别把"两天碰巧同曲目"当成故障。
+  Future<bool> _repeatsPreviousDay(DateTime at, _DayContent today) async {
+    if (today.songs.isEmpty) return false;
+    final prev = await _readDay(
+      _fileFor(_dayStart(at).subtract(const Duration(days: 1))),
+    );
+    if (prev == null || prev.songs.isEmpty) return false;
+    final mine = today.songs.map((s) => s.id).toSet();
+    final theirs = prev.songs.map((s) => s.id).toSet();
+    return mine.length == theirs.length && mine.containsAll(theirs);
   }
 
   /// 这份缓存是否是在零点保护窗口内写的([kBoundaryGuard]); 旧文件没有写入时间 ⇒ false。
