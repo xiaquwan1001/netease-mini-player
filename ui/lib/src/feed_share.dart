@@ -45,7 +45,7 @@ String commentShareText({
   final source = sourceTitle.trim();
   final kind = sourceKindLabel.trim().isEmpty
       ? tr('动态')
-      : sourceKindLabel.trim();
+      : tr(sourceKindLabel.trim());
   return source.isEmpty
       ? body
       : trArgs('{0}\n—— 来自{1}《{2}》', <Object?>[body, kind, source]);
@@ -293,7 +293,7 @@ class CommentShareCard extends StatelessWidget {
     final source = sourceTitle.trim();
     final kind = sourceKindLabel.trim().isEmpty
         ? tr('动态')
-        : sourceKindLabel.trim();
+        : tr(sourceKindLabel.trim());
     return Container(
       width: width,
       padding: const EdgeInsets.all(20),

@@ -1150,22 +1150,28 @@ class AppSettings extends ChangeNotifier {
 /// 自动更新检查频率(2026-11 用户要求: 默认每天检查; 可关/每周/每月)。
 /// [period] 为 null 表示不自动检查(手动「检查更新」仍然可用)。
 enum UpdateCheckInterval {
-  off('不自动检查', '只在你点「检查更新」时联网'),
-  daily('每天', '启动后静默检查一次, 发现新版本弹窗提示'),
-  weekly('每周', '每周最多检查一次'),
-  monthly('每月', '每月最多检查一次');
+  off,
+  daily,
+  weekly,
+  monthly;
 
-  const UpdateCheckInterval(this._label, this._hint);
-
-  // 枚举值本身必须是 const ⇒ 只能存中文原文, 查表放 getter(2026-12-08 中英切换)。
-  final String _label;
-  final String _hint;
-
+  // 枚举值必须是 const ⇒ 文案不能写在值上; 用 switch 写**字面量**再 tr(),
+  // 这样 `test/i18n_coverage_test.dart` 能静态扫到这些键(查表键是运行时拼的会漏翻)。
   /// 展示名(设置页)
-  String get label => tr(_label);
+  String get label => switch (this) {
+    UpdateCheckInterval.off => tr('不自动检查'),
+    UpdateCheckInterval.daily => tr('每天'),
+    UpdateCheckInterval.weekly => tr('每周'),
+    UpdateCheckInterval.monthly => tr('每月'),
+  };
 
   /// 一句话说明(设置页副标题)
-  String get hint => tr(_hint);
+  String get hint => switch (this) {
+    UpdateCheckInterval.off => tr('只在你点「检查更新」时联网'),
+    UpdateCheckInterval.daily => tr('启动后静默检查一次, 发现新版本弹窗提示'),
+    UpdateCheckInterval.weekly => tr('每周最多检查一次'),
+    UpdateCheckInterval.monthly => tr('每月最多检查一次'),
+  };
 
   Duration? get period => switch (this) {
     off => null,
@@ -1177,16 +1183,18 @@ enum UpdateCheckInterval {
 
 /// 歌单/专辑详情里"筛选本页曲目"后点歌的行为。
 enum LibrarySearchPlayAction {
-  fullList('切到完整列表', '按整个歌单重建播放队列, 从目标歌曲开始'),
-  appendCurrent('只添加当前歌', '保留现有播放队列, 把这歌加到队列末尾');
+  fullList,
+  appendCurrent;
 
-  const LibrarySearchPlayAction(this._label, this._hint);
+  String get label => switch (this) {
+    LibrarySearchPlayAction.fullList => tr('切到完整列表'),
+    LibrarySearchPlayAction.appendCurrent => tr('只添加当前歌'),
+  };
 
-  final String _label;
-  final String _hint;
-
-  String get label => tr(_label);
-  String get hint => tr(_hint);
+  String get hint => switch (this) {
+    LibrarySearchPlayAction.fullList => tr('按整个歌单重建播放队列, 从目标歌曲开始'),
+    LibrarySearchPlayAction.appendCurrent => tr('保留现有播放队列, 把这歌加到队列末尾'),
+  };
 }
 
 /// 被其他媒体抢占(来电/别的播放器/导航播报)时本应用怎么办。
@@ -1194,27 +1202,32 @@ enum LibrarySearchPlayAction {
 /// [id] 是落盘值与 Kotlin 侧 `AudioFocusMode.fromId` 的唯一契约, 改名要两边一起改。
 enum AudioFocusPolicy {
   /// 默认: 跟随系统焦点仲裁 —— 被抢占时暂停, 短暂失去回来后自动续播(改造前就是它)
-  followSystem('followSystem', '跟随系统', '被其他 App 抢占时暂停, 焦点回来后自动续播(默认)'),
+  followSystem('followSystem'),
 
   /// 不申请也不理会焦点: 别的 App 起播时本应用继续出声(可能叠音, 由用户自己选择)
-  alwaysPlay('alwaysPlay', '总是在后台播放', '不参与系统焦点仲裁, 其他 App 播放时本应用继续出声'),
+  alwaysPlay('alwaysPlay'),
 
   /// 任何失去焦点都暂停, 且焦点回来也不自动恢复
-  alwaysStop('alwaysStop', '总是停止播放', '被抢占就暂停, 焦点回来也不自动续播(需手动再播)');
+  alwaysStop('alwaysStop');
 
-  const AudioFocusPolicy(this.id, this._label, this._hint);
+  const AudioFocusPolicy(this.id);
 
   /// 落盘/通道用的稳定 id(与 Kotlin `AudioFocusMode.id` 对齐)
   final String id;
 
-  final String _label;
-  final String _hint;
-
   /// 设置页展示名
-  String get label => tr(_label);
+  String get label => switch (this) {
+    AudioFocusPolicy.followSystem => tr('跟随系统'),
+    AudioFocusPolicy.alwaysPlay => tr('总是在后台播放'),
+    AudioFocusPolicy.alwaysStop => tr('总是停止播放'),
+  };
 
   /// 设置页说明(一句话讲清代价)
-  String get hint => tr(_hint);
+  String get hint => switch (this) {
+    AudioFocusPolicy.followSystem => tr('被其他 App 抢占时暂停, 焦点回来后自动续播(默认)'),
+    AudioFocusPolicy.alwaysPlay => tr('不参与系统焦点仲裁, 其他 App 播放时本应用继续出声'),
+    AudioFocusPolicy.alwaysStop => tr('被抢占就暂停, 焦点回来也不自动续播(需手动再播)'),
+  };
 
   static AudioFocusPolicy fromId(String? raw) =>
       AudioFocusPolicy.values.firstWhere(

@@ -957,6 +957,27 @@ void main() {
   group('英文界面不溢出(不比对金图)', () {
     setUp(() => I18n.debugSetLanguage('en'));
     tearDown(() => I18n.debugSetLanguage(null));
+    // 语言设置页单独一条: 这一页有三段语言选择(含 "English" 长标签)与最长的一批副标题,
+    // 英文文案最容易把它挤爆, 而且它不在 golden 的 9 页清单里。
+    testWidgets('appearance(语言设置页): 300x640 @1.25 英文', (tester) async {
+      await _pumpPage(
+        tester,
+        const AppearanceSettingsPage(),
+        size: const Size(300, 640),
+        textScale: 1.25,
+      );
+      expect(find.byType(ErrorWidget), findsNothing);
+      // 语言一栏在长列表下半部分(懒构建), 滚到可见再断言英文文案真的生效
+      final title = find.text('UI language');
+      await tester.scrollUntilVisible(
+        title,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(title, findsOneWidget);
+      expect(find.text('English'), findsOneWidget);
+    });
+
     for (final page in _goldenPages) {
       testWidgets('${page.name}: 300x640 @1.25 英文', (tester) async {
         await _pumpPage(

@@ -1188,4 +1188,34 @@ const Map<String, String> kEnStrings = <String, String>{
   '默认静态 ReplayGain 2.0, 无 pumping':
       'Static ReplayGain 2.0 by default, no pumping',
   '（无正文）': '(No text)',
+  '不自动检查': 'Manual only',
+  '每天': 'Daily',
+  '每周': 'Weekly',
+  '每月': 'Monthly',
+  '只在你点「检查更新」时联网': 'Goes online only when you tap "Check for updates"',
+  '启动后静默检查一次, 发现新版本弹窗提示':
+      'Checks once at startup and prompts when a new version appears',
+  '每周最多检查一次': 'Checks at most once a week',
+  '每月最多检查一次': 'Checks at most once a month',
+  '切到完整列表': 'Switch to the full list',
+  '只添加当前歌': 'Add only this song',
+  '按整个歌单重建播放队列, 从目标歌曲开始':
+      'Rebuilds the queue from the whole playlist, starting at that song',
+  '保留现有播放队列, 把这歌加到队列末尾': 'Keeps the current queue and appends this song',
+  '总是在后台播放': 'Always keep playing',
+  '总是停止播放': 'Always stop',
+  '被其他 App 抢占时暂停, 焦点回来后自动续播(默认)': 'Pauses when another app takes focus, resumes when it comes back (default)',
+  '不参与系统焦点仲裁, 其他 App 播放时本应用继续出声':
+      'Ignores audio focus; keeps playing while other apps play',
+  '被抢占就暂停, 焦点回来也不自动续播(需手动再播)':
+      'Pauses when focus is lost and does not resume automatically',
+  '网易云红': 'NetEase Red',
+  '森林绿': 'Forest Green',
+  '天空蓝': 'Sky Blue',
+  '暖橘': 'Warm Orange',
+  '樱粉': 'Sakura Pink',
+  '立刻停': 'Stop now',
+  '播完这首': 'After this song',
+  '推荐单曲': 'Top songs',
+  '全部歌曲': 'All songs',
 };

@@ -516,17 +516,19 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
 }
 
 enum _TabKind {
-  recommended('推荐单曲'),
-  allSongs('全部歌曲'),
-  albums('专辑'),
-  mvs('MV'),
-  dynamics('动态');
+  recommended,
+  allSongs,
+  albums,
+  mvs,
+  dynamics;
 
-  const _TabKind(this._label);
-
-  final String _label;
-
-  String get label => tr(_label);
+  String get label => switch (this) {
+    _TabKind.recommended => tr('推荐单曲'),
+    _TabKind.allSongs => tr('全部歌曲'),
+    _TabKind.albums => tr('专辑'),
+    _TabKind.mvs => 'MV',
+    _TabKind.dynamics => tr('动态'),
+  };
 }
 
 /// 动态 tab: 艺人动态列表(只有拿到数据时这个 tab 才存在)。

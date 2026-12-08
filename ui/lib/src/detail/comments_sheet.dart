@@ -4,6 +4,7 @@ import '../app_sheet.dart';
 import '../comment_thread.dart';
 import '../layout.dart' show AppMetrics;
 import '../sheet_header.dart';
+import '../i18n/i18n.dart';
 
 /// 评论底部面板(歌曲/歌单/专辑/播客通用): "..." 菜单里的"查看评论"走这里
 ///
@@ -55,7 +56,7 @@ Future<void> showCommentsSheet(
             child: Column(
               children: [
                 SheetHeader(
-                  title: title,
+                  title: tr(title),
                   onClose: () => Navigator.pop(sheetContext),
                 ),
                 Expanded(

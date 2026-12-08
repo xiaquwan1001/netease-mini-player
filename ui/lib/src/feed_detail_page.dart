@@ -202,7 +202,7 @@ class _FeedDetailPageState extends State<_FeedDetailPage> {
                       Text(
                         trArgs('{0} · {1}', <Object?>[
                           feedRelativeTime(event.timeMs),
-                          feedKindLabels[event.kind] ?? '动态',
+                          feedKindLabels[event.kind] ?? tr('动态'),
                         ]),
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: scheme.outline,

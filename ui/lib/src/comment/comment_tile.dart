@@ -283,7 +283,7 @@ class _CommentTileState extends State<_CommentTile> {
                                         (r.repliedTo ?? '').isEmpty
                                             ? trArgs('{0}：{1}', <Object?>[
                                                 r.userName.isEmpty
-                                                    ? '匿名用户'
+                                                    ? tr('匿名用户')
                                                     : r.userName,
                                                 r.content,
                                               ])
@@ -291,7 +291,7 @@ class _CommentTileState extends State<_CommentTile> {
                                                 '{0} 回复 @{1}：{2}',
                                                 <Object?>[
                                                   r.userName.isEmpty
-                                                      ? '匿名用户'
+                                                      ? tr('匿名用户')
                                                       : r.userName,
                                                   r.repliedTo,
                                                   r.content,

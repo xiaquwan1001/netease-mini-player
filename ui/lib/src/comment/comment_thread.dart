@@ -810,7 +810,7 @@ class CommentThreadState extends State<CommentThread> {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
-                widget.title,
+                tr(widget.title),
                 style: theme.textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.w600,
                 ),
