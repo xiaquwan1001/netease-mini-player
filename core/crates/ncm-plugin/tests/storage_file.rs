@@ -247,7 +247,11 @@ fn sandbox_request_budget_still_applies_with_file_storage() {
     let mut engine = ScriptEngine::new(
         include_str!("fixtures/storage_budget.js"),
         SandboxConfig {
-            call_timeout: Duration::from_millis(500),
+            // 这条用例的判据是「请求**预算**仍是 8 次」, 与调用超时无关:
+            // 500ms 在 2 核 CI runner 上会把"脚本要跑 8 次请求 + 每次落盘 fsync"
+            // 判成超时(2026-12-08 CI 实测红过一次, 本机连跑 4 次全绿) ⇒ 给足余量,
+            // 让失败只可能来自预算判定, 不来自机器慢。
+            call_timeout: Duration::from_secs(30),
             ..SandboxConfig::default()
         },
         transport.clone(),
