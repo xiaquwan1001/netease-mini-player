@@ -11,6 +11,7 @@ import '../state_views.dart';
 import '../song_actions.dart' show SongActionSource;
 import '../song_tile.dart' show SongRow;
 import 'discover_types.dart';
+import '../i18n/i18n.dart';
 
 /// 历史日推的一行: 在线日期 / 本地缓存日期 / 两者都有(合并去重后只留一行).
 ///
@@ -197,11 +198,11 @@ class _HistoryDatesViewState extends State<_HistoryDatesView> {
     return AsyncView<List<_HistoryEntry>>(
       future: _future,
       onRetry: _reload,
-      emptyText: '最近 5 次日推仅黑胶 VIP 可见',
+      emptyText: tr('最近 5 次日推仅黑胶 VIP 可见'),
       loadingBuilder: (_) => const LoadingView(),
-      emptyBuilder: (_) => const EmptyView(
+      emptyBuilder: (_) => EmptyView(
         icon: Icons.vpn_key_outlined,
-        title: '最近 5 次日推仅黑胶 VIP 可见\n(开通后明天再来就会出现在这里)',
+        title: tr('最近 5 次日推仅黑胶 VIP 可见\n(开通后明天再来就会出现在这里)'),
       ),
       errorBuilder: (_, error, retry) => FullError(
         message: error is _HistoryDatesError
@@ -228,9 +229,9 @@ class _HistoryDatesViewState extends State<_HistoryDatesView> {
         if (hasRemoteError && i == 0) {
           return ListTile(
             leading: const Icon(Icons.cloud_off_outlined),
-            title: const Text('在线历史日推获取失败'),
+            title: Text(tr('在线历史日推获取失败')),
             subtitle: Text(remoteError),
-            trailing: TextButton(onPressed: reload, child: const Text('重试')),
+            trailing: TextButton(onPressed: reload, child: Text(tr('重试'))),
           );
         }
         final entry = entries[hasRemoteError ? i - 1 : i];
@@ -276,7 +277,7 @@ class _HistoryDayView extends StatelessWidget {
     if (!entry.remote) return _content(context, const <rust.SongDto>[]);
     return AsyncView<List<rust.SongDto>>(
       load: () => loadSongs(entry.date),
-      emptyText: '这一天没有记录',
+      emptyText: tr('这一天没有记录'),
       loadingBuilder: (_) => const LoadingView(),
       // 空态也要保留头部(返回日期列表 + 当天标题), 所以不用统一空态而是 emptyBuilder
       emptyBuilder: (context) => _content(context, const <rust.SongDto>[]),
@@ -289,13 +290,16 @@ class _HistoryDayView extends StatelessWidget {
   /// 当天头部副标题: 在线日期报接口给的曲目数(本地补上在线缺的时说明来源);
   /// 纯本地日期报缓存里的曲目数。
   String _headerSubtitle(List<rust.SongDto> songs, int remoteCount) {
-    if (!entry.remote) return '缓存 ${entry.songs.length} 首';
+    if (!entry.remote) return trArgs('缓存 {0} 首', <Object?>[entry.songs.length]);
     if (songs.length > remoteCount) {
       // 在线这天的接口会截断(2026-12-07 现场 12-06 只回了 2 首, 本地有 34 首),
       // 补上后曲目数大于在线返回的条数 —— 说清楚数字从哪来。
-      return '${songs.length} 首（本地缓存补 ${songs.length - remoteCount} 首）';
+      return trArgs('{0} 首（本地缓存补 {1} 首）', <Object?>[
+        songs.length,
+        songs.length - remoteCount,
+      ]);
     }
-    return '${songs.length} 首';
+    return trArgs('{0} 首', <Object?>[songs.length]);
   }
 
   Widget _content(BuildContext context, List<rust.SongDto> remoteSongs) {
@@ -308,7 +312,7 @@ class _HistoryDayView extends StatelessWidget {
         : DailySongsCache.dedupeSongs(entry.songs);
     final rows = <Widget>[];
     if (entry.remote && songs.isEmpty) {
-      rows.add(const ListTile(dense: true, title: Text('这一天没有记录')));
+      rows.add(ListTile(dense: true, title: Text(tr('这一天没有记录'))));
     }
     Widget songRow(rust.SongDto s, int i) => SongRow.pageIndexed(
       song: s,
@@ -332,11 +336,11 @@ class _HistoryDayView extends StatelessWidget {
         ListTile(
           dense: true,
           leading: IconButton(
-            tooltip: '返回日期列表',
+            tooltip: tr('返回日期列表'),
             icon: const Icon(Icons.arrow_back),
             onPressed: onClose,
           ),
-          title: Text('${entry.date} 的日推'),
+          title: Text(trArgs('{0} 的日推', <Object?>[entry.date])),
           subtitle: Text(_headerSubtitle(songs, remoteSongs.length)),
         ),
         const Divider(height: 1),
@@ -374,9 +378,9 @@ List<_HistoryEntry> _merge(List<String> remote, List<DailyCacheDay> local) {
 
 String _subtitleOf(_HistoryEntry entry) {
   if (entry.remote) {
-    return entry.hasLocal ? '查看这一天的每日推荐(含缓存曲目)' : '查看这一天的每日推荐';
+    return entry.hasLocal ? tr('查看这一天的每日推荐(含缓存曲目)') : tr('查看这一天的每日推荐');
   }
-  return '缓存的每日推荐: ${entry.songs.length} 首';
+  return trArgs('缓存的每日推荐: {0} 首', <Object?>[entry.songs.length]);
 }
 
 /// 「本地」标记: 这一天的内容来自本地缓存(设置里关掉缓存后不会出现).
@@ -393,7 +397,7 @@ class _LocalBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
-        '本地',
+        tr('本地'),
         style: theme.textTheme.labelSmall?.copyWith(
           color: theme.colorScheme.onSecondaryContainer,
         ),

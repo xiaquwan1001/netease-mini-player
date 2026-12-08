@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'adaptive_text.dart';
 import 'cover_art.dart';
+import 'i18n/i18n.dart';
 
 /// 背景横幅高度: 艺人页 / 他人主页 / 「我的」页共用同一个值(不再各写 120/130/170).
 const double kProfileBannerHeight = 220;
@@ -142,7 +143,7 @@ class _FullscreenHint extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      label: '全屏查看',
+      label: tr('全屏查看'),
       button: true,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -150,12 +151,12 @@ class _FullscreenHint extends StatelessWidget {
           color: Colors.black.withValues(alpha: 0.38),
           borderRadius: BorderRadius.circular(12),
         ),
-        child: const Row(
+        child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(Icons.open_in_full, size: 13, color: Colors.white),
             SizedBox(width: 4),
-            Text('全屏', style: TextStyle(color: Colors.white, fontSize: 11)),
+            Text(tr('全屏'), style: TextStyle(color: Colors.white, fontSize: 11)),
           ],
         ),
       ),

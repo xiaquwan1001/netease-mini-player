@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'format.dart' show formatOneDecimal;
+import 'i18n/i18n.dart';
 
 /// 评论统计条的视图模型(纯数据, 不依赖 Rust/网络).
 ///
@@ -37,14 +38,15 @@ class CommentStatsView {
 String formatCompactCount(int n) {
   if (n <= 0) return '0';
   if (n < 1000) return n.toString();
-  if (n < 10000) return formatOneDecimal(n / 1000, '千');
-  if (n < 100000000) return formatOneDecimal(n / 10000, '万');
+  if (n < 10000) return formatOneDecimal(n / 1000, tr('千'));
+  if (n < 100000000) return formatOneDecimal(n / 10000, tr('万'));
   // 亿档: 之前只到万, 1.2 亿的评论/分享会显示成「12000万」.
-  return formatOneDecimal(n / 100000000, '亿');
+  return formatOneDecimal(n / 100000000, tr('亿'));
 }
 
 /// 热评角标文案"(热评 N)".
-String formatHotBadge(int hotCount) => '(热评 ${formatCompactCount(hotCount)})';
+String formatHotBadge(int hotCount) =>
+    trArgs('(热评 {0})', <Object?>[formatCompactCount(hotCount)]);
 
 /// 评论统计条: 一行三项「评论 / 分享 / 点赞」, 高度 <= 40dp.
 ///
@@ -84,7 +86,7 @@ class CommentStatsBar extends StatelessWidget {
       _StatsItem(
         key: const ValueKey<String>('comment-stats-comments'),
         icon: Icons.comment_outlined,
-        label: '评论',
+        label: tr('评论'),
         value: formatCompactCount(view.commentCount),
         suffix: view.hotCount > 0 ? formatHotBadge(view.hotCount) : null,
         onTap: onComments,
@@ -95,7 +97,7 @@ class CommentStatsBar extends StatelessWidget {
       _StatsItem(
         key: const ValueKey<String>('comment-stats-share'),
         icon: Icons.share_outlined,
-        label: '分享',
+        label: tr('分享'),
         value: formatCompactCount(view.shareCount),
         onTap: onShare,
         style: base,
@@ -104,7 +106,7 @@ class CommentStatsBar extends StatelessWidget {
       _StatsItem(
         key: const ValueKey<String>('comment-stats-likes'),
         icon: Icons.favorite_border,
-        label: '点赞',
+        label: tr('点赞'),
         value: formatCompactCount(view.likedCount),
         onTap: onLikes,
         style: base,

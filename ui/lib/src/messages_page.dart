@@ -5,6 +5,7 @@ import 'messages/inbox_tab.dart' show InboxTab;
 import 'messages/message_types.dart';
 import 'messages/sessions_tab.dart' show SessionsTab;
 import 'rust/api_all.dart' as rust;
+import 'i18n/i18n.dart';
 
 // 对外入口保持不变(审计建议 3: 一页一文件后调用方零改动):
 // 私信/通知/@我 页签、单人聊天、回调类型与相对时间文案仍从本文件 import。
@@ -127,13 +128,13 @@ class _MessagesPageState extends State<MessagesPage> {
       length: 4,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('消息'),
+          title: Text(tr('消息')),
           bottom: TabBar(
             tabs: [
-              Tab(text: _label('私信', counts?.private)),
-              Tab(text: _label('通知', counts?.notices)),
-              Tab(text: _label('评论', counts?.comments)),
-              Tab(text: _label('@我', counts?.forwards)),
+              Tab(text: _label(tr('私信'), counts?.private)),
+              Tab(text: _label(tr('通知'), counts?.notices)),
+              Tab(text: _label(tr('评论'), counts?.comments)),
+              Tab(text: _label(tr('@我'), counts?.forwards)),
             ],
           ),
         ),
@@ -148,12 +149,12 @@ class _MessagesPageState extends State<MessagesPage> {
             ),
             InboxTab(
               load: _notices,
-              emptyText: '还没有通知',
+              emptyText: tr('还没有通知'),
               icon: Icons.notifications_none,
             ),
             InboxTab(
               load: _comments,
-              emptyText: '还没有评论消息',
+              emptyText: tr('还没有评论消息'),
               icon: Icons.mode_comment_outlined,
             ),
             ForwardsTab(load: _forwards),

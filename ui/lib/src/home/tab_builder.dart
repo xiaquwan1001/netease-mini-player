@@ -21,6 +21,7 @@ import '../song_tile.dart';
 import 'account_actions.dart';
 import 'navigation.dart';
 import 'search_controller.dart' as search_state;
+import '../i18n/i18n.dart';
 
 /// 首页五个 tab 的**构建**(拆 `home_page.dart` 第二刀, 审计 §7.7)。
 ///
@@ -315,12 +316,12 @@ class HomeTabBuilder {
       if (errorOf() != null) return const SizedBox.shrink();
       final typed = queryOf().trim();
       if (typed.isEmpty) {
-        return const Center(child: Text('输入关键词后搜索'));
+        return Center(child: Text(tr('输入关键词后搜索')));
       }
       // 已经输入但还没提交: 上方是联想面板, 这里给一句明确的操作提示
       return Center(
         child: Text(
-          '点「搜索」查看「$typed」的结果',
+          trArgs('点「搜索」查看「{0}」的结果', <Object?>[typed]),
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodySmall,
         ),
@@ -330,9 +331,13 @@ class HomeTabBuilder {
     final hidden = hiddenUnplayableOf();
     if (songs.isEmpty) {
       // 浏览态现在是队列的视图: 队列被清空时这里要说明白, 不然会读成"歌单空了"
-      final emptyText = !account.libraryOpen ? '这个歌单是空的' : '播放队列是空的';
+      final emptyText = !account.libraryOpen ? tr('这个歌单是空的') : tr('播放队列是空的');
       return Center(
-        child: Text(hidden > 0 ? '这里没有可播放的曲目($hidden 首无版权已隐藏)' : emptyText),
+        child: Text(
+          hidden > 0
+              ? trArgs('这里没有可播放的曲目({0} 首无版权已隐藏)', <Object?>[hidden])
+              : emptyText,
+        ),
       );
     }
     // 列表顶部一句说明: 无版权且没收藏的曲目按官方行为直接不出现, 但要让用户知道少了什么
@@ -347,7 +352,7 @@ class HomeTabBuilder {
           return Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
             child: Text(
-              '已隐藏 $hidden 首无版权曲目',
+              trArgs('已隐藏 {0} 首无版权曲目', <Object?>[hidden]),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           );

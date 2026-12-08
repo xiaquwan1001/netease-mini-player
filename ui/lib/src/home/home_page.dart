@@ -49,6 +49,7 @@ import 'search_controller.dart' as search_state;
 import 'song_action_wiring.dart';
 import 'startup.dart';
 import 'tab_builder.dart';
+import '../i18n/i18n.dart';
 
 /// 首页(拆壳 S8 从 main.dart 原样搬出): 五 tab 外壳 + 歌词详情页 + 歌单浏览态
 /// 的页面装配与少量胶水。
@@ -733,7 +734,7 @@ class _HomePageState extends State<HomePage> {
     final current = seed ?? _current;
     final id = current?.id;
     if (id == null) {
-      _toast('先播一首歌, 再开启心动模式');
+      _toast(tr('先播一首歌, 再开启心动模式'));
       return;
     }
     _search.setBusy(true);
@@ -752,7 +753,7 @@ class _HomePageState extends State<HomePage> {
         if (s.playable && seen.add(s.id)) list.add(s);
       }
       if (list.length <= 1) {
-        _toast('心动模式暂时没有推荐(登录后推荐更准)');
+        _toast(tr('心动模式暂时没有推荐(登录后推荐更准)'));
         return;
       }
       _queue.setAll(list, startAt: 0);
@@ -822,7 +823,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> _shareSong({List<String>? lyrics}) async {
     final song = _current;
     if (song == null) {
-      _toast('当前没有正在播放的歌曲');
+      _toast(tr('当前没有正在播放的歌曲'));
       return;
     }
     await showSongShareSheet(
@@ -835,7 +836,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> _shareSelectedLyrics() async {
     final lines = _lyric.selectedTexts();
     if (lines.isEmpty) {
-      _toast('没有可分享的歌词');
+      _toast(tr('没有可分享的歌词'));
       return;
     }
     await _shareSong(lyrics: lines);
@@ -864,7 +865,7 @@ class _HomePageState extends State<HomePage> {
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: Text('《${song.name}》暂无版权, 无法播放'),
+          content: Text(trArgs('《{0}》暂无版权, 无法播放', <Object?>[song.name])),
           duration: const Duration(milliseconds: 1800),
         ),
       );
@@ -1109,7 +1110,7 @@ class _HomePageState extends State<HomePage> {
                           setState(() => _error = null);
                           retry?.call();
                         },
-                        child: const Text('重试'),
+                        child: Text(tr('重试')),
                       ),
                   ],
                 ),
@@ -1386,31 +1387,31 @@ class _HomePageState extends State<HomePage> {
         // 窗口矮(如横屏手机 700~900 高 < 450 时不算宽档, 但桌面小窗会)时
         // 让目的地组自己滚: NavigationRail 默认不滚, 五个目的地会竖溢。
         scrollable: true,
-        destinations: const [
+        destinations: [
           NavigationRailDestination(
             icon: Icon(Icons.search_outlined),
             selectedIcon: Icon(Icons.search),
-            label: Text('搜索'),
+            label: Text(tr('搜索')),
           ),
           NavigationRailDestination(
             icon: Icon(Icons.explore_outlined),
             selectedIcon: Icon(Icons.explore),
-            label: Text('推荐'),
+            label: Text(tr('推荐')),
           ),
           NavigationRailDestination(
             icon: Icon(Icons.dynamic_feed_outlined),
             selectedIcon: Icon(Icons.dynamic_feed),
-            label: Text('关注'),
+            label: Text(tr('关注')),
           ),
           NavigationRailDestination(
             icon: Icon(Icons.person_outline),
             selectedIcon: Icon(Icons.person),
-            label: Text('我的'),
+            label: Text(tr('我的')),
           ),
           NavigationRailDestination(
             icon: Icon(Icons.settings_outlined),
             selectedIcon: Icon(Icons.settings),
-            label: Text('设置'),
+            label: Text(tr('设置')),
           ),
         ],
       );
@@ -1419,31 +1420,31 @@ class _HomePageState extends State<HomePage> {
       selectedIndex: _tab,
       onDestinationSelected: _onTabSelected,
       labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-      destinations: const [
+      destinations: [
         NavigationDestination(
           icon: Icon(Icons.search_outlined),
           selectedIcon: Icon(Icons.search),
-          label: '搜索',
+          label: tr('搜索'),
         ),
         NavigationDestination(
           icon: Icon(Icons.explore_outlined),
           selectedIcon: Icon(Icons.explore),
-          label: '推荐',
+          label: tr('推荐'),
         ),
         NavigationDestination(
           icon: Icon(Icons.dynamic_feed_outlined),
           selectedIcon: Icon(Icons.dynamic_feed),
-          label: '关注',
+          label: tr('关注'),
         ),
         NavigationDestination(
           icon: Icon(Icons.person_outline),
           selectedIcon: Icon(Icons.person),
-          label: '我的',
+          label: tr('我的'),
         ),
         NavigationDestination(
           icon: Icon(Icons.settings_outlined),
           selectedIcon: Icon(Icons.settings),
-          label: '设置',
+          label: tr('设置'),
         ),
       ],
     );

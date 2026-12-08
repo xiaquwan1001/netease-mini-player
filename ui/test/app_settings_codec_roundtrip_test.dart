@@ -22,6 +22,7 @@ const expectedKeys = <String>{
   'themeMode',
   'accent',
   'textScale',
+  'language',
   'coverRows',
   'gridColumns',
   'coverQuality',
@@ -70,6 +71,7 @@ void resetToDefaults() {
   s.themeMode = ThemeMode.system;
   s.accent = AccentPalette.neteaseRed;
   s.textScale = 1.0;
+  s.language = 'system';
   s.audioLevel = 'exhigh';
   s.audioFocus = AudioFocusPolicy.followSystem;
   s.coverRows = 1;
@@ -140,6 +142,7 @@ void main() {
     s.themeMode = ThemeMode.dark;
     s.accent = AccentPalette.pink;
     s.textScale = 1.25;
+    s.language = 'en';
     s.audioLevel = 'lossless';
     s.audioFocus = AudioFocusPolicy.alwaysPlay;
     s.coverRows = 2;
@@ -185,6 +188,7 @@ void main() {
     expect(s.themeMode, ThemeMode.dark);
     expect(s.accent, AccentPalette.pink);
     expect(s.textScale, 1.25);
+    expect(s.language, 'en');
     expect(s.audioLevel, 'lossless');
     expect(s.audioFocus, AudioFocusPolicy.alwaysPlay);
     expect(s.coverRows, 2);

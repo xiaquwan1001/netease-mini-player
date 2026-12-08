@@ -30,6 +30,8 @@ Rust core(协议/身份/缓存/播放) + Flutter UI(一份代码跑三端) + 平
   平台差异收敛在 `playback.dart` / `platform.dart` 与播放后端两个 `cfg`。
 - **协议不自研**:加解密/风控/接口形态全部来自 `core/vendor/ncm-api`(api-enhanced 的 Rust 移植,
   锁定 commit),我们只做身份注入、DTO 转换与缓存。
+- **界面中/英双语**:跟随系统语言(`zh*` 用中文,其它默认英文),也可以在「外观与布局 → 界面语言」
+  里手动锁定;文案表在 `ui/lib/src/i18n/`(键就是中文原文,漏翻会自动回落,`ui/test/i18n_coverage_test.dart` 守着覆盖率)。
 - **身份纪律**:`device_id` 首启生成后永久复用,设备 cookie(`_ntes_nuid/_ntes_nnid/NMTID/WNMCID`)
   落盘 0600,禁止每进程随机 —— 少一次"莫名其妙被风控"。
 

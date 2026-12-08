@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'i18n/i18n.dart';
+
 /// 统一 SnackBar 提示: 先收起旧的再弹, 避免排队连弹.
 ///
 /// - `showToast(context, msg)`: 日常提示(悬浮 + 3 秒自动回落).
@@ -89,7 +91,7 @@ void showUndoToast(
       _toastBar(
         message,
         duration: duration,
-        action: SnackBarAction(label: '撤销', onPressed: onUndo),
+        action: SnackBarAction(label: tr('撤销'), onPressed: onUndo),
       ),
     );
 }

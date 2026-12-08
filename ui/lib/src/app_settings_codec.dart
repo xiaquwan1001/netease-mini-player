@@ -197,6 +197,9 @@ extension _AppSettingsJsonCodec on AppSettings {
     // 'lyrics'; 未知值由 setter 的白名单丢弃。
     final face = raw['detailFace'];
     if (face is String) detailFace = face;
+    // 界面语言(2026-12-08): 老配置缺字段 ⇒ 跟随系统; 未知值由 setter 白名单丢掉。
+    final lang = raw['language'];
+    if (lang is String) language = lang;
   }
 
   /// 落盘用的整份 map —— 与上面七个 `_apply*` 一一对应。
@@ -208,6 +211,7 @@ extension _AppSettingsJsonCodec on AppSettings {
     'themeMode': AppSettings._themeName(themeMode),
     'accent': accent.id,
     'textScale': textScale,
+    'language': language,
     'coverRows': coverRows,
     'gridColumns': gridColumns,
     'coverQuality': coverQuality.id,

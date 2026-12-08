@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'eq_biquad.dart';
 import 'eq_profile.dart';
+import 'i18n/i18n.dart';
 
 /// 数字 biquad 求值使用的采样率(与 Rust/Kotlin 侧一致的物理上限推导).
 /// 系数公式本体在 eq_biquad.dart(纯 Dart, 三端共享夹具直接测它).
@@ -177,7 +178,7 @@ class _EqCurvePanelState extends State<EqCurvePanel> {
     } on EqProfileException catch (e) {
       body = _EmptyMessage(
         icon: Icons.error_outline,
-        message: '曲线解析失败\n${e.message}',
+        message: trArgs('曲线解析失败\n{0}', <Object?>[e.message]),
         isError: true,
       );
     }
@@ -185,11 +186,11 @@ class _EqCurvePanelState extends State<EqCurvePanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+          padding: EdgeInsets.fromLTRB(12, 6, 12, 0),
           child: SegmentedButton<_EqView>(
-            segments: const [
-              ButtonSegment(value: _EqView.curve, label: Text('曲线')),
-              ButtonSegment(value: _EqView.bars, label: Text('柱状')),
+            segments: [
+              ButtonSegment(value: _EqView.curve, label: Text(tr('曲线'))),
+              ButtonSegment(value: _EqView.bars, label: Text(tr('柱状'))),
             ],
             selected: {_view},
             showSelectedIcon: false,
@@ -559,9 +560,9 @@ class _BarChartState extends State<_BarChart> {
     final theme = Theme.of(context);
     final bars = _sorted;
     if (bars.isEmpty) {
-      return const _EmptyMessage(
+      return _EmptyMessage(
         icon: Icons.graphic_eq,
-        message: '曲线中没有任何 filter',
+        message: tr('曲线中没有任何 filter'),
       );
     }
     return LayoutBuilder(

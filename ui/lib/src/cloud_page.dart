@@ -13,6 +13,7 @@ import 'net_retry.dart';
 import 'paged_list_view.dart' show OffsetPager;
 import 'rust/api_all.dart' as rust;
 import 'toast.dart' show showToast;
+import 'i18n/i18n.dart';
 
 /// 音乐云盘页(我的 → 音乐云盘).
 ///
@@ -178,7 +179,11 @@ class _CloudPageState extends State<CloudPage> {
       }
     } catch (e) {
       if (mounted) {
-        showToast(context, '加载更多失败: ${friendlyError(e)}', isError: true);
+        showToast(
+          context,
+          trArgs('加载更多失败: {0}', <Object?>[friendlyError(e)]),
+          isError: true,
+        );
       }
     } finally {
       if (mounted) {
@@ -198,7 +203,11 @@ class _CloudPageState extends State<CloudPage> {
       path = await (widget.pickFile ?? pickAudioFile)();
     } catch (e) {
       if (mounted) {
-        showToast(context, '选择文件失败: ${friendlyError(e)}', isError: true);
+        showToast(
+          context,
+          trArgs('选择文件失败: {0}', <Object?>[friendlyError(e)]),
+          isError: true,
+        );
       }
       return;
     }
@@ -221,14 +230,18 @@ class _CloudPageState extends State<CloudPage> {
       showToast(
         context,
         result.instant
-            ? '云盘里已有同一文件, 已直接收录「${result.name}」'
-            : '已上传「${result.name}」, 正在刷新列表',
+            ? trArgs('云盘里已有同一文件, 已直接收录「{0}」', <Object?>[result.name])
+            : trArgs('已上传「{0}」, 正在刷新列表', <Object?>[result.name]),
       );
       await _refresh();
     } catch (e) {
       if (dialogShown) navigator.pop();
       if (mounted) {
-        showToast(context, '上传失败: ${friendlyError(e)}', isError: true);
+        showToast(
+          context,
+          trArgs('上传失败: {0}', <Object?>[friendlyError(e)]),
+          isError: true,
+        );
       }
     } finally {
       if (mounted) setState(() => _uploading = false);
@@ -240,16 +253,16 @@ class _CloudPageState extends State<CloudPage> {
     final ok = await showAppDialog<bool>(
       context,
       builder: (ctx) => AlertDialog(
-        title: const Text('从云盘删除'),
-        content: Text('「${song.name}」删除后需要重新上传才能恢复。'),
+        title: Text(tr('从云盘删除')),
+        content: Text(trArgs('「{0}」删除后需要重新上传才能恢复。', <Object?>[song.name])),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('删除'),
+            child: Text(tr('删除')),
           ),
         ],
       ),
@@ -262,17 +275,21 @@ class _CloudPageState extends State<CloudPage> {
       final done = await _deleter(Uint64List.fromList(<int>[song.id.toInt()]));
       if (!mounted) return;
       if (!done) {
-        showToast(context, '删除失败，请稍后重试', isError: true);
+        showToast(context, tr('删除失败，请稍后重试'), isError: true);
         return;
       }
       setState(() {
         _pager.removeWhere((s) => s.id == song.id);
         _future = Future<List<rust.CloudSong>>.value(_pager.items);
       });
-      showToast(context, '已从云盘删除');
+      showToast(context, tr('已从云盘删除'));
     } catch (e) {
       if (mounted) {
-        showToast(context, '删除失败: ${friendlyError(e)}', isError: true);
+        showToast(
+          context,
+          trArgs('删除失败: {0}', <Object?>[friendlyError(e)]),
+          isError: true,
+        );
       }
     } finally {
       if (mounted) {
@@ -287,10 +304,10 @@ class _CloudPageState extends State<CloudPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('音乐云盘'),
+        title: Text(tr('音乐云盘')),
         actions: [
           IconButton(
-            tooltip: '上传音频到云盘',
+            tooltip: tr('上传音频到云盘'),
             icon: _uploading
                 // token-ok: 进度图标固定 18dp, 与 IconButton 图标同档
                 ? const SizedBox(
@@ -308,7 +325,7 @@ class _CloudPageState extends State<CloudPage> {
         child: AsyncView<List<rust.CloudSong>>(
           future: _future,
           onRetry: _refresh,
-          emptyText: '云盘还没有歌曲, 点右上角上传音频',
+          emptyText: tr('云盘还没有歌曲, 点右上角上传音频'),
           builder: (context, songs, reload) => _list(context, songs, reload),
         ),
       ),
@@ -346,7 +363,7 @@ class _CloudPageState extends State<CloudPage> {
               overflow: TextOverflow.ellipsis,
             ),
             trailing: IconButton(
-              tooltip: '删除',
+              tooltip: tr('删除'),
               icon: const Icon(Icons.delete_outline),
               onPressed: _deleting ? null : () => _delete(song),
             ),
@@ -360,9 +377,9 @@ class _CloudPageState extends State<CloudPage> {
   /// AppBar 下面的容量/条数说明行(上游没给就整行不显示, 不占位)
   Widget _capacityLine(BuildContext context, TextStyle? style) {
     final parts = <String>[
-      if (_total > 0) '$_total 首',
-      if (_used > 0) '已用 ${formatBytes(_used)}',
-      if (_capacity > 0) '共 ${formatBytes(_capacity)}',
+      if (_total > 0) trArgs('{0} 首', <Object?>[_total]),
+      if (_used > 0) trArgs('已用 {0}', <Object?>[formatBytes(_used)]),
+      if (_capacity > 0) trArgs('共 {0}', <Object?>[formatBytes(_capacity)]),
     ];
     if (parts.isEmpty) return const SizedBox.shrink();
     return Padding(
@@ -383,14 +400,14 @@ class _CloudPageState extends State<CloudPage> {
         child: Center(
           child: TextButton(
             onPressed: _loadingMore ? null : _loadMore,
-            child: Text(_loadingMore ? '加载中…' : '加载更多'),
+            child: Text(_loadingMore ? tr('加载中…') : tr('加载更多')),
           ),
         ),
       );
     }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: kSectionHeaderGap),
-      child: Center(child: Text('已全部加载', style: style)),
+      child: Center(child: Text(tr('已全部加载'), style: style)),
     );
   }
 }
@@ -402,7 +419,7 @@ class _UploadingDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      content: const Row(
+      content: Row(
         children: [
           // token-ok: 对话框内进度圈固定 22dp, 不参与页面栅格
           SizedBox(
@@ -411,7 +428,9 @@ class _UploadingDialog extends StatelessWidget {
             child: CircularProgressIndicator(strokeWidth: 2.5),
           ),
           SizedBox(width: kSectionGap),
-          Expanded(child: Text('正在上传并等待云端转码…\n(大文件可能需要几十秒)', softWrap: true)),
+          Expanded(
+            child: Text(tr('正在上传并等待云端转码…\n(大文件可能需要几十秒)'), softWrap: true),
+          ),
         ],
       ),
     );

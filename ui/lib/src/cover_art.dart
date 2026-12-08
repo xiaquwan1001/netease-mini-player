@@ -13,6 +13,7 @@ import 'lru.dart';
 import 'net_retry.dart';
 import 'state_views.dart';
 import 'toast.dart';
+import 'i18n/i18n.dart';
 
 export 'image/url_rewrite.dart';
 
@@ -619,10 +620,10 @@ class _ImageViewerState extends State<_ImageViewer> {
       final save = _saveBytes;
       final where = await save(bytes, filename: _filename);
       if (!mounted) return;
-      showToast(context, '原图已保存: $where');
+      showToast(context, trArgs('原图已保存: {0}', <Object?>[where]));
     } catch (e) {
       if (!mounted) return;
-      showToast(context, '保存失败: ${describeError(e)}');
+      showToast(context, trArgs('保存失败: {0}', <Object?>[describeError(e)]));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -660,7 +661,7 @@ class _ImageViewerState extends State<_ImageViewer> {
             children: [
               IconButton(
                 icon: const Icon(Icons.close, color: Colors.white),
-                tooltip: '关闭',
+                tooltip: tr('关闭'),
                 onPressed: () => Navigator.of(context).pop(),
               ),
               const Spacer(),
@@ -677,7 +678,7 @@ class _ImageViewerState extends State<_ImageViewer> {
                 icon: _saving
                     ? const LoadingView.inline(size: 18, color: Colors.white)
                     : const Icon(Icons.download, color: Colors.white),
-                tooltip: '保存原图',
+                tooltip: tr('保存原图'),
                 onPressed: _saving ? null : _save,
               ),
             ],

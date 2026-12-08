@@ -4,6 +4,7 @@ import '../format.dart' show formatDurationMs;
 import '../now_playing.dart';
 import '../rust/api_all.dart' as rust;
 import '../song_actions.dart';
+import '../i18n/i18n.dart';
 
 /// 固定行高(基准 56, 随字号放大)的节目行: 节目名 + DJ · 时长
 class PodcastProgramRow extends StatelessWidget {
@@ -98,7 +99,7 @@ class PodcastProgramRow extends StatelessWidget {
             if (onInfo != null)
               IconButton(
                 icon: const Icon(Icons.info_outline, size: 20),
-                tooltip: '节目详情',
+                tooltip: tr('节目详情'),
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 36, minHeight: 36),

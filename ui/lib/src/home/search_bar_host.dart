@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'search_controller.dart' as search_state;
+import '../i18n/i18n.dart';
 
 /// 首页的**搜索输入条**(拆 `home_page.dart` §7.7 第二刀)。
 ///
@@ -40,14 +41,14 @@ class HomeSearchBarHost {
               controller: controller,
               focusNode: focusNode,
               decoration: InputDecoration(
-                labelText: '搜索',
+                labelText: tr('搜索'),
                 border: const OutlineInputBorder(),
                 isDense: true,
                 // 输入过东西或已有结果时给一个显式的清空按钮
                 suffixIcon: (controller.text.isEmpty && search.bundle == null)
                     ? null
                     : IconButton(
-                        tooltip: '清空搜索',
+                        tooltip: tr('清空搜索'),
                         icon: const Icon(Icons.clear, size: 18),
                         onPressed: search.clear,
                       ),
@@ -62,7 +63,7 @@ class HomeSearchBarHost {
           // (search.clear), 两个同义按钮只会让人不知道该按哪个(审查 P1-7.4)
           FilledButton(
             onPressed: search.busy ? null : search.search,
-            child: Text(search.busy ? '搜索中' : '搜索'),
+            child: Text(search.busy ? tr('搜索中') : tr('搜索')),
           ),
         ],
       ),

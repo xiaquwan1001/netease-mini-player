@@ -15,6 +15,7 @@ import '../sleep_timer.dart';
 import '../song_actions.dart' show SongActionSource;
 import '../stream_note.dart' show StreamNote, publishStreamNote;
 import 'lyric_controller.dart';
+import '../i18n/i18n.dart';
 
 /// 播放协调器(从 main.dart 的 `_HomePageState` 搬出, 2026-11 拆壳 S4)。
 ///
@@ -382,7 +383,7 @@ class PlaybackCoordinator extends ChangeNotifier {
     var skippedVip = 0;
     void reportSkipped() {
       if (skippedVip > 0 && !_disposed) {
-        toast('已跳过 $skippedVip 首 VIP 歌曲(可在设置里关闭)');
+        toast(trArgs('已跳过 {0} 首 VIP 歌曲(可在设置里关闭)', <Object?>[skippedVip]));
       }
     }
 
@@ -556,7 +557,9 @@ class PlaybackCoordinator extends ChangeNotifier {
         // 没拿到直链 ⇒ 清掉提示(不能让上一条曲目的「试听」标签挂在别的曲子上)
         publishStreamNote(null, null);
         if (!_disposed) {
-          toastError('《${song.name}》没有可用直链(会员曲目需先登录), 已跳过');
+          toastError(
+            trArgs('《{0}》没有可用直链(会员曲目需先登录), 已跳过', <Object?>[song.name]),
+          );
         }
         return false;
       }

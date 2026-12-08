@@ -144,7 +144,7 @@ class _RepliesSheetState extends State<_RepliesSheet> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: SheetHeader(
-                title: '回复',
+                title: tr('回复'),
                 subtitle: '${widget.parent.userName}: ${widget.parent.content}',
               ),
             ),
@@ -155,9 +155,9 @@ class _RepliesSheetState extends State<_RepliesSheet> {
             Expanded(
               child: AsyncView<List<rust.Comment>>(
                 load: _load,
-                emptyText: '还没有回复',
+                emptyText: tr('还没有回复'),
                 loadingBuilder: (_) => const LoadingView(),
-                emptyBuilder: (_) => const EmptyView(title: '还没有回复'),
+                emptyBuilder: (_) => EmptyView(title: tr('还没有回复')),
                 errorBuilder: (context, error, _) => Center(
                   child: Text(
                     friendlyError(error),
@@ -191,9 +191,9 @@ class _RepliesSheetState extends State<_RepliesSheet> {
                         autofocus: widget.focusComposer,
                         textInputAction: TextInputAction.send,
                         onSubmitted: (_) => _send(),
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           isDense: true,
-                          hintText: '回复这条评论…',
+                          hintText: tr('回复这条评论…'),
                           border: OutlineInputBorder(),
                         ),
                       ),
@@ -203,7 +203,7 @@ class _RepliesSheetState extends State<_RepliesSheet> {
                       onPressed: _sending ? null : _send,
                       child: _sending
                           ? const LoadingView.inline(size: 16)
-                          : const Text('发送'),
+                          : Text(tr('发送')),
                     ),
                   ],
                 ),
@@ -244,13 +244,13 @@ class _RepliesSheetState extends State<_RepliesSheet> {
             ),
           ),
           title: Text(
-            r.userName.isEmpty ? '匿名用户' : r.userName,
+            r.userName.isEmpty ? tr('匿名用户') : r.userName,
             style: theme.textTheme.labelMedium?.copyWith(color: scheme.primary),
           ),
           subtitle: Text(
             (r.repliedTo ?? '').isEmpty
                 ? r.content
-                : '回复 @${r.repliedTo}：${r.content}',
+                : trArgs('回复 @{0}：{1}', <Object?>[r.repliedTo, r.content]),
           ),
         );
       },

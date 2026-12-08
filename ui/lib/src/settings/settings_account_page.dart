@@ -6,6 +6,7 @@ import '../rust/api_all.dart' as rust;
 import '../section_header.dart';
 import '../song_tile.dart' show VipBadge;
 import 'settings_tiles.dart';
+import '../i18n/i18n.dart';
 
 /// 账号页 —— 全 App **唯一**的账号面(账号簿/切换/添加/退出登录/清除凭据)。
 ///
@@ -163,21 +164,23 @@ class _AccountPageState extends State<AccountPage> {
     final confirmed = await showAppDialog<bool>(
       context,
       builder: (ctx) => AlertDialog(
-        title: const Text('清除本机登录凭据?'),
-        content: const Text(
-          '会退出登录并删除本机保存的全部账号凭据(MUSIC_U), 之后需要重新扫码。\n'
-          '同时清掉本机的每日推荐缓存(所有账号与匿名), 不留推荐痕迹; '
-          '音频文件与播放历史不受影响。\n'
-          '设备指纹(device_id)会保留, 以免下次登录看起来像换了一台设备。',
+        title: Text(tr('清除本机登录凭据?')),
+        content: Text(
+          tr(
+            '会退出登录并删除本机保存的全部账号凭据(MUSIC_U), 之后需要重新扫码。\n'
+            '同时清掉本机的每日推荐缓存(所有账号与匿名), 不留推荐痕迹; '
+            '音频文件与播放历史不受影响。\n'
+            '设备指纹(device_id)会保留, 以免下次登录看起来像换了一台设备。',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('清除'),
+            child: Text(tr('清除')),
           ),
         ],
       ),
@@ -203,10 +206,10 @@ class _AccountPageState extends State<AccountPage> {
     final nickname = active?.nickname;
     final theme = Theme.of(context);
     return SettingsPageList(
-      title: '账号管理',
+      title: tr('账号管理'),
       children: (context) => [
         // 与其它二级页同一结构: 每个卡片上面都有带图标的 SectionTitle。
-        const SectionTitle('当前登录', icon: Icons.account_circle_outlined),
+        SectionTitle(tr('当前登录'), icon: Icons.account_circle_outlined),
         Card(
           margin: EdgeInsets.zero,
           child: ListTile(
@@ -219,9 +222,9 @@ class _AccountPageState extends State<AccountPage> {
                   child: Text(
                     _loggedIn
                         ? (nickname == null || nickname.isEmpty
-                              ? '已登录'
+                              ? tr('已登录')
                               : nickname)
-                        : '未登录',
+                        : tr('未登录'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -233,39 +236,39 @@ class _AccountPageState extends State<AccountPage> {
               ],
             ),
             subtitle: Text(
-              _loggedIn ? '账号与登录凭据保存在本机, 可随时切换' : '登录后可同步收藏/歌单/推荐',
+              _loggedIn ? tr('账号与登录凭据保存在本机, 可随时切换') : tr('登录后可同步收藏/歌单/推荐'),
               style: theme.textTheme.bodySmall,
             ),
             trailing: _loggedIn
                 ? null
                 : FilledButton(
                     onPressed: widget.onLogin,
-                    child: const Text('登录'),
+                    child: Text(tr('登录')),
                   ),
           ),
         ),
         if (!widget.isAndroid && !_loggedIn) ...[
           const SizedBox(height: 8),
-          const Card(
+          Card(
             margin: EdgeInsets.zero,
             child: ListTile(
               leading: Icon(Icons.qr_code_2),
-              title: Text('桌面端用官方扫码登录'),
-              subtitle: Text('点「登录」用手机网易云 App 扫码; 也可以导入浏览器里的 MUSIC_U'),
+              title: Text(tr('桌面端用官方扫码登录')),
+              subtitle: Text(tr('点「登录」用手机网易云 App 扫码; 也可以导入浏览器里的 MUSIC_U')),
             ),
           ),
         ],
         const SizedBox(height: 16),
-        const SectionTitle('账号簿', icon: Icons.switch_account_outlined),
+        SectionTitle(tr('账号簿'), icon: Icons.switch_account_outlined),
         Card(
           margin: EdgeInsets.zero,
           child: Column(
             children: [
               if (_accounts.isEmpty)
-                const ListTile(
+                ListTile(
                   dense: true,
-                  title: Text('还没有记住的账号'),
-                  subtitle: Text('登录一次后会自动记住, 之后可直接切换'),
+                  title: Text(tr('还没有记住的账号')),
+                  subtitle: Text(tr('登录一次后会自动记住, 之后可直接切换')),
                 ),
               for (final account in _accounts)
                 ListTile(
@@ -277,7 +280,7 @@ class _AccountPageState extends State<AccountPage> {
                       Flexible(
                         child: Text(
                           account.nickname.isEmpty
-                              ? '账号 ${account.userId}'
+                              ? trArgs('账号 {0}', <Object?>[account.userId])
                               : account.nickname,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -290,12 +293,12 @@ class _AccountPageState extends State<AccountPage> {
                   ),
                   subtitle: Text(
                     account.active
-                        ? (_loggedIn ? '当前账号' : '上次登录 · 点击重新登录')
-                        : '点击切换',
+                        ? (_loggedIn ? tr('当前账号') : tr('上次登录 · 点击重新登录'))
+                        : tr('点击切换'),
                   ),
                   trailing: IconButton(
                     icon: const Icon(Icons.delete_outline),
-                    tooltip: '忘记这个账号',
+                    tooltip: tr('忘记这个账号'),
                     onPressed: () => _remove(account),
                   ),
                   // 未登录时"当前账号"这一行也必须可点: 账号簿里存着 MUSIC_U,
@@ -307,8 +310,8 @@ class _AccountPageState extends State<AccountPage> {
               const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.add),
-                title: const Text('添加账号'),
-                subtitle: const Text('打开官方登录页'),
+                title: Text(tr('添加账号')),
+                subtitle: Text(tr('打开官方登录页')),
                 onTap: widget.onLogin,
               ),
             ],
@@ -316,20 +319,20 @@ class _AccountPageState extends State<AccountPage> {
         ),
         if (_loggedIn) ...[
           const SizedBox(height: 16),
-          const SectionTitle('登录状态', icon: Icons.logout),
+          SectionTitle(tr('登录状态'), icon: Icons.logout),
           Card(
             margin: EdgeInsets.zero,
             child: ListTile(
-              leading: const Icon(Icons.logout),
-              title: const Text('退出登录'),
-              subtitle: const Text('账号仍留在账号簿, 下次可一键切回'),
+              leading: Icon(Icons.logout),
+              title: Text(tr('退出登录')),
+              subtitle: Text(tr('账号仍留在账号簿, 下次可一键切回')),
               onTap: _logout,
             ),
           ),
         ],
         if (_accounts.isNotEmpty) ...[
           const SizedBox(height: 16),
-          const SectionTitle('隐私', icon: Icons.lock_outline),
+          SectionTitle(tr('隐私'), icon: Icons.lock_outline),
           Card(
             margin: EdgeInsets.zero,
             child: ListTile(
@@ -337,8 +340,8 @@ class _AccountPageState extends State<AccountPage> {
                 Icons.delete_forever_outlined,
                 color: theme.colorScheme.error,
               ),
-              title: const Text('清除本机登录凭据'),
-              subtitle: const Text('退出登录并删除本机保存的全部账号凭据与日推缓存, 之后需要重新登录'),
+              title: Text(tr('清除本机登录凭据')),
+              subtitle: Text(tr('退出登录并删除本机保存的全部账号凭据与日推缓存, 之后需要重新登录')),
               onTap: _purge,
             ),
           ),

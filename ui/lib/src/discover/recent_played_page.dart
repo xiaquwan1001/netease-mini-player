@@ -11,6 +11,7 @@ import '../rust/api_all.dart' as rust;
 import '../state_views.dart';
 import '../song_tile.dart' show SongRow;
 import 'discover_types.dart';
+import '../i18n/i18n.dart';
 
 /// 最近听过: 单曲 / 专辑 / 歌单 / 播客 四个分类.
 /// 都来自服务端播放记录(需登录), 未登录时由调用方回落到本地历史.
@@ -76,13 +77,13 @@ class RecentPlayedPage extends StatelessWidget {
       length: 4,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('最近听过'),
-          bottom: const TabBar(
+          title: Text(tr('最近听过')),
+          bottom: TabBar(
             tabs: [
-              Tab(text: '单曲'),
-              Tab(text: '专辑'),
-              Tab(text: '歌单'),
-              Tab(text: '播客'),
+              Tab(text: tr('单曲')),
+              Tab(text: tr('专辑')),
+              Tab(text: tr('歌单')),
+              Tab(text: tr('播客')),
             ],
           ),
         ),
@@ -90,7 +91,7 @@ class RecentPlayedPage extends StatelessWidget {
           children: [
             _RecentBucketTab<rust.SongDto>(
               load: loadRecent,
-              emptyText: '还没有最近听过的单曲\n(登录后会自动同步服务端记录)',
+              emptyText: tr('还没有最近听过的单曲\n(登录后会自动同步服务端记录)'),
               // 单曲行是定高 SongRow(56 × 系统字号); 另三个 tab 是 ListTile, 不固定。
               itemExtent: rowExtentFor(context),
               itemBuilder: (context, s, i, list) => SongRow.pageIndexed(
@@ -109,7 +110,7 @@ class RecentPlayedPage extends StatelessWidget {
             ),
             _RecentBucketTab<rust.AlbumItem>(
               load: loadAlbums,
-              emptyText: '还没有最近听过的专辑',
+              emptyText: tr('还没有最近听过的专辑'),
               itemBuilder: (context, a, i, _) => ListTile(
                 // 整页铺满列表: 左 12(列表行审计 C 级)
                 contentPadding: kPageRowPadding,
@@ -134,14 +135,14 @@ class RecentPlayedPage extends StatelessWidget {
             ),
             _RecentBucketTab<rust.Playlist>(
               load: loadPlaylists,
-              emptyText: '还没有最近听过的歌单',
+              emptyText: tr('还没有最近听过的歌单'),
               itemBuilder: (context, pl, i, _) => ListTile(
                 // 整页铺满列表: 左 12(列表行审计 C 级)
                 contentPadding: kPageRowPadding,
                 leading: CoverArt(url: pl.coverUrl, size: 48, radius: 6),
                 title: AdaptiveText(pl.name),
                 subtitle: pl.trackCount > BigInt.zero
-                    ? Text('${pl.trackCount} 首')
+                    ? Text(trArgs('{0} 首', <Object?>[pl.trackCount]))
                     : null,
                 onTap: openPlaylist == null
                     ? null
@@ -153,7 +154,7 @@ class RecentPlayedPage extends StatelessWidget {
             ),
             _RecentBucketTab<rust.PodcastRadio>(
               load: loadPodcasts,
-              emptyText: '还没有最近听过的播客',
+              emptyText: tr('还没有最近听过的播客'),
               itemBuilder: (context, r, i, _) => ListTile(
                 // 整页铺满列表: 左 12(列表行审计 C 级)
                 contentPadding: kPageRowPadding,
@@ -162,7 +163,8 @@ class RecentPlayedPage extends StatelessWidget {
                 subtitle: Text(
                   [
                     if (r.djName.isNotEmpty) r.djName,
-                    if (r.programCount > BigInt.zero) '${r.programCount} 集',
+                    if (r.programCount > BigInt.zero)
+                      trArgs('{0} 集', <Object?>[r.programCount]),
                   ].join(' · '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

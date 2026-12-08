@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'i18n/i18n.dart';
+
 /// 长文本「3 行截断 + 展开/收起」(简介/描述通用)。
 ///
 /// 收敛前 artist_page 与 detail_page 各有一份逐字相同的私有实现
@@ -94,7 +96,7 @@ class _ExpandableTextState extends State<ExpandableText> {
                         vertical: 2,
                       ),
                       child: Text(
-                        expanded ? '收起' : '展开',
+                        expanded ? tr('收起') : tr('展开'),
                         style: theme.textTheme.labelMedium?.copyWith(
                           color: theme.colorScheme.primary,
                         ),

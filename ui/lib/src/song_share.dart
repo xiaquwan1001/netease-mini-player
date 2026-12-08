@@ -14,6 +14,7 @@ import 'rust/api_all.dart' as rust;
 import 'share_qr.dart';
 import 'sheet_header.dart';
 import 'toast.dart';
+import 'i18n/i18n.dart';
 
 /// 歌曲分享: 生成一张带封面 + 歌词 + 二维码的分享卡片, 再交给系统分享/保存.
 ///
@@ -60,10 +61,10 @@ class SongShare {
         'filename': filename,
         'text': text,
       });
-      return '已打开系统分享';
+      return tr('已打开系统分享');
     }
     final path = await saveImage(png, filename: filename);
-    return '已保存到 $path';
+    return trArgs('已保存到 {0}', <Object?>[path]);
   }
 
   /// 保存 PNG. Android 落系统图库(MiniNCM/), 桌面落 ~/Pictures/MiniNCM.
@@ -216,8 +217,8 @@ class SongShareCard extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      '扫码听这首歌',
+                    Text(
+                      tr('扫码听这首歌'),
                       style: TextStyle(
                         color: fg,
                         fontSize: 12,
@@ -225,10 +226,13 @@ class SongShareCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text('网易云音乐', style: TextStyle(color: muted, fontSize: 11)),
+                    Text(
+                      tr('网易云音乐'),
+                      style: TextStyle(color: muted, fontSize: 11),
+                    ),
                     const SizedBox(height: 10),
                     Text(
-                      '轻音 MiniNCM',
+                      tr('轻音 MiniNCM'),
                       style: TextStyle(
                         color: accent.withValues(alpha: 0.85),
                         fontSize: 11,
@@ -295,7 +299,11 @@ class _SongShareSheetState extends State<_SongShareSheet> {
       if (messenger != null) showToastWith(messenger, msg);
     } catch (e) {
       if (messenger != null) {
-        showToastWith(messenger, '分享失败: ${describeError(e)}', isError: true);
+        showToastWith(
+          messenger,
+          trArgs('分享失败: {0}', <Object?>[describeError(e)]),
+          isError: true,
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -312,7 +320,7 @@ class _SongShareSheetState extends State<_SongShareSheet> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SheetHeader(title: '分享歌曲'),
+            SheetHeader(title: tr('分享歌曲')),
             Flexible(
               child: SingleChildScrollView(
                 // 卡片宽度跟着面板走: 300dp 窄屏上按面板宽缩, 宽屏封顶 340
@@ -344,7 +352,7 @@ class _SongShareSheetState extends State<_SongShareSheet> {
                         ? null
                         : () => _run(() async {
                             final png = await _png();
-                            if (png == null) return '生成图片失败';
+                            if (png == null) return tr('生成图片失败');
                             return SongShare.shareImage(
                               png,
                               filename: _filename,
@@ -353,7 +361,7 @@ class _SongShareSheetState extends State<_SongShareSheet> {
                             );
                           }),
                     icon: const Icon(Icons.share),
-                    label: const Text('分享'),
+                    label: Text(tr('分享')),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -363,15 +371,15 @@ class _SongShareSheetState extends State<_SongShareSheet> {
                         ? null
                         : () => _run(() async {
                             final png = await _png();
-                            if (png == null) return '生成图片失败';
+                            if (png == null) return tr('生成图片失败');
                             final path = await SongShare.saveImage(
                               png,
                               filename: _filename,
                             );
-                            return '已保存到 $path';
+                            return trArgs('已保存到 {0}', <Object?>[path]);
                           }),
                     icon: const Icon(Icons.download_outlined),
-                    label: const Text('保存'),
+                    label: Text(tr('保存')),
                   ),
                 ),
               ],
@@ -382,10 +390,10 @@ class _SongShareSheetState extends State<_SongShareSheet> {
                 Clipboard.setData(
                   ClipboardData(text: songShareUrl(widget.song.id)),
                 );
-                showToast(context, '已复制分享链接');
+                showToast(context, tr('已复制分享链接'));
               },
               icon: const Icon(Icons.link, size: 18),
-              label: const Text('复制链接'),
+              label: Text(tr('复制链接')),
             ),
           ],
         ),

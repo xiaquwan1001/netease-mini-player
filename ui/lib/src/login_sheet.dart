@@ -10,6 +10,7 @@ import 'rust/api_all.dart' as rust;
 import 'sheet_header.dart';
 import 'state_views.dart';
 import 'toast.dart';
+import 'i18n/i18n.dart';
 
 /// 桌面端登录弹层(Linux / Windows 共用).
 ///
@@ -32,14 +33,14 @@ import 'toast.dart';
 /// **服务端原文必须留下**(例如「手机号码不符合规范」才是真信息), 所以只换标签、保留前缀
 /// (如「发送验证码失败:」)与 detail.
 String friendlyLoginError(String raw) {
-  const labels = <String, String>{
-    'auth': '信息有误',
-    'riskControl': '被网易云安全风控拦截',
-    'network': '网络不通',
-    'notFound': '接口不存在',
-    'unsupported': '当前版本不支持',
-    'internal': '服务端异常',
-    'forbidden': '对方设置了隐私限制',
+  final labels = <String, String>{
+    'auth': tr('信息有误'),
+    'riskControl': tr('被网易云安全风控拦截'),
+    'network': tr('网络不通'),
+    'notFound': tr('接口不存在'),
+    'unsupported': tr('当前版本不支持'),
+    'internal': tr('服务端异常'),
+    'forbidden': tr('对方设置了隐私限制'),
   };
   final m = RegExp(r'\[(\w+)\]\s*').firstMatch(raw);
   if (m == null) return raw;
@@ -179,7 +180,7 @@ class LoginSheetState extends State<LoginSheet> {
       if (!mounted) return;
       setState(() {
         _creating = false;
-        _error = '申请二维码失败: ${describeError(e)}';
+        _error = trArgs('申请二维码失败: {0}', <Object?>[describeError(e)]);
       });
     }
   }
@@ -206,14 +207,18 @@ class LoginSheetState extends State<LoginSheet> {
           _timer?.cancel();
         case rust.QrLoginState.failed:
           _timer?.cancel();
-          setState(() => _error = '扫码失败(code=${check.code})');
+          setState(
+            () => _error = trArgs('扫码失败(code={0})', <Object?>[check.code]),
+          );
         case rust.QrLoginState.captcha:
           // 官方 8821: 需要在手机上完成易盾安全验证。扫码会话没结束, **继续轮询**;
           // 本仓不做整套易盾 UI(没有 SDK), 只把状态透到文案层。
           break;
         case rust.QrLoginState.unknown:
           _timer?.cancel();
-          setState(() => _error = '扫码状态异常(code=${check.code})');
+          setState(
+            () => _error = trArgs('扫码状态异常(code={0})', <Object?>[check.code]),
+          );
         case rust.QrLoginState.pending:
         case rust.QrLoginState.scanned:
           break;
@@ -235,7 +240,7 @@ class LoginSheetState extends State<LoginSheet> {
     final messenger = ScaffoldMessenger.maybeOf(context);
     Navigator.of(context).pop(true);
     if (messenger != null) {
-      showToastWith(messenger, '登录成功');
+      showToastWith(messenger, tr('登录成功'));
     }
   }
 
@@ -271,7 +276,7 @@ class LoginSheetState extends State<LoginSheet> {
   Future<void> _sendCode() async {
     final phone = _phoneCtrl.text.trim();
     if (phone.isEmpty) {
-      setState(() => _error = '先填手机号');
+      setState(() => _error = tr('先填手机号'));
       return;
     }
     setState(() {
@@ -292,7 +297,7 @@ class LoginSheetState extends State<LoginSheet> {
       if (!mounted) return;
       setState(() {
         _sending = false;
-        _error = '发送验证码失败: ${describeError(e)}';
+        _error = trArgs('发送验证码失败: {0}', <Object?>[describeError(e)]);
       });
     }
   }
@@ -301,11 +306,11 @@ class LoginSheetState extends State<LoginSheet> {
     final phone = _phoneCtrl.text.trim();
     final code = _codeCtrl.text.trim();
     if (phone.isEmpty) {
-      setState(() => _error = '先填手机号');
+      setState(() => _error = tr('先填手机号'));
       return;
     }
     if (code.isEmpty) {
-      setState(() => _error = '先填收到的短信验证码');
+      setState(() => _error = tr('先填收到的短信验证码'));
       return;
     }
     setState(() {
@@ -321,7 +326,7 @@ class LoginSheetState extends State<LoginSheet> {
       if (!mounted) return;
       setState(() {
         _verifying = false;
-        _error = '登录失败: ${describeError(e)}';
+        _error = trArgs('登录失败: {0}', <Object?>[describeError(e)]);
       });
     }
   }
@@ -329,7 +334,7 @@ class LoginSheetState extends State<LoginSheet> {
   Future<void> _importCookie() async {
     final text = _cookieCtrl.text.trim();
     if (text.isEmpty) {
-      setState(() => _error = '先粘贴 cookie(MUSIC_U=...)');
+      setState(() => _error = tr('先粘贴 cookie(MUSIC_U=...)'));
       return;
     }
     setState(() {
@@ -342,7 +347,7 @@ class LoginSheetState extends State<LoginSheet> {
       if (!mounted) return;
       setState(() => _committing = false);
       if (!ok) {
-        setState(() => _error = 'cookie 里没有 MUSIC_U, 登录未生效');
+        setState(() => _error = tr('cookie 里没有 MUSIC_U, 登录未生效'));
         return;
       }
       await _finishLogin();
@@ -350,7 +355,7 @@ class LoginSheetState extends State<LoginSheet> {
       if (!mounted) return;
       setState(() {
         _committing = false;
-        _error = '导入失败: ${describeError(e)}';
+        _error = trArgs('导入失败: {0}', <Object?>[describeError(e)]);
       });
     }
   }
@@ -358,19 +363,19 @@ class LoginSheetState extends State<LoginSheet> {
   String get _statusText {
     switch (_state) {
       case rust.QrLoginState.scanned:
-        return '已扫码, 请在手机上点「确认登录」';
+        return tr('已扫码, 请在手机上点「确认登录」');
       case rust.QrLoginState.expired:
-        return '二维码已过期, 点「刷新二维码」重来';
+        return tr('二维码已过期, 点「刷新二维码」重来');
       case rust.QrLoginState.failed:
-        return '扫码失败, 请重试';
+        return tr('扫码失败, 请重试');
       case rust.QrLoginState.confirmed:
-        return '登录成功';
+        return tr('登录成功');
       case rust.QrLoginState.captcha:
-        return '需要在手机上完成安全验证, 完成后会自动继续';
+        return tr('需要在手机上完成安全验证, 完成后会自动继续');
       case rust.QrLoginState.unknown:
-        return '扫码状态异常, 请点「刷新二维码」重试';
+        return tr('扫码状态异常, 请点「刷新二维码」重试');
       case rust.QrLoginState.pending:
-        return '等待扫码…';
+        return tr('等待扫码…');
     }
   }
 
@@ -383,20 +388,20 @@ class LoginSheetState extends State<LoginSheet> {
       child: SafeArea(
         top: false,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
               SheetHeader(
-                title: '登录网易云账号',
+                title: tr('登录网易云账号'),
                 onClose: () => Navigator.of(context).pop(false),
               ),
               SegmentedButton<int>(
-                segments: const [
-                  ButtonSegment(value: 0, label: Text('扫码登录')),
-                  ButtonSegment(value: 1, label: Text('手机号登录')),
-                  ButtonSegment(value: 2, label: Text('导入 Cookie')),
+                segments: [
+                  ButtonSegment(value: 0, label: Text(tr('扫码登录'))),
+                  ButtonSegment(value: 1, label: Text(tr('手机号登录'))),
+                  ButtonSegment(value: 2, label: Text(tr('导入 Cookie'))),
                 ],
                 selected: {_tab},
                 showSelectedIcon: false,
@@ -461,7 +466,7 @@ class LoginSheetState extends State<LoginSheet> {
       ),
       const SizedBox(height: 4),
       Text(
-        '手机打开网易云音乐 → 右上角「扫一扫」. 这是官方网页登录通道, 不在本机保存密码.',
+        tr('手机打开网易云音乐 → 右上角「扫一扫」. 这是官方网页登录通道, 不在本机保存密码.'),
         textAlign: TextAlign.center,
         style: theme.textTheme.bodySmall?.copyWith(
           color: theme.colorScheme.onSurfaceVariant,
@@ -474,13 +479,13 @@ class LoginSheetState extends State<LoginSheet> {
           TextButton.icon(
             onPressed: _creating ? null : _startQr,
             icon: const Icon(Icons.refresh),
-            label: const Text('刷新二维码'),
+            label: Text(tr('刷新二维码')),
           ),
           if (widget.openWebLogin != null)
             TextButton.icon(
               onPressed: widget.openWebLogin,
               icon: const Icon(Icons.open_in_browser),
-              label: const Text('在浏览器打开登录页'),
+              label: Text(tr('在浏览器打开登录页')),
             ),
         ],
       ),
@@ -508,8 +513,8 @@ class LoginSheetState extends State<LoginSheet> {
                 FilteringTextInputFormatter.digitsOnly,
                 LengthLimitingTextInputFormatter(4),
               ],
-              decoration: const InputDecoration(
-                labelText: '区号',
+              decoration: InputDecoration(
+                labelText: tr('区号'),
                 prefixText: '+',
                 border: OutlineInputBorder(),
               ),
@@ -525,12 +530,12 @@ class LoginSheetState extends State<LoginSheet> {
                 FilteringTextInputFormatter.digitsOnly,
                 LengthLimitingTextInputFormatter(15),
               ],
-              decoration: const InputDecoration(
-                labelText: '手机号',
+              decoration: InputDecoration(
+                labelText: tr('手机号'),
                 // #8: 以前 hintText 是 '13800138000' —— 空输入框点一下/读屏会把假号码
                 // 当示例念出来, 用户误以为要照这个填。占位不再放任何号码,
                 // 口径挪到 helperText(区号在左边那个框, 这里只填号码本身).
-                helperText: '只填号码, 区号在左边',
+                helperText: tr('只填号码, 区号在左边'),
                 border: OutlineInputBorder(),
               ),
             ),
@@ -551,8 +556,8 @@ class LoginSheetState extends State<LoginSheet> {
                 LengthLimitingTextInputFormatter(8),
               ],
               onSubmitted: (_) => _phoneLogin(),
-              decoration: const InputDecoration(
-                labelText: '短信验证码',
+              decoration: InputDecoration(
+                labelText: tr('短信验证码'),
                 border: OutlineInputBorder(),
               ),
             ),
@@ -566,8 +571,8 @@ class LoginSheetState extends State<LoginSheet> {
                   : _sendCode,
               child: Text(
                 _cooldown > 0
-                    ? '${_cooldown}s 后重发'
-                    : (_sending ? '发送中…' : '获取验证码'),
+                    ? trArgs('{0}s 后重发', <Object?>[_cooldown])
+                    : (_sending ? tr('发送中…') : tr('获取验证码')),
               ),
             ),
           ),
@@ -576,20 +581,18 @@ class LoginSheetState extends State<LoginSheet> {
       const SizedBox(height: 12),
       FilledButton(
         onPressed: _verifying ? null : _phoneLogin,
-        child: _verifying
-            ? const LoadingView.inline(size: 18)
-            : const Text('登录'),
+        child: _verifying ? const LoadingView.inline(size: 18) : Text(tr('登录')),
       ),
       const SizedBox(height: 8),
       Text(
-        '验证码由网易云下发, 本机不保存密码; 走的是官方网页登录通道(与扫码同一族), 不是 App 原生登录.',
+        tr('验证码由网易云下发, 本机不保存密码; 走的是官方网页登录通道(与扫码同一族), 不是 App 原生登录.'),
         textAlign: TextAlign.center,
         style: hint,
       ),
       if (risk) ...[
         const SizedBox(height: 6),
         Text(
-          '这次命中网易云的安全风控(8821), 手机号登录暂时走不通 —— 请改用「扫码登录」, 那条路是已知稳路径.',
+          tr('这次命中网易云的安全风控(8821), 手机号登录暂时走不通 —— 请改用「扫码登录」, 那条路是已知稳路径.'),
           textAlign: TextAlign.center,
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.error,
@@ -626,11 +629,11 @@ class LoginSheetState extends State<LoginSheet> {
         autocorrect: false,
         enableSuggestions: false,
         style: theme.textTheme.bodySmall,
-        decoration: const InputDecoration(
+        decoration: InputDecoration(
           labelText: 'Cookie',
           hintText: 'MUSIC_U=...; __csrf=...',
           border: OutlineInputBorder(),
-          helperText: '粘整行 MUSIC_U=... 即可; 只填值(不带前缀)认不出来',
+          helperText: tr('粘整行 MUSIC_U=... 即可; 只填值(不带前缀)认不出来'),
           helperMaxLines: 2,
         ),
       ),
@@ -639,13 +642,13 @@ class LoginSheetState extends State<LoginSheet> {
         child: TextButton.icon(
           onPressed: () => setState(() => _cookieHelp = !_cookieHelp),
           icon: Icon(_cookieHelp ? Icons.expand_less : Icons.expand_more),
-          label: const Text('怎么获取?'),
+          label: Text(tr('怎么获取?')),
         ),
       ),
       if (_cookieHelp) ...[
         for (final step in _cookieHelpSteps)
           Padding(
-            padding: const EdgeInsets.only(bottom: 6),
+            padding: EdgeInsets.only(bottom: 6),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -662,37 +665,43 @@ class LoginSheetState extends State<LoginSheet> {
       const SizedBox(height: 12),
       FilledButton(
         onPressed: _committing ? null : _importCookie,
-        child: _committing
-            ? const LoadingView.inline(size: 18)
-            : const Text('导入并登录'),
+        child: _committing ? LoadingView.inline(size: 18) : Text(tr('导入并登录')),
       ),
     ];
   }
 
   /// 「怎么获取?」的步骤(编号, 文案). 只写实现支持的路径, 不写"大概这样"。
-  static const List<(String, String)> _cookieHelpSteps = [
+  static final List<(String, String)> _cookieHelpSteps = [
     (
       '1',
-      '在电脑浏览器(Chrome / Edge)打开 music.163.com 并先登录 —— 没登录过就没有 '
-          'MUSIC_U 这条可复制。',
+      tr(
+        '在电脑浏览器(Chrome / Edge)打开 music.163.com 并先登录 —— 没登录过就没有 '
+        'MUSIC_U 这条可复制。',
+      ),
     ),
     (
       '2',
-      '按 F12 打开开发者工具 → 顶部选「Application(应用)」→ 左侧 Storage 下点 '
-          '「Cookies」→ 选中 https://music.163.com。',
+      tr(
+        '按 F12 打开开发者工具 → 顶部选「Application(应用)」→ 左侧 Storage 下点 '
+        '「Cookies」→ 选中 https://music.163.com。',
+      ),
     ),
-    ('3', '在列表里找 Name 是 MUSIC_U 的那一行 → 双击它的 Value 列 → 全选 → 复制。'),
+    ('3', tr('在列表里找 Name 是 MUSIC_U 的那一行 → 双击它的 Value 列 → 全选 → 复制。')),
     (
       '4',
-      '粘到上面输入框: MUSIC_U=<刚复制的值>。整条 cookie(比如 '
-          'MUSIC_U=...; __csrf=...)一起粘也行, 多出来的键不会报错, 会被一起并入登录态。',
+      tr(
+        '粘到上面输入框: MUSIC_U=<刚复制的值>。整条 cookie(比如 '
+        'MUSIC_U=...; __csrf=...)一起粘也行, 多出来的键不会报错, 会被一起并入登录态。',
+      ),
     ),
     (
       '5',
-      'Firefox: F12 → 「存储(Storage)」→ Cookie → https://music.163.com → 右键 '
-          'MUSIC_U → 「复制」→「值」; Firefox 复制出来只有值, 记得自己补上 MUSIC_U= 前缀。',
+      tr(
+        'Firefox: F12 → 「存储(Storage)」→ Cookie → https://music.163.com → 右键 '
+        'MUSIC_U → 「复制」→「值」; Firefox 复制出来只有值, 记得自己补上 MUSIC_U= 前缀。',
+      ),
     ),
-    ('6', '手机上取不到(移动浏览器没有开发者工具): 请改用「扫码登录」或「手机号登录」。'),
+    ('6', tr('手机上取不到(移动浏览器没有开发者工具): 请改用「扫码登录」或「手机号登录」。')),
   ];
 }
 

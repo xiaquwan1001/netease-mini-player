@@ -14,6 +14,7 @@ import 'format.dart' show formatCountMagnitude, formatDurationMs;
 import 'mv_playback.dart';
 import 'rust/api_all.dart' as rust;
 import 'toast.dart' show showToast;
+import 'i18n/i18n.dart';
 
 /// MV 详情/播放页(C3): 封面大图 + 标题/艺人/播放量/发布时间/简介 + 播放按钮
 /// + **评论区**(需求 10: 看评论 / 发评论 / 点赞)。
@@ -92,7 +93,7 @@ class _MvPageState extends State<MvPage> with WidgetsBindingObserver {
   AppLifecycleState? _lastLifecycle;
 
   /// 返回后的提示(默认口径是"不自动恢复歌曲", 见 [mvReturnPlan])
-  static const String _mvReturnHint = '歌曲已暂停(MV 播放时不会叠音), 要接着听请点底部播放条的播放键';
+  static final String _mvReturnHint = tr('歌曲已暂停(MV 播放时不会叠音), 要接着听请点底部播放条的播放键');
 
   @override
   void initState() {
@@ -152,7 +153,7 @@ class _MvPageState extends State<MvPage> with WidgetsBindingObserver {
       final u = await _loadUrl(widget.mvId, 0);
       final url = u.url;
       if (url == null || url.isEmpty) {
-        throw Exception('该 MV 无可播放链接(可能需要 VIP 或已下架)');
+        throw Exception(tr('该 MV 无可播放链接(可能需要 VIP 或已下架)'));
       }
       // U-04: MV 是第二个音源 —— 起播前先让歌曲让路(只有真在播才暂停, 见 mvDuckPlan)。
       // 这一层管"听感顺滑"; 原生侧 MvPlayerActivity 的音频焦点是"无论如何不叠音"的兜底。
@@ -170,8 +171,10 @@ class _MvPageState extends State<MvPage> with WidgetsBindingObserver {
       }
       if (mounted) {
         setState(
-          () =>
-              _startError = '播放失败: ${describeError(e)}\n(直链约 1 小时过期, 可返回重进重试)',
+          () => _startError = trArgs(
+            '播放失败: {0}\n(直链约 1 小时过期, 可返回重进重试)',
+            <Object?>[describeError(e)],
+          ),
         );
       }
     } finally {
@@ -188,7 +191,7 @@ class _MvPageState extends State<MvPage> with WidgetsBindingObserver {
         // 收敛: 四态(加载/错误/空/数据)统一到 async_view.dart, 原来这里手写
         // FutureBuilder; 重试与首载现在走同一条 load(内部套 retryNetwork)。
         load: () => _loadDetail(widget.mvId),
-        emptyText: '没有取到 MV 详情',
+        emptyText: tr('没有取到 MV 详情'),
         // 整页错误/加载视觉沿用改前: 全尺寸 LoadingView + 居中 FullError,
         // 而不是区块级的行内四态(MV 页整页只有这一块内容)。
         loadingBuilder: (_) => const LoadingView(),
@@ -217,10 +220,12 @@ class _MvPageState extends State<MvPage> with WidgetsBindingObserver {
                 [
                   if (d.artistName.isNotEmpty) d.artistName,
                   // 播放量按量级显示(1234567 → 123w+), 不把 BigInt 原样铺出来
-                  '播放 ${formatCountMagnitude(d.playCount.toInt())}',
+                  trArgs('播放 {0}', <Object?>[
+                    formatCountMagnitude(d.playCount.toInt()),
+                  ]),
                   if (d.publishTime.isNotEmpty) d.publishTime,
                   formatDurationMs(d.durationMs),
-                  if (d.maxBr > 0) '最高 ${d.maxBr}P',
+                  if (d.maxBr > 0) trArgs('最高 {0}P', <Object?>[d.maxBr]),
                 ].join(' · '),
                 style: theme.textTheme.labelMedium?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
@@ -238,16 +243,16 @@ class _MvPageState extends State<MvPage> with WidgetsBindingObserver {
                 ),
                 label: Text(
                   _starting
-                      ? '正在取链…'
+                      ? tr('正在取链…')
                       : _android
-                      ? '播放'
-                      : '用系统播放器打开(桌面无内嵌视频)',
+                      ? tr('播放')
+                      : tr('用系统播放器打开(桌面无内嵌视频)'),
                 ),
               ),
               if (!_android) ...[
                 const SizedBox(height: 8),
                 Text(
-                  '桌面端没有内嵌视频播放能力, 将用系统默认播放器/浏览器打开 MV 直链。',
+                  tr('桌面端没有内嵌视频播放能力, 将用系统默认播放器/浏览器打开 MV 直链。'),
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

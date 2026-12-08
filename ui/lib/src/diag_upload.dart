@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'i18n/i18n.dart';
+
 /// 匿名诊断一键上传: POST 到 Worker(自建服务器不存在, token 只在 Worker)。
 ///
 /// 为什么是"传给一个 Worker"而不是直连 GitHub: 建 Issue 要写权限 token,
@@ -52,13 +54,17 @@ class DiagUploader {
   Future<DiagUploadResult> _send(Map<String, Object?> body) async {
     if (endpoint.trim().isEmpty) {
       // 未配置属于"产品上还没开这个功能", 不该被当成可重试故障
-      throw DiagUploadError('not_configured', '未配置诊断上传端点', retryable: false);
+      throw DiagUploadError(
+        'not_configured',
+        tr('未配置诊断上传端点'),
+        retryable: false,
+      );
     }
     final uri = Uri.tryParse(endpoint.trim());
     if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
       throw DiagUploadError(
         'bad_endpoint',
-        '端点地址不合法: $endpoint',
+        trArgs('端点地址不合法: {0}', <Object?>[endpoint]),
         retryable: false,
       );
     }
@@ -87,16 +93,20 @@ class DiagUploader {
     } on TimeoutException {
       throw DiagUploadError(
         'timeout',
-        '上传超时(${timeout.inMilliseconds}ms)',
+        trArgs('上传超时({0}ms)', <Object?>[timeout.inMilliseconds]),
         retryable: true,
       );
     } on SocketException catch (e) {
       // DNS 失败/连接被重置/代理阻断都走这里, 属于"可能下次就好"
-      throw DiagUploadError('network', '网络错误: ${e.message}', retryable: true);
+      throw DiagUploadError(
+        'network',
+        trArgs('网络错误: {0}', <Object?>[e.message]),
+        retryable: true,
+      );
     } on HttpException catch (e) {
       throw DiagUploadError(
         'network',
-        'HTTP 异常: ${e.message}',
+        trArgs('HTTP 异常: {0}', <Object?>[e.message]),
         retryable: true,
       );
     } finally {
@@ -129,7 +139,7 @@ class DiagUploader {
       // 200 但形状不对: 服务端版本/契约不一致, 重试无益
       throw DiagUploadError(
         'bad_response',
-        '服务端返回不是 {ok:true,number,url}: $text',
+        trArgs('服务端返回不是 {ok:true,number,url}: {0}', <Object?>[text]),
         retryable: false,
       );
     }

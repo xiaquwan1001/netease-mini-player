@@ -28,6 +28,7 @@ import '../state_views.dart';
 import '../toast.dart';
 import 'user_list_page.dart';
 import '../wheel_refresh.dart';
+import '../i18n/i18n.dart';
 
 /// 他人主页: 与艺人页共用 [ProfileScaffold] 骨架(横幅 + 身份卡 + 统计 chip +
 /// 分区 + pinned TabBar), 内容分 tab: 歌单 / 关注(有才显示) / 粉丝(有才显示).
@@ -225,7 +226,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
   Future<void> _openPlaylist(rust.Playlist playlist) async {
     // 播放能力统一走 PlaybackBridge(单入口); 未绑定时歌单只展示不可播
     if (!PlaybackBridge.instance.canPlaySongs) {
-      showToast(context, '当前页面不支持播放');
+      showToast(context, tr('当前页面不支持播放'));
       return;
     }
     await showPlaylistDetail(
@@ -259,7 +260,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
   String get _nickname {
     final d = _detail;
     if (d != null && d.nickname.isNotEmpty) return d.nickname;
-    return widget.fallbackNickname ?? '用户';
+    return widget.fallbackNickname ?? tr('用户');
   }
 
   @override
@@ -323,12 +324,16 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
       // 数字口径与艺人页同一套(万/亿一位小数): 之前是「关注 1234567」原样铺出.
       ProfileStatChip(
         icon: Icons.people_outline,
-        label: '关注 ${formatFanCount(d?.follows ?? BigInt.zero)}',
+        label: trArgs('关注 {0}', <Object?>[
+          formatFanCount(d?.follows ?? BigInt.zero),
+        ]),
         onTap: () => _openRelationship(fans: false),
       ),
       ProfileStatChip(
         icon: Icons.person_outline,
-        label: '粉丝 ${formatFanCount(d?.followeds ?? BigInt.zero)}',
+        label: trArgs('粉丝 {0}', <Object?>[
+          formatFanCount(d?.followeds ?? BigInt.zero),
+        ]),
         onTap: () => _openRelationship(fans: true),
       ),
       if (level > BigInt.zero)
@@ -339,7 +344,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
       if (artistId != null)
         ProfileStatChip(
           icon: Icons.mic_none,
-          label: '歌手页',
+          label: tr('歌手页'),
           onTap: () => ArtistNav.open(context, artistId, name: nickname),
         ),
     ];
@@ -376,15 +381,18 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
   List<ProfileTabSpec> _tabSpecs() {
     final liked = _likedPlaylist;
     return [
-      ProfileTabSpec('动态', builder: _eventsTab),
+      ProfileTabSpec(tr('动态'), builder: _eventsTab),
       if (liked != null)
-        ProfileTabSpec('我喜欢', builder: (context) => _likedTab(context, liked)),
+        ProfileTabSpec(
+          tr('我喜欢'),
+          builder: (context) => _likedTab(context, liked),
+        ),
       // 常听: 与他人主页的其它栏一样**恒在**(未登录时栏内给「登录后可见」)。
       // 上游对匿名请求只回 200 + 空数组, 所以不能靠"有没有数据"决定这一栏在不在。
-      ProfileTabSpec('常听', builder: _rankingTab),
+      ProfileTabSpec(tr('常听'), builder: _rankingTab),
       // 歌单栏在资料加载完成后恒在(空时由 tab 内给空态): 「没有公开歌单」本身
       // 是有用信息, 而不是"没有这条数据"。
-      if (_playlists != null) ProfileTabSpec('歌单', builder: _playlistsTab),
+      if (_playlists != null) ProfileTabSpec(tr('歌单'), builder: _playlistsTab),
     ];
   }
 
@@ -413,7 +421,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
       header: Row(
         children: [
           Text(
-            '共 ${liked.trackCount} 首',
+            trArgs('共 {0} 首', <Object?>[liked.trackCount]),
             style: theme.textTheme.labelMedium?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -422,7 +430,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
           TextButton.icon(
             onPressed: () => _openPlaylist(liked),
             icon: const Icon(Icons.queue_music, size: 18),
-            label: const Text('查看全部'),
+            label: Text(tr('查看全部')),
           ),
         ],
       ),
@@ -441,7 +449,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
         return await raw(period);
       } catch (e) {
         if (isNetworkError(e)) rethrow;
-        return const <rust.PlayRankEntryDto>[];
+        return <rust.PlayRankEntryDto>[];
       }
     };
   }
@@ -462,11 +470,11 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
     if (!_loggedIn) {
       return ListView(
         padding: EdgeInsets.fromLTRB(kPagePadding, 24, kPagePadding, bottom),
-        children: const [
+        children: [
           EmptyView(
             icon: Icons.lock_outline,
-            title: '登录后可见',
-            hint: '听歌排行需要登录: 登录后能看到 Ta 最近常听的歌',
+            title: tr('登录后可见'),
+            hint: tr('听歌排行需要登录: 登录后能看到 Ta 最近常听的歌'),
           ),
         ],
       );
@@ -481,9 +489,9 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
           // 预览 20 条: 5 条会让人以为 Ta 只听过这么几首(反馈 4)
           previewLimit: 20,
           // 官方页面上的原话是「所有时间 / 最近一周」(「我的」页沿用总排行/当周)
-          periods: const [('all', '所有时间'), ('week', '最近一周')],
+          periods: [('all', tr('所有时间')), ('week', tr('最近一周'))],
           // 别人的页面不能说"登录后听几首歌就有了"
-          emptyText: 'Ta 还没有公开的听歌记录',
+          emptyText: tr('Ta 还没有公开的听歌记录'),
           onOpenAll: () => showPlayRanking(context, load: load),
         ),
       ],
@@ -502,18 +510,18 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
       );
     }
     if (lists == null) {
-      return const LoadingView(message: '正在加载歌单…');
+      return LoadingView(message: tr('正在加载歌单…'));
     }
     if (lists.isEmpty) {
       return RefreshIndicator(
         onRefresh: _reload,
         child: ListView(
           padding: EdgeInsets.fromLTRB(kPagePadding, 24, kPagePadding, bottom),
-          children: const [
+          children: [
             EmptyView(
               icon: Icons.queue_music,
-              title: '没有公开歌单',
-              hint: '对方可能没建过歌单, 或歌单都设为私密',
+              title: tr('没有公开歌单'),
+              hint: tr('对方可能没建过歌单, 或歌单都设为私密'),
             ),
           ],
         ),
@@ -529,10 +537,10 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
           Padding(
             padding: const EdgeInsets.only(right: kPagePadding),
             child: SectionHeader(
-              title: 'TA 的歌单',
+              title: tr('TA 的歌单'),
               icon: Icons.queue_music_outlined,
               trailing: Text(
-                '${lists.length} 个',
+                trArgs('{0} 个', <Object?>[lists.length]),
                 style: theme.textTheme.labelMedium?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -547,7 +555,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
                 CoverCard(
                   coverUrl: p.coverUrl,
                   title: p.name,
-                  subtitle: '${p.trackCount} 首',
+                  subtitle: trArgs('{0} 首', <Object?>[p.trackCount]),
                   onTap: () => _openPlaylist(p),
                 ),
             ],
@@ -594,16 +602,16 @@ class _LikedPreview extends StatelessWidget {
         header,
         AsyncView<List<rust.SongDto>>(
           load: _loadSongs,
-          emptyText: '还没有喜欢的歌曲',
+          emptyText: tr('还没有喜欢的歌曲'),
           builder: (context, all, reload) {
             final songs = all.length > maxItems
                 ? all.sublist(0, maxItems)
                 : all;
             if (songs.isEmpty) {
-              return const EmptyView(
+              return EmptyView(
                 icon: Icons.favorite_border,
-                title: '还没有喜欢的歌曲',
-                hint: '对方可能把「我喜欢的音乐」设为私密',
+                title: tr('还没有喜欢的歌曲'),
+                hint: tr('对方可能把「我喜欢的音乐」设为私密'),
               );
             }
             return Column(
@@ -650,7 +658,7 @@ class _RefreshableEventsState extends State<_RefreshableEvents> {
   /// 用新页**整体替换** —— 而"最新页"(lastTime=-1)常常只回 1 条, 于是列表从
   /// 3 条掉到 1 条(用户 2026-11-18: "歌手个人空间展示三条, 下拉刷新只有一条")。
   /// 现在每次取数都按 id 并进这份快照: 新内容进得来, 已展示的不消失。
-  List<rust.FeedEventDto> _kept = const <rust.FeedEventDto>[];
+  List<rust.FeedEventDto> _kept = <rust.FeedEventDto>[];
 
   Future<List<rust.FeedEventDto>> _loadMerged() async {
     final latest = await widget.load();
@@ -667,14 +675,14 @@ class _RefreshableEventsState extends State<_RefreshableEvents> {
         onRefresh: () async => setState(() => _generation += 1),
         // AlwaysScrollable: 只有一两张卡(或空态)时也要能下拉
         child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
+          physics: AlwaysScrollableScrollPhysics(),
           padding: widget.padding,
           children: [
             UserEventsList(
               key: ValueKey('user-events-$_generation'),
               load: _loadMerged,
               onOpenUrl: widget.onOpenUrl,
-              emptyText: 'TA 还没有发布动态',
+              emptyText: tr('TA 还没有发布动态'),
             ),
           ],
         ),
@@ -760,9 +768,12 @@ class _EventSummaryCard extends StatelessWidget {
   }
 
   String get _counts => [
-    if (event.likedCount > BigInt.zero) '赞 ${event.likedCount}',
-    if (event.commentCount > BigInt.zero) '评论 ${event.commentCount}',
-    if (event.shareCount > BigInt.zero) '转发 ${event.shareCount}',
+    if (event.likedCount > BigInt.zero)
+      trArgs('赞 {0}', <Object?>[event.likedCount]),
+    if (event.commentCount > BigInt.zero)
+      trArgs('评论 {0}', <Object?>[event.commentCount]),
+    if (event.shareCount > BigInt.zero)
+      trArgs('转发 {0}', <Object?>[event.shareCount]),
   ].join(' · ');
 
   Future<void> _openDetail(BuildContext context) => showFeedDetail(
@@ -797,7 +808,7 @@ class _EventSummaryCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    feedKindLabels[event.kind] ?? '动态',
+                    feedKindLabels[event.kind] ?? tr('动态'),
                     style: theme.textTheme.labelMedium?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),

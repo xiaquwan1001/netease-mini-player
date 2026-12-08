@@ -6,6 +6,7 @@ import 'app_settings.dart';
 import 'app_sheet.dart';
 import 'cover_art.dart';
 import 'sheet_header.dart';
+import 'i18n/i18n.dart';
 
 /// 档位预览用的真实 CDN 封面(取自用户自己的歌单封面, 官方 CDN 直链).
 /// 只在设置页里作对比样本; 换一张也不影响功能。
@@ -29,9 +30,9 @@ Future<void> showCoverQualitySheet(BuildContext context) {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const SheetHeader(
-              title: '封面与图片清晰度',
-              subtitle: '按「显示尺寸 x 设备像素比 x 档位」向 CDN 取缩略图; 全屏看图与保存始终用原图。',
+            SheetHeader(
+              title: tr('封面与图片清晰度'),
+              subtitle: tr('按「显示尺寸 x 设备像素比 x 档位」向 CDN 取缩略图; 全屏看图与保存始终用原图。'),
             ),
             for (final tier in CoverQuality.values)
               _tierRow(

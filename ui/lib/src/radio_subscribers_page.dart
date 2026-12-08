@@ -5,6 +5,7 @@ import 'net_retry.dart';
 import 'paged_list_view.dart';
 import 'rust/api_all.dart' as rust;
 import 'user_page.dart';
+import 'i18n/i18n.dart';
 
 /// 订阅者/听众列表加载器(测试用 mock). timeMs 是分页游标(上一页最后一条的
 /// subscribeTimeMs, 首屏传 -1). 注意: 当前 FFI radioSubscribers 只有
@@ -85,7 +86,9 @@ class _RadioSubscribersPageState extends State<RadioSubscribersPage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.radioName.isEmpty ? '听众' : '「${widget.radioName}」的听众',
+          widget.radioName.isEmpty
+              ? tr('听众')
+              : trArgs('「{0}」的听众', <Object?>[widget.radioName]),
           // 只有 ellipsis 没有 maxLines 会先换行再省略: 电台名较长时 AppBar 标题
           // 逐字竖排, 标题栏被撑高.
           maxLines: 1,
@@ -108,7 +111,7 @@ class _RadioSubscribersPageState extends State<RadioSubscribersPage> {
                 color: Theme.of(context).colorScheme.outline,
               ),
               const SizedBox(height: 12),
-              const Text('还没有听众'),
+              Text(tr('还没有听众')),
             ],
           ),
         ),
@@ -136,7 +139,7 @@ class _SubscriberRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final subtitle = subscriber.signature.trim().isEmpty
-        ? '暂无简介'
+        ? tr('暂无简介')
         : subscriber.signature.trim();
     return ListTile(
       // token-ok: 父容器(外层 ListView)已做 kPagePadding(12) 水平内缩,

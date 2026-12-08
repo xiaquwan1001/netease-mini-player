@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app_sheet.dart';
+import '../i18n/i18n.dart';
 
 /// 歌单管理弹层(歌单详情页 "..." 菜单用): 只负责弹窗与输入收集,
 /// 网络请求留在页面里做, 弹层本身不吞错误.
@@ -16,32 +17,32 @@ Future<({String name, String desc})?> showEditPlaylistInfoSheet(
   final save = await showAppDialog<bool>(
     context,
     builder: (dialogContext) => AlertDialog(
-      title: const Text('编辑歌单信息'),
+      title: Text(tr('编辑歌单信息')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           TextField(
             controller: nameCtrl,
             maxLength: 40,
-            decoration: const InputDecoration(labelText: '名称'),
+            decoration: InputDecoration(labelText: tr('名称')),
           ),
           TextField(
             controller: descCtrl,
             maxLines: 4,
             minLines: 2,
             maxLength: 300,
-            decoration: const InputDecoration(labelText: '简介'),
+            decoration: InputDecoration(labelText: tr('简介')),
           ),
         ],
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('保存'),
+          child: Text(tr('保存')),
         ),
       ],
     ),
@@ -59,16 +60,16 @@ Future<bool> confirmDeletePlaylist(BuildContext context, String name) async {
   final ok = await showAppDialog<bool>(
     context,
     builder: (dialogContext) => AlertDialog(
-      title: const Text('删除歌单'),
-      content: Text('确定删除《$name》? 删除后无法恢复。'),
+      title: Text(tr('删除歌单')),
+      content: Text(trArgs('确定删除《{0}》? 删除后无法恢复。', <Object?>[name])),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('删除'),
+          child: Text(tr('删除')),
         ),
       ],
     ),
@@ -81,16 +82,16 @@ Future<bool> confirmRemoveTrack(BuildContext context, String songName) async {
   final ok = await showAppDialog<bool>(
     context,
     builder: (dialogContext) => AlertDialog(
-      title: const Text('移出歌单'),
-      content: Text('把《$songName》移出这个歌单?'),
+      title: Text(tr('移出歌单')),
+      content: Text(trArgs('把《{0}》移出这个歌单?', <Object?>[songName])),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('移出'),
+          child: Text(tr('移出')),
         ),
       ],
     ),

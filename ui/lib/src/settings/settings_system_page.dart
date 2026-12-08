@@ -8,6 +8,7 @@ import '../platform_is.dart' show isAndroidPlatform;
 import '../section_header.dart';
 import '../toast.dart';
 import 'settings_tiles.dart';
+import '../i18n/i18n.dart';
 
 /// 设置二级页: 通知与系统(窗口关闭行为 / 通知权限 / 搜索交互 / 自动更新).
 ///
@@ -31,7 +32,7 @@ class SystemSettingsPage extends StatelessWidget {
       isAndroid: isAndroidPlatform,
     );
     return SettingsPageList(
-      title: '通知与系统',
+      title: tr('通知与系统'),
       // 本页写的是平台/搜索/更新三个域; 拖动音量或改外观不该重建这张列表。
       domains: const {
         AppSettingsDomain.platform,
@@ -40,7 +41,7 @@ class SystemSettingsPage extends StatelessWidget {
       },
       children: (context) => [
         if (showCloseBehavior) ...[
-          const SectionTitle('窗口', icon: Icons.desktop_windows_outlined),
+          SectionTitle(tr('窗口'), icon: Icons.desktop_windows_outlined),
           Card(
             margin: EdgeInsets.zero,
             child: _CloseBehaviorTile(settings: settings),
@@ -50,20 +51,20 @@ class SystemSettingsPage extends StatelessWidget {
         // 通知权限只在 Android 有运行时开关(且 13+ 才需要允许); 其它平台没有
         // 「通知被拒绝」这个状态, 不给假行。
         if (isAndroidPlatform) ...[
-          const SectionTitle('通知', icon: Icons.notifications_outlined),
+          SectionTitle(tr('通知'), icon: Icons.notifications_outlined),
           const Card(
             margin: EdgeInsets.zero,
             child: _NotificationPermissionTile(),
           ),
           const SizedBox(height: 16),
         ],
-        const SectionTitle('搜索', icon: Icons.search),
+        SectionTitle(tr('搜索'), icon: Icons.search),
         Card(
           margin: EdgeInsets.zero,
           child: SwitchListTile(
             secondary: const Icon(Icons.manage_search_outlined),
-            title: const Text('切到搜索时清空上次结果'),
-            subtitle: const Text('关闭后, 底部切回搜索仍保留上一次的关键词与结果'),
+            title: Text(tr('切到搜索时清空上次结果')),
+            subtitle: Text(tr('关闭后, 底部切回搜索仍保留上一次的关键词与结果')),
             value: settings.clearSearchOnTabSwitch,
             onChanged: (value) {
               settings.update(clearSearchOnTabSwitch: value);
@@ -71,14 +72,16 @@ class SystemSettingsPage extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        const SectionTitle('更新', icon: Icons.system_update_outlined),
+        SectionTitle(tr('更新'), icon: Icons.system_update_outlined),
         Card(
           margin: EdgeInsets.zero,
           child: ListTile(
             leading: const Icon(Icons.system_update_outlined),
-            title: const Text('自动检查更新'),
+            title: Text(tr('自动检查更新')),
             subtitle: Text(
-              '${settings.updateCheckInterval.label} · 发现新版本时弹窗提示',
+              trArgs('{0} · 发现新版本时弹窗提示', <Object?>[
+                settings.updateCheckInterval.label,
+              ]),
             ),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => showUpdateIntervalSheet(context),
@@ -174,20 +177,20 @@ class _NotificationPermissionTileState
   Widget build(BuildContext context) {
     final granted = _granted;
     final subtitle = switch (granted) {
-      null => '正在读取…',
-      true => '已开启 · 播放时通知栏会显示封面与播放控制',
-      false => '被拒绝 · 通知栏不会显示播放控制, 需要在系统设置里重新允许',
+      null => tr('正在读取…'),
+      true => tr('已开启 · 播放时通知栏会显示封面与播放控制'),
+      false => tr('被拒绝 · 通知栏不会显示播放控制, 需要在系统设置里重新允许'),
     };
     return ListTile(
       key: const Key('notificationPermissionTile'),
       leading: const Icon(Icons.notifications_outlined),
-      title: const Text('通知权限'),
+      title: Text(tr('通知权限')),
       subtitle: Text(subtitle),
       trailing: granted == false
           ? TextButton(
               key: const Key('openNotificationSettings'),
               onPressed: openAndroidNotificationSettings,
-              child: const Text('去系统设置'),
+              child: Text(tr('去系统设置')),
             )
           : null,
     );
@@ -230,20 +233,20 @@ class _CloseBehaviorTile extends StatelessWidget {
         );
         if (!linux) {
           return ListTile(
-            leading: const Icon(Icons.close_fullscreen_outlined),
-            title: const Text('关闭主窗口时'),
+            leading: Icon(Icons.close_fullscreen_outlined),
+            title: Text(tr('关闭主窗口时')),
             subtitle: Text(subtitle),
           );
         }
         return SegmentedSettingTile<CloseBehavior>(
           icon: Icons.close_fullscreen_outlined,
-          title: '关闭主窗口时',
+          title: tr('关闭主窗口时'),
           subtitle: subtitle,
-          segments: const [
-            ButtonSegment(value: CloseBehavior.quit, label: Text('直接退出')),
+          segments: [
+            ButtonSegment(value: CloseBehavior.quit, label: Text(tr('直接退出'))),
             ButtonSegment(
               value: CloseBehavior.minimizeToTray,
-              label: Text('最小化到托盘'),
+              label: Text(tr('最小化到托盘')),
             ),
           ],
           selected: settings.closeBehavior,
@@ -251,7 +254,7 @@ class _CloseBehaviorTile extends StatelessWidget {
             settings.update(closeBehavior: value);
             // 选了托盘但这台机器没有托盘宿主: 当场说清会降级, 别让用户以为成功了
             if (value == CloseBehavior.minimizeToTray && trayStatus.degraded) {
-              showToast(context, '当前桌面没有托盘, 关闭窗口将最小化到任务栏');
+              showToast(context, tr('当前桌面没有托盘, 关闭窗口将最小化到任务栏'));
             }
           },
         );
@@ -273,10 +276,10 @@ Future<void> showUpdateIntervalSheet(BuildContext context) async {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Padding(
+          Padding(
             padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Text(
-              '自动检查更新',
+              tr('自动检查更新'),
               style: TextStyle(fontWeight: FontWeight.w600),
             ),
           ),

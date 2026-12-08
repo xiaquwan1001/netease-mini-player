@@ -9,6 +9,7 @@ library;
 import 'audio_tuning.dart' show validateEqProfile;
 import 'eq_profile.dart';
 import 'rust/api_all.dart' as rust;
+import 'i18n/i18n.dart';
 
 /// 一次导入校验的结果。
 class EqImportCheck {
@@ -37,12 +38,12 @@ Future<EqImportCheck> checkEqImportText(
   EqProfileValidator validate = validateEqProfile,
 }) async {
   final trimmed = text.trim();
-  if (trimmed.isEmpty) return const EqImportCheck.failed('请输入曲线文本');
+  if (trimmed.isEmpty) return EqImportCheck.failed(tr('请输入曲线文本'));
   try {
     return EqImportCheck.passed(await validate(trimmed));
   } on rust.FfiError catch (e) {
     final detail = e.detail.trim();
-    return EqImportCheck.failed(detail.isEmpty ? '曲线无法解析' : detail);
+    return EqImportCheck.failed(detail.isEmpty ? tr('曲线无法解析') : detail);
   } catch (_) {
     // 没加载 cdylib(纯 Dart 测试环境/平台不支持 FFI): 用同一套规则的 Dart 解析兜底
     try {

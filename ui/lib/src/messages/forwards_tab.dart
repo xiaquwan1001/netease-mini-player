@@ -7,6 +7,7 @@ import '../rust/api_all.dart' as rust;
 import '../state_views.dart';
 import 'message_shared.dart' show MessageUserRow, relativeTime;
 import 'message_types.dart';
+import '../i18n/i18n.dart';
 
 // ---------------- @我 ----------------
 
@@ -21,10 +22,10 @@ class ForwardsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     return AsyncView<List<rust.ForwardItem>>(
       load: load,
-      emptyText: '还没有@我',
+      emptyText: tr('还没有@我'),
       loadingBuilder: (_) => const LoadingView(),
       emptyBuilder: (_) =>
-          const EmptyView(icon: Icons.alternate_email, title: '还没有@我'),
+          EmptyView(icon: Icons.alternate_email, title: tr('还没有@我')),
       // 页签级错误保持改造前的一行式(文案走 friendlyError, 右侧重试)
       errorBuilder: (_, error, retry) => Padding(
         padding: const EdgeInsets.all(16),
@@ -39,7 +40,7 @@ class ForwardsTab extends StatelessWidget {
           final nickname = f.nickname;
           final comment = f.comment ?? '';
           final actor = (nickname == null || nickname.isEmpty)
-              ? '云音乐用户'
+              ? tr('云音乐用户')
               : nickname;
           return MessageUserRow(
             userId: f.userId ?? BigInt.zero,

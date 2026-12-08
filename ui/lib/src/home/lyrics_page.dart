@@ -12,6 +12,7 @@ import '../song_actions.dart';
 import '../word_lyric_view.dart';
 import 'account_actions.dart';
 import 'lyric_controller.dart';
+import '../i18n/i18n.dart';
 
 /// 深色封面渐变上的前景色(标题/图标)。
 ///
@@ -141,20 +142,20 @@ class HomeLyricsPage {
       title: MarqueeText(
         lyric.visible
             ? (lyric.selecting
-                  ? '已选 ${lyric.selected.length} 句'
-                  : (current?.name ?? '歌词'))
-            : (account.libraryTitle ?? '轻音 MiniNCM'),
+                  ? trArgs('已选 {0} 句', <Object?>[lyric.selected.length])
+                  : (current?.name ?? tr('歌词')))
+            : (account.libraryTitle ?? tr('轻音 MiniNCM')),
       ),
       leading: lyric.visible
           ? IconButton(
               icon: const Icon(Icons.expand_more),
-              tooltip: '收起歌词',
+              tooltip: tr('收起歌词'),
               onPressed: lyric.toggle,
             )
           : (account.libraryOpen
                 ? IconButton(
                     icon: const Icon(Icons.arrow_back),
-                    tooltip: '返回搜索',
+                    tooltip: tr('返回搜索'),
                     onPressed: account.leaveLibrary,
                   )
                 : null),
@@ -164,12 +165,12 @@ class HomeLyricsPage {
           if (lyric.selecting) ...[
             IconButton(
               icon: const Icon(Icons.share),
-              tooltip: '分享所选歌词',
+              tooltip: tr('分享所选歌词'),
               onPressed: shareSelectedLyrics,
             ),
             IconButton(
               icon: const Icon(Icons.close),
-              tooltip: '取消选择',
+              tooltip: tr('取消选择'),
               onPressed: lyric.clearSelection,
             ),
           ] else ...[
@@ -184,7 +185,7 @@ class HomeLyricsPage {
               ),
             IconButton(
               icon: const Icon(Icons.share),
-              tooltip: '分享这首歌',
+              tooltip: tr('分享这首歌'),
               onPressed: () => shareSong(),
             ),
           ],
@@ -194,7 +195,7 @@ class HomeLyricsPage {
           TextButton.icon(
             onPressed: account.login,
             icon: const Icon(Icons.login, size: 18),
-            label: const Text('登录'),
+            label: Text(tr('登录')),
           ),
       ],
     );
@@ -251,7 +252,7 @@ class HomeLyricsPage {
         ),
       );
     } else if (lyric.lines.isEmpty) {
-      body = const Center(child: Text('暂无歌词'));
+      body = Center(child: Text(tr('暂无歌词')));
     } else {
       body = TimedLyricView(
         lines: lyric.lines,
@@ -321,8 +322,8 @@ class HomeLyricsPage {
                         if (lyric.hasTranslation)
                           IconButton.filledTonal(
                             tooltip: AppSettings.instance.lyricTranslation
-                                ? '关闭翻译'
-                                : '显示翻译',
+                                ? tr('关闭翻译')
+                                : tr('显示翻译'),
                             icon: Icon(
                               Icons.translate,
                               size: 20,
@@ -334,7 +335,7 @@ class HomeLyricsPage {
                           ),
                         if (lyric.hasTranslation) const SizedBox(height: 8),
                         IconButton.filledTonal(
-                          tooltip: '定位到当前歌词',
+                          tooltip: tr('定位到当前歌词'),
                           icon: const Icon(Icons.my_location, size: 20),
                           onPressed: lyric.locateCurrent,
                         ),

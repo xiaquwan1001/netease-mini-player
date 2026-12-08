@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import 'platform_is.dart' show usesDefaultTargetPlatformAndroid;
+import 'i18n/i18n.dart';
 
 /// 把图片字节保存到系统图库/图片目录, 返回保存位置(给用户看的文案用).
 ///
@@ -27,7 +28,7 @@ Future<String> saveImageBytes(
       'bytes': bytes,
       'filename': filename,
     });
-    return saved ?? '系统图库';
+    return saved ?? tr('系统图库');
   }
   final env = Platform.environment;
   final home = Platform.isWindows

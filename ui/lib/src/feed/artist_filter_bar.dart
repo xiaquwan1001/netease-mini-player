@@ -135,7 +135,7 @@ class _ArtistFilterBar extends StatelessWidget {
             ),
             children: [
               _AuthorChip(
-                label: '全部',
+                label: tr('全部'),
                 avatarUrl: null,
                 icon: Icons.all_inclusive,
                 selected: selected == null,
@@ -152,7 +152,9 @@ class _ArtistFilterBar extends StatelessWidget {
                 ),
               // 末尾固定一个"进入全部": 浏览所有艺人(本页 + 已关注)
               _AuthorChip(
-                label: totalAuthors > count ? '进入全部($totalAuthors)' : '进入全部',
+                label: totalAuthors > count
+                    ? trArgs('进入全部({0})', <Object?>[totalAuthors])
+                    : tr('进入全部'),
                 avatarUrl: null,
                 icon: Icons.grid_view,
                 selected: false,
@@ -337,9 +339,11 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SheetHeader(
-            title: '全部艺人',
+            title: tr('全部艺人'),
             trailing: Text(
-              '共 ${widget.authors.length + others.length} 位',
+              trArgs('共 {0} 位', <Object?>[
+                widget.authors.length + others.length,
+              ]),
               style: theme.textTheme.labelSmall?.copyWith(
                 color: scheme.outline,
               ),
@@ -355,22 +359,22 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
                   leading: const CircleAvatar(
                     child: Icon(Icons.all_inclusive, size: 18),
                   ),
-                  title: const Text('全部动态'),
-                  subtitle: const Text('不按艺人筛选'),
+                  title: Text(tr('全部动态')),
+                  subtitle: Text(tr('不按艺人筛选')),
                   trailing: widget.selected == null
                       ? Icon(Icons.check, color: scheme.primary)
                       : null,
                   // 回传作者快照(userId == 0 = 全部动态), 见 [_ArtistFilterBar.onSelected]
                   onTap: () =>
                       Navigator.of(context)
-                          .pop(_Author(userId: BigInt.zero, name: '全部动态')),
+                          .pop(_Author(userId: BigInt.zero, name: tr('全部动态'))),
                 ),
                 const Divider(height: 1),
                 if (widget.authors.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                     child: Text(
-                      '本页动态 · 按互动频率排序',
+                      tr('本页动态 · 按互动频率排序'),
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: scheme.outline,
                       ),
@@ -404,7 +408,7 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
                     child: Text(
-                      '已关注 · 本页暂无动态',
+                      tr('已关注 · 本页暂无动态'),
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: scheme.outline,
                       ),
@@ -422,7 +426,7 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      subtitle: const Text('暂无动态'),
+                      subtitle: Text(tr('暂无动态')),
                       trailing: widget.selected == a.id
                           ? Icon(Icons.check, color: scheme.primary)
                           : null,

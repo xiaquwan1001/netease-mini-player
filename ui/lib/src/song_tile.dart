@@ -10,6 +10,7 @@ import 'now_playing.dart';
 import 'platform_is.dart' show isAndroidPlatform;
 import 'rust/api_all.dart' as rust;
 import 'song_actions.dart';
+import 'i18n/i18n.dart';
 
 /// 歌曲行的布局口径(两条既有排版臂, 二选一):
 ///
@@ -73,7 +74,7 @@ class PaidBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
-        '付费',
+        tr('付费'),
         style: TextStyle(
           fontSize: 10,
           height: 1.2,
@@ -100,7 +101,7 @@ class UnplayableBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
-        '无版权',
+        tr('无版权'),
         style: TextStyle(
           fontSize: 10,
           height: 1.2,
@@ -505,7 +506,7 @@ class SongRow extends StatelessWidget {
 
   /// 红心: 命中区 40x48dp(高仍 48 便于点按, 宽度让给歌名), 与各页原口径一致。
   Widget _likeButton(ColorScheme scheme) => IconButton(
-    tooltip: liked ? '取消喜欢' : '喜欢',
+    tooltip: liked ? tr('取消喜欢') : tr('喜欢'),
     iconSize: 20,
     padding: EdgeInsets.zero,
     // tapTargetSize 默认 padded 会强行把命中区撑到 48x48(压掉 constraints),
@@ -522,7 +523,7 @@ class SongRow extends StatelessWidget {
 
   /// 行尾"..."(页面自带面板的形态; 统一菜单走 [SongOverflowButton])
   Widget _moreButton() => IconButton(
-    tooltip: '更多操作',
+    tooltip: tr('更多操作'),
     iconSize: 20,
     padding: EdgeInsets.zero,
     style: const ButtonStyle(tapTargetSize: MaterialTapTargetSize.shrinkWrap),

@@ -9,6 +9,8 @@
 /// - [relativeTime]: 相对时间(刚刚/n 分钟前/n 小时前/n 天前/超 30 天退回 [formatDateYmd]).
 library;
 
+import 'i18n/i18n.dart';
+
 /// 毫秒时长 → `mm:ss`, 超过(含)一小时用 `h:mm:ss`.
 ///
 /// 这是 `detail_page` / `artist_page` / `radio_explore_page` /
@@ -69,7 +71,7 @@ String formatCountMagnitude(int n) {
   if (n < 1000) return '$n';
   if (n < 10000) return '${n ~/ 1000}k+';
   if (n < 100000000) return '${n ~/ 10000}w+';
-  return '${n ~/ 100000000}亿+';
+  return trArgs('{0}亿+', <Object?>[n ~/ 100000000]);
 }
 
 /// 粉丝 / 关注数文案: 万以下原样, 万/亿 一位小数(1922.7万 / 1.9亿).
@@ -79,8 +81,8 @@ String formatCountMagnitude(int n) {
 String formatFanCount(BigInt n) {
   final v = n.toInt();
   if (v < 10000) return '$v';
-  if (v < 100000000) return formatOneDecimal(v / 10000, '万');
-  return formatOneDecimal(v / 100000000, '亿');
+  if (v < 100000000) return formatOneDecimal(v / 10000, tr('万'));
+  return formatOneDecimal(v / 100000000, tr('亿'));
 }
 
 /// 毫秒时间戳 → `yyyy-MM-dd`(本地时区).
@@ -106,9 +108,9 @@ String relativeTime(BigInt timeMs) {
   if (timeMs <= BigInt.zero) return '';
   final dt = DateTime.fromMillisecondsSinceEpoch(timeMs.toInt());
   final diff = DateTime.now().difference(dt);
-  if (diff.inMinutes < 1) return '刚刚';
-  if (diff.inMinutes < 60) return '${diff.inMinutes} 分钟前';
-  if (diff.inHours < 24) return '${diff.inHours} 小时前';
-  if (diff.inDays < 30) return '${diff.inDays} 天前';
+  if (diff.inMinutes < 1) return tr('刚刚');
+  if (diff.inMinutes < 60) return trArgs('{0} 分钟前', <Object?>[diff.inMinutes]);
+  if (diff.inHours < 24) return trArgs('{0} 小时前', <Object?>[diff.inHours]);
+  if (diff.inDays < 30) return trArgs('{0} 天前', <Object?>[diff.inDays]);
   return formatDateYmd(timeMs);
 }

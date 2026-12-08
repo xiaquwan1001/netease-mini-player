@@ -32,6 +32,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'app_settings.dart';
+import 'i18n/i18n.dart';
 
 /// 原生能力快照(来自原生 `getStatus`)。
 @immutable
@@ -98,18 +99,18 @@ String closeBehaviorSubtitle({
   required bool linux,
 }) {
   if (!linux) {
-    return '仅 Linux 桌面生效 · 本平台关闭窗口仍然是直接退出(Windows 端暂未实现)';
+    return tr('仅 Linux 桌面生效 · 本平台关闭窗口仍然是直接退出(Windows 端暂未实现)');
   }
   if (behavior == CloseBehavior.quit) {
-    return '点关闭按钮 / Alt+F4 直接退出(与旧版一致), 同时停止播放';
+    return tr('点关闭按钮 / Alt+F4 直接退出(与旧版一致), 同时停止播放');
   }
   if (status.trayAvailable) {
-    return '点关闭按钮只隐藏主窗口, 后台继续播放; 用托盘图标恢复或退出';
+    return tr('点关闭按钮只隐藏主窗口, 后台继续播放; 用托盘图标恢复或退出');
   }
   return switch (status.reason) {
-    'no-libappindicator' => '当前系统缺少 libayatana-appindicator3, 将降级为最小化到任务栏',
-    'no-status-notifier-host' => '当前桌面没有托盘宿主(StatusNotifier), 将降级为最小化到任务栏',
-    _ => '当前桌面没有可用的系统托盘, 将降级为最小化到任务栏',
+    'no-libappindicator' => tr('当前系统缺少 libayatana-appindicator3, 将降级为最小化到任务栏'),
+    'no-status-notifier-host' => tr('当前桌面没有托盘宿主(StatusNotifier), 将降级为最小化到任务栏'),
+    _ => tr('当前桌面没有可用的系统托盘, 将降级为最小化到任务栏'),
   };
 }
 
@@ -232,9 +233,9 @@ class DesktopShell {
       final raw = await _channel.invokeMethod<Object?>('getStatus');
       status.value = TrayStatus.fromChannel(raw);
     } on MissingPluginException {
-      status.value = const TrayStatus.unknown();
+      status.value = TrayStatus.unknown();
     } on PlatformException {
-      status.value = const TrayStatus.unknown();
+      status.value = TrayStatus.unknown();
     }
     return status.value;
   }

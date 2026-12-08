@@ -17,6 +17,7 @@ import 'rust/api_all.dart' as rust;
 import 'state_views.dart';
 import 'format.dart' show formatDurationMs;
 import 'layout.dart';
+import 'i18n/i18n.dart';
 
 /// 可注入加载器(测试用 mock)
 typedef LoadRadioHome = Future<rust.RadioExploreHome?> Function();
@@ -142,7 +143,7 @@ class _RadioExplorePageState extends State<RadioExplorePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('播客广场')),
+      appBar: AppBar(title: Text(tr('播客广场'))),
       body: _buildBody(context),
     );
   }
@@ -161,11 +162,14 @@ class _RadioExplorePageState extends State<RadioExplorePage> {
           const SizedBox(height: 12),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Text('加载失败: $_error', textAlign: TextAlign.center),
+            child: Text(
+              trArgs('加载失败: {0}', <Object?>[_error]),
+              textAlign: TextAlign.center,
+            ),
           ),
           const SizedBox(height: 12),
           Center(
-            child: FilledButton(onPressed: _load, child: const Text('重试')),
+            child: FilledButton(onPressed: _load, child: Text(tr('重试'))),
           ),
         ],
       );
@@ -209,9 +213,13 @@ class _RadioExplorePageState extends State<RadioExplorePage> {
   List<Widget> _buildPicks(BuildContext context, rust.RadioExploreHome? home) {
     final picks = home?.picks ?? const <rust.RadioPick>[];
     if (picks.isEmpty) {
-      return const [
+      return [
         SizedBox(height: 32),
-        EmptyView(padding: EdgeInsets.zero, icon: Icons.radio, title: '暂无精选播客'),
+        EmptyView(
+          padding: EdgeInsets.zero,
+          icon: Icons.radio,
+          title: tr('暂无精选播客'),
+        ),
         SizedBox(height: 32),
       ];
     }
@@ -241,11 +249,14 @@ class _RadioExplorePageState extends State<RadioExplorePage> {
           padding: const EdgeInsets.symmetric(vertical: 24),
           child: Column(
             children: [
-              Text('加载失败: $_recommendError', textAlign: TextAlign.center),
+              Text(
+                trArgs('加载失败: {0}', <Object?>[_recommendError]),
+                textAlign: TextAlign.center,
+              ),
               const SizedBox(height: 8),
               FilledButton(
                 onPressed: () => _selectCategory(_selected),
-                child: const Text('重试'),
+                child: Text(tr('重试')),
               ),
             ],
           ),
@@ -257,12 +268,12 @@ class _RadioExplorePageState extends State<RadioExplorePage> {
       return const [LoadingView(padding: EdgeInsets.all(24))];
     }
     if (list.isEmpty) {
-      return const [
+      return [
         SizedBox(height: 32),
         EmptyView(
           padding: EdgeInsets.zero,
           icon: Icons.radio,
-          title: '该分类暂无推荐播客',
+          title: tr('该分类暂无推荐播客'),
         ),
         SizedBox(height: 32),
       ];
@@ -271,7 +282,7 @@ class _RadioExplorePageState extends State<RadioExplorePage> {
       Padding(
         padding: const EdgeInsets.only(top: 4, bottom: 4),
         child: Text(
-          '「${_selected!.name}」推荐播客',
+          trArgs('「{0}」推荐播客', <Object?>[_selected!.name]),
           style: Theme.of(context).textTheme.titleSmall,
         ),
       ),
@@ -310,14 +321,14 @@ class _CategoryChips extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: FilterChip(
-              label: const Text('精选'),
+              label: Text(tr('精选')),
               selected: selectedId == null,
               onSelected: (_) => onSelected(null),
             ),
           ),
           for (final c in categories)
             Padding(
-              padding: const EdgeInsets.only(right: 8),
+              padding: EdgeInsets.only(right: 8),
               child: FilterChip(
                 label: Text(c.name),
                 selected: selectedId == c.id,
@@ -343,7 +354,8 @@ class _RadioRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final subtitle = [
       if (radio.djName.isNotEmpty) radio.djName,
-      if (radio.programCount > BigInt.zero) '${radio.programCount} 集',
+      if (radio.programCount > BigInt.zero)
+        trArgs('{0} 集', <Object?>[radio.programCount]),
       if (trailing != null && trailing!.isNotEmpty) trailing!,
     ].join(' · ');
     return ListTile(
@@ -356,7 +368,7 @@ class _RadioRow extends StatelessWidget {
       subtitle: subtitle.isEmpty
           ? null
           : Text(subtitle, overflow: TextOverflow.ellipsis, maxLines: 1),
-      trailing: const Icon(Icons.chevron_right),
+      trailing: Icon(Icons.chevron_right),
       onTap: onTap,
     );
   }
@@ -381,12 +393,12 @@ class _ToplistTabs extends StatelessWidget {
   final VoidCallback onRetry;
   final OnOpenRadio onOpenRadio;
 
-  static const _kinds = [
-    ('hot', '热门'),
-    ('new', '新晋'),
-    ('pay', '付费'),
-    ('popular', '主播'),
-    ('program', '节目'),
+  static final _kinds = [
+    ('hot', tr('热门')),
+    ('new', tr('新晋')),
+    ('pay', tr('付费')),
+    ('popular', tr('主播')),
+    ('program', tr('节目')),
   ];
 
   @override
@@ -394,7 +406,7 @@ class _ToplistTabs extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('播客榜单', style: Theme.of(context).textTheme.titleSmall),
+        Text(tr('播客榜单'), style: Theme.of(context).textTheme.titleSmall),
         const SizedBox(height: 4),
         SizedBox(
           height: chipStripHeightFor(context),
@@ -418,9 +430,12 @@ class _ToplistTabs extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 16),
             child: Column(
               children: [
-                Text('加载失败: $error', textAlign: TextAlign.center),
+                Text(
+                  trArgs('加载失败: {0}', <Object?>[error]),
+                  textAlign: TextAlign.center,
+                ),
                 const SizedBox(height: 8),
-                FilledButton(onPressed: onRetry, child: const Text('重试')),
+                FilledButton(onPressed: onRetry, child: Text(tr('重试'))),
               ],
             ),
           )
@@ -457,9 +472,9 @@ class _ToplistTabs extends StatelessWidget {
 
   List<Widget> _buildEntries(BuildContext context, rust.RadioToplistDto t) {
     if (t.radios.isEmpty && t.djs.isEmpty && t.programs.isEmpty) {
-      return const [
+      return [
         SizedBox(height: 24),
-        EmptyView(padding: EdgeInsets.zero, title: '该榜单暂无数据'),
+        EmptyView(padding: EdgeInsets.zero, title: tr('该榜单暂无数据')),
         SizedBox(height: 24),
       ];
     }
@@ -498,7 +513,8 @@ class _ToplistTabs extends StatelessWidget {
           subtitle: Text(
             [
               r.djName,
-              if (r.programCount > BigInt.zero) '${r.programCount} 集',
+              if (r.programCount > BigInt.zero)
+                trArgs('{0} 集', <Object?>[r.programCount]),
               _fmtCount(r.playCount),
             ].where((s) => s.isNotEmpty).join(' · '),
             overflow: TextOverflow.ellipsis,
@@ -531,7 +547,10 @@ class _ToplistTabs extends StatelessWidget {
           leading: _rankBadge(d.rank, d.avatarUrl),
           title: AdaptiveText(d.nickname),
           subtitle: Text(
-            '热度 ${_fmtCount(d.score)} · 粉丝 ${_fmtCount(d.followedCount)}',
+            trArgs('热度 {0} · 粉丝 {1}', <Object?>[
+              _fmtCount(d.score),
+              _fmtCount(d.followedCount),
+            ]),
             overflow: TextOverflow.ellipsis,
             maxLines: 1,
           ),
@@ -580,5 +599,5 @@ String _fmtCount(BigInt n) {
   final s = w >= 100
       ? w.round().toString()
       : w.toStringAsFixed(1).replaceAll('.0', '');
-  return '$s万';
+  return trArgs('{0}万', <Object?>[s]);
 }

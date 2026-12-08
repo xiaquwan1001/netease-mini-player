@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'i18n/i18n.dart';
+
 /// 统一的错误态视图, 收敛各页各写一份的 `_InlineError` / `_ErrorView`.
 ///
 /// 视觉与原各页私有实现保持一致, 替换时只改类名不改口径.
@@ -43,7 +45,7 @@ class InlineError extends StatelessWidget {
             ),
           ),
         ),
-        TextButton(onPressed: onRetry, child: const Text('重试')),
+        TextButton(onPressed: onRetry, child: Text(tr('重试'))),
       ],
     );
   }
@@ -84,7 +86,7 @@ class FullError extends StatelessWidget {
           const SizedBox(height: 12),
           FilledButton(
             onPressed: onAction ?? onRetry,
-            child: Text(actionLabel ?? '重试'),
+            child: Text(actionLabel ?? tr('重试')),
           ),
         ],
       ),

@@ -8,6 +8,7 @@ import '../rust/api_all.dart' as rust;
 import '../state_views.dart';
 import 'message_shared.dart' show MessageUserRow, relativeTime;
 import 'message_types.dart';
+import '../i18n/i18n.dart';
 
 // ---------------- 通知 / 评论 ----------------
 
@@ -78,7 +79,7 @@ class InboxTab extends StatelessWidget {
                 ? () => showCommentThreadPage(
                     context,
                     threadId: threadId,
-                    title: item.kind == 'comment' ? '评论' : '相关评论',
+                    title: item.kind == 'comment' ? tr('评论') : tr('相关评论'),
                   )
                 : null,
           );

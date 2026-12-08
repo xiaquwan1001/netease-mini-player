@@ -14,6 +14,8 @@
 /// - 空行与 # / // 注释行忽略(与 Rust 侧 ncm-domain 一致).
 library;
 
+import 'i18n/i18n.dart';
+
 /// 单条曲线允许的最大 filter 数(EqualizerAPO 惯例).
 const int maxEqFilters = 20;
 
@@ -37,7 +39,7 @@ class EqProfileException implements Exception {
   final String reason;
 
   /// UI 直接展示用: "第 N 行: 原因".
-  String get message => '第 $line 行: $reason';
+  String get message => trArgs('第 {0} 行: {1}', <Object?>[line, reason]);
 
   @override
   String toString() => 'EqProfileException: $message';
@@ -111,9 +113,12 @@ ParametricEq parseParametricEq(String text) {
     final preamp = _preampRe.firstMatch(line);
     if (preamp != null) {
       final value = double.tryParse(preamp.group(1)!);
-      if (value == null) throw EqProfileException(lineNo, 'Preamp 不是有效数字');
+      if (value == null) throw EqProfileException(lineNo, tr('Preamp 不是有效数字'));
       if (value.abs() > maxEqGainDb) {
-        throw EqProfileException(lineNo, 'Preamp 超出 ±$maxEqGainDb dB');
+        throw EqProfileException(
+          lineNo,
+          trArgs('Preamp 超出 ±{0} dB', <Object?>[maxEqGainDb]),
+        );
       }
       preampDb = value;
       continue;
@@ -124,25 +129,34 @@ ParametricEq parseParametricEq(String text) {
       final typeToken = filter.group(3)!;
       final type = _parseType(typeToken);
       if (type == null) {
-        throw EqProfileException(lineNo, '不支持的滤波器类型: $typeToken');
+        throw EqProfileException(
+          lineNo,
+          trArgs('不支持的滤波器类型: {0}', <Object?>[typeToken]),
+        );
       }
       if (filters.length >= maxEqFilters) {
-        throw EqProfileException(lineNo, '最多支持 $maxEqFilters 个 filter');
+        throw EqProfileException(
+          lineNo,
+          trArgs('最多支持 {0} 个 filter', <Object?>[maxEqFilters]),
+        );
       }
       final freq = double.tryParse(filter.group(4)!);
       final gain = double.tryParse(filter.group(5)!);
       final qRaw = filter.group(6);
       final q = qRaw == null ? null : double.tryParse(qRaw);
-      if (freq == null) throw EqProfileException(lineNo, 'Fc 不是有效数字');
+      if (freq == null) throw EqProfileException(lineNo, tr('Fc 不是有效数字'));
       if (freq <= 0 || freq > maxEqFreqHz) {
-        throw EqProfileException(lineNo, 'Fc 必须在 0 < Fc ≤ 48000 Hz');
+        throw EqProfileException(lineNo, tr('Fc 必须在 0 < Fc ≤ 48000 Hz'));
       }
-      if (gain == null) throw EqProfileException(lineNo, 'Gain 不是有效数字');
-      if (q == null) throw EqProfileException(lineNo, '缺少 Q 值');
+      if (gain == null) throw EqProfileException(lineNo, tr('Gain 不是有效数字'));
+      if (q == null) throw EqProfileException(lineNo, tr('缺少 Q 值'));
       if (gain.abs() > maxEqGainDb) {
-        throw EqProfileException(lineNo, 'Gain $gain 超出 ±$maxEqGainDb dB');
+        throw EqProfileException(
+          lineNo,
+          trArgs('Gain {0} 超出 ±{1} dB', <Object?>[gain, maxEqGainDb]),
+        );
       }
-      if (q <= 0) throw EqProfileException(lineNo, 'Q 必须大于 0');
+      if (q <= 0) throw EqProfileException(lineNo, tr('Q 必须大于 0'));
       filters.add(
         EqFilter(
           index: int.parse(filter.group(1)!),
@@ -161,11 +175,14 @@ ParametricEq parseParametricEq(String text) {
     if (probe != null) {
       final token = probe.group(1)!;
       if (_parseType(token) == null) {
-        throw EqProfileException(lineNo, '不支持的滤波器类型: $token');
+        throw EqProfileException(
+          lineNo,
+          trArgs('不支持的滤波器类型: {0}', <Object?>[token]),
+        );
       }
-      throw EqProfileException(lineNo, 'Filter 行格式错误(检查 Fc/Gain/Q)');
+      throw EqProfileException(lineNo, tr('Filter 行格式错误(检查 Fc/Gain/Q)'));
     }
-    throw EqProfileException(lineNo, '无法识别的行');
+    throw EqProfileException(lineNo, tr('无法识别的行'));
   }
   return ParametricEq(preampDb: preampDb, filters: List.unmodifiable(filters));
 }

@@ -33,6 +33,10 @@ lyrics; no recommendation spam. Protocol, crypto, anti-bot and identity live in 
   *api-enhanced*, pinned commit). We add identity injection, DTO conversion and caching.
 - **Identity discipline** — `device_id` is generated once and reused forever; device cookies
   (`_ntes_nuid/_ntes_nnid/NMTID/WNMCID`) are persisted (0600) instead of being randomised per process.
+- **Bilingual UI (Chinese / English)** — follows the system locale (`zh*` → Chinese, everything else →
+  English) and can be pinned in *Settings → Appearance → Language*. The string table lives in
+  `ui/lib/src/i18n/`: the key **is** the Chinese source text, so a missing entry falls back to Chinese
+  instead of showing a raw key, and `ui/test/i18n_coverage_test.dart` keeps coverage honest.
 
 ## Screens
 

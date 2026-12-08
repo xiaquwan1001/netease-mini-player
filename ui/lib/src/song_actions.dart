@@ -7,6 +7,7 @@ import 'net_retry.dart';
 import 'toast.dart' show showToastWith;
 import 'rust/api_all.dart' as rust;
 import 'sheet_header.dart';
+import 'i18n/i18n.dart';
 
 /// 歌曲菜单打开时所处的"来源"场景。
 /// 只有 [SongActionSource.dailyRecommend] 与 [SongActionSource.personalFm]
@@ -161,7 +162,7 @@ class SongOverflowButton extends StatelessWidget {
     if (h == null) return const SizedBox.shrink();
     return IconButton(
       icon: Icon(Icons.more_vert, size: size),
-      tooltip: '更多操作',
+      tooltip: tr('更多操作'),
       onPressed: () => showSongActionsSheet(context, song, h, source: source),
     );
   }
@@ -257,7 +258,7 @@ class _SongActionsSheetState extends State<_SongActionsSheet> {
             .sheetHeightFor(contentHeight: double.infinity, ratio: 0.6),
         child: Column(
           children: [
-            const SheetHeader(title: '歌曲操作'),
+            SheetHeader(title: tr('歌曲操作')),
             const Divider(height: 1),
             Expanded(
               child: SingleChildScrollView(
@@ -312,7 +313,11 @@ List<Widget> _menu(
       await action();
     } catch (e) {
       if (messenger != null) {
-        showToastWith(messenger, '操作失败: ${friendlyError(e)}', isError: true);
+        showToastWith(
+          messenger,
+          trArgs('操作失败: {0}', <Object?>[friendlyError(e)]),
+          isError: true,
+        );
       }
     }
   }
@@ -330,12 +335,12 @@ List<Widget> _menu(
     ),
     ListTile(
       leading: const Icon(Icons.queue_play_next),
-      title: const Text('下一首播放'),
+      title: Text(tr('下一首播放')),
       onTap: () => run(() => host.playNext(song)),
     ),
     ListTile(
       leading: Icon(liked ? Icons.favorite : Icons.favorite_border),
-      title: Text(liked ? '取消喜欢' : '喜欢'),
+      title: Text(liked ? tr('取消喜欢') : tr('喜欢')),
       // 喜欢人数(与原版对齐): 未登录/接口不可用时为 null, 行照常可点
       trailing: _countLabel(context, counts?.liked),
       // 未登录也显示, 由 host 回调方提示登录
@@ -343,18 +348,18 @@ List<Widget> _menu(
     ),
     ListTile(
       leading: const Icon(Icons.playlist_add),
-      title: const Text('收藏到歌单'),
+      title: Text(tr('收藏到歌单')),
       onTap: () => run(() => host.addToPlaylist(song)),
     ),
     ListTile(
       leading: const Icon(Icons.share_outlined),
-      title: const Text('分享'),
+      title: Text(tr('分享')),
       trailing: _countLabel(context, counts?.shares),
       onTap: () => run(() => host.share(song)),
     ),
     ListTile(
       leading: const Icon(Icons.comment_outlined),
-      title: const Text('查看评论'),
+      title: Text(tr('查看评论')),
       trailing: _countLabel(context, counts?.comments),
       onTap: () => run(() => host.comments(song)),
     ),
@@ -362,14 +367,14 @@ List<Widget> _menu(
     if (mvId != null)
       ListTile(
         leading: const Icon(Icons.smart_display_outlined),
-        title: const Text('官方 MV'),
-        subtitle: const Text('这首歌的官方 MV'),
+        title: Text(tr('官方 MV')),
+        subtitle: Text(tr('这首歌的官方 MV')),
         onTap: () => run(() => host.openMv!(song, mvId)),
       ),
     ListTile(
       leading: const Icon(Icons.person_outline),
       title: Text(
-        '艺人信息',
+        tr('艺人信息'),
         style: artistEnabled ? null : TextStyle(color: colorScheme.outline),
       ),
       onTap: artistEnabled ? () => run(() => host.openArtist(song)) : null,
@@ -379,34 +384,34 @@ List<Widget> _menu(
     if (host.dislike != null && source.allowsDislike)
       ListTile(
         leading: const Icon(Icons.do_not_disturb_on_outlined),
-        title: const Text('不感兴趣'),
-        subtitle: const Text('少推这类歌(日推/FM)'),
+        title: Text(tr('不感兴趣')),
+        subtitle: Text(tr('少推这类歌(日推/FM)')),
         onTap: () => run(() => host.dislike!(song)),
       ),
     if (host.similarSongs != null)
       ListTile(
         leading: const Icon(Icons.auto_awesome_motion_outlined),
-        title: const Text('相似歌曲'),
+        title: Text(tr('相似歌曲')),
         onTap: () => run(() => host.similarSongs!(song)),
       ),
     if (host.songWiki != null)
       ListTile(
         leading: const Icon(Icons.menu_book_outlined),
-        title: const Text('歌曲百科'),
-        subtitle: const Text('曲风/语种/BPM/获奖成就'),
+        title: Text(tr('歌曲百科')),
+        subtitle: Text(tr('曲风/语种/BPM/获奖成就')),
         onTap: () => run(() => host.songWiki!(song)),
       ),
     ListTile(
       leading: const Icon(Icons.album_outlined),
       title: Text(
-        '专辑信息',
+        tr('专辑信息'),
         style: albumEnabled ? null : TextStyle(color: colorScheme.outline),
       ),
       onTap: albumEnabled ? () => run(() => host.openAlbum(song)) : null,
     ),
     ListTile(
       leading: const Icon(Icons.download_outlined),
-      title: const Text('下载'),
+      title: Text(tr('下载')),
       onTap: () => run(() => host.download(song)),
     ),
   ];

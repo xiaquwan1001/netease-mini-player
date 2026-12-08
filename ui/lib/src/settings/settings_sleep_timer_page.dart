@@ -5,6 +5,7 @@ import '../layout.dart';
 import '../section_header.dart';
 import '../sleep_timer.dart';
 import '../toast.dart';
+import '../i18n/i18n.dart';
 
 /// 设置二级页: 定时关闭(睡眠定时)。
 ///
@@ -26,20 +27,20 @@ class SleepTimerPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = timer ?? sleepTimer;
     return Scaffold(
-      appBar: AppBar(title: const Text('定时关闭')),
+      appBar: AppBar(title: Text(tr('定时关闭'))),
       body: AnimatedBuilder(
         animation: state,
         builder: (context, _) => ListView(
           // 底部 = 呼吸量 + 还没被底部条吃掉的手势区(见 listBottomPadding)
           padding: kPageInsets.copyWith(bottom: listBottomPadding(context)),
           children: [
-            const SectionTitle('停法', icon: Icons.pause_circle_outline),
+            SectionTitle(tr('停法'), icon: Icons.pause_circle_outline),
             Card(margin: kCardMargin, child: _modeCard(context, state)),
             const SizedBox(height: kSectionGap),
-            const SectionTitle('时长', icon: Icons.timer_outlined),
+            SectionTitle(tr('时长'), icon: Icons.timer_outlined),
             Card(margin: kCardMargin, child: _presetCard(context, state)),
             const SizedBox(height: kSectionGap),
-            const SectionTitle('当前状态', icon: Icons.hourglass_bottom),
+            SectionTitle(tr('当前状态'), icon: Icons.hourglass_bottom),
             Card(margin: kCardMargin, child: _statusCard(context, state)),
           ],
         ),
@@ -87,11 +88,14 @@ class SleepTimerPage extends StatelessWidget {
           if (minutes != kSleepTimerPresets.first) const Divider(height: 1),
           ListTile(
             key: Key('sleepTimerPreset$minutes'),
-            title: Text('$minutes 分钟'),
+            title: Text(trArgs('{0} 分钟', <Object?>[minutes])),
             trailing: activeMinutes == minutes ? const Icon(Icons.check) : null,
             onTap: () {
               state.start(duration: Duration(minutes: minutes));
-              showToast(context, '已设置 $minutes 分钟后停止播放并退出');
+              showToast(
+                context,
+                trArgs('已设置 {0} 分钟后停止播放并退出', <Object?>[minutes]),
+              );
             },
           ),
         ],
@@ -105,17 +109,17 @@ class SleepTimerPage extends StatelessWidget {
     final String title;
     final String detail;
     if (state.pendingFinish) {
-      title = '等当前这首播完';
-      detail = '到点后不再续播下一首, 本曲结束即停止播放并退出应用';
+      title = tr('等当前这首播完');
+      detail = tr('到点后不再续播下一首, 本曲结束即停止播放并退出应用');
     } else if (remaining != null) {
-      title = '还剩 ${sleepTimerRemainingLabel(remaining)}';
-      detail = '${state.mode.hint} · 关闭应用后不保留';
+      title = trArgs('还剩 {0}', <Object?>[sleepTimerRemainingLabel(remaining)]);
+      detail = trArgs('{0} · 关闭应用后不保留', <Object?>[state.mode.hint]);
     } else if (state.fired) {
-      title = '定时已到点';
-      detail = '已按设置停止播放并退出';
+      title = tr('定时已到点');
+      detail = tr('已按设置停止播放并退出');
     } else {
-      title = '未开启';
-      detail = '选一个时长即开始计时; 应用关闭后定时不保留';
+      title = tr('未开启');
+      detail = tr('选一个时长即开始计时; 应用关闭后定时不保留');
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -143,9 +147,9 @@ class SleepTimerPage extends StatelessWidget {
                 key: const Key('sleepTimerCancel'),
                 onPressed: () {
                   state.cancel();
-                  showToast(context, '已取消定时关闭');
+                  showToast(context, tr('已取消定时关闭'));
                 },
-                child: const Text('取消定时'),
+                child: Text(tr('取消定时')),
               ),
             ),
           ),

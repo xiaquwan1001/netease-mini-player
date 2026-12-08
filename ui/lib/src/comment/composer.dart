@@ -31,7 +31,7 @@ class _ComposerBar extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    enabled ? '写评论…' : '评论暂时不可用',
+                    enabled ? tr('写评论…') : tr('评论暂时不可用'),
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
@@ -119,7 +119,7 @@ class _ComposeSheetState extends State<_ComposeSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const SheetHeader(title: '写评论'),
+              SheetHeader(title: tr('写评论')),
               const SizedBox(height: 8),
               TextField(
                 controller: _controller,
@@ -129,9 +129,9 @@ class _ComposeSheetState extends State<_ComposeSheet> {
                 maxLength: 140,
                 textInputAction: TextInputAction.newline,
                 onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   isDense: true,
-                  hintText: '说点什么…',
+                  hintText: tr('说点什么…'),
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -150,14 +150,14 @@ class _ComposeSheetState extends State<_ComposeSheet> {
                     onPressed: _sending
                         ? null
                         : () => Navigator.of(context).pop(),
-                    child: const Text('取消'),
+                    child: Text(tr('取消')),
                   ),
                   const SizedBox(width: 8),
                   FilledButton(
                     onPressed: _canSend ? _send : null,
                     child: _sending
                         ? const LoadingView.inline(size: 16)
-                        : const Text('发送'),
+                        : Text(tr('发送')),
                   ),
                 ],
               ),

@@ -9,6 +9,7 @@ import '../toast.dart';
 import '../update_checker.dart';
 import '../update_dialog.dart';
 import 'settings_tiles.dart';
+import '../i18n/i18n.dart';
 
 /// 设置二级页: 关于(版本/许可 / 开源仓库 / 检查更新 / 凭据存储).
 ///
@@ -26,25 +27,27 @@ class AboutSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SettingsPageList(
-      title: '关于',
+      title: tr('关于'),
       children: (context) => [
-        const SectionTitle('关于', icon: Icons.info_outline),
+        SectionTitle(tr('关于'), icon: Icons.info_outline),
         Card(
           margin: EdgeInsets.zero,
           child: Column(
             children: [
-              const ListTile(
+              ListTile(
                 leading: Icon(Icons.info_outline),
-                title: Text('轻音 MiniNCM'),
+                title: Text(tr('轻音 MiniNCM')),
                 subtitle: Text(
-                  'Rust core + Flutter UI · 协议/加解密由 vendor 库负责\n'
-                  '登录凭据与设备指纹只保存在本机数据目录',
+                  tr(
+                    'Rust core + Flutter UI · 协议/加解密由 vendor 库负责\n'
+                    '登录凭据与设备指纹只保存在本机数据目录',
+                  ),
                 ),
               ),
               const Divider(height: 1),
               ListTile(
-                leading: const Icon(Icons.code),
-                title: const Text('开源仓库'),
+                leading: Icon(Icons.code),
+                title: Text(tr('开源仓库')),
                 subtitle: const Text(
                   kGithubUrl,
                   maxLines: 2,
@@ -54,9 +57,9 @@ class AboutSettingsPage extends StatelessWidget {
                 onTap: () => PlatformBridge.openUrl(kGithubUrl),
               ),
               const Divider(height: 1),
-              const ListTile(
+              ListTile(
                 leading: Icon(Icons.description_outlined),
-                title: Text('版本与许可'),
+                title: Text(tr('版本与许可')),
                 subtitle: Text(
                   'v$kAppVersion · $kLicenseSummary',
                   maxLines: 2,
@@ -99,7 +102,7 @@ class _CheckUpdateTileState extends State<_CheckUpdateTile> {
           leading: const Icon(Icons.system_update_outlined),
           title: Row(
             children: [
-              const Text('检查更新'),
+              Text(tr('检查更新')),
               if (newer) ...[
                 const SizedBox(width: 8),
                 Container(
@@ -114,7 +117,9 @@ class _CheckUpdateTileState extends State<_CheckUpdateTile> {
             ],
           ),
           subtitle: Text(
-            newer ? '发现新版本 ${pending.latest}' : '当前 v$kAppVersion',
+            newer
+                ? trArgs('发现新版本 {0}', <Object?>[pending.latest])
+                : trArgs('当前 v{0}', <Object?>[kAppVersion]),
           ),
           trailing: _checking
               ? const LoadingView.inline(size: 20)
@@ -135,11 +140,11 @@ class _CheckUpdateTileState extends State<_CheckUpdateTile> {
     }
     if (!mounted) return;
     if (info == null) {
-      showToast(context, '检查更新失败, 请检查网络后重试', isError: true);
+      showToast(context, tr('检查更新失败, 请检查网络后重试'), isError: true);
       return;
     }
     if (!info.isNewer) {
-      showToast(context, '已是最新版本 v${info.current}');
+      showToast(context, trArgs('已是最新版本 v{0}', <Object?>[info.current]));
       return;
     }
     UpdateCheckHost.pendingUpdate.value = info;
@@ -188,9 +193,9 @@ class _CredentialStorageTileState extends State<_CredentialStorageTile> {
     final status = _status;
     return ListTile(
       leading: const Icon(Icons.enhanced_encryption_outlined),
-      title: const Text('凭据存储'),
+      title: Text(tr('凭据存储')),
       subtitle: Text(
-        status?.note ?? (_failed ? '凭据后端状态不可用, 点击重试' : '正在读取…'),
+        status?.note ?? (_failed ? tr('凭据后端状态不可用, 点击重试') : tr('正在读取…')),
         maxLines: 3,
         overflow: TextOverflow.ellipsis,
       ),

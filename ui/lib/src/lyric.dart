@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'layout.dart' show rowExtentFor;
 import 'marquee_text.dart' show MarqueePlayGate, MarqueeText;
+import 'i18n/i18n.dart';
 
 /// 歌词时间轴的小工具(纯逻辑, 便于单测).
 ///
@@ -201,7 +202,7 @@ class PlainLyricView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (lines.isEmpty) {
-      return Center(child: Text(emptyText));
+      return Center(child: Text(tr(emptyText)));
     }
     final scheme = Theme.of(context).colorScheme;
     return ListView.builder(
@@ -227,7 +228,7 @@ class PlainLyricView extends StatelessWidget {
                   )
                 : null,
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+              padding: EdgeInsets.symmetric(vertical: 6, horizontal: 8),
               child: Text(
                 line.trim().isEmpty ? '♪' : line,
                 textAlign: TextAlign.center,
@@ -271,8 +272,8 @@ EdgeInsets lyricViewPadding({
 /// 历史: 当前行曾是 18sp/w600、静态 15sp —— 播放位置跨行时整行按新字号重排,
 /// 用户看到的是「高光行突然变大、像被推到左边」的一次瞬移(2026-11-17 反馈)。
 /// 现在只 +1sp 加粗, 且两种行都 `TextAlign.center` 居中, 不再有横向跳动。
-const double kTimedLyricFontSize = 15;
-const double kTimedLyricActiveFontSize = 16;
+final double kTimedLyricFontSize = 15;
+final double kTimedLyricActiveFontSize = 16;
 
 /// 行级歌词视图(带时间轴): 当前行高亮 + 翻译开关 + 多选.
 ///
@@ -329,7 +330,7 @@ class TimedLyricView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (lines.isEmpty) return Center(child: Text(emptyText));
+    if (lines.isEmpty) return Center(child: Text(tr(emptyText)));
     final scheme = Theme.of(context).colorScheme;
     return ListView.builder(
       controller: controller,

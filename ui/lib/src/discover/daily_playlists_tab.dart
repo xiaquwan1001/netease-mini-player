@@ -8,6 +8,7 @@ import '../net_retry.dart' show errorKind, friendlyError;
 import '../rust/api_all.dart' as rust;
 import '../state_views.dart';
 import 'discover_types.dart';
+import '../i18n/i18n.dart';
 
 /// 「推荐歌单」页签: 一次全量返回, 点歌单先关本页再交给上层打开.
 ///
@@ -36,10 +37,10 @@ class DailyPlaylistsTab extends StatelessWidget {
       // 跨天/清缓存后重新取一次(与「推荐歌曲」同一个刷新信号)
       refreshOn: DailyRefresh.tick,
       keepAlive: true,
-      emptyText: '今天没有推荐歌单',
+      emptyText: tr('今天没有推荐歌单'),
       loadingBuilder: (_) => const LoadingView(),
       emptyBuilder: (_) =>
-          const EmptyView(icon: Icons.queue_music_outlined, title: '今天没有推荐歌单'),
+          EmptyView(icon: Icons.queue_music_outlined, title: tr('今天没有推荐歌单')),
       errorBuilder: (_, error, retry) {
         final authError = errorKind(error) == 'auth';
         return FullError(
@@ -48,11 +49,11 @@ class DailyPlaylistsTab extends StatelessWidget {
           // (网络/风控)仍旧带上这页的上下文前缀。
           message: authError
               ? friendlyError(error)
-              : '推荐歌单需要登录后才能获取\n${friendlyError(error)}',
+              : trArgs('推荐歌单需要登录后才能获取\n{0}', <Object?>[friendlyError(error)]),
           onRetry: retry,
           // auth 错误重试无意义: 用现成的登录入口把主按钮换成「去登录」
           // (2026-11-26 审查: 以前只能点「重试」, 而未登录时重试永远失败)。
-          actionLabel: authError && onLogin != null ? '去登录' : null,
+          actionLabel: authError && onLogin != null ? tr('去登录') : null,
           onAction: authError ? onLogin : null,
         );
       },
@@ -64,7 +65,7 @@ class DailyPlaylistsTab extends StatelessWidget {
           return ListTile(
             leading: CoverArt(url: pl.coverUrl, size: 48, radius: 6),
             title: Text(pl.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle: Text('${pl.trackCount} 首'),
+            subtitle: Text(trArgs('{0} 首', <Object?>[pl.trackCount])),
             onTap: () {
               Navigator.pop(context);
               onOpen(pl);

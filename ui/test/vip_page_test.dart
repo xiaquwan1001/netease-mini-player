@@ -9,7 +9,7 @@ import 'package:minincm/src/vip_page.dart';
 
 /// 7 天签到样本(对齐 signin_progress.recent, 升序渲染), 前 3 天已签, 今天由 signedToday 决定
 List<VipSignDayView> sampleDays({required bool signedToday}) {
-  const dates = [
+  final dates = [
     '2026-11-01', // 周日
     '2026-11-02',
     '2026-11-03',
@@ -18,7 +18,7 @@ List<VipSignDayView> sampleDays({required bool signedToday}) {
     '2026-11-06',
     '2026-11-07', // 今天
   ];
-  const labels = ['日', '一', '二', '三', '四', '五', '六'];
+  final labels = ['日', '一', '二', '三', '四', '五', '六'];
   return [
     for (var i = 0; i < dates.length; i++)
       VipSignDayView(
@@ -62,7 +62,7 @@ VipPageData fakeData({
       : null,
   tasks:
       tasks ??
-      const [
+      [
         VipTaskView(
           title: '浏览黑胶时光机',
           rewardText: '成长值+3',
@@ -446,7 +446,7 @@ void main() {
       host(
         VipPage(
           load: () async => fakeData(
-            tasks: const [
+            tasks: [
               // targets == null -> total 0: 无进度条
               VipTaskView(title: '浏览黑胶时光机', rewardText: '成长值+3'),
               // showProgress == false: 无进度条

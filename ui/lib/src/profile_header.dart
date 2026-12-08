@@ -4,6 +4,7 @@ import 'layout.dart';
 import 'profile_banner.dart';
 import 'profile_scaffold.dart';
 import 'rust/api_all.dart' as rust;
+import 'i18n/i18n.dart';
 
 /// 个人主页头部卡片: 背景图 + 头像/昵称/VIP/签名 + 关注/粉丝/等级一行。
 /// 未登录时显示默认灰背景卡片, 点击触发 onTap(登录)。
@@ -97,13 +98,13 @@ class ProfileHeaderState extends State<ProfileHeader> {
     final nickname = widget.loggedIn
         ? (d?.nickname.isNotEmpty == true
               ? d!.nickname
-              : (widget.fallbackNickname ?? '未命名用户'))
-        : '未登录';
+              : (widget.fallbackNickname ?? tr('未命名用户')))
+        : tr('未登录');
     final signature = widget.loggedIn ? (d?.signature ?? '') : '';
     // 空简介时给一句可点的占位(「编辑简介」入口在右侧), 不再靠独立区块提示
     final subtitle = !widget.loggedIn
         ? null
-        : (signature.trim().isEmpty ? '还没有填写简介' : signature.trim());
+        : (signature.trim().isEmpty ? tr('还没有填写简介') : signature.trim());
     final editAction = widget.onEditSignature == null
         ? null
         : TextButton(
@@ -114,7 +115,7 @@ class ProfileHeaderState extends State<ProfileHeader> {
               padding: const EdgeInsets.symmetric(horizontal: 6),
               minimumSize: Size.zero,
             ),
-            child: const Text('编辑简介'),
+            child: Text(tr('编辑简介')),
           );
 
     return Card(
@@ -141,12 +142,16 @@ class ProfileHeaderState extends State<ProfileHeader> {
                   chips: [
                     ProfileStatChip(
                       icon: Icons.people_outline,
-                      label: '关注 ${d?.follows ?? BigInt.zero}',
+                      label: trArgs('关注 {0}', <Object?>[
+                        d?.follows ?? BigInt.zero,
+                      ]),
                       onTap: widget.onTapFollows,
                     ),
                     ProfileStatChip(
                       icon: Icons.person_outline,
-                      label: '粉丝 ${d?.followeds ?? BigInt.zero}',
+                      label: trArgs('粉丝 {0}', <Object?>[
+                        d?.followeds ?? BigInt.zero,
+                      ]),
                       onTap: widget.onTapFolloweds,
                     ),
                     ProfileStatChip(
@@ -156,7 +161,7 @@ class ProfileHeaderState extends State<ProfileHeader> {
                   ],
                 )
               : Text(
-                  '点击登录后同步账号资料',
+                  tr('点击登录后同步账号资料'),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),

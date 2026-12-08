@@ -6,6 +6,7 @@ import '../net_retry.dart';
 import '../rust/api_all.dart' as rust;
 import '../sheet_header.dart';
 import '../toast.dart' show showToast;
+import '../i18n/i18n.dart';
 
 /// 歌单/播客详情共用的零碎件: 分享底部菜单 + 曲目/节目加载骨架.
 
@@ -25,10 +26,10 @@ void showResourceShareSheet(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SheetHeader(title: '分享'),
+          SheetHeader(title: tr('分享')),
           ListTile(
             leading: const Icon(Icons.share_outlined),
-            title: const Text('分享到动态'),
+            title: Text(tr('分享到动态')),
             onTap: () async {
               Navigator.pop(sheetContext);
               try {
@@ -38,7 +39,7 @@ void showResourceShareSheet(
                   msg: message,
                 );
                 if (!context.mounted) return;
-                showToast(context, ok ? '已分享到动态' : '分享未生效, 请稍后重试');
+                showToast(context, ok ? tr('已分享到动态') : tr('分享未生效, 请稍后重试'));
               } catch (e) {
                 if (!context.mounted) return;
                 showToast(context, friendlyError(e), isError: true);
@@ -47,12 +48,12 @@ void showResourceShareSheet(
           ),
           ListTile(
             leading: const Icon(Icons.link),
-            title: const Text('复制链接'),
+            title: Text(tr('复制链接')),
             onTap: () async {
               Navigator.pop(sheetContext);
               await Clipboard.setData(ClipboardData(text: link));
               if (!context.mounted) return;
-              showToast(context, '链接已复制');
+              showToast(context, tr('链接已复制'));
             },
           ),
         ],

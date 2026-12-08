@@ -6,6 +6,7 @@ import 'layout.dart' show kPageRowPadding;
 import 'net_retry.dart';
 import 'paged_list_view.dart';
 import 'rust/api_all.dart' as rust;
+import 'i18n/i18n.dart';
 
 typedef ToplistCatalogLoader =
     Future<List<rust.ToplistCatalogGroup>> Function();
@@ -15,13 +16,13 @@ typedef ToplistCatalogLoader =
 /// FEATURE(特色榜) / MUSIC_STYLE(曲风榜) / GLOBAL(全球榜) / LANGUAGE(语种榜) /
 /// MORE(更多). 未知 code 原样展示, 不吞组.
 String toplistGroupTitle(String code) => switch (code) {
-  'TOPPING' => '置顶',
-  'OFFICIAL' => '官方榜',
-  'FEATURE' => '特色榜',
-  'MUSIC_STYLE' => '曲风榜',
-  'GLOBAL' => '全球榜',
-  'LANGUAGE' => '语种榜',
-  'MORE' => '更多',
+  'TOPPING' => tr('置顶'),
+  'OFFICIAL' => tr('官方榜'),
+  'FEATURE' => tr('特色榜'),
+  'MUSIC_STYLE' => tr('曲风榜'),
+  'GLOBAL' => tr('全球榜'),
+  'LANGUAGE' => tr('语种榜'),
+  'MORE' => tr('更多'),
   _ => code,
 };
 
@@ -61,11 +62,11 @@ class _AllChartsPageState extends State<AllChartsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('全部榜单')),
+      appBar: AppBar(title: Text(tr('全部榜单'))),
       // PagedListView 非分页模式: loader 恒 hasMore:false, 三态壳交给组件
       body: PagedListView<rust.ToplistCatalogGroup>(
         refreshable: false,
-        emptyText: '暂时没有榜单',
+        emptyText: tr('暂时没有榜单'),
         loader: (cursor) async => PagedPage(
           await retryNetwork(widget.loadCatalog ?? rust.toplistCatalog),
           hasMore: false,

@@ -5,6 +5,7 @@ import 'app_settings.dart';
 import 'app_sheet.dart';
 import 'release_notes.dart';
 import 'update_checker.dart';
+import 'i18n/i18n.dart';
 
 /// 发现新版本时的统一弹窗(启动自动检查 / 设置页手动检查共用)。
 ///
@@ -20,7 +21,7 @@ Future<void> showUpdateDialog(BuildContext context, UpdateInfo info) async {
   final choice = await showAppDialog<String>(
     context,
     builder: (dialogContext) => AlertDialog(
-      title: Text('发现新版本 ${upd.latest}'),
+      title: Text(trArgs('发现新版本 {0}', <Object?>[upd.latest])),
       content: UpdateNotesBody(
         highlights: highlights,
         notes: trimUpdateNotes(upd.notes),
@@ -28,11 +29,11 @@ Future<void> showUpdateDialog(BuildContext context, UpdateInfo info) async {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(dialogContext).pop('later'),
-          child: const Text('稍后'),
+          child: Text(tr('稍后')),
         ),
         TextButton(
           onPressed: () => Navigator.of(dialogContext).pop('download'),
-          child: const Text('前往下载'),
+          child: Text(tr('前往下载')),
         ),
       ],
     ),
@@ -63,12 +64,12 @@ Future<void> showWhatsNewDialog(
   await showAppDialog<String>(
     context,
     builder: (dialogContext) => AlertDialog(
-      title: Text('已更新到 $version'),
+      title: Text(trArgs('已更新到 {0}', <Object?>[version])),
       content: UpdateNotesBody(highlights: highlights, notes: ''),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(dialogContext).pop('ok'),
-          child: const Text('知道了'),
+          child: Text(tr('知道了')),
         ),
       ],
     ),
@@ -96,7 +97,7 @@ class UpdateNotesBody extends StatelessWidget {
     if (highlights.isNotEmpty) {
       rows.add(
         Text(
-          '新特性公告',
+          tr('新特性公告'),
           style: theme.textTheme.labelLarge?.copyWith(
             color: theme.colorScheme.primary,
           ),
@@ -121,7 +122,7 @@ class UpdateNotesBody extends StatelessWidget {
       if (rows.isNotEmpty) rows.add(const SizedBox(height: 8));
       rows.add(
         Text(
-          '更新说明',
+          tr('更新说明'),
           style: theme.textTheme.labelLarge?.copyWith(
             color: theme.colorScheme.outline,
           ),
@@ -135,7 +136,7 @@ class UpdateNotesBody extends StatelessWidget {
       );
     }
     if (rows.isEmpty) {
-      return const Text('这个版本没有填写更新说明。');
+      return Text(tr('这个版本没有填写更新说明。'));
     }
     return SingleChildScrollView(
       child: Column(

@@ -23,6 +23,7 @@ import '../user/user_page.dart' show showUserPage;
 import '../detail_pane.dart' show openDetail;
 import 'detail_shared.dart' show DetailSkeletonList, showResourceShareSheet;
 import 'podcast_program_row.dart' show PodcastProgramRow;
+import '../i18n/i18n.dart';
 
 /// 播客详情(拉完整详情): 测试可注入; 缺省走 FFI `podcastRadio`
 typedef PodcastRadioLoader = Future<rust.PodcastRadio> Function(BigInt radioId);
@@ -146,7 +147,7 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
   Future<void> _toggleSubscribe() async {
     if (_subBusy) return;
     if (widget.loggedIn == false) {
-      _toast('收藏需要先登录');
+      _toast(tr('收藏需要先登录'));
       return;
     }
     final target = !(_subed ?? false);
@@ -165,16 +166,16 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
               : (_subCount > 0 ? _subCount - 1 : 0);
         });
         if (target) {
-          _toast('已收藏播客');
+          _toast(tr('已收藏播客'));
         } else {
           showUndoToast(
             context,
-            message: '已取消收藏播客',
+            message: tr('已取消收藏播客'),
             onUndo: () => _toggleSubscribe(),
           );
         }
       } else {
-        _toast('操作未生效, 请稍后重试');
+        _toast(tr('操作未生效, 请稍后重试'));
       }
     } catch (e) {
       _toast(friendlyError(e));
@@ -320,19 +321,19 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
   /// 电台名只在头部卡片里(用户反馈 F5-F3: 固定栏里的长名挤成两个字); 固定栏只放动作。
   List<Widget> _buildActions() => [
     IconButton(
-      tooltip: '查看评论',
+      tooltip: tr('查看评论'),
       icon: const Icon(Icons.mode_comment_outlined),
       onPressed: _scrollToComments,
     ),
     IconButton(
-      tooltip: '搜索本页',
+      tooltip: tr('搜索本页'),
       icon: const Icon(Icons.search),
       onPressed: _focusFilter,
     ),
     // 用户反馈 F5: 顶部那个「听众」icon 换成「收藏」; 听众入口挪进头部卡片的
     // 「N 人收藏」(同一个集合, 可点看列表)。
     IconButton(
-      tooltip: (_subed ?? false) ? '取消收藏' : '收藏播客',
+      tooltip: (_subed ?? false) ? tr('取消收藏') : tr('收藏播客'),
       icon: Icon(
         (_subed ?? false) ? Icons.favorite : Icons.favorite_border,
         color: (_subed ?? false) ? Theme.of(context).colorScheme.primary : null,
@@ -340,7 +341,7 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
       onPressed: _subBusy ? null : _toggleSubscribe,
     ),
     IconButton(
-      tooltip: '分享',
+      tooltip: tr('分享'),
       icon: const Icon(Icons.share_outlined),
       onPressed: _showShareSheet,
     ),
@@ -446,7 +447,10 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: Text(
-                          '${radio.programCount} 个节目 · 播放 ${radio.playCount} 次',
+                          trArgs('{0} 个节目 · 播放 {1} 次', <Object?>[
+                            radio.programCount,
+                            radio.playCount,
+                          ]),
                           style: theme.textTheme.bodySmall,
                         ),
                       ),
@@ -462,7 +466,7 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
                               radioName: radio.name,
                             ),
                             child: Text(
-                              '$_subCount 人收藏',
+                              trArgs('{0} 人收藏', <Object?>[_subCount]),
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: theme.colorScheme.primary,
                                 decoration: TextDecoration.underline,
@@ -496,7 +500,7 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
         onChanged: (value) => setState(() => _filter = value),
         decoration: InputDecoration(
           isDense: true,
-          hintText: '筛选节目',
+          hintText: tr('筛选节目'),
           border: const OutlineInputBorder(),
           prefixIcon: const Icon(Icons.search),
           suffixIcon: _filter.isEmpty
@@ -552,8 +556,8 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
     }
     if (display.isEmpty) {
       final message = _filter.trim().isNotEmpty
-          ? '没有匹配 "${_filter.trim()}" 的节目'
-          : '这个播客还没有节目';
+          ? trArgs('没有匹配 "{0}" 的节目', <Object?>[_filter.trim()])
+          : tr('这个播客还没有节目');
       return SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.symmetric(
@@ -592,7 +596,7 @@ class _DjLine extends StatelessWidget {
     final theme = Theme.of(context);
     final style = theme.textTheme.bodySmall;
     final label = Text(
-      '主播: $djName',
+      trArgs('主播: {0}', <Object?>[djName]),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: onTap == null

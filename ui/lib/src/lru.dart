@@ -1,5 +1,7 @@
 import 'dart:collection';
 
+import 'i18n/i18n.dart';
+
 /// 统一的小容量 LRU 容器(LinkedHashMap + 条目上限)。
 ///
 /// 之前有三处各写一份「LinkedHashMap + remove/re-add 触碰 + 手写淘汰」:
@@ -17,7 +19,7 @@ class LruMap<K, V extends Object> {
     : _sizeOf = sizeOf,
       assert(maxEntries == null || maxEntries > 0),
       assert(maxBytes == null || maxBytes > 0),
-      assert(maxBytes == null || sizeOf != null, 'maxBytes 必须配 sizeOf');
+      assert(maxBytes == null || sizeOf != null, tr('maxBytes 必须配 sizeOf'));
 
   /// 条目上限; null 表示不设上限(仅当缓存生命周期由调用方兜住时才这样用)。
   final int? maxEntries;

@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import 'i18n/i18n.dart';
+
 /// 定时关闭(睡眠定时)的纯逻辑部分。
 ///
 /// 为什么单独一个文件: 这个功能的核心是"到点/曲末"的判定与一次性触发,
@@ -24,15 +26,17 @@ enum SleepTimerMode {
   /// 到点后等当前这首歌播完再停(已暂停/无播放时直接停)。
   finishCurrentSong('播完这首');
 
-  const SleepTimerMode(this.label);
+  const SleepTimerMode(this._label);
+
+  final String _label;
 
   /// 分段控件的短标签(两档要能在 300dp 一行放下)。
-  final String label;
+  String get label => tr(_label);
 
   /// 给副标题/说明用的完整描述。
   String get hint => switch (this) {
-    SleepTimerMode.immediate => '到点立刻停止播放并退出应用',
-    SleepTimerMode.finishCurrentSong => '到点后等当前这首播完再停止并退出(已暂停则直接停)',
+    SleepTimerMode.immediate => tr('到点立刻停止播放并退出应用'),
+    SleepTimerMode.finishCurrentSong => tr('到点后等当前这首播完再停止并退出(已暂停则直接停)'),
   };
 }
 

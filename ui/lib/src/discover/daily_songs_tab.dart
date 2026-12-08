@@ -12,6 +12,7 @@ import '../song_actions.dart';
 import '../state_views.dart';
 import '../song_tile.dart' show SongRow;
 import 'discover_types.dart';
+import '../i18n/i18n.dart';
 
 /// 「推荐歌曲」页签: 一次全量返回, 点歌只换队列、不退出日推页.
 ///
@@ -30,10 +31,10 @@ class DailySongsTab extends StatelessWidget {
       // 跨天/「不感兴趣」后重新取一次(磁盘缓存按当天文件读, 不需手动清缓存)
       refreshOn: DailyRefresh.tick,
       keepAlive: true,
-      emptyText: '今天没有推荐歌曲',
+      emptyText: tr('今天没有推荐歌曲'),
       loadingBuilder: (_) => const LoadingView(),
       emptyBuilder: (_) =>
-          const EmptyView(icon: Icons.music_note_outlined, title: '今天没有推荐歌曲'),
+          EmptyView(icon: Icons.music_note_outlined, title: tr('今天没有推荐歌曲')),
       errorBuilder: (_, error, retry) =>
           FullError(message: friendlyError(error), onRetry: retry),
       // 非分页: 每日推荐歌曲一次全量返回, 接口无分页

@@ -10,6 +10,7 @@ import 'sheet_header.dart';
 import 'state_views.dart';
 import 'song_actions.dart';
 import 'song_tile.dart' show SongRow;
+import 'i18n/i18n.dart';
 
 /// 相似歌曲面板: 上半是相似歌曲(点击整批起播), 下半是相似歌单.
 ///
@@ -160,7 +161,7 @@ class _SimilarSheetState extends State<_SimilarSheet> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SheetHeader(
-            title: '和《${widget.song.name}》相似',
+            title: trArgs('和《{0}》相似', <Object?>[widget.song.name]),
             subtitle: widget.song.artist,
             leading: CoverArt(url: widget.song.coverUrl, size: 40, radius: 4),
           ),
@@ -179,7 +180,7 @@ class _SimilarSheetState extends State<_SimilarSheet> {
                       ),
                     ),
                   ),
-                  TextButton(onPressed: _load, child: const Text('重试')),
+                  TextButton(onPressed: _load, child: Text(tr('重试'))),
                 ],
               ),
             )
@@ -191,9 +192,9 @@ class _SimilarSheetState extends State<_SimilarSheet> {
                 padding: const EdgeInsets.only(bottom: 16),
                 children: [
                   if (songs.isEmpty)
-                    const EmptyView(
+                    EmptyView(
                       padding: EdgeInsets.all(16),
-                      title: '没有找到相似歌曲',
+                      title: tr('没有找到相似歌曲'),
                     ),
                   for (var i = 0; i < songs.length; i++)
                     SongRow.cardPreview(
@@ -211,7 +212,7 @@ class _SimilarSheetState extends State<_SimilarSheet> {
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
                       child: Text(
-                        '相似歌单',
+                        tr('相似歌单'),
                         style: theme.textTheme.labelLarge?.copyWith(
                           fontWeight: FontWeight.w600,
                         ),

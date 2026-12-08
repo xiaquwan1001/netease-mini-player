@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'state_views.dart';
+import 'i18n/i18n.dart';
 
 /// 搜索请求进行中的占位动画。
 ///
@@ -19,7 +20,9 @@ class SearchLoading extends StatelessWidget {
     return LoadingView(
       size: 32,
       strokeWidth: 3,
-      message: keyword.isEmpty ? '正在搜索…' : '正在搜索「$keyword」…',
+      message: keyword.isEmpty
+          ? tr('正在搜索…')
+          : trArgs('正在搜索「{0}」…', <Object?>[keyword]),
     );
   }
 }

@@ -9,6 +9,7 @@ import 'net_retry.dart';
 import 'paged_list_view.dart';
 import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
+import 'i18n/i18n.dart';
 
 typedef AreaSongLoader = Future<List<rust.SongDto>> Function(String area);
 typedef AreaAlbumLoader = Future<List<rust.AlbumItem>> Function(String area);
@@ -16,12 +17,12 @@ typedef HotArtistLoader = Future<List<rust.HotArtist>> Function();
 typedef NewestAlbumLoader = Future<List<rust.AlbumItem>> Function();
 
 /// 地区选项: key 传给 Rust(area 简写), label 给 UI
-const List<({String key, String label})> releaseAreas = [
-  (key: 'all', label: '全部'),
-  (key: 'zh', label: '华语'),
-  (key: 'ea', label: '欧美'),
-  (key: 'jp', label: '日本'),
-  (key: 'kr', label: '韩国'),
+List<({String key, String label})> releaseAreas = [
+  (key: 'all', label: tr('全部')),
+  (key: 'zh', label: tr('华语')),
+  (key: 'ea', label: tr('欧美')),
+  (key: 'jp', label: tr('日本')),
+  (key: 'kr', label: tr('韩国')),
 ];
 
 /// 新歌 / 新碟 / 热门艺人 三个页签的"更多"页.
@@ -75,15 +76,15 @@ class NewReleasePage extends StatelessWidget {
       length: 4,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('新歌 · 新碟 · 艺人'),
-          bottom: const TabBar(
+          title: Text(tr('新歌 · 新碟 · 艺人')),
+          bottom: TabBar(
             isScrollable: true,
             tabAlignment: TabAlignment.start,
             tabs: [
-              Tab(text: '新歌'),
-              Tab(text: '新碟'),
-              Tab(text: '艺人'),
-              Tab(text: '精选新碟'),
+              Tab(text: tr('新歌')),
+              Tab(text: tr('新碟')),
+              Tab(text: tr('艺人')),
+              Tab(text: tr('精选新碟')),
             ],
           ),
         ),
@@ -180,7 +181,7 @@ class _NewSongsTabState extends State<_NewSongsTab> {
           child: PagedListView<rust.SongDto>(
             key: ValueKey(_area),
             refreshable: false,
-            emptyText: '这个地区暂时没有新歌',
+            emptyText: tr('这个地区暂时没有新歌'),
             loader: (cursor) async => PagedPage(
               await retryNetwork(() => widget.load(_area)),
               hasMore: false,
@@ -249,7 +250,7 @@ class _NewAlbumsTabState extends State<_NewAlbumsTab> {
           child: PagedListView<rust.AlbumItem>(
             key: ValueKey(_area),
             refreshable: false,
-            emptyText: '这个地区暂时没有新碟',
+            emptyText: tr('这个地区暂时没有新碟'),
             loader: (cursor) async => PagedPage(
               await retryNetwork(() => widget.load(_area)),
               hasMore: false,
@@ -262,7 +263,8 @@ class _NewAlbumsTabState extends State<_NewAlbumsTab> {
               subtitle: Text(
                 [
                   if (a.artist.isNotEmpty) a.artist,
-                  if (a.trackCount > BigInt.zero) '${a.trackCount} 首',
+                  if (a.trackCount > BigInt.zero)
+                    trArgs('{0} 首', <Object?>[a.trackCount]),
                 ].join(' · '),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -286,7 +288,7 @@ class _HotArtistsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     return PagedListView<rust.HotArtist>(
       refreshable: false,
-      emptyText: '暂时没有艺人榜',
+      emptyText: tr('暂时没有艺人榜'),
       loader: (cursor) async =>
           PagedPage(await retryNetwork(load), hasMore: false),
       itemBuilder: (context, a, i, artists) => ListTile(
@@ -301,7 +303,7 @@ class _HotArtistsTab extends StatelessWidget {
         // 粉丝数口径与艺人页/他人主页同一套(format.dart 的 formatFanCount: 万/亿一位小数);
         // 0 粉丝时不渲染副标题(空串会留一条空白行)。
         subtitle: a.fans > BigInt.zero
-            ? Text('粉丝 ${formatFanCount(a.fans)}')
+            ? Text(trArgs('粉丝 {0}', <Object?>[formatFanCount(a.fans)]))
             : null,
         onTap: () => onOpen(a),
       ),
@@ -325,7 +327,7 @@ class _NewestAlbumsTabState extends State<_NewestAlbumsTab> {
   Widget build(BuildContext context) {
     return PagedListView<rust.AlbumItem>(
       refreshable: false,
-      emptyText: '暂时没有精选新碟',
+      emptyText: tr('暂时没有精选新碟'),
       padding: const EdgeInsets.all(12),
       gridDelegateBuilder: (context, availableWidth) => coverGridDelegate(
         availableWidth,

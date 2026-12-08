@@ -8,6 +8,7 @@ import 'rust/api_all.dart' as rust;
 import 'state_views.dart';
 import 'toast.dart' show showToast;
 import 'vip/vip_mapping.dart';
+import 'i18n/i18n.dart';
 
 export 'vip/vip_mapping.dart';
 
@@ -82,13 +83,20 @@ class _VipPageState extends State<VipPage> {
       showToast(
         context,
         fresh
-            ? '签到成功, 云贝 +${status.todayPoint}(累计 ${status.totalDays} 天)'
-            : '今天已经签过了(累计 ${status.totalDays} 天)',
+            ? trArgs('签到成功, 云贝 +{0}(累计 {1} 天)', <Object?>[
+                status.todayPoint,
+                status.totalDays,
+              ])
+            : trArgs('今天已经签过了(累计 {0} 天)', <Object?>[status.totalDays]),
       );
       await _refreshSilently();
     } catch (e) {
       if (!mounted) return;
-      showToast(context, '签到失败: ${friendlyError(e)}', isError: true);
+      showToast(
+        context,
+        trArgs('签到失败: {0}', <Object?>[friendlyError(e)]),
+        isError: true,
+      );
     } finally {
       if (mounted) setState(() => _signing = false);
     }
@@ -104,7 +112,7 @@ class _VipPageState extends State<VipPage> {
                 icon: const Icon(Icons.arrow_back),
                 onPressed: widget.onBack,
               ),
-        title: const Text('黑胶会员'),
+        title: Text(tr('黑胶会员')),
       ),
       // 整页四态收敛到 AsyncView: 加载中整页 LoadingView, 出错整页
       // FullError(文案走 friendlyError + 重试), 数据态交给 builder。
@@ -112,7 +120,7 @@ class _VipPageState extends State<VipPage> {
       body: AsyncView<VipPageData>(
         future: _future,
         onRetry: _reload,
-        emptyText: '暂无数据',
+        emptyText: tr('暂无数据'),
         loadingBuilder: (_) => const LoadingView(),
         errorBuilder: (_, error, retry) =>
             FullError(message: friendlyError(error), onRetry: retry),
@@ -127,10 +135,10 @@ class _VipPageState extends State<VipPage> {
       // 文案 + 登录按钮(视觉走统一 EmptyView)。
       return EmptyView(
         icon: Icons.workspace_premium_outlined,
-        title: '登录后可查看会员信息',
+        title: tr('登录后可查看会员信息'),
         action: widget.onLogin == null
             ? null
-            : FilledButton(onPressed: widget.onLogin, child: const Text('登录')),
+            : FilledButton(onPressed: widget.onLogin, child: Text(tr('登录'))),
       );
     }
     final sign = data.sign;
@@ -186,9 +194,10 @@ class _VipCard extends StatelessWidget {
         : letter;
     final metaParts = <String>[
       p?.levelLabel ?? 'Lv.0',
-      '成长值 ${p?.growthValue ?? 0}',
-      if (p != null && p.todayGrowthValue > 0) '今日 +${p.todayGrowthValue}',
-      if (p?.expireDate != null) '到期 ${p!.expireDate}',
+      trArgs('成长值 {0}', <Object?>[p?.growthValue ?? 0]),
+      if (p != null && p.todayGrowthValue > 0)
+        trArgs('今日 +{0}', <Object?>[p.todayGrowthValue]),
+      if (p?.expireDate != null) trArgs('到期 {0}', <Object?>[p!.expireDate]),
     ];
     return Card(
       margin: EdgeInsets.zero,
@@ -214,7 +223,7 @@ class _VipCard extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      if (p?.isVip == true) const VipPageBadge(small: true),
+                      if (p?.isVip == true) VipPageBadge(small: true),
                     ],
                   ),
                   Text(
@@ -253,7 +262,7 @@ class VipPageBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
-        '黑胶VIP',
+        tr('黑胶VIP'),
         style: TextStyle(
           color: colorScheme.onPrimary,
           fontSize: small ? 10 : 12,
@@ -276,7 +285,15 @@ class _SignBar extends StatelessWidget {
   final VoidCallback? onSign;
   final bool busy;
 
-  static const weekLabels = ['一', '二', '三', '四', '五', '六', '日'];
+  static final weekLabels = [
+    tr('一'),
+    tr('二'),
+    tr('三'),
+    tr('四'),
+    tr('五'),
+    tr('六'),
+    tr('日'),
+  ];
 
   /// "yyyy-MM-dd" -> 周几短标签; 解析失败返回空串(调用方退回日期尾部)
   static String weekdayLabel(String date) {
@@ -290,9 +307,11 @@ class _SignBar extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final days = sign.days;
-    final summary =
-        '累计 ${sign.totalDays} 天 · 连续 ${sign.continuousDays} 天'
-        ' · 本周 ${sign.weekDays} 天';
+    final summary = trArgs('累计 {0} 天 · 连续 {1} 天 · 本周 {2} 天', <Object?>[
+      sign.totalDays,
+      sign.continuousDays,
+      sign.weekDays,
+    ]);
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -312,18 +331,18 @@ class _SignBar extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    sign.signedToday ? '今日已签到' : '今天还没签到',
+                    sign.signedToday ? tr('今日已签到') : tr('今天还没签到'),
                     style: theme.textTheme.titleSmall,
                   ),
                 ),
                 if (sign.signedToday)
-                  Text('已签', style: TextStyle(color: colorScheme.outline))
+                  Text(tr('已签'), style: TextStyle(color: colorScheme.outline))
                 else
                   FilledButton.tonal(
                     onPressed: busy ? null : onSign,
                     child: busy
                         ? const LoadingView.inline(size: 16)
-                        : const Text('签到'),
+                        : Text(tr('签到')),
                   ),
               ],
             ),
@@ -450,8 +469,8 @@ class _TaskTile extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final statusText = task.done
-        ? '已完成'
-        : (task.showBar ? '${task.progress}/${task.total}' : '未完成');
+        ? tr('已完成')
+        : (task.showBar ? '${task.progress}/${task.total}' : tr('未完成'));
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       child: Row(

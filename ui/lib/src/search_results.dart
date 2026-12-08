@@ -9,6 +9,7 @@ import 'mv_page.dart' show showMvPage;
 import 'rust/api_all.dart' as rust;
 import 'song_tile.dart';
 import 'user_nav.dart';
+import 'i18n/i18n.dart';
 
 /// MV 分区条目(需求 10: 搜索结果与联想都要有 MV 分类)。
 ///
@@ -98,12 +99,12 @@ enum _Section { songs, artists, albums, mvs, podcasts, playlists, users }
 
 extension on _Section {
   String get label => switch (this) {
-    _Section.songs => '单曲',
-    _Section.artists => '艺人',
-    _Section.albums => '专辑',
-    _Section.playlists => '歌单',
-    _Section.podcasts => '播客',
-    _Section.users => '用户',
+    _Section.songs => tr('单曲'),
+    _Section.artists => tr('艺人'),
+    _Section.albums => tr('专辑'),
+    _Section.playlists => tr('歌单'),
+    _Section.podcasts => tr('播客'),
+    _Section.users => tr('用户'),
     _Section.mvs => 'MV',
   };
 }
@@ -126,7 +127,7 @@ class _SearchResultsViewState extends State<SearchResultsView> {
     if (!available.any((s) => _hasData(s, visible))) {
       return Center(
         child: Text(
-          '没有找到相关内容',
+          tr('没有找到相关内容'),
           style: TextStyle(color: scheme.onSurfaceVariant),
         ),
       );
@@ -187,12 +188,12 @@ class _SearchResultsViewState extends State<SearchResultsView> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              '「${section.label}」没有匹配结果',
+              trArgs('「{0}」没有匹配结果', <Object?>[section.label]),
               style: TextStyle(color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: 8),
             Text(
-              '这一类仍然可用: 换更长/更准的关键词再搜一次',
+              tr('这一类仍然可用: 换更长/更准的关键词再搜一次'),
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: scheme.outline),
@@ -235,7 +236,7 @@ class _SearchResultsViewState extends State<SearchResultsView> {
                   4,
                 ),
                 child: Text(
-                  '已隐藏 $hidden 首无版权曲目',
+                  trArgs('已隐藏 {0} 首无版权曲目', <Object?>[hidden]),
                   style: Theme.of(context).textTheme.bodySmall
                       ?.copyWith(color: scheme.onSurfaceVariant),
                 ),
@@ -260,7 +261,9 @@ class _SearchResultsViewState extends State<SearchResultsView> {
             onTap: () => widget.onOpenArtist(a),
             cover: _roundCover(a.avatarUrl, w),
             name: a.name,
-            subtitle: a.alias.isNotEmpty ? a.alias : '${a.albumCount} 张专辑',
+            subtitle: a.alias.isNotEmpty
+                ? a.alias
+                : trArgs('{0} 张专辑', <Object?>[a.albumCount]),
           ),
         );
       case _Section.albums:
@@ -272,7 +275,10 @@ class _SearchResultsViewState extends State<SearchResultsView> {
             onTap: () => widget.onOpenAlbum(al),
             cover: CoverArt(url: al.coverUrl, size: w, radius: 8),
             name: al.name,
-            subtitle: '${al.artist} · ${al.trackCount} 首',
+            subtitle: trArgs('{0} · {1} 首', <Object?>[
+              al.artist,
+              al.trackCount,
+            ]),
           ),
         );
       case _Section.playlists:
@@ -284,7 +290,10 @@ class _SearchResultsViewState extends State<SearchResultsView> {
             onTap: () => widget.onOpenPlaylist(p),
             cover: CoverArt(url: p.coverUrl, size: w, radius: 8),
             name: p.name,
-            subtitle: '${p.creatorName} · ${p.trackCount} 首',
+            subtitle: trArgs('{0} · {1} 首', <Object?>[
+              p.creatorName,
+              p.trackCount,
+            ]),
             // 主从分栏: 右栏正在看的这一条加外框
             selected: widget.selectedPlaylistId == p.id,
           ),
@@ -298,7 +307,10 @@ class _SearchResultsViewState extends State<SearchResultsView> {
             onTap: () => widget.onOpenPodcast(p),
             cover: CoverArt(url: p.coverUrl, size: w, radius: 8),
             name: p.name,
-            subtitle: '${p.djName} · ${p.programCount} 集',
+            subtitle: trArgs('{0} · {1} 集', <Object?>[
+              p.djName,
+              p.programCount,
+            ]),
           ),
         );
       case _Section.users:
@@ -387,7 +399,7 @@ class _SearchResultsViewState extends State<SearchResultsView> {
     final parts = <String>[
       if (mv.artistName.isNotEmpty) mv.artistName,
       if (count != null && count > BigInt.zero)
-        '${formatCountMagnitude(count.toInt())} 次播放',
+        trArgs('{0} 次播放', <Object?>[formatCountMagnitude(count.toInt())]),
     ];
     return parts.join(' · ');
   }

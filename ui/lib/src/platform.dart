@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'platform_is.dart' show isAndroidPlatform;
+import 'i18n/i18n.dart';
 
 /// 网易云 CDN 要求的 Referer。缺了它直链会 403, 图片与音频一样。
 ///
@@ -76,7 +77,7 @@ class PlatformBridge {
       desktopCurlDownloadArgs(url: url, path: path, userAgent: userAgent),
     );
     if (result.exitCode != 0) {
-      throw Exception('下载失败: ${result.stderr}');
+      throw Exception(trArgs('下载失败: {0}', <Object?>[result.stderr]));
     }
     return path;
   }

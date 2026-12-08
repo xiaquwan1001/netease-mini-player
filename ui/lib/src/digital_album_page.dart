@@ -11,6 +11,7 @@ import 'net_retry.dart';
 import 'paged_list_view.dart';
 import 'rust/api_all.dart' as rust;
 import 'sheet_header.dart';
+import 'i18n/i18n.dart';
 
 /// 可注入的加载器(测试用 mock)
 typedef LoadPurchasedAlbums = Future<rust.DigitalAlbumPurchased?> Function();
@@ -82,14 +83,20 @@ class _DigitalAlbumPageState extends State<DigitalAlbumPage> {
           const <rust.DigitalAlbumPurchasedEntry>[];
       final songs =
           (results[1] as rust.SongPurchasedPage?)?.songs ??
-          const <rust.PurchasedSongEntry>[];
+          <rust.PurchasedSongEntry>[];
       return PagedPage<_Entry>([
         if (albums.isNotEmpty) ...[
-          _SectionHead('已购数字专辑(${albums.length})', gapAbove: false),
+          _SectionHead(
+            trArgs('已购数字专辑({0})', <Object?>[albums.length]),
+            gapAbove: false,
+          ),
           for (final a in albums) _AlbumEntry(a),
         ],
         if (songs.isNotEmpty) ...[
-          _SectionHead('已购单曲(${songs.length})', gapAbove: true),
+          _SectionHead(
+            trArgs('已购单曲({0})', <Object?>[songs.length]),
+            gapAbove: true,
+          ),
           for (final s in songs) _SongEntry(s),
         ],
       ], hasMore: false);
@@ -117,7 +124,7 @@ class _DigitalAlbumPageState extends State<DigitalAlbumPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('数字专辑(只读)')),
+      appBar: AppBar(title: Text(tr('数字专辑(只读)'))),
       body: PagedListView<_Entry>(
         loader: _entryLoader,
         padding: EdgeInsets.fromLTRB(
@@ -127,12 +134,12 @@ class _DigitalAlbumPageState extends State<DigitalAlbumPage> {
           24 + MediaQuery.viewPaddingOf(context).bottom,
         ),
         emptyBuilder: (context, items) => ListView(
-          children: const [
+          children: [
             SizedBox(height: 96),
             Icon(Icons.album_outlined, size: 56),
             SizedBox(height: 12),
-            Center(child: Text('还没有已购的数字专辑或单曲')),
-            Center(child: Text('购买后会展现在这里(本页只读, 不支持下单)')),
+            Center(child: Text(tr('还没有已购的数字专辑或单曲'))),
+            Center(child: Text(tr('购买后会展现在这里(本页只读, 不支持下单)'))),
           ],
         ),
         itemBuilder: (context, e, i, items) => switch (e) {
@@ -259,17 +266,22 @@ class _DetailSheetState extends State<_DetailSheet> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
                 child: Text(
-                  '价格: ¥${_detail!.price} · ${_fmtTags(_detail!.tags)}',
+                  trArgs('价格: ¥{0} · {1}', <Object?>[
+                    _detail!.price,
+                    _fmtTags(_detail!.tags),
+                  ]),
                 ),
               ),
             if (salesNum != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-                child: Text('销量: ${_fmtCompact(salesNum)}'),
+                child: Text(
+                  trArgs('销量: {0}', <Object?>[_fmtCompact(salesNum)]),
+                ),
               ),
             if (_error != null) ...[
               const SizedBox(height: 12),
-              Text('详情加载失败: $_error'),
+              Text(trArgs('详情加载失败: {0}', <Object?>[_error])),
             ],
             if (_detail != null && _detail!.description.isNotEmpty) ...[
               const SizedBox(height: 12),
@@ -295,7 +307,9 @@ class _DetailSheetState extends State<_DetailSheet> {
   static String _fmtCompact(BigInt n) {
     final v = n.toInt();
     if (v < 1000) return '$v';
-    if (v < 10000) return '${(v / 1000).toStringAsFixed(1)}千';
-    return '${(v / 10000).toStringAsFixed(1)}万';
+    if (v < 10000) {
+      return trArgs('{0}千', <Object?>[(v / 1000).toStringAsFixed(1)]);
+    }
+    return trArgs('{0}万', <Object?>[(v / 10000).toStringAsFixed(1)]);
   }
 }

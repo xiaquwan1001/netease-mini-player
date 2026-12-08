@@ -12,6 +12,7 @@ import '../section_header.dart';
 import 'settings_tiles.dart';
 import '../state_views.dart' show LoadingView;
 import '../toast.dart' show showToast;
+import '../i18n/i18n.dart';
 
 /// 本页展示判定视图的能力标签(与 `ncm_provider::Capability::as_str` 同一份字符串)。
 const List<String> _routeCaps = ['songUrl', 'search'];
@@ -174,23 +175,27 @@ class _PluginsPageState extends State<PluginsPage> {
     final confirmed = await showAppDialog<bool>(
       context,
       builder: (ctx) => AlertDialog(
-        title: Text(enable ? '打开插件宿主?' : '关闭插件宿主?'),
+        title: Text(enable ? tr('打开插件宿主?') : tr('关闭插件宿主?')),
         content: Text(
           enable
-              ? '插件是放在本机插件目录里的脚本, 打开总开关后会真的执行它们。\n'
-                    '只打开你信任的插件; 插件能访问的域名受清单白名单限制'
-                    '(清单没写 = 所有出站请求都被拒绝)。'
-              : '关闭后会立即摘掉已装载的插件, 插件目录与单个插件的启用状态都会保留, '
-                    '下次打开时按原状态重新装载。',
+              ? tr(
+                  '插件是放在本机插件目录里的脚本, 打开总开关后会真的执行它们。\n'
+                  '只打开你信任的插件; 插件能访问的域名受清单白名单限制'
+                  '(清单没写 = 所有出站请求都被拒绝)。',
+                )
+              : tr(
+                  '关闭后会立即摘掉已装载的插件, 插件目录与单个插件的启用状态都会保留, '
+                  '下次打开时按原状态重新装载。',
+                ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(enable ? '打开' : '关闭'),
+            child: Text(enable ? tr('打开') : tr('关闭')),
           ),
         ],
       ),
@@ -198,7 +203,7 @@ class _PluginsPageState extends State<PluginsPage> {
     if (confirmed != true || !mounted) return;
     await _run(() async {
       await rust.pluginSetEnabled(enabled: enable);
-      return enable ? '插件宿主已打开' : '插件宿主已关闭';
+      return enable ? tr('插件宿主已打开') : tr('插件宿主已关闭');
     });
   }
 
@@ -210,7 +215,9 @@ class _PluginsPageState extends State<PluginsPage> {
       } else {
         await rust.pluginDisable(id: summary.id);
       }
-      return enable ? '已启用 ${summary.id}' : '已停用 ${summary.id}';
+      return enable
+          ? trArgs('已启用 {0}', <Object?>[summary.id])
+          : trArgs('已停用 {0}', <Object?>[summary.id]);
     });
   }
 
@@ -221,7 +228,7 @@ class _PluginsPageState extends State<PluginsPage> {
   Future<void> _setRoute(String mode) {
     return _run(() async {
       final applied = await rust.pluginSetRouteMode(mode: mode);
-      return '音源路由已切到 ${_routeModeLabel(applied)}';
+      return trArgs('音源路由已切到 {0}', <Object?>[_routeModeLabel(applied)]);
     });
   }
 
@@ -284,9 +291,13 @@ class _PluginsPageState extends State<PluginsPage> {
           requestDomains: spec.requestDomains,
         ),
       };
-      return '已导入 ${spec.id}(${_importKindLabel(spec.kind)}): '
-          '装载 ${result.loaded.length} · 未启用 ${result.skipped.length} · '
-          '失败 ${result.failed.length}';
+      return trArgs('已导入 {0}({1}): 装载 {2} · 未启用 {3} · 失败 {4}', <Object?>[
+        spec.id,
+        _importKindLabel(spec.kind),
+        result.loaded.length,
+        result.skipped.length,
+        result.failed.length,
+      ]);
     });
   }
 
@@ -298,20 +309,21 @@ class _PluginsPageState extends State<PluginsPage> {
     final confirmed = await showAppDialog<bool>(
       context,
       builder: (ctx) => AlertDialog(
-        title: Text('卸载 ${summary.id}?'),
+        title: Text(trArgs('卸载 {0}?', <Object?>[summary.id])),
         content: Text(
-          '会从插件目录删除「${summary.id}」这个子目录: 脚本、清单, '
-          '以及它自己的本地数据 data/。\n'
-          '如果音源路由正指向它, 会自动回到「自动」; 内置音源不受影响。',
+          trArgs(
+            '会从插件目录删除「{0}」这个子目录: 脚本、清单, 以及它自己的本地数据 data/。\n如果音源路由正指向它, 会自动回到「自动」; 内置音源不受影响。',
+            <Object?>[summary.id],
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('卸载'),
+            child: Text(tr('卸载')),
           ),
         ],
       ),
@@ -319,8 +331,11 @@ class _PluginsPageState extends State<PluginsPage> {
     if (confirmed != true || !mounted) return;
     await _run(() async {
       final result = await rust.pluginUninstall(id: summary.id);
-      return '已卸载 ${summary.id}: 装载 ${result.loaded.length} · '
-          '未启用 ${result.skipped.length}';
+      return trArgs('已卸载 {0}: 装载 {1} · 未启用 {2}', <Object?>[
+        summary.id,
+        result.loaded.length,
+        result.skipped.length,
+      ]);
     });
   }
 
@@ -328,8 +343,11 @@ class _PluginsPageState extends State<PluginsPage> {
   Future<void> _rescan() {
     return _run(rescan: true, () async {
       final result = await rust.pluginRescan();
-      return '重扫完成: 装载 ${result.loaded.length} · '
-          '未启用 ${result.skipped.length} · 失败 ${result.failed.length}';
+      return trArgs('重扫完成: 装载 {0} · 未启用 {1} · 失败 {2}', <Object?>[
+        result.loaded.length,
+        result.skipped.length,
+        result.failed.length,
+      ]);
     });
   }
 
@@ -338,12 +356,12 @@ class _PluginsPageState extends State<PluginsPage> {
     // 与其它设置二级页同一骨架(AppBar / 行留白 / 底部手势区留白都由它给),
     // 区块标题也统一成 SectionTitle(带图标的小组标题), 不再用更大的 SectionHeader。
     return SettingsPageList(
-      title: '插件',
+      title: tr('插件'),
       children: (context) => [
         AsyncView<_HostSnapshot>(
           future: _future,
           onRetry: _retryInitial,
-          emptyText: '没有插件数据',
+          emptyText: tr('没有插件数据'),
           builder: (context, snapshot, _) => _body(context, snapshot),
         ),
       ],
@@ -359,15 +377,15 @@ class _PluginsPageState extends State<PluginsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SectionTitle('宿主', icon: Icons.extension_outlined),
+        SectionTitle(tr('宿主'), icon: Icons.extension_outlined),
         Card(
           margin: EdgeInsets.zero,
           child: Column(
             children: [
               SwitchListTile(
                 secondary: const Icon(Icons.power_settings_new_outlined),
-                title: const Text('启用插件宿主'),
-                subtitle: const Text('关闭时不扫描插件目录; 打开后会执行目录里的本地脚本'),
+                title: Text(tr('启用插件宿主')),
+                subtitle: Text(tr('关闭时不扫描插件目录; 打开后会执行目录里的本地脚本')),
                 value: status.enabled,
                 onChanged: _busy ? null : _toggleHost,
               ),
@@ -378,7 +396,7 @@ class _PluginsPageState extends State<PluginsPage> {
                       ? Icons.check_circle_outline
                       : Icons.pause_circle_outline,
                 ),
-                title: const Text('运行状态'),
+                title: Text(tr('运行状态')),
                 subtitle: AdaptiveText(
                   _hostStateText(status),
                   mode: AdaptiveTextMode.wrap,
@@ -390,7 +408,7 @@ class _PluginsPageState extends State<PluginsPage> {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.folder_outlined),
-                  title: const Text('插件目录'),
+                  title: Text(tr('插件目录')),
                   subtitle: SelectableText(status.root, style: bodySmall),
                 ),
               ],
@@ -401,7 +419,7 @@ class _PluginsPageState extends State<PluginsPage> {
                     Icons.error_outline,
                     color: theme.colorScheme.error,
                   ),
-                  title: const Text('宿主失败原因'),
+                  title: Text(tr('宿主失败原因')),
                   subtitle: AdaptiveText(
                     status.error!,
                     mode: AdaptiveTextMode.wrap,
@@ -415,9 +433,9 @@ class _PluginsPageState extends State<PluginsPage> {
         ),
         if (snapshot.routeMode != null) ...[
           const SizedBox(height: 16),
-          const SectionTitle('音源路由', icon: Icons.alt_route),
+          SectionTitle(tr('音源路由'), icon: Icons.alt_route),
           AdaptiveText(
-            '取直链/搜索时优先用谁。这里只改本机偏好 —— 判定、回落与失败切换都在 Rust 侧, 页面不重复判断。',
+            tr('取直链/搜索时优先用谁。这里只改本机偏好 —— 判定、回落与失败切换都在 Rust 侧, 页面不重复判断。'),
             mode: AdaptiveTextMode.wrap,
             maxLines: 2,
             style: bodySmall,
@@ -457,12 +475,12 @@ class _PluginsPageState extends State<PluginsPage> {
         ],
         const SizedBox(height: 16),
         SectionTitle(
-          '插件',
+          tr('插件'),
           icon: Icons.widgets_outlined,
           trailing: _pluginActions(status),
         ),
         AdaptiveText(
-          '重扫会扫盘并装载插件, 期间其它后台调用要排队, 完成前按钮不可再点。',
+          tr('重扫会扫盘并装载插件, 期间其它后台调用要排队, 完成前按钮不可再点。'),
           mode: AdaptiveTextMode.wrap,
           maxLines: 2,
           style: bodySmall,
@@ -484,7 +502,7 @@ class _PluginsPageState extends State<PluginsPage> {
           ),
         if (snapshot.failures.isNotEmpty) ...[
           const SizedBox(height: 16),
-          const SectionTitle('失败', icon: Icons.report_outlined),
+          SectionTitle(tr('失败'), icon: Icons.report_outlined),
           Card(
             margin: EdgeInsets.zero,
             child: Column(
@@ -503,7 +521,7 @@ class _PluginsPageState extends State<PluginsPage> {
         ],
         if (snapshot.rejected.isNotEmpty) ...[
           const SizedBox(height: 16),
-          const SectionTitle('被拒收', icon: Icons.block_outlined),
+          SectionTitle(tr('被拒收'), icon: Icons.block_outlined),
           Card(
             margin: EdgeInsets.zero,
             child: Column(
@@ -522,12 +540,12 @@ class _PluginsPageState extends State<PluginsPage> {
         ],
         const SizedBox(height: 16),
         SectionTitle(
-          '日志',
+          tr('日志'),
           icon: Icons.article_outlined,
           trailing: _pullLogsButton(),
         ),
         AdaptiveText(
-          '脚本的 lx.log / console.* 按需拉取; 拉一次清一次(取走语义), 不做后台轮询。',
+          tr('脚本的 lx.log / console.* 按需拉取; 拉一次清一次(取走语义), 不做后台轮询。'),
           mode: AdaptiveTextMode.wrap,
           maxLines: 2,
           style: bodySmall,
@@ -554,7 +572,7 @@ class _PluginsPageState extends State<PluginsPage> {
         padding: const EdgeInsets.symmetric(horizontal: 4),
         minimumSize: Size.zero,
       ),
-      child: const Text('拉取日志'),
+      child: Text(tr('拉取日志')),
     );
   }
 
@@ -564,7 +582,7 @@ class _PluginsPageState extends State<PluginsPage> {
     final logs = _logs;
     if (logs == null) {
       return AdaptiveText(
-        '还没拉取过。',
+        tr('还没拉取过。'),
         mode: AdaptiveTextMode.wrap,
         maxLines: 2,
         style: theme.textTheme.bodySmall,
@@ -572,7 +590,7 @@ class _PluginsPageState extends State<PluginsPage> {
     }
     if (logs.isEmpty) {
       return AdaptiveText(
-        '暂时没有新日志。',
+        tr('暂时没有新日志。'),
         mode: AdaptiveTextMode.wrap,
         maxLines: 2,
         style: theme.textTheme.bodySmall,
@@ -612,10 +630,10 @@ class _PluginsPageState extends State<PluginsPage> {
             color: theme.colorScheme.onSurfaceVariant,
           ),
           const SizedBox(height: 8),
-          Text('当前平台不支持插件', style: theme.textTheme.titleSmall),
+          Text(tr('当前平台不支持插件'), style: theme.textTheme.titleSmall),
           const SizedBox(height: 4),
           AdaptiveText(
-            reason ?? '插件宿主只在桌面端编译, 本机版本没有这条通道。',
+            reason ?? tr('插件宿主只在桌面端编译, 本机版本没有这条通道。'),
             mode: AdaptiveTextMode.wrap,
             maxLines: 3,
             style: theme.textTheme.bodySmall,
@@ -630,8 +648,8 @@ class _PluginsPageState extends State<PluginsPage> {
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Text(
         status.enabled
-            ? '插件目录里还没有插件: 放一个带清单的插件目录后点「重扫」。'
-            : '总开关未打开, 打开后才会扫描插件目录。',
+            ? tr('插件目录里还没有插件: 放一个带清单的插件目录后点「重扫」。')
+            : tr('总开关未打开, 打开后才会扫描插件目录。'),
         style: Theme.of(context).textTheme.bodySmall,
       ),
     );
@@ -652,7 +670,7 @@ class _PluginsPageState extends State<PluginsPage> {
             padding: const EdgeInsets.symmetric(horizontal: 4),
             minimumSize: Size.zero,
           ),
-          child: const Text('导入'),
+          child: Text(tr('导入')),
         ),
         const SizedBox(width: 4),
         _rescanButton(),
@@ -676,7 +694,7 @@ class _PluginsPageState extends State<PluginsPage> {
         padding: const EdgeInsets.symmetric(horizontal: 4),
         minimumSize: Size.zero,
       ),
-      child: const Text('重扫'),
+      child: Text(tr('重扫')),
     );
   }
 
@@ -691,12 +709,12 @@ class _PluginsPageState extends State<PluginsPage> {
     // 宿主没开 / 条目本身坏 / 有写操作在飞 ⇒ 不可切换。
     final canToggle = status.enabled && !hasError && !_busy;
     final domainsText = summary.requestDomains.isEmpty
-        ? '出站: 全部拒绝(清单没有白名单)'
-        : '出站: ${summary.requestDomains.join(', ')}';
+        ? tr('出站: 全部拒绝(清单没有白名单)')
+        : trArgs('出站: {0}', <Object?>[summary.requestDomains.join(', ')]);
     // 脚本 inited 握手自报的平台代号(空 = 未声明/没声明 sources); 只展示, 不参与路由。
     final sourcesText = summary.sources.isEmpty
-        ? '平台: 未声明'
-        : '平台: ${summary.sources.join(', ')}';
+        ? tr('平台: 未声明')
+        : trArgs('平台: {0}', <Object?>[summary.sources.join(', ')]);
     // 卸载入口与启停同排: 坏条目(error != null)也允许卸载(这是清垃圾的唯一入口),
     // 但宿主总开关没开或有写操作在飞时禁用(与其它写入口同口径)。
     final canUninstall = status.enabled && !_busy;
@@ -721,7 +739,9 @@ class _PluginsPageState extends State<PluginsPage> {
                 ),
                 const SizedBox(height: 2),
                 AdaptiveText(
-                  hasError ? '未能装载: ${summary.error}' : domainsText,
+                  hasError
+                      ? trArgs('未能装载: {0}', <Object?>[summary.error])
+                      : domainsText,
                   mode: AdaptiveTextMode.wrap,
                   maxLines: 2,
                   style: hasError
@@ -744,7 +764,7 @@ class _PluginsPageState extends State<PluginsPage> {
         IconButton(
           onPressed: canUninstall ? () => _uninstall(summary) : null,
           icon: const Icon(Icons.delete_outline),
-          tooltip: '卸载',
+          tooltip: tr('卸载'),
           visualDensity: VisualDensity.compact,
         ),
       ],
@@ -772,14 +792,14 @@ class _PluginsPageState extends State<PluginsPage> {
 
   /// 可选项: 自动 / 只用内置 / 每个**能装载**的插件(坏条目不进列表 —— 它本来就跑不起来)。
   List<_RouteOption> _routeOptions(_HostSnapshot snapshot) => [
-    (mode: 'auto', title: '自动', subtitle: '只有一个可用插件时用它; 多个候选不一致时回落内置'),
-    (mode: 'builtin', title: '只用内置', subtitle: '始终走网易云官方接口, 不使用插件'),
+    (mode: 'auto', title: tr('自动'), subtitle: tr('只有一个可用插件时用它; 多个候选不一致时回落内置')),
+    (mode: 'builtin', title: tr('只用内置'), subtitle: tr('始终走网易云官方接口, 不使用插件')),
     // 选项标题只用 id 形态(与上面「插件」分区的名称不重名, 免得同一页出现两条同名行)。
     for (final summary in snapshot.summaries)
       if (summary.error == null)
         (
           mode: 'plugin:${summary.id}',
-          title: '优先用 ${summary.id}',
+          title: trArgs('优先用 {0}', <Object?>[summary.id]),
           subtitle: null,
         ),
   ];
@@ -818,11 +838,11 @@ class _PluginsPageState extends State<PluginsPage> {
     rust.PluginRoutePlanDto? plan,
   ) {
     final text = plan == null
-        ? '判定不可用'
+        ? tr('判定不可用')
         : '${plan.target} · ${plan.reason} — ${plan.detail}';
     return ListTile(
       leading: const Icon(Icons.alt_route),
-      title: Text('当前判定 · ${_capLabel(cap)}'),
+      title: Text(trArgs('当前判定 · {0}', <Object?>[_capLabel(cap)])),
       subtitle: AdaptiveText(
         text,
         mode: AdaptiveTextMode.wrap,
@@ -833,28 +853,33 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   String _routeModeLabel(rust.PluginRouteModeDto mode) {
-    if (mode.mode == 'auto') return '自动';
-    if (mode.mode == 'builtin') return '只用内置';
+    if (mode.mode == 'auto') return tr('自动');
+    if (mode.mode == 'builtin') return tr('只用内置');
     final id = mode.pluginId;
-    return id == null ? mode.mode : '插件 $id';
+    return id == null ? mode.mode : trArgs('插件 {0}', <Object?>[id]);
   }
 
   String _capLabel(String cap) => switch (cap) {
-    'songUrl' => '取直链',
-    'search' => '搜索',
+    'songUrl' => tr('取直链'),
+    'search' => tr('搜索'),
     _ => cap,
   };
 
   /// 一句话回答「插件现在能不能用、为什么不能用」。
   String _hostStateText(rust.PluginStatusDto status) {
     final loaded = status.loaded.isEmpty
-        ? '没有已装载的插件'
-        : '已装载 ${status.loaded.length} 个: ${status.loaded.join(', ')}';
+        ? tr('没有已装载的插件')
+        : trArgs('已装载 {0} 个: {1}', <Object?>[
+            status.loaded.length,
+            status.loaded.join(', '),
+          ]);
     if (status.active) {
-      return status.failed == 0 ? loaded : '$loaded; 另有 ${status.failed} 条失败';
+      return status.failed == 0
+          ? loaded
+          : trArgs('{0}; 另有 {1} 条失败', <Object?>[loaded, status.failed]);
     }
-    if (!status.enabled) return '总开关未打开 —— 不扫描插件目录';
-    return '总开关已打开, 但宿主没有跑起来(见下面的失败原因)';
+    if (!status.enabled) return tr('总开关未打开 —— 不扫描插件目录');
+    return tr('总开关已打开, 但宿主没有跑起来(见下面的失败原因)');
   }
 }
 
@@ -862,15 +887,15 @@ class _PluginsPageState extends State<PluginsPage> {
 enum _ImportKind { paste, file, url }
 
 String _importKindLabel(_ImportKind kind) => switch (kind) {
-  _ImportKind.paste => '粘贴文本',
-  _ImportKind.file => '本机文件',
+  _ImportKind.paste => tr('粘贴文本'),
+  _ImportKind.file => tr('本机文件'),
   _ImportKind.url => 'URL',
 };
 
 /// 来源字段的展示名(用于校验文案与标签)。
 String _payloadLabel(_ImportKind kind) => switch (kind) {
-  _ImportKind.paste => '脚本正文',
-  _ImportKind.file => '文件路径',
+  _ImportKind.paste => tr('脚本正文'),
+  _ImportKind.file => tr('文件路径'),
   _ImportKind.url => 'URL',
 };
 
@@ -953,16 +978,18 @@ class _ImportPluginDialogState extends State<_ImportPluginDialog> {
     final version = _version.text.trim();
     final payload = _payload.text;
     if (id.isEmpty || name.isEmpty || version.isEmpty) {
-      setState(() => _error = 'id / 名称 / 版本都不能为空');
+      setState(() => _error = tr('id / 名称 / 版本都不能为空'));
       return;
     }
     if (payload.trim().isEmpty) {
-      setState(() => _error = '${_payloadLabel(_kind)}不能为空');
+      setState(
+        () => _error = trArgs('{0}不能为空', <Object?>[_payloadLabel(_kind)]),
+      );
       return;
     }
     // URL 的形态在这里先拦一道(省一次往返): Rust 侧在抓取之前也会再判一次。
     if (_kind == _ImportKind.url && !_looksHttpsUrl(payload)) {
-      setState(() => _error = '只接受 https:// 开头的链接');
+      setState(() => _error = tr('只接受 https:// 开头的链接'));
       return;
     }
     Navigator.of(context).pop(
@@ -982,7 +1009,7 @@ class _ImportPluginDialogState extends State<_ImportPluginDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return AlertDialog(
-      title: const Text('导入音源插件'),
+      title: Text(tr('导入音源插件')),
       content: ConstrainedBox(
         // 长表单(5 个单行输入 + 6~12 行脚本正文)不封顶时对话框顶出屏幕, 键盘弹出后
         // 「导入」整行被压在键盘下面(审查 P1-3)。`_kImportDialogChrome` = 标题 + 按钮行
@@ -1002,15 +1029,15 @@ class _ImportPluginDialogState extends State<_ImportPluginDialog> {
             children: [
               // 来源三选一: 粘贴正文 / 本机文件绝对路径 / URL(没有文件选择器依赖, 所以收路径)。
               SegmentedButton<_ImportKind>(
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: _ImportKind.paste,
-                    label: Text('粘贴文本'),
+                    label: Text(tr('粘贴文本')),
                     icon: Icon(Icons.edit_note),
                   ),
                   ButtonSegment(
                     value: _ImportKind.file,
-                    label: Text('本机文件'),
+                    label: Text(tr('本机文件')),
                     icon: Icon(Icons.folder_open),
                   ),
                   ButtonSegment(
@@ -1029,32 +1056,33 @@ class _ImportPluginDialogState extends State<_ImportPluginDialog> {
               const SizedBox(height: 12),
               TextField(
                 controller: _id,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'id',
-                  helperText: '小写字母/数字/下划线/短横, 全区唯一',
+                  helperText: tr('小写字母/数字/下划线/短横, 全区唯一'),
                 ),
               ),
               TextField(
                 controller: _name,
-                decoration: const InputDecoration(labelText: '名称'),
+                decoration: InputDecoration(labelText: tr('名称')),
               ),
               TextField(
                 controller: _version,
-                decoration: const InputDecoration(labelText: '版本'),
+                decoration: InputDecoration(labelText: tr('版本')),
               ),
               TextField(
                 controller: _events,
-                decoration: const InputDecoration(
-                  labelText: '注册事件',
-                  helperText: '逗号分隔(musicUrl / request / search)',
+                decoration: InputDecoration(
+                  labelText: tr('注册事件'),
+                  helperText: tr('逗号分隔(musicUrl / request / search)'),
                 ),
               ),
               TextField(
                 controller: _domains,
-                decoration: const InputDecoration(
-                  labelText: '出站白名单',
-                  helperText:
-                      '逗号分隔(api.example.com / *.example.com); 留空 = 全部拒绝',
+                decoration: InputDecoration(
+                  labelText: tr('出站白名单'),
+                  helperText: tr(
+                    '逗号分隔(api.example.com / *.example.com); 留空 = 全部拒绝',
+                  ),
                 ),
               ),
               if (_kind == _ImportKind.paste)
@@ -1065,10 +1093,10 @@ class _ImportPluginDialogState extends State<_ImportPluginDialog> {
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontFamily: 'monospace',
                   ),
-                  decoration: const InputDecoration(
-                    labelText: '脚本正文',
+                  decoration: InputDecoration(
+                    labelText: tr('脚本正文'),
                     alignLabelWithHint: true,
-                    helperText: '粘贴 LX 兼容脚本(lx.on / lx.request ...)',
+                    helperText: tr('粘贴 LX 兼容脚本(lx.on / lx.request ...)'),
                   ),
                 )
               else if (_kind == _ImportKind.file)
@@ -1077,18 +1105,18 @@ class _ImportPluginDialogState extends State<_ImportPluginDialog> {
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontFamily: 'monospace',
                   ),
-                  decoration: const InputDecoration(
-                    labelText: '文件绝对路径',
-                    helperText: '本机 .js 文件的绝对路径(UTF-8, ≤ 2 MiB)',
+                  decoration: InputDecoration(
+                    labelText: tr('文件绝对路径'),
+                    helperText: tr('本机 .js 文件的绝对路径(UTF-8, ≤ 2 MiB)'),
                   ),
                 )
               else
                 TextField(
                   controller: _payload,
                   style: theme.textTheme.bodySmall,
-                  decoration: const InputDecoration(
-                    labelText: '脚本 URL',
-                    helperText: '只接受 https:// 直链(≤ 2 MiB, 最多跟随 3 次重定向)',
+                  decoration: InputDecoration(
+                    labelText: tr('脚本 URL'),
+                    helperText: tr('只接受 https:// 直链(≤ 2 MiB, 最多跟随 3 次重定向)'),
                   ),
                 ),
               if (_error != null) ...[
@@ -1107,9 +1135,9 @@ class _ImportPluginDialogState extends State<_ImportPluginDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
-        FilledButton(onPressed: _submit, child: const Text('导入')),
+        FilledButton(onPressed: _submit, child: Text(tr('导入'))),
       ],
     );
   }

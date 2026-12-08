@@ -10,6 +10,7 @@ import 'paged_list_view.dart';
 import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
 import 'state_views.dart';
+import 'i18n/i18n.dart';
 
 /// 听歌排行(需登录): 总量排行 + 当周排行.
 ///
@@ -21,13 +22,16 @@ typedef RankingLoader = Future<List<rust.PlayRankEntryDto>> Function(
 );
 
 /// 统计区间: 传 "all" / "week" 给 Rust 侧(见 ncm_provider::RankingPeriod)
-const rankingPeriods = <(String, String)>[('all', '总排行'), ('week', '当周')];
+final rankingPeriods = <(String, String)>[
+  ('all', tr('总排行')),
+  ('week', tr('当周')),
+];
 
 Future<void> showPlayRanking(BuildContext context, {RankingLoader? load}) {
   return Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => Scaffold(
-        appBar: AppBar(title: const Text('听歌排行')),
+        appBar: AppBar(title: Text(tr('听歌排行'))),
         body: PlayRankingView(load: load),
       ),
     ),
@@ -85,7 +89,7 @@ class _PlayRankingViewState extends State<PlayRankingView>
   /// 当前区间的空态文案
   String get _emptyText =>
       widget.emptyText ??
-      (_period == 'week' ? '这周还没有听歌记录' : '还没有听歌记录(登录后听几首歌就有了)');
+      (_period == 'week' ? tr('这周还没有听歌记录') : tr('还没有听歌记录(登录后听几首歌就有了)'));
 
   /// compact 内嵌模式的取数(重试由 AsyncView 内部套 retryNetwork);
   /// 整页模式由 PagedListView 负责加载。
@@ -142,7 +146,7 @@ class _PlayRankingViewState extends State<PlayRankingView>
             ),
           ),
           if (widget.compact && widget.onOpenAll != null)
-            TextButton(onPressed: widget.onOpenAll, child: const Text('查看全部')),
+            TextButton(onPressed: widget.onOpenAll, child: Text(tr('查看全部'))),
         ],
       ),
     );
@@ -343,7 +347,7 @@ class _RankRow extends StatelessWidget {
               ? capRowTrailing(
                   box.maxWidth,
                   Text(
-                    '${entry.playCount} 次',
+                    trArgs('{0} 次', <Object?>[entry.playCount]),
                     // 播放次数位数可变('1234567 次' ≈ 70dp, 1.625 字号下更宽)也算
                     // 行尾: 不封顶会把歌名挤扁(列表行审计 B8)。
                     maxLines: 1,

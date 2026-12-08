@@ -252,7 +252,7 @@ class _FeedCard extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              '查看详情',
+                              tr('查看详情'),
                               style: theme.textTheme.labelSmall?.copyWith(
                                 color: scheme.outline,
                               ),

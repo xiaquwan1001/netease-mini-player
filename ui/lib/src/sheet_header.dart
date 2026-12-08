@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'i18n/i18n.dart';
+
 /// 底部弹层用的轻量标题栏.
 /// 不要在 showModalBottomSheet 里用 AppBar: sheet 内容高度不受限时,
 /// AppBar 内部的 Column(spaceBetween + flex) 会抛
@@ -71,7 +73,7 @@ class SheetHeader extends StatelessWidget {
           if (onBack != null)
             IconButton(
               icon: const Icon(Icons.arrow_back),
-              tooltip: '返回',
+              tooltip: tr('返回'),
               onPressed: onBack,
             )
           else if (leading != null) ...[
@@ -84,7 +86,7 @@ class SheetHeader extends StatelessWidget {
           if (onClose != null)
             IconButton(
               icon: const Icon(Icons.close),
-              tooltip: '关闭',
+              tooltip: tr('关闭'),
               onPressed: onClose,
             ),
           if (onClose == null) const SizedBox(width: 12),

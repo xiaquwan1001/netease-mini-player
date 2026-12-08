@@ -8,6 +8,7 @@ import 'app_settings.dart';
 import 'lru.dart';
 import 'playback.dart';
 import 'toast.dart';
+import 'i18n/i18n.dart';
 
 /// 把 AppSettings 里的播放参数(R2/R2b/R5/R7)翻成一次 FFI 调用。
 ///
@@ -163,12 +164,12 @@ void _reportEqEcho(Map<String, Object?>? echo) {
   }
   if (applied != false) return; // 不回显 EQ 结果的老版本: 不误报
   final error = (echo['eqError'] as String?)?.trim();
-  final detail = (error == null || error.isEmpty) ? '原因未知' : error;
+  final detail = (error == null || error.isEmpty) ? tr('原因未知') : error;
   final filters = echo['eqFilters'];
   debugPrint('NCM-EQ 曲线未生效, 已旁路(filters=$filters): $detail');
   if (_eqBypassNotified) return;
   _eqBypassNotified = true;
-  showGlobalToast('自定义响度曲线未生效: $detail', isError: true);
+  showGlobalToast(trArgs('自定义响度曲线未生效: {0}', <Object?>[detail]), isError: true);
 }
 
 /// 真正调一次底层(不含重试/上报), 把两个平台分支与重试逻辑分开。
@@ -239,7 +240,7 @@ Future<void> applyAudioTuning({
       debugPrint('NCM-TUNING 播放参数未生效($attempt/$maxAttempts): $e');
       if (!_tuningFailureNotified) {
         _tuningFailureNotified = true;
-        showGlobalToast('播放参数暂未生效, 下次启动会重新应用', isError: true);
+        showGlobalToast(tr('播放参数暂未生效, 下次启动会重新应用'), isError: true);
       }
       return;
     }

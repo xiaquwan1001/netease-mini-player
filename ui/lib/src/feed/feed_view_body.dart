@@ -23,6 +23,7 @@ import 'feed_merge.dart';
 import '../sheet_header.dart';
 import '../state_views.dart';
 import '../wheel_refresh.dart';
+import '../i18n/i18n.dart';
 
 part 'artist_filter_bar.dart';
 part 'feed_card.dart';
@@ -213,7 +214,7 @@ class _FeedViewState extends State<FeedView> {
       setState(() => _mergeLatest(page.events, more: page.more));
     } catch (e) {
       if (!mounted) return;
-      _snack('刷新失败: ${friendlyError(e)}');
+      _snack(trArgs('刷新失败: {0}', <Object?>[friendlyError(e)]));
     }
   }
 
@@ -367,7 +368,7 @@ class _FeedViewState extends State<FeedView> {
     } catch (e) {
       if (!mounted) return;
       // 有数据时刷新失败保留列表, 只提示(与关注流同口径)
-      _snack('刷新失败: ${friendlyError(e)}');
+      _snack(trArgs('刷新失败: {0}', <Object?>[friendlyError(e)]));
     }
   }
 
@@ -430,7 +431,7 @@ class _FeedViewState extends State<FeedView> {
       if (existing == null) {
         byKey[key] = _Author(
           userId: e.userId,
-          name: e.userName.isEmpty ? '网易云用户' : e.userName,
+          name: e.userName.isEmpty ? tr('网易云用户') : e.userName,
           avatarUrl: e.avatarUrl,
           firstSeen: firstSeen++,
         ).addEvent(e);
@@ -483,9 +484,9 @@ class _FeedViewState extends State<FeedView> {
               color: theme.colorScheme.outline,
             ),
             const SizedBox(height: 12),
-            Text('登录后查看关注的艺人/好友动态', style: theme.textTheme.bodyMedium),
+            Text(tr('登录后查看关注的艺人/好友动态'), style: theme.textTheme.bodyMedium),
             const SizedBox(height: 16),
-            FilledButton(onPressed: widget.onLogin, child: const Text('登录')),
+            FilledButton(onPressed: widget.onLogin, child: Text(tr('登录'))),
           ],
         ),
       );
@@ -494,7 +495,7 @@ class _FeedViewState extends State<FeedView> {
     // 空态与数据态共用 _feedBody(空态也要保留艺人筛选条与下拉刷新)。
     return AsyncView<List<rust.FeedEventDto>>(
       load: _loadInitial,
-      emptyText: '还没有动态',
+      emptyText: tr('还没有动态'),
       loadingBuilder: (_) => const LoadingView(),
       emptyBuilder: (_) => _feedBody(),
       errorBuilder: (context, error, retry) =>
@@ -519,7 +520,7 @@ class _FeedViewState extends State<FeedView> {
             ),
           ),
           const SizedBox(height: 12),
-          FilledButton.tonal(onPressed: retry, child: const Text('重试')),
+          FilledButton.tonal(onPressed: retry, child: Text(tr('重试'))),
         ],
       ),
     );
@@ -589,8 +590,8 @@ class _FeedViewState extends State<FeedView> {
                           child: EmptyView(
                             padding: EdgeInsets.zero,
                             title: _authorFilter == null
-                                ? '还没有动态'
-                                : 'ta 最近没有动态',
+                                ? tr('还没有动态')
+                                : tr('ta 最近没有动态'),
                           ),
                         ),
                       ],
@@ -654,7 +655,7 @@ class _FeedViewState extends State<FeedView> {
   /// 列表行直接点赞: 乐观翻转(立即变色/变数), 失败回滚并提示
   Future<void> _toggleLike(rust.FeedEventDto event) async {
     if (event.threadId.isEmpty) {
-      _snack('这条动态不支持点赞');
+      _snack(tr('这条动态不支持点赞'));
       return;
     }
     if (_likeBusy.contains(event.id)) return;
@@ -670,7 +671,7 @@ class _FeedViewState extends State<FeedView> {
     } catch (e) {
       if (!mounted) return;
       _patchLike(event.id, liked: !target, likedCount: before);
-      _snack('点赞失败: ${friendlyError(e)}');
+      _snack(trArgs('点赞失败: {0}', <Object?>[friendlyError(e)]));
     } finally {
       _likeBusy.remove(event.id);
     }
@@ -770,8 +771,10 @@ class _Author {
   /// "3 条动态 · 120 互动"
   String get subtitle {
     final interactions = likes + comments + shares;
-    final parts = <String>['$postCount 条动态'];
-    if (interactions > 0) parts.add('$interactions 互动');
+    final parts = <String>[
+      trArgs('{0} 条动态', <Object?>[postCount]),
+    ];
+    if (interactions > 0) parts.add(trArgs('{0} 互动', <Object?>[interactions]));
     return parts.join(' · ');
   }
 }
@@ -824,7 +827,7 @@ class _LoadOlderFooterState extends State<_LoadOlderFooter> {
       return Center(
         child: TextButton(
           onPressed: () => widget.onLoad(),
-          child: Text('${widget.error!} (重试)'),
+          child: Text(trArgs('{0} (重试)', <Object?>[widget.error!])),
         ),
       );
     }
@@ -838,7 +841,7 @@ class _LoadOlderFooterState extends State<_LoadOlderFooter> {
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
             : Text(
-                '加载更早的动态',
+                tr('加载更早的动态'),
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: theme.colorScheme.outline,
                 ),

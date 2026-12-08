@@ -10,6 +10,7 @@ import '../player_bar.dart' show isDesktopPlatform, playModeLabels;
 import '../popup_routes.dart' show buildAppSheetRoute, dismissPopupRoute;
 import '../queue.dart';
 import '../rust/api_all.dart' as rust;
+import '../i18n/i18n.dart';
 
 /// 播放队列面板 + 播放模式轮转(从 main.dart 的 `_HomePageState` 搬出,
 /// 2026-11 拆壳 S6, 对应审计 G10 + `_queueSheetOpen`)。
@@ -197,7 +198,7 @@ class QueueSheetController extends ChangeNotifier {
       return;
     }
     if (queue.items.isEmpty) {
-      toast('播放队列是空的');
+      toast(tr('播放队列是空的'));
       return;
     }
     // 「正在展开」标记必须**在 await 之前**置上(锁审计 2026-11-28 #1): 旧实现等提示框回答完
@@ -272,7 +273,7 @@ class QueueSheetController extends ChangeNotifier {
       context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setLocal) => AlertDialog(
-          title: const Text('小提示'),
+          title: Text(tr('小提示')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -281,15 +282,15 @@ class QueueSheetController extends ChangeNotifier {
               // (2026-11-26 Linux 交互审计 #10)
               Text(
                 isDesktopPlatform
-                    ? '按住一行向左拖动, 可以把它从播放队列里移除。'
-                    : '左滑一首歌, 可以把它从播放队列里移除。',
+                    ? tr('按住一行向左拖动, 可以把它从播放队列里移除。')
+                    : tr('左滑一首歌, 可以把它从播放队列里移除。'),
               ),
               // 不另加间距: CheckboxListTile 自带上下留白(token 门也省了越界风险)
               CheckboxListTile(
                 value: dontShowAgain,
                 onChanged: (value) =>
                     setLocal(() => dontShowAgain = value ?? false),
-                title: const Text('确认后不再展示'),
+                title: Text(tr('确认后不再展示')),
                 controlAffinity: ListTileControlAffinity.leading,
                 contentPadding: EdgeInsets.zero,
                 dense: true,
@@ -299,7 +300,7 @@ class QueueSheetController extends ChangeNotifier {
           actions: [
             FilledButton(
               onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('知道了'),
+              child: Text(tr('知道了')),
             ),
           ],
         ),
@@ -377,7 +378,7 @@ class QueueSheetController extends ChangeNotifier {
     setUserStopped(true);
     // 队列没了就没有"现场"可恢复; 不清的话下次启动会恢复出一个空壳播放条
     unawaited(clearSavedState());
-    toast('播放队列已清空, 播放已停止');
+    toast(tr('播放队列已清空, 播放已停止'));
     await stopPlayback();
   }
 

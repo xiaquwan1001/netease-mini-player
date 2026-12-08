@@ -4,6 +4,7 @@ import 'category_bar.dart';
 import 'cover_art.dart';
 import 'layout.dart';
 import 'rust/api_all.dart' as rust;
+import 'i18n/i18n.dart';
 
 IconData suggestIcon(String kind) {
   switch (kind) {
@@ -25,13 +26,13 @@ IconData suggestIcon(String kind) {
 String suggestKindLabel(String kind) {
   switch (kind) {
     case 'song':
-      return '单曲';
+      return tr('单曲');
     case 'artist':
-      return '艺人';
+      return tr('艺人');
     case 'album':
-      return '专辑';
+      return tr('专辑');
     case 'playlist':
-      return '歌单';
+      return tr('歌单');
     case 'mv':
       return 'MV';
     default:
@@ -157,8 +158,10 @@ class _SuggestionPanelState extends State<SuggestionPanel> {
                         icon: const Icon(Icons.search, size: 18),
                         label: Text(
                           widget.keyword.isEmpty
-                              ? '查看全部搜索结果'
-                              : '在搜索结果里看全部「${widget.keyword}」',
+                              ? tr('查看全部搜索结果')
+                              : trArgs('在搜索结果里看全部「{0}」', <Object?>[
+                                  widget.keyword,
+                                ]),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -179,7 +182,7 @@ class _SuggestionPanelState extends State<SuggestionPanel> {
   /// 联想条目自带的 kind 与结果页的分类名对齐(kind 可能为空/未知)。
   static String _labelOf(String kind) {
     final label = suggestKindLabel(kind);
-    return label.isEmpty ? '其他' : label;
+    return label.isEmpty ? tr('其他') : label;
   }
 
   static IconData _iconOf(String kind) =>
@@ -210,7 +213,7 @@ class SearchHistoryBar extends StatelessWidget {
         children: [
           Row(
             children: [
-              Text('搜索历史', style: Theme.of(context).textTheme.labelMedium),
+              Text(tr('搜索历史'), style: Theme.of(context).textTheme.labelMedium),
               const Spacer(),
               TextButton(
                 onPressed: onClear,
@@ -218,7 +221,7 @@ class SearchHistoryBar extends StatelessWidget {
                   minimumSize: const Size(0, 32),
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                 ),
-                child: const Text('清空'),
+                child: Text(tr('清空')),
               ),
             ],
           ),

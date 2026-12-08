@@ -143,7 +143,9 @@ class _CommentTileState extends State<_CommentTile> {
                     children: [
                       Flexible(
                         child: Text(
-                          comment.userName.isEmpty ? '匿名用户' : comment.userName,
+                          comment.userName.isEmpty
+                              ? tr('匿名用户')
+                              : comment.userName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.labelMedium?.copyWith(
@@ -156,7 +158,7 @@ class _CommentTileState extends State<_CommentTile> {
                         const SizedBox(width: 4),
                         Flexible(
                           child: Text(
-                            '回复 @${comment.repliedTo}',
+                            trArgs('回复 @{0}', <Object?>[comment.repliedTo]),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.labelSmall?.copyWith(
@@ -279,8 +281,22 @@ class _CommentTileState extends State<_CommentTile> {
                                       child: Text(
                                         // 有被回复者就带上, 没写就是直接回主评论
                                         (r.repliedTo ?? '').isEmpty
-                                            ? '${r.userName.isEmpty ? '匿名用户' : r.userName}：${r.content}'
-                                            : '${r.userName.isEmpty ? '匿名用户' : r.userName} 回复 @${r.repliedTo}：${r.content}',
+                                            ? trArgs('{0}：{1}', <Object?>[
+                                                r.userName.isEmpty
+                                                    ? '匿名用户'
+                                                    : r.userName,
+                                                r.content,
+                                              ])
+                                            : trArgs(
+                                                '{0} 回复 @{1}：{2}',
+                                                <Object?>[
+                                                  r.userName.isEmpty
+                                                      ? '匿名用户'
+                                                      : r.userName,
+                                                  r.repliedTo,
+                                                  r.content,
+                                                ],
+                                              ),
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                         style: theme.textTheme.bodySmall
@@ -306,7 +322,7 @@ class _CommentTileState extends State<_CommentTile> {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 2),
                         child: Text(
-                          '展开全部 $_replyTotal 条回复',
+                          trArgs('展开全部 {0} 条回复', <Object?>[_replyTotal]),
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: scheme.primary,
                           ),
@@ -343,7 +359,7 @@ class _CommentTileState extends State<_CommentTile> {
                               ),
                               const SizedBox(width: 3),
                               Text(
-                                '回复',
+                                tr('回复'),
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   color: scheme.outline,
                                 ),
@@ -370,7 +386,7 @@ class _CommentTileState extends State<_CommentTile> {
                                 ),
                                 const SizedBox(width: 3),
                                 Text(
-                                  '删除',
+                                  tr('删除'),
                                   style: theme.textTheme.labelSmall?.copyWith(
                                     color: scheme.outline,
                                   ),

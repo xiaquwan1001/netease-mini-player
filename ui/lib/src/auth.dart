@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 
 import 'platform_is.dart' show isAndroidPlatform;
 import 'rust/api_all.dart' as rust;
+import 'i18n/i18n.dart';
 
 /// 登录门面: 平台差异只出现在这一层。
 ///
@@ -23,7 +24,7 @@ class Auth {
   /// 返回 null 表示用户放弃, 或页面自始至终没拿到登录态。
   Future<String?> loginWeb() async {
     if (!isAndroid) {
-      throw UnsupportedError('桌面端走扫码登录(loginQrCreate), 不用 WebView');
+      throw UnsupportedError(tr('桌面端走扫码登录(loginQrCreate), 不用 WebView'));
     }
     return _channel.invokeMethod<String>('loginWeb');
   }

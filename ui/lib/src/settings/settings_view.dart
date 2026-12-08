@@ -7,6 +7,7 @@ import 'settings_audio_page.dart';
 import 'settings_diagnostics_page.dart';
 import 'settings_plugins_page.dart';
 import 'settings_system_page.dart';
+import '../i18n/i18n.dart';
 
 // 旧调用点与既有测试是从本文件拿这些符号的(主题三档 / 纯黑口径 / 关闭行为谓词)。
 // 实体已按主题搬进各自二级页, 这里只做**再导出**, 不重复实现 —— 门禁脚本与
@@ -61,44 +62,46 @@ class SettingsView extends StatelessWidget {
       if (onOpenAccounts != null)
         _SettingsEntry(
           icon: Icons.manage_accounts_outlined,
-          title: '账号与同步',
-          subtitle: loggedIn ? '已登录 · 切换账号 / 添加账号 / 退出登录' : '未登录 · 登录后可同步收藏与歌单',
+          title: tr('账号与同步'),
+          subtitle: loggedIn
+              ? tr('已登录 · 切换账号 / 添加账号 / 退出登录')
+              : tr('未登录 · 登录后可同步收藏与歌单'),
           onTap: onOpenAccounts!,
         ),
       _SettingsEntry(
         icon: Icons.graphic_eq,
-        title: '播放与音质',
-        subtitle: '精细音量 · 响度均衡 · 淡入淡出 · 音质与歌词来源 · 定时关闭',
+        title: tr('播放与音质'),
+        subtitle: tr('精细音量 · 响度均衡 · 淡入淡出 · 音质与歌词来源 · 定时关闭'),
         onTap: () => showAudioSettingsPage(context),
       ),
       _SettingsEntry(
         icon: Icons.palette_outlined,
-        title: '外观与布局',
-        subtitle: '主题模式 · 主题色 · 界面字号 · 卡片排列 · 网格列数 · 封面清晰度',
+        title: tr('外观与布局'),
+        subtitle: tr('主题模式 · 主题色 · 界面字号 · 卡片排列 · 网格列数 · 封面清晰度'),
         onTap: () => showAppearancePage(context),
       ),
       _SettingsEntry(
         icon: Icons.desktop_windows_outlined,
-        title: '通知与系统',
-        subtitle: '关闭主窗口行为 · 切到搜索时清空 · 自动检查更新',
+        title: tr('通知与系统'),
+        subtitle: tr('关闭主窗口行为 · 切到搜索时清空 · 自动检查更新'),
         onTap: () => showSystemPage(context),
       ),
       _SettingsEntry(
         icon: Icons.extension_outlined,
-        title: '插件与音源',
-        subtitle: '总开关 / 已装载插件 / 音源路由 / 导入与日志',
+        title: tr('插件与音源'),
+        subtitle: tr('总开关 / 已装载插件 / 音源路由 / 导入与日志'),
         onTap: () => showPluginsPage(context),
       ),
       _SettingsEntry(
         icon: Icons.monitor_heart_outlined,
-        title: '数据与诊断',
-        subtitle: '每日推荐缓存 · 匿名诊断 · 设备 ID · 数据目录',
+        title: tr('数据与诊断'),
+        subtitle: tr('每日推荐缓存 · 匿名诊断 · 设备 ID · 数据目录'),
         onTap: () => showDiagnosticsPage(context, info: info),
       ),
       _SettingsEntry(
         icon: Icons.info_outline,
-        title: '关于',
-        subtitle: '版本与许可 · 检查更新 · 凭据存储 · 开源仓库',
+        title: tr('关于'),
+        subtitle: tr('版本与许可 · 检查更新 · 凭据存储 · 开源仓库'),
         onTap: () => showAboutPage(context),
       ),
     ];

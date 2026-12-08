@@ -4,8 +4,10 @@
 /// (对应 `ui/pubspec.yaml` 的 `version`)。
 library;
 
+import 'i18n/i18n.dart';
+
 /// 应用版本号, 与 `ui/pubspec.yaml` 的 `version` 保持一致。
-const String kAppVersion = '0.47.2';
+const String kAppVersion = '0.48.0';
 
 /// 匿名诊断「一键提交」的上传端点(Cloudflare Worker 代理建 GitHub issue)。
 ///
@@ -22,4 +24,4 @@ const String kDiagUploadEndpoint =
 const String kGithubUrl = 'https://github.com/xiaquwan1001/netease-mini-player';
 
 /// 许可摘要: 本项目 MIT; 内置 vendor 的 ncm-api 上游为 WTFPL。
-const String kLicenseSummary = '本项目 MIT · vendor ncm-api 上游 WTFPL';
+final String kLicenseSummary = tr('本项目 MIT · vendor ncm-api 上游 WTFPL');

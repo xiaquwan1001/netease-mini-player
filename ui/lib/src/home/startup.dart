@@ -22,6 +22,7 @@ import '../update_dialog.dart';
 import 'account_actions.dart';
 import 'playback_coordinator.dart';
 import 'search_controller.dart' as search_state;
+import '../i18n/i18n.dart';
 
 /// 首页的**启动/外壳编排**(拆 `home_page.dart` §7.7 第二刀)。
 ///
@@ -157,13 +158,13 @@ class HomeStartup {
     final shell = DesktopShell.instance;
     desktopClose.onFallbackToTaskbar = () {
       if (!isMounted()) return;
-      showToast(contextOf(), '当前桌面没有托盘, 已最小化到任务栏');
+      showToast(contextOf(), tr('当前桌面没有托盘, 已最小化到任务栏'));
     };
     final trayStatus = await shell.bindSettings(AppSettings.instance);
     if (!isMounted()) return;
     if (AppSettings.instance.closeBehavior == CloseBehavior.minimizeToTray &&
         trayStatus.degraded) {
-      showToast(contextOf(), '本机没有可用的系统托盘, 关闭窗口将最小化到任务栏');
+      showToast(contextOf(), tr('本机没有可用的系统托盘, 关闭窗口将最小化到任务栏'));
     }
   }
 
@@ -179,20 +180,22 @@ class HomeStartup {
     final agree = await showAppDialog<bool>(
       contextOf(),
       builder: (ctx) => AlertDialog(
-        title: const Text('集成到应用菜单?'),
-        content: const Text(
-          '当前以 AppImage 方式运行, 系统菜单里还没有轻音 MiniNCM。\n'
-          '是否写入菜单入口与图标? (只改你自己的 ~/.local/share, 不需要管理员权限, '
-          '以后不想要了直接删掉那两个文件即可)',
+        title: Text(tr('集成到应用菜单?')),
+        content: Text(
+          tr(
+            '当前以 AppImage 方式运行, 系统菜单里还没有轻音 MiniNCM。\n'
+            '是否写入菜单入口与图标? (只改你自己的 ~/.local/share, 不需要管理员权限, '
+            '以后不想要了直接删掉那两个文件即可)',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('不用了'),
+            child: Text(tr('不用了')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('集成'),
+            child: Text(tr('集成')),
           ),
         ],
       ),
@@ -209,11 +212,18 @@ class HomeStartup {
     );
     if (!isMounted()) return;
     if (r.ok) {
-      showToast(contextOf(), r.iconInstalled ? '已添加到应用菜单' : '已添加菜单入口(未找到图标)');
+      showToast(
+        contextOf(),
+        r.iconInstalled ? tr('已添加到应用菜单') : tr('已添加菜单入口(未找到图标)'),
+      );
     } else {
       await markDesktopIntegrationAsked(dataDir);
       if (!isMounted()) return;
-      showToast(contextOf(), '集成失败: ${r.error ?? '未知错误'}', isError: true);
+      showToast(
+        contextOf(),
+        trArgs('集成失败: {0}', <Object?>[r.error ?? '未知错误']),
+        isError: true,
+      );
     }
   }
 

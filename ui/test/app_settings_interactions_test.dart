@@ -71,7 +71,7 @@ void main() {
   test('记录数超上限时丢最旧的(settings.json 不无限变长)', () async {
     await settings.load(dir.path);
 
-    const limit = AppSettings.interactionLimit;
+    final limit = AppSettings.interactionLimit;
     for (var i = 0; i <= limit; i++) {
       await settings.touchInteraction('album', BigInt.from(i), nowMs: i);
     }

@@ -8,6 +8,7 @@ import '../format.dart' show formatCountMagnitude;
 import '../layout.dart' show kPagePadding;
 import '../marquee_text.dart';
 import '../rust/api_all.dart' as rust;
+import '../i18n/i18n.dart';
 
 /// 歌单详情的纯视图零件(头部卡片 / 筛选条 / 无版权提示): 只吃入参, 不碰网络.
 
@@ -81,7 +82,10 @@ class PlaylistHeaderCard extends StatelessWidget {
                             child: Text(
                               // 播放量按量级显示(13840325 → 1384w+); 首数是精确计数,
                               // 用户要能对上自己的歌单, 保持原样。
-                              '${d.trackCount} 首 · 播放 ${formatCountMagnitude(d.playCount.toInt())} 次',
+                              trArgs('{0} 首 · 播放 {1} 次', <Object?>[
+                                d.trackCount,
+                                formatCountMagnitude(d.playCount.toInt()),
+                              ]),
                               style: theme.textTheme.bodySmall,
                             ),
                           ),
@@ -114,7 +118,7 @@ class PlaylistHeaderCard extends StatelessWidget {
                   child: TextButton(
                     onPressed: onRetry,
                     child: Text(
-                      '详情加载失败, 点击重试',
+                      tr('详情加载失败, 点击重试'),
                       style: theme.textTheme.labelSmall,
                     ),
                   ),
@@ -167,7 +171,7 @@ class PlaylistFilterBar extends StatelessWidget {
               onChanged: onChanged,
               decoration: InputDecoration(
                 isDense: true,
-                hintText: '筛选本页曲目',
+                hintText: tr('筛选本页曲目'),
                 border: const OutlineInputBorder(),
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: filter.isEmpty
@@ -184,7 +188,7 @@ class PlaylistFilterBar extends StatelessWidget {
             FilledButton.tonalIcon(
               onPressed: onLocate,
               icon: const Icon(Icons.my_location, size: 18),
-              label: const Text('定位正在播放'),
+              label: Text(tr('定位正在播放')),
             ),
           ],
         ],
@@ -207,7 +211,7 @@ class PlaylistHiddenNote extends StatelessWidget {
       child: Align(
         alignment: Alignment.centerLeft,
         child: Text(
-          '已隐藏 $count 首无版权曲目',
+          trArgs('已隐藏 {0} 首无版权曲目', <Object?>[count]),
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),
@@ -228,7 +232,7 @@ class _CreatorLine extends StatelessWidget {
     final theme = Theme.of(context);
     final style = theme.textTheme.bodySmall;
     final label = Text(
-      '创建者: $creatorName',
+      trArgs('创建者: {0}', <Object?>[creatorName]),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: onTap == null
@@ -283,10 +287,13 @@ class PlaylistEditingBanner extends StatelessWidget {
           children: [
             const Icon(Icons.remove_circle_outline, size: 16),
             const SizedBox(width: 6),
-            const Expanded(
-              child: Text('移出曲目模式: 点击曲目即可移出歌单', style: TextStyle(fontSize: 12)),
+            Expanded(
+              child: Text(
+                tr('移出曲目模式: 点击曲目即可移出歌单'),
+                style: TextStyle(fontSize: 12),
+              ),
             ),
-            TextButton(onPressed: onDone, child: const Text('完成')),
+            TextButton(onPressed: onDone, child: Text(tr('完成'))),
           ],
         ),
       ),

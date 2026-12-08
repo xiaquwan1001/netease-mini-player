@@ -8,6 +8,7 @@ import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
 import 'section_header.dart';
 import 'toast.dart' show showToast;
+import 'i18n/i18n.dart';
 
 /// 曲风详情页: 系统推荐给"我"的风格下面有哪些歌单和歌.
 ///
@@ -108,12 +109,12 @@ class _StyleDetailViewState extends State<StyleDetailView> {
           // 风格歌单/风格歌曲是**页面级区块标题**(原来是 titleMedium + 底 8dp),
           // 用 SectionHeader 而不是 SectionTitle(小组标题 titleSmall), 保持原字号。
           SectionHeader(
-            title: '风格歌单',
+            title: tr('风格歌单'),
             icon: Icons.library_music_outlined,
             trailing: widget.tag.songCount == null
                 ? null
                 : Text(
-                    '共 ${widget.tag.songCount} 首',
+                    trArgs('共 {0} 首', <Object?>[widget.tag.songCount]),
                     style: Theme.of(context).textTheme.labelSmall,
                   ),
           ),
@@ -123,7 +124,7 @@ class _StyleDetailViewState extends State<StyleDetailView> {
             onRetry: () => setState(_reload),
           ),
           const SizedBox(height: 16),
-          const SectionHeader(title: '风格歌曲', icon: Icons.music_note_outlined),
+          SectionHeader(title: tr('风格歌曲'), icon: Icons.music_note_outlined),
           _SongList(future: _songsFuture, onRetry: () => setState(_reload)),
         ],
       ),
@@ -168,7 +169,7 @@ class _StyleHeader extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '系统按你的听歌口味推荐',
+                    tr('系统按你的听歌口味推荐'),
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: scheme.outline,
                     ),
@@ -201,7 +202,7 @@ class _PlaylistRow extends StatelessWidget {
     return AsyncView<List<rust.Playlist>>(
       future: future,
       onRetry: onRetry,
-      emptyText: '这个风格暂时没有歌单',
+      emptyText: tr('这个风格暂时没有歌单'),
       builder: (context, lists, _) {
         // 条高 = 封面 118 + 间距 4 + 14sp/12sp 各一行 + 2 余量, 不写死 176
         // (1.625 字号下两行文字 + 封面要 180.5, 卡片会竖溢 4.5dp)。
@@ -234,7 +235,7 @@ class _PlaylistRow extends StatelessWidget {
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
                       Text(
-                        '${pl.trackCount} 首',
+                        trArgs('{0} 首', <Object?>[pl.trackCount]),
                         maxLines: 1,
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
@@ -261,7 +262,7 @@ class _SongList extends StatelessWidget {
     return AsyncView<List<rust.SongDto>>(
       future: future,
       onRetry: onRetry,
-      emptyText: '这个风格暂时没有歌曲',
+      emptyText: tr('这个风格暂时没有歌曲'),
       builder: (context, songs, _) {
         // 空态已由 AsyncView 统一处理(emptyText), 这里不再重复判定
         final playable = [

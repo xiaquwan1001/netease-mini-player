@@ -8,6 +8,7 @@ import '../paged_list_view.dart';
 import '../rust/api_all.dart' as rust;
 import '../toast.dart' show showToast;
 import 'user_page.dart';
+import '../i18n/i18n.dart';
 
 /// 关注/粉丝列表: 两个 tab, 每行可关注/取关.
 ///
@@ -35,7 +36,7 @@ Future<void> showUserList(
   return Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => Scaffold(
-        appBar: AppBar(title: const Text('关注与粉丝')),
+        appBar: AppBar(title: Text(tr('关注与粉丝'))),
         body: UserListView(
           uid: uid ?? BigInt.zero,
           startOnFans: startOnFans,
@@ -117,7 +118,7 @@ class _UserListViewState extends State<UserListView> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _followOverrides[u.id] = !target);
-      _snack('操作失败: ${friendlyError(e)}');
+      _snack(trArgs('操作失败: {0}', <Object?>[friendlyError(e)]));
     }
   }
 
@@ -132,12 +133,12 @@ class _UserListViewState extends State<UserListView> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          padding: EdgeInsets.fromLTRB(12, 8, 12, 4),
           child: SegmentedButton<bool>(
             showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(value: false, label: Text('关注')),
-              ButtonSegment(value: true, label: Text('粉丝')),
+            segments: [
+              ButtonSegment(value: false, label: Text(tr('关注'))),
+              ButtonSegment(value: true, label: Text(tr('粉丝'))),
             ],
             selected: {_fans},
             onSelectionChanged: (s) {
@@ -162,7 +163,7 @@ class _UserListViewState extends State<UserListView> {
                   ),
                   title: AdaptiveText(u.name),
                   subtitle: Text(
-                    u.signature.isEmpty ? '暂无签名' : u.signature,
+                    u.signature.isEmpty ? tr('暂无签名') : u.signature,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -174,7 +175,7 @@ class _UserListViewState extends State<UserListView> {
                           context,
                           userId: u.id,
                           fallbackNickname: u.name,
-                          initialTab: '动态',
+                          initialTab: tr('动态'),
                         ),
                   // 关注按钮封顶 45%: 默认左右 padding 16 + 1.625 字号下文字
                   // 会把按钮撑到 ~150dp, 行尾不设上限就挤掉昵称(列表行审计 B12)。
@@ -187,7 +188,7 @@ class _UserListViewState extends State<UserListView> {
                         minimumSize: const Size(0, 40),
                       ),
                       child: Text(
-                        followed ? '已关注' : '关注',
+                        followed ? tr('已关注') : tr('关注'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 12),
@@ -202,12 +203,12 @@ class _UserListViewState extends State<UserListView> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    _fans ? '还没有粉丝' : '还没有关注任何人',
+                    _fans ? tr('还没有粉丝') : tr('还没有关注任何人'),
                     style: theme.textTheme.bodyMedium,
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    _fans ? '多发动态、被点赞后粉丝会慢慢多起来' : '去发现页找找感兴趣的人并关注吧',
+                    _fans ? tr('多发动态、被点赞后粉丝会慢慢多起来') : tr('去发现页找找感兴趣的人并关注吧'),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.outline,
                     ),

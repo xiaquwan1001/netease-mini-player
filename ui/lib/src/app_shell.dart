@@ -21,6 +21,7 @@ import 'song_actions.dart';
 import 'system_ui_overlay.dart' show SystemUiOverlay;
 import 'theme.dart';
 import 'toast.dart';
+import 'i18n/i18n.dart';
 
 // 全局壳: 动作宿主/页面层数/常驻底部条槽位 + 根 Overlay + MaterialApp 装配。
 // 从 main.dart 原样搬出(2026-11 拆壳 S1), 行为/时序/文案零改动。
@@ -438,8 +439,18 @@ class MiniNcmApp extends StatelessWidget {
             'themeMode=${settings.themeMode.name}',
           );
         }
+        // 语言切换要重建整棵树(文案是查表得来的, 光换 locale 不会让已建好的 const
+        // 子树重跑 build): 用语言码当 key, 换语言 = 换一株新树。代价是切语言会把
+        // 导航栈退回首页 —— 只在设置里点一下, 可接受。
         return MaterialApp(
-          title: '轻音 MiniNCM',
+          key: ValueKey<String>('app-${I18n.languageCode.value}'),
+          title: tr('轻音 MiniNCM'),
+          // 界面文案(中/英)的唯一入口: 见 src/i18n/i18n.dart。
+          locale: I18n.materialLocale,
+          // material_ui 自带 GlobalMaterialLocalizations(含 widgets/cupertino 两条
+          // delegate), 直接复用它的 delegates 列表, 不另外引 flutter_localizations。
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          supportedLocales: const [Locale('zh'), Locale('en')],
           // 桌面也能拖动滚动(见 [AppScrollBehavior]): 下拉刷新才不会只在手机上可用
           scrollBehavior: const AppScrollBehavior(),
           // 根 messenger: 播放/调音管线的后台失败没有 BuildContext, 靠它提示

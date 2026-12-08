@@ -15,6 +15,7 @@ library;
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show Int64List;
 
 import 'rust/api_all.dart' as rust;
+import 'i18n/i18n.dart';
 
 /// ---------------- B13: 逐字歌词三来源解析(yrc -> AMLL TTML -> 行级) ----------------
 
@@ -110,12 +111,12 @@ Int64List _lineStarts(List<int>? lineStarts) =>
 String lyricSourceLabel(String? source, String? reason) {
   if (source == null) return '';
   final base = switch (source) {
-    'yrc' => '逐字歌词 · 网易云',
-    'ttml' => '逐字歌词 · AMLL',
-    _ => '逐行歌词',
+    'yrc' => tr('逐字歌词 · 网易云'),
+    'ttml' => tr('逐字歌词 · AMLL'),
+    _ => tr('逐行歌词'),
   };
   if (reason == null || source == 'line') return base;
-  return '$base(择优: $reason)';
+  return trArgs('{0}(择优: {1})', <Object?>[base, reason]);
 }
 
 /// 三来源决策(按偏好 auto/netease/amll). 任一来源抛错都当作"该来源没有",

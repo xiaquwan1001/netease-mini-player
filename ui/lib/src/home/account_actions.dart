@@ -16,6 +16,7 @@ import '../settings_account_page.dart' show showAccountPage;
 import '../song_actions.dart' show SongActionSource;
 import '../user_list_page.dart' show showUserList;
 import '../vip_page.dart' show showVipPage;
+import '../i18n/i18n.dart';
 
 /// 账号/登录态动作 + 二级页导航(从 main.dart 的 _HomePageState 搬出,
 /// 2026-11 拆壳 S7, 对应审计 G7 + G9)。
@@ -172,7 +173,7 @@ class AccountActions extends ChangeNotifier {
 
   /// 起播一批曲目后的列表态(原 `_onPlaybackStarted` 里的那一处 setState)。
   void applyPlaybackStarted(BigInt? playlistId, SongActionSource source) {
-    _libraryTitle = '正在播放';
+    _libraryTitle = tr('正在播放');
     _libraryPlaylistId = null;
     _queuePlaylistId = playlistId;
     _playSource = source;
@@ -201,7 +202,7 @@ class AccountActions extends ChangeNotifier {
   /// 这一处只改**展示**; "心动模式续播"由 [QueueSheetController.enterGuide]
   /// (`QueueGuide.heart`) 决定, 两处必须一起改(2026-11-19)。
   void enterHeartMode() {
-    _libraryTitle = '心动模式';
+    _libraryTitle = tr('心动模式');
     _queuePlaylistId = null;
     notifyListeners();
   }
@@ -214,8 +215,8 @@ class AccountActions extends ChangeNotifier {
   /// 「图标还是心动 / 列表标题还是心动模式 / 再点只弹列表循环」(用户反馈 2026-11-18)。
   /// 两条入口已合并成一个: [QueueSheetController.exitGuide]。
   void exitHeartMode() {
-    if (_libraryTitle != '心动模式') return;
-    _libraryTitle = '正在播放';
+    if (_libraryTitle != tr('心动模式')) return;
+    _libraryTitle = tr('正在播放');
     notifyListeners();
   }
 
@@ -254,7 +255,7 @@ class AccountActions extends ChangeNotifier {
       final cookie = await auth.loginWeb();
       if (cookie == null) {
         if (!isMounted()) return;
-        toastError('未获取到登录态');
+        toastError(tr('未获取到登录态'));
         return;
       }
       final ok = await auth.commitCookie(cookie);
@@ -264,10 +265,10 @@ class AccountActions extends ChangeNotifier {
       }
       await refreshInfo();
       if (!isMounted()) return;
-      toast(ok ? '登录成功, 账号已记住' : 'cookie 里没有 MUSIC_U, 登录未生效');
+      toast(ok ? tr('登录成功, 账号已记住') : tr('cookie 里没有 MUSIC_U, 登录未生效'));
     } catch (e) {
       if (!isMounted()) return;
-      toastError('登录失败: ${friendlyError(e)}');
+      toastError(trArgs('登录失败: {0}', <Object?>[friendlyError(e)]));
     }
   }
 
@@ -285,7 +286,7 @@ class AccountActions extends ChangeNotifier {
         await rust.accountRemove(userId: account.userId);
         await refreshInfo();
         if (!isMounted()) return;
-        toast('已从账号簿移除');
+        toast(tr('已从账号簿移除'));
       },
       // 隐私: 退出登录 + 删掉本机所有账号凭据(设备指纹保留).
       onPurgeLocal: () async {
@@ -304,7 +305,7 @@ class AccountActions extends ChangeNotifier {
         }
         await refreshInfo();
         if (!isMounted()) return;
-        toast('已清除本机登录凭据');
+        toast(tr('已清除本机登录凭据'));
       },
     );
   }
@@ -330,11 +331,11 @@ class AccountActions extends ChangeNotifier {
       if (ok && changed) bumpAccountEpoch();
       await refreshInfo();
       if (!isMounted()) return ok;
-      toast(ok ? '已切换到 $name' : '这个账号没存过凭据, 请重新登录');
+      toast(ok ? trArgs('已切换到 {0}', <Object?>[name]) : tr('这个账号没存过凭据, 请重新登录'));
       return ok;
     } catch (e) {
       if (!isMounted()) return false;
-      toastError('切换账号失败: ${friendlyError(e)}');
+      toastError(trArgs('切换账号失败: {0}', <Object?>[friendlyError(e)]));
       return false;
     }
   }
@@ -372,7 +373,7 @@ class AccountActions extends ChangeNotifier {
       try {
         await rust.logout();
         await refreshInfo();
-        toast('登录状态已失效, 请重新登录');
+        toast(tr('登录状态已失效, 请重新登录'));
       } catch (_) {}
     }
   }
@@ -392,11 +393,11 @@ class AccountActions extends ChangeNotifier {
       bumpAccountEpoch();
       await refreshInfo();
       if (!isMounted()) return;
-      toast(thenLogin ? '已退出, 请登录另一个账号' : '已退出登录(账号仍留在账号簿)');
+      toast(thenLogin ? tr('已退出, 请登录另一个账号') : tr('已退出登录(账号仍留在账号簿)'));
       if (thenLogin) await login();
     } catch (e) {
       if (!isMounted()) return;
-      toastError('退出登录失败: ${friendlyError(e)}');
+      toastError(trArgs('退出登录失败: {0}', <Object?>[friendlyError(e)]));
     }
   }
 
@@ -464,7 +465,7 @@ class AccountActions extends ChangeNotifier {
   /// 打开"关注/粉丝"列表(当前账号)
   Future<void> openUserList({required bool startOnFans}) async {
     if (infoOf()?.loggedIn != true) {
-      toast('登录后才能查看关注与粉丝');
+      toast(tr('登录后才能查看关注与粉丝'));
       return;
     }
     await showUserList(contextOf(), startOnFans: startOnFans);
@@ -512,7 +513,7 @@ class AccountActions extends ChangeNotifier {
   /// 从"我的"页打开"我喜欢的音乐"详情(要用 myPlaylists 找到这个歌单的 id)
   Future<void> openLikedDetail() async {
     if (infoOf()?.loggedIn != true) {
-      toast('登录后才能查看我喜欢的音乐');
+      toast(tr('登录后才能查看我喜欢的音乐'));
       return;
     }
     setSearchBusy(true);
@@ -528,14 +529,14 @@ class AccountActions extends ChangeNotifier {
       }
       final sp = found;
       if (sp == null) {
-        toast('没有找到"我喜欢的音乐"歌单');
+        toast(tr('没有找到"我喜欢的音乐"歌单'));
         return;
       }
       _likedPlaylistId = sp.id;
       await showPlaylistDetail(
         contextOf(),
         playlistId: sp.id,
-        name: '我喜欢的音乐',
+        name: tr('我喜欢的音乐'),
         coverUrl: sp.coverUrl,
         special: true,
         loggedIn: infoOf()?.loggedIn == true,

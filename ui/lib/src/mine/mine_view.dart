@@ -22,6 +22,7 @@ import '../user_page.dart' show showUserPage;
 import '../song_actions.dart';
 import '../song_tile.dart' show SongRow;
 import '../toast.dart' show showToast;
+import '../i18n/i18n.dart';
 
 /// "我的": 个人资料卡 / 我的主页入口 / 简介(可编辑) /
 /// 我喜欢 / 收藏歌单 / 收藏专辑 / 收藏播客 / 最近听过 / 听歌排行.
@@ -174,7 +175,7 @@ class _MineViewState extends State<MineView> {
       context,
       userId: uid,
       fallbackNickname: _profile?.nickname,
-      initialTab: initialTab,
+      initialTab: tr(initialTab),
     );
   }
 
@@ -195,17 +196,21 @@ class _MineViewState extends State<MineView> {
     if (text == null || !mounted) return;
     final save = widget.saveSignature;
     if (save == null) {
-      showToast(context, '简介保存还没接入后端接口(user/update), 暂不生效');
+      showToast(context, tr('简介保存还没接入后端接口(user/update), 暂不生效'));
       return;
     }
     try {
       await save(text);
       if (!mounted) return;
-      showToast(context, '简介已保存');
+      showToast(context, tr('简介已保存'));
       await _loadProfile();
     } catch (e) {
       if (!mounted) return;
-      showToast(context, '保存失败: ${friendlyError(e)}', isError: true);
+      showToast(
+        context,
+        trArgs('保存失败: {0}', <Object?>[friendlyError(e)]),
+        isError: true,
+      );
     }
   }
 
@@ -242,9 +247,9 @@ class _MineViewState extends State<MineView> {
                 color: Theme.of(context).colorScheme.outline,
               ),
               const SizedBox(height: 12),
-              const Text('登录后查看我喜欢的音乐、收藏歌单/播客和关注艺人'),
+              Text(tr('登录后查看我喜欢的音乐、收藏歌单/播客和关注艺人')),
               const SizedBox(height: kSectionGap),
-              FilledButton(onPressed: widget.onLogin, child: const Text('登录')),
+              FilledButton(onPressed: widget.onLogin, child: Text(tr('登录'))),
             ],
           ),
         ),
@@ -269,7 +274,7 @@ class _MineViewState extends State<MineView> {
           children: [
             ProfileHeader(
               detail: _headerDetail,
-              fallbackNickname: widget.loggedIn ? '我的账号' : null,
+              fallbackNickname: widget.loggedIn ? tr('我的账号') : null,
               loggedIn: widget.loggedIn,
               onTap: widget.loggedIn ? widget.onOpenAccounts : widget.onLogin,
               onTapFollows: widget.loggedIn
@@ -308,8 +313,8 @@ class _MineViewState extends State<MineView> {
                 margin: EdgeInsets.zero,
                 child: ListTile(
                   leading: const Icon(Icons.workspace_premium_outlined),
-                  title: const Text('黑胶会员'),
-                  subtitle: const Text('每日签到 / 任务 / 成长值'),
+                  title: Text(tr('黑胶会员')),
+                  subtitle: Text(tr('每日签到 / 任务 / 成长值')),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: widget.onOpenVip,
                 ),
@@ -321,8 +326,8 @@ class _MineViewState extends State<MineView> {
                 margin: EdgeInsets.zero,
                 child: ListTile(
                   leading: const Icon(Icons.cloud_outlined),
-                  title: const Text('音乐云盘'),
-                  subtitle: const Text('已上传的歌曲 · 播放 / 删除'),
+                  title: Text(tr('音乐云盘')),
+                  subtitle: Text(tr('已上传的歌曲 · 播放 / 删除')),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => showCloudPage(
                     context,
@@ -350,8 +355,8 @@ class _MineViewState extends State<MineView> {
                 margin: EdgeInsets.zero,
                 child: ListTile(
                   leading: const Icon(Icons.album_outlined),
-                  title: const Text('数字专辑(只读)'),
-                  subtitle: const Text('已购专辑 / 已购单曲 / 详情销量'),
+                  title: Text(tr('数字专辑(只读)')),
+                  subtitle: Text(tr('已购专辑 / 已购单曲 / 详情销量')),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.push(
                     context,
@@ -368,8 +373,8 @@ class _MineViewState extends State<MineView> {
                 margin: EdgeInsets.zero,
                 child: ListTile(
                   leading: const Icon(Icons.military_tech_outlined),
-                  title: const Text('等级与勋章'),
-                  subtitle: const Text('等级进度 / 勋章墙(只读)'),
+                  title: Text(tr('等级与勋章')),
+                  subtitle: Text(tr('等级进度 / 勋章墙(只读)')),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: widget.onOpenMedals,
                 ),
@@ -462,22 +467,22 @@ class _SignatureEditDialogState extends State<_SignatureEditDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('编辑简介'),
+      title: Text(tr('编辑简介')),
       content: TextField(
         controller: _controller,
         autofocus: true,
         maxLines: 3,
         maxLength: 60,
-        decoration: const InputDecoration(hintText: '介绍一下自己(最多 60 字)'),
+        decoration: InputDecoration(hintText: tr('介绍一下自己(最多 60 字)')),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, _controller.text.trim()),
-          child: const Text('保存'),
+          child: Text(tr('保存')),
         ),
       ],
     );
@@ -517,11 +522,11 @@ class _SelfPageEntry extends StatelessWidget {
             FilledButton.tonalIcon(
               onPressed: enabled ? onOpen : null,
               icon: const Icon(Icons.badge_outlined),
-              label: const Text('我的主页'),
+              label: Text(tr('我的主页')),
             ),
             const SizedBox(height: 8),
             Text(
-              '动态 / 公开歌单 / 资料都在这里(动态已并入主页的「动态」tab)',
+              tr('动态 / 公开歌单 / 资料都在这里(动态已并入主页的「动态」tab)'),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -555,13 +560,13 @@ class _LikedSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionHeader(
-          title: '我喜欢的音乐',
+          title: tr('我喜欢的音乐'),
           icon: Icons.favorite_outline,
-          trailing: SectionSeeAllButton(label: '查看全部', onTap: onOpenAll),
+          trailing: SectionSeeAllButton(label: tr('查看全部'), onTap: onOpenAll),
         ),
         AsyncView<List<rust.SongDto>>(
           load: load,
-          emptyText: '还没有喜欢的歌曲',
+          emptyText: tr('还没有喜欢的歌曲'),
           // 收敛: 四态(加载/错误/空/数据)统一交给 AsyncView, 不再各页一份私有实现。
           keepAlive: true,
           builder: (context, songs, reload) {
@@ -588,7 +593,7 @@ class _LikedSection extends StatelessWidget {
                           songs.length > preview.length &&
                               i == preview.length - 1
                           ? Text(
-                              '共 ${songs.length} 首',
+                              trArgs('共 {0} 首', <Object?>[songs.length]),
                               style: Theme.of(context).textTheme.labelSmall,
                             )
                           : null,
@@ -646,13 +651,13 @@ class _PlaylistsSection extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SectionHeader(
-            title: '收藏的歌单',
+            title: tr('收藏的歌单'),
             icon: Icons.queue_music_outlined,
-            trailing: SectionSeeAllButton(label: '查看全部', onTap: onOpenAll),
+            trailing: SectionSeeAllButton(label: tr('查看全部'), onTap: onOpenAll),
           ),
           AsyncView<List<rust.Playlist>>(
             load: load,
-            emptyText: '还没有收藏歌单',
+            emptyText: tr('还没有收藏歌单'),
             keepAlive: true,
             // 高度交给 CoverRow(按系统字号自适应), 不再写死 176 ——
             // 1.625 字号下两行文字会顶出固定的 176 高度。
@@ -668,8 +673,8 @@ class _PlaylistsSection extends StatelessWidget {
                 ))
                   CoverCard(
                     coverUrl: pl.coverUrl,
-                    title: pl.special ? '我喜欢的音乐' : pl.name,
-                    subtitle: '${pl.trackCount} 首',
+                    title: pl.special ? tr('我喜欢的音乐') : pl.name,
+                    subtitle: trArgs('{0} 首', <Object?>[pl.trackCount]),
                     onTap: () => onOpen(pl),
                   ),
               ],
@@ -701,13 +706,13 @@ class _PodcastsSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionHeader(
-          title: '收藏的播客',
+          title: tr('收藏的播客'),
           icon: Icons.podcasts_outlined,
-          trailing: SectionSeeAllButton(label: '查看全部', onTap: onOpenAll),
+          trailing: SectionSeeAllButton(label: tr('查看全部'), onTap: onOpenAll),
         ),
         AsyncView<List<rust.PodcastRadio>>(
           load: load,
-          emptyText: '还没有收藏播客',
+          emptyText: tr('还没有收藏播客'),
           keepAlive: true,
           builder: (context, radios, reload) => CoverRow(
             // 用户反馈 16: 一排 / 两排同样作用于「收藏的播客」
@@ -724,7 +729,8 @@ class _PodcastsSection extends StatelessWidget {
                   title: r.name,
                   subtitle: [
                     if (r.djName.isNotEmpty) r.djName,
-                    if (r.programCount > BigInt.zero) '${r.programCount} 集',
+                    if (r.programCount > BigInt.zero)
+                      trArgs('{0} 集', <Object?>[r.programCount]),
                   ].join(' · '),
                   onTap: () => onOpen(r),
                 ),
@@ -758,13 +764,13 @@ class _AlbumsSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionHeader(
-          title: '收藏的专辑',
+          title: tr('收藏的专辑'),
           icon: Icons.album_outlined,
-          trailing: SectionSeeAllButton(label: '查看全部', onTap: onOpenAll),
+          trailing: SectionSeeAllButton(label: tr('查看全部'), onTap: onOpenAll),
         ),
         AsyncView<List<rust.AlbumItem>>(
           load: load,
-          emptyText: '还没有收藏专辑(在专辑页点收藏)',
+          emptyText: tr('还没有收藏专辑(在专辑页点收藏)'),
           keepAlive: true,
           builder: (context, albums, reload) => CoverRow(
             // 用户反馈 16: 一排 / 两排同样作用于「收藏的专辑」
@@ -781,7 +787,8 @@ class _AlbumsSection extends StatelessWidget {
                   title: a.name,
                   subtitle: [
                     if (a.artist.isNotEmpty) a.artist,
-                    if (a.trackCount > BigInt.zero) '${a.trackCount} 首',
+                    if (a.trackCount > BigInt.zero)
+                      trArgs('{0} 首', <Object?>[a.trackCount]),
                   ].join(' · '),
                   onTap: () => onOpen(a),
                 ),
@@ -924,7 +931,7 @@ class _RankingSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SectionHeader(title: '听歌排行', icon: Icons.leaderboard_outlined),
+        SectionHeader(title: tr('听歌排行'), icon: Icons.leaderboard_outlined),
         PlayRankingView(load: load, compact: true, onOpenAll: onOpenAll),
       ],
     );
@@ -949,13 +956,13 @@ class _RecentSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionHeader(
-          title: '最近听过',
+          title: tr('最近听过'),
           icon: Icons.history,
-          trailing: SectionSeeAllButton(label: '查看全部', onTap: onOpenAll),
+          trailing: SectionSeeAllButton(label: tr('查看全部'), onTap: onOpenAll),
         ),
         AsyncView<List<rust.SongDto>>(
           load: load,
-          emptyText: '还没有播放记录',
+          emptyText: tr('还没有播放记录'),
           keepAlive: true,
           builder: (context, songs, reload) {
             final preview = songs.take(5).toList();
@@ -1081,12 +1088,14 @@ class _MessageEntryCardState extends State<MessageEntryCard>
     // 未读数改成「文字展示」: 不再用红色数字角标压在图标上(用户要求),
     // 分项计数直接写进副标题, @我 也算一项。
     final detail = counts == null
-        ? '私信 / 通知 / 评论 / @我'
+        ? tr('私信 / 通知 / 评论 / @我')
         : [
-            if (counts.private > 0) '私信 ${counts.private}',
-            if (counts.notices > 0) '通知 ${counts.notices}',
-            if (counts.comments > 0) '评论 ${counts.comments}',
-            if (counts.forwards > 0) '@我 ${counts.forwards}',
+            if (counts.private > 0) trArgs('私信 {0}', <Object?>[counts.private]),
+            if (counts.notices > 0) trArgs('通知 {0}', <Object?>[counts.notices]),
+            if (counts.comments > 0)
+              trArgs('评论 {0}', <Object?>[counts.comments]),
+            if (counts.forwards > 0)
+              trArgs('@我 {0}', <Object?>[counts.forwards]),
           ].join(' · ');
     return Card(
       margin: EdgeInsets.zero,
@@ -1099,9 +1108,9 @@ class _MessageEntryCardState extends State<MessageEntryCard>
               ? Theme.of(context).colorScheme.primary
               : null,
         ),
-        title: const Text('消息中心'),
+        title: Text(tr('消息中心')),
         subtitle: Text(
-          detail.isEmpty ? '暂无未读' : detail,
+          detail.isEmpty ? tr('暂无未读') : detail,
           style: theme.textTheme.bodySmall,
         ),
         trailing: const Icon(Icons.chevron_right),

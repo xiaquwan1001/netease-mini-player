@@ -12,6 +12,7 @@ import 'rust/api_all.dart' as rust;
 import 'song_tile.dart' show SongTitleWithBadges;
 import 'toast.dart' show showToast;
 import 'user_nav.dart';
+import 'i18n/i18n.dart';
 
 /// 动态详情页: 完整正文 / 配图 / 视频 / 单曲卡 + 点赞·转发 + 评论区.
 ///
@@ -46,13 +47,13 @@ Future<void> showFeedDetail(
 /// 实现只有一份, 在 `format.dart`(D01)。
 String feedRelativeTime(BigInt timeMs) => relativeTime(timeMs);
 
-const Map<String, String> feedKindLabels = {
-  'song': '单曲',
-  'playlist': '歌单',
-  'album': '专辑',
-  'program': '节目',
-  'text': '动态',
-  'other': '动态',
+final Map<String, String> feedKindLabels = {
+  'song': tr('单曲'),
+  'playlist': tr('歌单'),
+  'album': tr('专辑'),
+  'program': tr('节目'),
+  'text': tr('动态'),
+  'other': tr('动态'),
 };
 
 class _FeedDetailPage extends StatefulWidget {
@@ -121,7 +122,7 @@ class _FeedDetailPageState extends State<_FeedDetailPage> {
   Future<void> _toggleLike() async {
     final threadId = widget.event.threadId;
     if (threadId.isEmpty) {
-      _snack('这条动态不支持点赞');
+      _snack(tr('这条动态不支持点赞'));
       return;
     }
     if (_likeBusy) return;
@@ -144,7 +145,7 @@ class _FeedDetailPageState extends State<_FeedDetailPage> {
         _liked = !target;
         _likedCount = before;
       });
-      _snack('点赞失败: ${friendlyError(e)}');
+      _snack(trArgs('点赞失败: {0}', <Object?>[friendlyError(e)]));
     } finally {
       _likeBusy = false;
     }
@@ -168,7 +169,7 @@ class _FeedDetailPageState extends State<_FeedDetailPage> {
     final event = widget.event;
     final hasThread = event.threadId.isNotEmpty;
     return Scaffold(
-      appBar: AppBar(title: const Text('动态')),
+      appBar: AppBar(title: Text(tr('动态'))),
       // SingleChildScrollView(非懒构建): 内容节点固定且少, 且"定位到评论区"
       // 依赖评论区锚点常在树上 —— 懒构建的 ListView 会让视口外锚点拿不到
       // context(focusComments 直达失效), 这里必须全量构建。
@@ -190,7 +191,7 @@ class _FeedDetailPageState extends State<_FeedDetailPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        event.userName.isEmpty ? '网易云用户' : event.userName,
+                        event.userName.isEmpty ? tr('网易云用户') : event.userName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.titleSmall?.copyWith(
@@ -198,8 +199,10 @@ class _FeedDetailPageState extends State<_FeedDetailPage> {
                         ),
                       ),
                       Text(
-                        '${feedRelativeTime(event.timeMs)} · '
-                        '${feedKindLabels[event.kind] ?? '动态'}',
+                        trArgs('{0} · {1}', <Object?>[
+                          feedRelativeTime(event.timeMs),
+                          feedKindLabels[event.kind] ?? '动态',
+                        ]),
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: scheme.outline,
                         ),
@@ -267,7 +270,7 @@ class _FeedDetailPageState extends State<_FeedDetailPage> {
                 child: TextButton.icon(
                   onPressed: () => widget.onOpenUrl(event.videoUrl!),
                   icon: const Icon(Icons.open_in_new, size: 16),
-                  label: const Text('用系统播放器打开视频'),
+                  label: Text(tr('用系统播放器打开视频')),
                 ),
               ),
             ],
@@ -300,7 +303,9 @@ class _FeedDetailPageState extends State<_FeedDetailPage> {
                       : null,
                   icon: const Icon(Icons.mode_comment_outlined, size: 18),
                   label: Text(
-                    '${event.commentCount > BigInt.zero ? event.commentCount : '评论'}',
+                    event.commentCount > BigInt.zero
+                        ? '${event.commentCount}'
+                        : tr('评论'),
                   ),
                 ),
                 TextButton.icon(
@@ -314,7 +319,7 @@ class _FeedDetailPageState extends State<_FeedDetailPage> {
                 // 统一分享面板(需求 7/8): 复制链接/系统分享/保存图片都在面板里,
                 // 左侧「转发」按钮是显式转发入口, 不再只有长按或菜单。
                 IconButton(
-                  tooltip: '分享',
+                  tooltip: tr('分享'),
                   onPressed: () => showFeedShareSheet(context, event: event),
                   icon: const Icon(Icons.share_outlined, size: 18),
                 ),
@@ -340,7 +345,7 @@ class _FeedDetailPageState extends State<_FeedDetailPage> {
             else
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text('这条动态暂不支持评论', style: theme.textTheme.bodySmall),
+                child: Text(tr('这条动态暂不支持评论'), style: theme.textTheme.bodySmall),
               ),
           ],
         ),

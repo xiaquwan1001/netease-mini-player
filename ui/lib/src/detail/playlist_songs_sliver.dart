@@ -6,6 +6,7 @@ import '../rust/api_all.dart' as rust;
 import '../song_actions.dart' show SongActionSource;
 import '../song_tile.dart' show SongRow;
 import 'detail_shared.dart' show DetailSkeletonList;
+import '../i18n/i18n.dart';
 
 /// 歌单曲目列表(四态: 骨架 / 错误行 / 空态 / 定高列表), 作为 sliver 直接进
 /// [CustomScrollView]。行高随系统字号放大(rowExtentFor, 基准 56)。
@@ -74,10 +75,10 @@ class PlaylistSongsSliver extends StatelessWidget {
     }
     if (display.isEmpty) {
       final message = filter.trim().isNotEmpty
-          ? '没有匹配 "${filter.trim()}" 的曲目'
+          ? trArgs('没有匹配 "{0}" 的曲目', <Object?>[filter.trim()])
           : (hiddenCount > 0
-                ? '这里没有可播放的曲目($hiddenCount 首无版权已隐藏)'
-                : (special ? '还没有喜欢的歌曲' : '这个歌单是空的'));
+                ? trArgs('这里没有可播放的曲目({0} 首无版权已隐藏)', <Object?>[hiddenCount])
+                : (special ? tr('还没有喜欢的歌曲') : tr('这个歌单是空的')));
       return SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.symmetric(

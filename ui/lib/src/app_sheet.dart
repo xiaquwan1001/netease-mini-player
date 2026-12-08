@@ -23,6 +23,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'popup_routes.dart' show buildAppSheetRoute;
+import 'i18n/i18n.dart';
 
 /// 打开底部面板: 本仓**唯一**的 sheet 入口。
 ///
@@ -53,7 +54,7 @@ Future<T?> showAppSheet<T>(
 }) {
   assert(
     initialHeight == null || (initialHeight > 0 && initialHeight <= 1),
-    'initialHeight 是屏高比例(0, 1], 不是像素',
+    tr('initialHeight 是屏高比例(0, 1], 不是像素'),
   );
   return Navigator.of(context).push<T>(
     buildAppSheetRoute<T>(

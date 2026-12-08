@@ -10,6 +10,7 @@ import 'share_qr.dart';
 import 'sheet_header.dart';
 import 'song_share.dart' show SongShare, capturePng;
 import 'toast.dart' show showToast, showToastWith;
+import 'i18n/i18n.dart';
 
 /// 动态 / 评论的分享卡片与分享面板.
 ///
@@ -39,11 +40,15 @@ String commentShareText({
   String sourceTitle = '',
   String sourceKindLabel = '动态',
 }) {
-  final who = author.trim().isEmpty ? '网易云用户' : author.trim();
+  final who = author.trim().isEmpty ? tr('网易云用户') : author.trim();
   final body = '$who：${content.trim()}';
   final source = sourceTitle.trim();
-  final kind = sourceKindLabel.trim().isEmpty ? '动态' : sourceKindLabel.trim();
-  return source.isEmpty ? body : '$body\n—— 来自$kind《$source》';
+  final kind = sourceKindLabel.trim().isEmpty
+      ? tr('动态')
+      : sourceKindLabel.trim();
+  return source.isEmpty
+      ? body
+      : trArgs('{0}\n—— 来自{1}《{2}》', <Object?>[body, kind, source]);
 }
 
 /// 把标题里的非法文件名字符替换掉, 统一 `.png` 后缀
@@ -58,7 +63,7 @@ const Color _cardMuted = Color(0xFF9AA0AC);
 const Color _cardAccent = Color(0xFFEC4141);
 
 /// 卡片右下角的品牌水印文本(测试与截图共用同一份文案)
-const String kShareWatermarkText = '轻音 MiniNCM';
+final String kShareWatermarkText = tr('轻音 MiniNCM');
 
 /// 分享卡片(动态): 作者头像/昵称 + 正文或单曲/配图 + 时间 + 可选二维码 + 可选水印.
 class FeedShareCard extends StatelessWidget {
@@ -106,7 +111,7 @@ class FeedShareCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      event.userName.isEmpty ? '网易云用户' : event.userName,
+                      event.userName.isEmpty ? tr('网易云用户') : event.userName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -214,13 +219,13 @@ class FeedShareCard extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                const Expanded(
+                Expanded(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '扫码看这条动态',
+                        tr('扫码看这条动态'),
                         style: TextStyle(
                           color: _cardFg,
                           fontSize: 12,
@@ -229,7 +234,7 @@ class FeedShareCard extends StatelessWidget {
                       ),
                       SizedBox(height: 4),
                       Text(
-                        '网易云音乐',
+                        tr('网易云音乐'),
                         style: TextStyle(color: _cardMuted, fontSize: 11),
                       ),
                     ],
@@ -284,7 +289,9 @@ class CommentShareCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final source = sourceTitle.trim();
-    final kind = sourceKindLabel.trim().isEmpty ? '动态' : sourceKindLabel.trim();
+    final kind = sourceKindLabel.trim().isEmpty
+        ? tr('动态')
+        : sourceKindLabel.trim();
     return Container(
       width: width,
       padding: const EdgeInsets.all(20),
@@ -302,7 +309,7 @@ class CommentShareCard extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  comment.userName.isEmpty ? '匿名用户' : comment.userName,
+                  comment.userName.isEmpty ? tr('匿名用户') : comment.userName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -363,7 +370,7 @@ class CommentShareCard extends StatelessWidget {
                 ),
               ),
               child: Text(
-                '来自$kind《$source》',
+                trArgs('来自{0}《{1}》', <Object?>[kind, source]),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: _cardMuted, fontSize: 11),
@@ -418,7 +425,7 @@ class _ShareSheetFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -446,7 +453,7 @@ class _ShareSheetFrame extends StatelessWidget {
             Row(
               children: [
                 for (var i = 0; i < primaryActions.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 10),
+                  if (i > 0) SizedBox(width: 10),
                   Expanded(child: primaryActions[i]),
                 ],
               ],
@@ -524,8 +531,9 @@ class _FeedShareSheetState extends State<FeedShareSheet> {
   bool _watermark = false;
   bool _showQr = true;
 
-  String get _filename =>
-      sharePngFilename('动态-${widget.event.userName}-${widget.event.id}');
+  String get _filename => sharePngFilename(
+    trArgs('动态-{0}-{1}', <Object?>[widget.event.userName, widget.event.id]),
+  );
 
   Future<void> _run(Future<String> Function() action) async {
     if (_busy) return;
@@ -536,7 +544,11 @@ class _FeedShareSheetState extends State<FeedShareSheet> {
       if (messenger != null) showToastWith(messenger, msg);
     } catch (e) {
       if (messenger != null) {
-        showToastWith(messenger, '分享失败: ${describeError(e)}', isError: true);
+        showToastWith(
+          messenger,
+          trArgs('分享失败: {0}', <Object?>[describeError(e)]),
+          isError: true,
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -545,7 +557,7 @@ class _FeedShareSheetState extends State<FeedShareSheet> {
 
   Future<String> _shareImage() async {
     final png = await capturePng(_boundary, pixelRatio: 2);
-    if (png == null) return '生成图片失败';
+    if (png == null) return tr('生成图片失败');
     return SongShare.shareImage(
       png,
       filename: _filename,
@@ -555,20 +567,20 @@ class _FeedShareSheetState extends State<FeedShareSheet> {
 
   Future<String> _saveImage() async {
     final png = await capturePng(_boundary, pixelRatio: 2);
-    if (png == null) return '生成图片失败';
+    if (png == null) return tr('生成图片失败');
     final path = await SongShare.saveImage(png, filename: _filename);
-    return '已保存到 $path';
+    return trArgs('已保存到 {0}', <Object?>[path]);
   }
 
   void _copyLink() {
     Clipboard.setData(ClipboardData(text: feedShareUrl(widget.event.id)));
-    showToast(context, '链接已复制');
+    showToast(context, tr('链接已复制'));
   }
 
   @override
   Widget build(BuildContext context) {
     return _ShareSheetFrame(
-      title: '分享动态',
+      title: tr('分享动态'),
       boundary: _boundary,
       cardBuilder: (width) => FeedShareCard(
         event: widget.event,
@@ -580,14 +592,14 @@ class _FeedShareSheetState extends State<FeedShareSheet> {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
-          title: const Text('添加应用水印'),
+          title: Text(tr('添加应用水印')),
           value: _watermark,
           onChanged: (v) => setState(() => _watermark = v),
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
-          title: const Text('包含二维码'),
+          title: Text(tr('包含二维码')),
           value: _showQr,
           onChanged: (v) => setState(() => _showQr = v),
         ),
@@ -596,19 +608,19 @@ class _FeedShareSheetState extends State<FeedShareSheet> {
         FilledButton.icon(
           onPressed: _busy ? null : () => _run(_shareImage),
           icon: const Icon(Icons.share),
-          label: const Text('分享'),
+          label: Text(tr('分享')),
         ),
         OutlinedButton.icon(
           onPressed: _busy ? null : () => _run(_saveImage),
           icon: const Icon(Icons.download_outlined),
-          label: const Text('保存图片'),
+          label: Text(tr('保存图片')),
         ),
       ],
       secondaryActions: [
         TextButton.icon(
           onPressed: _copyLink,
           icon: const Icon(Icons.link, size: 18),
-          label: const Text('复制链接'),
+          label: Text(tr('复制链接')),
         ),
         TextButton.icon(
           onPressed: () {
@@ -620,7 +632,7 @@ class _FeedShareSheetState extends State<FeedShareSheet> {
             );
           },
           icon: const Icon(Icons.autorenew, size: 18),
-          label: const Text('转发动态'),
+          label: Text(tr('转发动态')),
         ),
       ],
     );
@@ -651,8 +663,9 @@ class _FeedForwardSheetState extends State<FeedForwardSheet> {
     super.dispose();
   }
 
-  String get _filename =>
-      sharePngFilename('转发-${widget.event.userName}-${widget.event.id}');
+  String get _filename => sharePngFilename(
+    trArgs('转发-{0}-{1}', <Object?>[widget.event.userName, widget.event.id]),
+  );
 
   Future<void> _guard(Future<void> Function() action) async {
     if (_busy) return;
@@ -683,13 +696,17 @@ class _FeedForwardSheetState extends State<FeedForwardSheet> {
       if (!mounted) return;
       navigator.pop();
       if (messenger != null) {
-        showToastWith(messenger, ok ? '已转发' : '转发未生效');
+        showToastWith(messenger, ok ? tr('已转发') : tr('转发未生效'));
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = '转发失败: ${describeError(e)}');
+      setState(() => _error = trArgs('转发失败: {0}', <Object?>[describeError(e)]));
       if (messenger != null) {
-        showToastWith(messenger, '转发失败: ${describeError(e)}', isError: true);
+        showToastWith(
+          messenger,
+          trArgs('转发失败: {0}', <Object?>[describeError(e)]),
+          isError: true,
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -714,19 +731,21 @@ class _FeedForwardSheetState extends State<FeedForwardSheet> {
     final png = await capturePng(_boundary, pixelRatio: 2);
     if (png == null) return;
     final path = await SongShare.saveImage(png, filename: _filename);
-    if (messenger != null) showToastWith(messenger, '已保存到 $path');
+    if (messenger != null) {
+      showToastWith(messenger, trArgs('已保存到 {0}', <Object?>[path]));
+    }
   }
 
   void _copyLink() {
     Clipboard.setData(ClipboardData(text: feedShareUrl(widget.event.id)));
-    showToast(context, '链接已复制');
+    showToast(context, tr('链接已复制'));
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return _ShareSheetFrame(
-      title: '转发动态',
+      title: tr('转发动态'),
       boundary: _boundary,
       cardBuilder: (width) => FeedShareCard(
         event: widget.event,
@@ -736,14 +755,14 @@ class _FeedForwardSheetState extends State<FeedForwardSheet> {
       ),
       middle: [
         Padding(
-          padding: const EdgeInsets.only(top: 12),
+          padding: EdgeInsets.only(top: 12),
           child: TextField(
             controller: _controller,
             maxLines: 3,
             maxLength: 140,
             enabled: !_busy,
-            decoration: const InputDecoration(
-              hintText: '说点什么(可留空)',
+            decoration: InputDecoration(
+              hintText: tr('说点什么(可留空)'),
               border: OutlineInputBorder(),
               isDense: true,
             ),
@@ -762,7 +781,7 @@ class _FeedForwardSheetState extends State<FeedForwardSheet> {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
-          title: const Text('添加应用水印'),
+          title: Text(tr('添加应用水印')),
           value: _watermark,
           onChanged: (v) => setState(() => _watermark = v),
         ),
@@ -770,25 +789,25 @@ class _FeedForwardSheetState extends State<FeedForwardSheet> {
       primaryActions: [
         FilledButton.icon(
           onPressed: _busy ? null : _forward,
-          icon: const Icon(Icons.autorenew),
-          label: const Text('转发'),
+          icon: Icon(Icons.autorenew),
+          label: Text(tr('转发')),
         ),
         OutlinedButton.icon(
           onPressed: _busy ? null : () => _guard(_saveImage),
-          icon: const Icon(Icons.download_outlined),
-          label: const Text('保存图片'),
+          icon: Icon(Icons.download_outlined),
+          label: Text(tr('保存图片')),
         ),
       ],
       secondaryActions: [
         TextButton.icon(
           onPressed: _copyLink,
-          icon: const Icon(Icons.link, size: 18),
-          label: const Text('复制链接'),
+          icon: Icon(Icons.link, size: 18),
+          label: Text(tr('复制链接')),
         ),
         TextButton.icon(
           onPressed: _busy ? null : () => _guard(_shareImage),
-          icon: const Icon(Icons.share, size: 18),
-          label: const Text('系统分享'),
+          icon: Icon(Icons.share, size: 18),
+          label: Text(tr('系统分享')),
         ),
       ],
     );
@@ -819,8 +838,9 @@ class _CommentShareSheetState extends State<CommentShareSheet> {
   bool _busy = false;
   bool _watermark = false;
 
-  String get _filename =>
-      sharePngFilename('评论-${widget.comment.userName}-${widget.comment.id}');
+  String get _filename => sharePngFilename(
+    trArgs('评论-{0}-{1}', <Object?>[widget.comment.userName, widget.comment.id]),
+  );
 
   Future<void> _run(Future<String> Function() action) async {
     if (_busy) return;
@@ -831,7 +851,11 @@ class _CommentShareSheetState extends State<CommentShareSheet> {
       if (messenger != null) showToastWith(messenger, msg);
     } catch (e) {
       if (messenger != null) {
-        showToastWith(messenger, '分享失败: ${describeError(e)}', isError: true);
+        showToastWith(
+          messenger,
+          trArgs('分享失败: {0}', <Object?>[describeError(e)]),
+          isError: true,
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -849,13 +873,13 @@ class _CommentShareSheetState extends State<CommentShareSheet> {
         ),
       ),
     );
-    showToast(context, '评论已复制');
+    showToast(context, tr('评论已复制'));
   }
 
   @override
   Widget build(BuildContext context) {
     return _ShareSheetFrame(
-      title: '分享评论',
+      title: tr('分享评论'),
       boundary: _boundary,
       cardBuilder: (width) => CommentShareCard(
         comment: widget.comment,
@@ -868,7 +892,7 @@ class _CommentShareSheetState extends State<CommentShareSheet> {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
-          title: const Text('添加应用水印'),
+          title: Text(tr('添加应用水印')),
           value: _watermark,
           onChanged: (v) => setState(() => _watermark = v),
         ),
@@ -879,7 +903,7 @@ class _CommentShareSheetState extends State<CommentShareSheet> {
               ? null
               : () => _run(() async {
                   final png = await capturePng(_boundary, pixelRatio: 2);
-                  if (png == null) return '生成图片失败';
+                  if (png == null) return tr('生成图片失败');
                   return SongShare.shareImage(
                     png,
                     filename: _filename,
@@ -887,29 +911,29 @@ class _CommentShareSheetState extends State<CommentShareSheet> {
                   );
                 }),
           icon: const Icon(Icons.share),
-          label: const Text('分享'),
+          label: Text(tr('分享')),
         ),
         OutlinedButton.icon(
           onPressed: _busy
               ? null
               : () => _run(() async {
                   final png = await capturePng(_boundary, pixelRatio: 2);
-                  if (png == null) return '生成图片失败';
+                  if (png == null) return tr('生成图片失败');
                   final path = await SongShare.saveImage(
                     png,
                     filename: _filename,
                   );
-                  return '已保存到 $path';
+                  return trArgs('已保存到 {0}', <Object?>[path]);
                 }),
           icon: const Icon(Icons.download_outlined),
-          label: const Text('保存图片'),
+          label: Text(tr('保存图片')),
         ),
       ],
       secondaryActions: [
         TextButton.icon(
           onPressed: _copyComment,
           icon: const Icon(Icons.content_copy, size: 18),
-          label: const Text('复制评论'),
+          label: Text(tr('复制评论')),
         ),
       ],
     );

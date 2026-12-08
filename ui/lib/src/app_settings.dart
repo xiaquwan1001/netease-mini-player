@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart' show AccentPalette;
+import 'i18n/i18n.dart';
 
 // settings.json 的读写细节(按域解析 + 落盘 map)在 part 文件里。
 // 字段仍全在本类(单例形状未变, §12.6 只拆「编解码」这一层)。
@@ -33,16 +34,16 @@ extension CoverQualityX on CoverQuality {
 
   /// 设置界面的档位名
   String get label => switch (this) {
-    CoverQuality.dataSaver => '省流',
-    CoverQuality.standard => '标准',
-    CoverQuality.ultra => '超清',
+    CoverQuality.dataSaver => tr('省流'),
+    CoverQuality.standard => tr('标准'),
+    CoverQuality.ultra => tr('超清'),
   };
 
   /// 一句话说明(设置项副标题)
   String get hint => switch (this) {
-    CoverQuality.dataSaver => '按 0.75 倍屏幕像素取图, 流量最省',
-    CoverQuality.standard => '按屏幕像素 1:1 取图, 与设备分辨率一致(推荐)',
-    CoverQuality.ultra => '按 2 倍屏幕像素取图, 放大也锐利, 流量更大',
+    CoverQuality.dataSaver => tr('按 0.75 倍屏幕像素取图, 流量最省'),
+    CoverQuality.standard => tr('按屏幕像素 1:1 取图, 与设备分辨率一致(推荐)'),
+    CoverQuality.ultra => tr('按 2 倍屏幕像素取图, 放大也锐利, 流量更大'),
   };
 
   double get multiplier => switch (this) {
@@ -80,8 +81,8 @@ extension CloseBehaviorX on CloseBehavior {
 
   /// 设置页分段控件的档位名
   String get label => switch (this) {
-    CloseBehavior.quit => '直接退出',
-    CloseBehavior.minimizeToTray => '最小化到托盘',
+    CloseBehavior.quit => tr('直接退出'),
+    CloseBehavior.minimizeToTray => tr('最小化到托盘'),
   };
 
   static CloseBehavior fromId(Object? raw) =>
@@ -133,6 +134,7 @@ class AppSettingsSnapshot {
     this.themeMode = ThemeMode.system,
     this.accent = AccentPalette.neteaseRed,
     this.textScale = 1.0,
+    this.language = 'system',
     this.audioLevel = 'exhigh',
     this.audioFocus = AudioFocusPolicy.followSystem,
     this.coverRows = 1,
@@ -170,6 +172,9 @@ class AppSettingsSnapshot {
   final ThemeMode themeMode;
   final AccentPalette accent;
   final double textScale;
+
+  /// 界面语言偏好('system' | 'zh' | 'en'),见 [AppLanguage]。
+  final String language;
   final String audioLevel;
 
   /// 被其他媒体抢占时的播放行为(见 [AudioFocusPolicy])。
@@ -220,6 +225,7 @@ class AppSettingsSnapshot {
     ThemeMode? themeMode,
     AccentPalette? accent,
     double? textScale,
+    String? language,
     String? audioLevel,
     AudioFocusPolicy? audioFocus,
     int? coverRows,
@@ -257,6 +263,7 @@ class AppSettingsSnapshot {
       themeMode: themeMode ?? this.themeMode,
       accent: accent ?? this.accent,
       textScale: textScale ?? this.textScale,
+      language: language ?? this.language,
       audioLevel: audioLevel ?? this.audioLevel,
       audioFocus: audioFocus ?? this.audioFocus,
       coverRows: coverRows ?? this.coverRows,
@@ -315,6 +322,7 @@ class AppSettingsSnapshot {
     if (themeMode != other.themeMode ||
         accent != other.accent ||
         textScale != other.textScale ||
+        language != other.language ||
         coverRows != other.coverRows ||
         gridColumns != other.gridColumns ||
         coverQuality != other.coverQuality ||
@@ -496,6 +504,15 @@ class AppSettings extends ChangeNotifier {
   double get textScale => _snapshot.textScale;
   set textScale(double value) => _update(_snapshot.copyWith(textScale: value));
 
+  /// 界面语言偏好('system' | 'zh' | 'en')。生效落点是 [I18n.configure]
+  /// (切语言要重建整棵树, 所以这里顺手通知语言 notifier)。
+  String get language => _snapshot.language;
+  set language(String value) {
+    final id = AppLanguage.fromId(value).id;
+    _update(_snapshot.copyWith(language: id));
+    I18n.configure(id);
+  }
+
   /// ncm-provider 的音质字符串: standard / higher / exhigh / lossless / hires
   String get audioLevel => _snapshot.audioLevel;
   set audioLevel(String value) =>
@@ -666,37 +683,37 @@ class AppSettings extends ChangeNotifier {
       _update(_snapshot.copyWith(closeBehavior: value));
 
   /// settings.json 结构版本(用于一次性迁移旧默认值)。
-  static const int settingsSchemaVersion = 2;
+  static final int settingsSchemaVersion = 2;
 
-  static const lyricSourceOptions = <String, String>{
-    'amll': 'AMLL 优先',
-    'auto': '自动择优',
-    'netease': '网易云优先',
+  static final lyricSourceOptions = <String, String>{
+    'amll': tr('AMLL 优先'),
+    'auto': tr('自动择优'),
+    'netease': tr('网易云优先'),
   };
 
   /// 各偏好的一句语义说明(设置页副标题).
   static String lyricSourceDescription(String pref) => switch (pref) {
-    'netease' => '只用网易云 yrc, 缺失才用 AMLL TTML',
-    'auto' => '给 yrc 与 AMLL 打分择优, yrc 质量高时不联网比较',
-    _ => '默认: 优先 AMLL TTML 逐字(人工审核库), 缺失再用网易云 yrc',
+    'netease' => tr('只用网易云 yrc, 缺失才用 AMLL TTML'),
+    'auto' => tr('给 yrc 与 AMLL 打分择优, yrc 质量高时不联网比较'),
+    _ => tr('默认: 优先 AMLL TTML 逐字(人工审核库), 缺失再用网易云 yrc'),
   };
 
-  // 注意: double 作 key 不能用 const map(Dart 常量 map 的 key 必须原始相等语义)
+  // 注意: double 作 key 不能用 map(Dart 常量 map 的 key 必须原始相等语义)
   static final loudnessTargets = <double, String>{
-    -23.0: '-23 LUFS(广播)',
+    -23.0: tr('-23 LUFS(广播)'),
     -18.0: '-18 LUFS',
-    -16.0: '-16 LUFS(推荐)',
-    -14.0: '-14 LUFS(响亮)',
+    -16.0: tr('-16 LUFS(推荐)'),
+    -14.0: tr('-14 LUFS(响亮)'),
   };
 
-  static const fadeOptions = <int, String>{
-    0: '关闭',
+  static final fadeOptions = <int, String>{
+    0: tr('关闭'),
     200: '200 ms',
     500: '500 ms',
     1000: '1 s',
   };
 
-  static const cacheLimits = <int>[128, 256, 512, 1024, 2048];
+  static final cacheLimits = <int>[128, 256, 512, 1024, 2048];
 
   File? _file;
   bool _loaded = false;
@@ -718,11 +735,11 @@ class AppSettings extends ChangeNotifier {
     _saving = null;
   }
 
-  static const audioLevels = <String, String>{
-    'standard': '标准',
-    'higher': '较高',
-    'exhigh': '极高',
-    'lossless': '无损',
+  static final audioLevels = <String, String>{
+    'standard': tr('标准'),
+    'higher': tr('较高'),
+    'exhigh': tr('极高'),
+    'lossless': tr('无损'),
     'hires': 'Hi-Res',
   };
 
@@ -755,7 +772,7 @@ class AppSettings extends ChangeNotifier {
 
   /// 设置页副标题: 当前百分比 + 一句"是否跟随系统"。
   static String textScaleHint(double scale) =>
-      '${textScaleLabel(scale)} · 叠在系统字号之上(系统无障碍大字号仍然生效)';
+      trArgs('{0} · 叠在系统字号之上(系统无障碍大字号仍然生效)', <Object?>[textScaleLabel(scale)]);
 
   Future<void> load(String dataDir) async {
     _file = File('$dataDir/settings.json');
@@ -787,6 +804,9 @@ class AppSettings extends ChangeNotifier {
       }
     }
     _loaded = true;
+    // 语言是"读盘之后才生效"的一项(首帧前 main.dart 会先 load 一次): 缺字段时
+    // 也要按系统语言解析一次, 所以在这里统一同步, 不只在 setter 里。
+    I18n.configure(language);
     notifyListeners();
   }
 
@@ -794,6 +814,7 @@ class AppSettings extends ChangeNotifier {
     ThemeMode? themeMode,
     AccentPalette? accent,
     double? textScale,
+    String? language,
     String? audioLevel,
     AudioFocusPolicy? audioFocus,
     int? coverRows,
@@ -830,6 +851,7 @@ class AppSettings extends ChangeNotifier {
         themeMode: themeMode,
         accent: accent,
         textScale: textScale,
+        language: language,
         audioLevel: audioLevel,
         audioFocus: audioFocus,
         coverRows: coverRows,
@@ -870,6 +892,7 @@ class AppSettings extends ChangeNotifier {
     ThemeMode? themeMode,
     AccentPalette? accent,
     double? textScale,
+    String? language,
     String? audioLevel,
     AudioFocusPolicy? audioFocus,
     int? coverRows,
@@ -909,6 +932,7 @@ class AppSettings extends ChangeNotifier {
     if (themeMode != null) this.themeMode = themeMode;
     if (accent != null) this.accent = accent;
     if (textScale != null) this.textScale = snapTextScale(textScale);
+    if (language != null) this.language = language;
     if (audioLevel != null && audioLevels.containsKey(audioLevel)) {
       this.audioLevel = audioLevel;
     }
@@ -1007,7 +1031,8 @@ class AppSettings extends ChangeNotifier {
   /// 放在 AppSettings 里而不是缓存模块里: 设置页与缓存模块都要用同一组口径。
   static const List<int> dailyCacheOptions = [0, 3, 7, 30];
 
-  static String dailyCacheLabel(int days) => days <= 0 ? '关闭' : '保留 $days 天';
+  static String dailyCacheLabel(int days) =>
+      days <= 0 ? tr('关闭') : trArgs('保留 {0} 天', <Object?>[days]);
 
   static String _themeName(ThemeMode mode) => switch (mode) {
     ThemeMode.light => 'light',
@@ -1066,7 +1091,7 @@ class AppSettings extends ChangeNotifier {
   Map<String, int> get _interactions => _snapshot.interactions;
 
   /// 记录条数上限: 超出丢最旧的, 防止 settings.json 长年累加无限变长。
-  static const int interactionLimit = 200;
+  static final int interactionLimit = 200;
 
   static String _interactionKey(String kind, BigInt id) => '$kind:$id';
 
@@ -1130,16 +1155,23 @@ enum UpdateCheckInterval {
   weekly('每周', '每周最多检查一次'),
   monthly('每月', '每月最多检查一次');
 
-  const UpdateCheckInterval(this.label, this.hint);
+  const UpdateCheckInterval(this._label, this._hint);
 
-  final String label;
-  final String hint;
+  // 枚举值本身必须是 const ⇒ 只能存中文原文, 查表放 getter(2026-12-08 中英切换)。
+  final String _label;
+  final String _hint;
+
+  /// 展示名(设置页)
+  String get label => tr(_label);
+
+  /// 一句话说明(设置页副标题)
+  String get hint => tr(_hint);
 
   Duration? get period => switch (this) {
     off => null,
-    daily => const Duration(days: 1),
-    weekly => const Duration(days: 7),
-    monthly => const Duration(days: 30),
+    daily => Duration(days: 1),
+    weekly => Duration(days: 7),
+    monthly => Duration(days: 30),
   };
 }
 
@@ -1148,10 +1180,13 @@ enum LibrarySearchPlayAction {
   fullList('切到完整列表', '按整个歌单重建播放队列, 从目标歌曲开始'),
   appendCurrent('只添加当前歌', '保留现有播放队列, 把这歌加到队列末尾');
 
-  const LibrarySearchPlayAction(this.label, this.hint);
+  const LibrarySearchPlayAction(this._label, this._hint);
 
-  final String label;
-  final String hint;
+  final String _label;
+  final String _hint;
+
+  String get label => tr(_label);
+  String get hint => tr(_hint);
 }
 
 /// 被其他媒体抢占(来电/别的播放器/导航播报)时本应用怎么办。
@@ -1167,16 +1202,19 @@ enum AudioFocusPolicy {
   /// 任何失去焦点都暂停, 且焦点回来也不自动恢复
   alwaysStop('alwaysStop', '总是停止播放', '被抢占就暂停, 焦点回来也不自动续播(需手动再播)');
 
-  const AudioFocusPolicy(this.id, this.label, this.hint);
+  const AudioFocusPolicy(this.id, this._label, this._hint);
 
   /// 落盘/通道用的稳定 id(与 Kotlin `AudioFocusMode.id` 对齐)
   final String id;
 
+  final String _label;
+  final String _hint;
+
   /// 设置页展示名
-  final String label;
+  String get label => tr(_label);
 
   /// 设置页说明(一句话讲清代价)
-  final String hint;
+  String get hint => tr(_hint);
 
   static AudioFocusPolicy fromId(String? raw) =>
       AudioFocusPolicy.values.firstWhere(

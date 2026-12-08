@@ -18,6 +18,7 @@ import 'toast.dart' show showToast;
 import 'song_actions.dart';
 import 'song_tile.dart' show SongRow;
 import 'style_page.dart';
+import 'i18n/i18n.dart';
 
 /// 推荐页: 系统推荐的乐曲风格 + 每日推荐(歌曲/歌单) + 推荐播客 + 私人 FM + 心动模式.
 ///
@@ -226,7 +227,7 @@ class _RecommendViewState extends State<RecommendView> {
 
   Future<void> _playFm() async {
     if (!widget.loggedIn) {
-      _snack('私人 FM 需要先登录');
+      _snack(tr('私人 FM 需要先登录'));
       return;
     }
     try {
@@ -238,7 +239,7 @@ class _RecommendViewState extends State<RecommendView> {
         batches: kFmBatchesPerFill,
       );
       if (playable.isEmpty) {
-        _snack('暂时没有可播放的 FM 曲目');
+        _snack(tr('暂时没有可播放的 FM 曲目'));
         return;
       }
       // 队列来源标记为私人FM: 歌曲菜单里的"不感兴趣"据此走 fm_trash 而不是日推 dislike
@@ -283,7 +284,7 @@ class _QuickActions extends StatelessWidget {
         Expanded(
           child: _ActionCard(
             icon: Icons.grid_view,
-            label: '歌单广场',
+            label: tr('歌单广场'),
             onTap: () =>
                 showPlaylistSquare(context, onOpenPlaylist: onOpenPlaylist),
           ),
@@ -293,13 +294,17 @@ class _QuickActions extends StatelessWidget {
           child: _ActionCard(
             // 与播放条心动档同一图标(local_fire_department), 全 App 唯一
             icon: Icons.local_fire_department,
-            label: '心动模式',
+            label: tr('心动模式'),
             onTap: onHeartMode,
           ),
         ),
         const SizedBox(width: 8),
         Expanded(
-          child: _ActionCard(icon: Icons.radio, label: '私人FM', onTap: onPlayFm),
+          child: _ActionCard(
+            icon: Icons.radio,
+            label: tr('私人FM'),
+            onTap: onPlayFm,
+          ),
         ),
       ],
     );
@@ -366,11 +371,11 @@ class _NewSongsSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // 「全部」入口由外层 _NewReleaseSection 统一提供(合并后全屏只有一个)
-        _hPad(const _Caption('新歌速递', icon: Icons.new_releases_outlined)),
+        _hPad(_Caption(tr('新歌速递'), icon: Icons.new_releases_outlined)),
         AsyncView<List<rust.SongDto>>(
           load: load,
           refreshOn: refreshOn,
-          emptyText: '暂时没有新歌',
+          emptyText: tr('暂时没有新歌'),
           // 收敛: 原来这里有一份私有 _AsyncSection + _InlineError, 现统一到 AsyncView。
           // 加载留白沿用它原来的 24(「我的」页那份是 20)。
           loadingPadding: const EdgeInsets.symmetric(vertical: 24),
@@ -432,11 +437,11 @@ class _NewAlbumsSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // 「全部」入口由外层 _NewReleaseSection 统一提供(合并后全屏只有一个)
-        const _Caption('新碟上架', icon: Icons.album_outlined),
+        _Caption(tr('新碟上架'), icon: Icons.album_outlined),
         AsyncView<List<rust.AlbumItem>>(
           load: load,
           refreshOn: refreshOn,
-          emptyText: loggedIn ? '暂时没有新碟' : '暂时没有新碟',
+          emptyText: loggedIn ? tr('暂时没有新碟') : tr('暂时没有新碟'),
           loadingPadding: const EdgeInsets.symmetric(vertical: 24),
           builder: (context, albums, reload) => CoverRow(
             height: kCoverCardHeight,
@@ -448,7 +453,8 @@ class _NewAlbumsSection extends StatelessWidget {
                   title: a.name,
                   subtitle: [
                     if (a.artist.isNotEmpty) a.artist,
-                    if (a.trackCount > BigInt.zero) '${a.trackCount} 首',
+                    if (a.trackCount > BigInt.zero)
+                      trArgs('{0} 首', <Object?>[a.trackCount]),
                   ].join(' · '),
                   onTap: () => onOpen(a),
                 ),
@@ -528,11 +534,11 @@ class _NewReleaseSection extends StatelessWidget {
       children: [
         _hPad(
           SectionHeader(
-            title: '新歌新碟',
+            title: tr('新歌新碟'),
             icon: Icons.fiber_new_outlined,
             trailing: onMore == null
                 ? null
-                : TextButton(onPressed: onMore, child: const Text('全部')),
+                : TextButton(onPressed: onMore, child: Text(tr('全部'))),
           ),
         ),
         _NewSongsSection(load: loadSongs, refreshOn: refreshOn),
@@ -571,7 +577,7 @@ class _StylesSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SectionHeader(title: '风格推荐', icon: Icons.category_outlined),
+        SectionHeader(title: tr('风格推荐'), icon: Icons.category_outlined),
         _StyleTiles(
           load: load,
           onOpenPlaylist: onOpenPlaylist,
@@ -613,7 +619,7 @@ class _StyleTiles extends StatelessWidget {
         AsyncView<List<rust.StyleTag>>(
           load: load,
           refreshOn: refreshOn,
-          emptyText: '暂时没有风格推荐',
+          emptyText: tr('暂时没有风格推荐'),
           loadingPadding: const EdgeInsets.symmetric(vertical: 24),
           // 横滑而不是 Wrap: 窗格高度(图 + 名字)本来就不固定, 交给 Row 自己撑,
           // 大字号下不会像定高列表那样溢出。
@@ -699,17 +705,17 @@ class _DailySongsSection extends StatelessWidget {
         // 歌单落在落地页的第二个 tab; 同屏不再出现第二个「查看全部」。
         _hPad(
           SectionHeader(
-            title: '每日推荐',
+            title: tr('每日推荐'),
             icon: Icons.wb_sunny_outlined,
             // 同一语义(看完整列表)全页统一叫「全部」, 放区块标题右侧(审查 P1-7.13)
-            trailing: TextButton(onPressed: onOpenAll, child: const Text('全部')),
+            trailing: TextButton(onPressed: onOpenAll, child: Text(tr('全部'))),
           ),
         ),
         AsyncView<List<rust.SongDto>>(
           load: load,
           // 跨天/「不感兴趣」+ 手动下拉刷新后自动重取(见 daily_refresh.dart)
           refreshOn: refreshOn,
-          emptyText: '今天没有推荐歌曲',
+          emptyText: tr('今天没有推荐歌曲'),
           loadingPadding: const EdgeInsets.symmetric(vertical: 24),
           builder: (context, songs, reload) {
             final playable = [
@@ -783,13 +789,13 @@ class _DailyPlaylistsSection extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SectionHeader(
-            title: '推荐歌单',
+            title: tr('推荐歌单'),
             icon: Icons.queue_music_outlined,
             trailing: onOpenAll == null
                 ? null
-                : TextButton(onPressed: onOpenAll, child: const Text('全部')),
+                : TextButton(onPressed: onOpenAll, child: Text(tr('全部'))),
           ),
-          const _LoginHint('登录后显示每日推荐歌单'),
+          _LoginHint(tr('登录后显示每日推荐歌单')),
         ],
       );
     }
@@ -797,16 +803,16 @@ class _DailyPlaylistsSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionHeader(
-          title: '推荐歌单',
+          title: tr('推荐歌单'),
           icon: Icons.queue_music_outlined,
           trailing: onOpenAll == null
               ? null
-              : TextButton(onPressed: onOpenAll, child: const Text('全部')),
+              : TextButton(onPressed: onOpenAll, child: Text(tr('全部'))),
         ),
         AsyncView<List<rust.Playlist>>(
           load: load,
           refreshOn: refreshOn,
-          emptyText: '今天没有推荐歌单',
+          emptyText: tr('今天没有推荐歌单'),
           loadingPadding: const EdgeInsets.symmetric(vertical: 24),
           builder: (context, lists, reload) => CoverRow(
             height: kCoverCardHeight,
@@ -816,7 +822,7 @@ class _DailyPlaylistsSection extends StatelessWidget {
                 CoverCard(
                   coverUrl: pl.coverUrl,
                   title: pl.name,
-                  subtitle: '${pl.trackCount} 首',
+                  subtitle: trArgs('{0} 首', <Object?>[pl.trackCount]),
                   onTap: () => onOpen(pl),
                 ),
             ],
@@ -846,7 +852,7 @@ class _PodcastSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionHeader(
-          title: '推荐播客',
+          title: tr('推荐播客'),
           icon: Icons.podcasts_outlined,
           trailing: TextButton(
             onPressed: () => Navigator.of(context).push(
@@ -858,13 +864,13 @@ class _PodcastSection extends StatelessWidget {
                 ),
               ),
             ),
-            child: const Text('全部'),
+            child: Text(tr('全部')),
           ),
         ),
         AsyncView<List<rust.PodcastRadio>>(
           load: load,
           refreshOn: refreshOn,
-          emptyText: '暂无推荐播客',
+          emptyText: tr('暂无推荐播客'),
           loadingPadding: const EdgeInsets.symmetric(vertical: 24),
           // 播客卡副标题是「作者 · 集数」, 窄屏(300dp/1.25)一行放不下 ⇒
           // 允许两行; 容器高度必须同步传 subtitleMaxLines, 否则按 1 行预留会溢出。
@@ -881,7 +887,7 @@ class _PodcastSection extends StatelessWidget {
                   subtitle: [
                     if (radio.djName.isNotEmpty) radio.djName,
                     if (radio.programCount > BigInt.zero)
-                      '${radio.programCount} 集',
+                      trArgs('{0} 集', <Object?>[radio.programCount]),
                   ].join(' · '),
                   onTap: () => onOpen(radio),
                 ),

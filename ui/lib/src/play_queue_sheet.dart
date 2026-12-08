@@ -18,6 +18,7 @@ import 'queue.dart';
 import 'sheet_header.dart';
 import 'song_tile.dart' show SongTitleWithBadges;
 import 'toast.dart' show showUndoToast;
+import 'i18n/i18n.dart';
 
 // 面板高度口径用到的三个常量(见 build 里的「高度内容驱动」注记)。
 
@@ -254,7 +255,7 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
     _removeAt(i);
     showUndoToast(
       context,
-      message: '已从队列移除《${song.name}》',
+      message: trArgs('已从队列移除《{0}》', <Object?>[song.name]),
       onUndo: () => _restoreAt(i, song),
     );
   }
@@ -285,16 +286,16 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
     final ok = await showAppDialog<bool>(
       context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('清空播放队列?'),
-        content: Text('共 ${_items.length} 首, 清空后当前播放会停止。'),
+        title: Text(tr('清空播放队列?')),
+        content: Text(trArgs('共 {0} 首, 清空后当前播放会停止。', <Object?>[_items.length])),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('清空'),
+            child: Text(tr('清空')),
           ),
         ],
       ),
@@ -359,7 +360,7 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
                     child: SheetHeader(
                       // 单行标题(不放 subtitle): 队列面板在 300dp/矮视口下高度很紧,
                       // 双行标题会顶出 2px 纵向溢出(见 narrow_width_audit_test)
-                      title: '当前播放队列',
+                      title: tr('当前播放队列'),
                       // 标题区曾被行尾挤成"当前播…"(用户 2026-11-15 截图)。
                       // 三处一起收: 计数降字号 + 动作按钮收到 40dp(见 [_SheetIconButton])
                       // + 标题栏横向留白 12→8。只改其中一处仍会截断, 所以三条都在这里。
@@ -369,7 +370,7 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
                           Text(
                             // '共 N 首' → 'N 首': 大字号下「共」和一个空格要吃掉 ~33dp,
                             // 正好是 6 字标题是否被截断的那一段(1.5× / 360dp 实测)。
-                            '${_items.length} 首',
+                            trArgs('{0} 首', <Object?>[_items.length]),
                             maxLines: 1,
                             softWrap: false,
                             overflow: TextOverflow.ellipsis,
@@ -380,7 +381,7 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
                           if (_items.isNotEmpty && widget.onClear != null)
                             _SheetIconButton(
                               icon: Icons.delete_sweep_outlined,
-                              tooltip: '清空队列',
+                              tooltip: tr('清空队列'),
                               onPressed: _confirmClear,
                             ),
                           // 「定位当前播放歌曲」: 长队列里当前项常在屏幕外, 以前只能自己往下翻。
@@ -388,7 +389,7 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
                           if (_items.isNotEmpty)
                             _SheetIconButton(
                               icon: Icons.my_location,
-                              tooltip: '定位当前播放歌曲',
+                              tooltip: tr('定位当前播放歌曲'),
                               onPressed: _index < 0
                                   ? null
                                   : () => _scrollToCurrent(),
@@ -404,7 +405,7 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
                             child: Padding(
                               padding: const EdgeInsets.all(24),
                               child: Text(
-                                '播放队列是空的\n在列表里点一首歌就会入队',
+                                tr('播放队列是空的\n在列表里点一首歌就会入队'),
                                 textAlign: TextAlign.center,
                                 style: theme.textTheme.bodyMedium?.copyWith(
                                   color: scheme.onSurfaceVariant,

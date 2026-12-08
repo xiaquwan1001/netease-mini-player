@@ -5,6 +5,7 @@ import 'app_settings.dart' show AppSettings, AudioFocusPolicy;
 import 'platform.dart';
 import 'platform_is.dart' show isAndroidPlatform;
 import 'playback.dart';
+import 'i18n/i18n.dart';
 
 /// MV 起播前对歌曲的处理决策(纯函数, 单测覆盖; 见 [MvPlayback.duckSong])。
 enum MvSongDuckPlan {
@@ -186,7 +187,7 @@ class MvPlayback {
   /// 起播失败时要不要回滚, 且提示文案归页面管。
   Future<void> play(String url, String title) async {
     if (playOverride != null) return playOverride!(url, title);
-    if (url.isEmpty) throw Exception('MV 链接为空');
+    if (url.isEmpty) throw Exception(tr('MV 链接为空'));
     if (supportsInlinePlayback) {
       await _channel.invokeMethod<void>('play', {'url': url, 'title': title});
       return;

@@ -28,6 +28,7 @@ import '../rust/api_all.dart' as rust;
 import '../toast.dart' show showToast;
 import '../state_views.dart';
 import '../user_nav.dart';
+import '../i18n/i18n.dart';
 
 part 'comment_types.dart';
 part 'comment_tile.dart';
@@ -39,12 +40,12 @@ part 'composer.dart';
 /// 与 [Comment.kind] 的取值同源: song / album / playlist / podcast / mv / dj,
 /// 动态(threadId)那条路不传 kind, 由 feed_detail_page 显式给「动态」。
 String commentSourceKindLabel(String kind) => switch (kind) {
-  'song' => '歌曲',
-  'album' => '专辑',
-  'playlist' => '歌单',
-  'podcast' || 'dj' => '播客',
+  'song' => tr('歌曲'),
+  'album' => tr('专辑'),
+  'playlist' => tr('歌单'),
+  'podcast' || 'dj' => tr('播客'),
   'mv' => 'MV',
-  _ => '动态',
+  _ => tr('动态'),
 };
 
 class CommentThread extends StatefulWidget {
@@ -532,7 +533,7 @@ class CommentThreadState extends State<CommentThread> {
       setState(() {
         _items[index] = _copy(c, liked: c.liked, likedDelta: 0);
       });
-      _snack('点赞失败: ${friendlyError(e)}');
+      _snack(trArgs('点赞失败: {0}', <Object?>[friendlyError(e)]));
     }
   }
 
@@ -607,7 +608,7 @@ class CommentThreadState extends State<CommentThread> {
     final ok = await showAppDialog<bool>(
       context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('删除这条评论?'),
+        title: Text(tr('删除这条评论?')),
         content: Text(
           comment.content.length > 60
               ? '${comment.content.substring(0, 60)}...'
@@ -616,11 +617,11 @@ class CommentThreadState extends State<CommentThread> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('删除'),
+            child: Text(tr('删除')),
           ),
         ],
       ),
@@ -633,9 +634,9 @@ class CommentThreadState extends State<CommentThread> {
         _items.removeAt(index);
         if (_total > BigInt.zero) _total -= BigInt.one;
       });
-      _snack('已删除');
+      _snack(tr('已删除'));
     } catch (e) {
-      _snack('删除失败: ${friendlyError(e)}');
+      _snack(trArgs('删除失败: {0}', <Object?>[friendlyError(e)]));
     }
   }
 
@@ -653,7 +654,7 @@ class CommentThreadState extends State<CommentThread> {
   /// 打开"写评论"面板。面板负责输入/发送/失败重试, 这里负责本地插入与回滚。
   Future<void> _openCompose() async {
     if (!_canCompose) {
-      _snack('评论暂时不可用, 请先重试加载评论');
+      _snack(tr('评论暂时不可用, 请先重试加载评论'));
       return;
     }
     await showAppSheet<void>(
@@ -680,7 +681,7 @@ class CommentThreadState extends State<CommentThread> {
       // 服务端还没回 id: 这一项不给"删除"入口(id == 0 时不显示删除)
       id: BigInt.zero,
       userId: _myUid,
-      userName: '我',
+      userName: tr('我'),
       avatarUrl: null,
       content: content,
       timeMs: BigInt.from(DateTime.now().millisecondsSinceEpoch),
@@ -733,7 +734,7 @@ class CommentThreadState extends State<CommentThread> {
         }
       });
     }
-    _snack('已发表');
+    _snack(tr('已发表'));
   }
 
   /// 把某条评论滚进视野并高亮 ~1.8s.
@@ -842,13 +843,13 @@ class CommentThreadState extends State<CommentThread> {
               spacing: 6,
               children: [
                 ChoiceChip(
-                  label: const Text('全部'),
+                  label: Text(tr('全部')),
                   selected: _tab == CommentSortTab.all,
                   onSelected: (_) => _switchMode(CommentSortTab.all),
                 ),
                 if (_supportsHot)
                   ChoiceChip(
-                    label: const Text('热门'),
+                    label: Text(tr('热门')),
                     selected: _tab == CommentSortTab.hot,
                     onSelected: _canHot
                         ? (_) => _switchMode(CommentSortTab.hot)
@@ -856,7 +857,7 @@ class CommentThreadState extends State<CommentThread> {
                   ),
                 if (_supportsLatest)
                   ChoiceChip(
-                    label: const Text('时间'),
+                    label: Text(tr('时间')),
                     selected: _tab == CommentSortTab.latest,
                     onSelected: (_) => _switchMode(CommentSortTab.latest),
                   ),
@@ -872,14 +873,14 @@ class CommentThreadState extends State<CommentThread> {
           AsyncView<List<rust.Comment>>(
             key: ValueKey(_modeGen),
             load: _loadFirstPage,
-            emptyText: '还没有评论',
+            emptyText: tr('还没有评论'),
             loadingBuilder: (_) => const LoadingView(
               size: 22,
               padding: EdgeInsets.symmetric(vertical: 20),
             ),
-            emptyBuilder: (_) => const EmptyView(
+            emptyBuilder: (_) => EmptyView(
               padding: EdgeInsets.symmetric(vertical: 8, horizontal: 16),
-              title: '还没有评论',
+              title: tr('还没有评论'),
             ),
             errorBuilder: (_, error, retry) =>
                 InlineError(message: friendlyError(error), onRetry: retry),
@@ -935,12 +936,12 @@ class CommentThreadState extends State<CommentThread> {
               TextButton(
                 onPressed: _loadMore,
                 child: Text(
-                  '${_moreError!} (重试)',
+                  trArgs('{0} (重试)', <Object?>[_moreError!]),
                   style: TextStyle(color: scheme.error, fontSize: 12),
                 ),
               )
             else if (_hasMore)
-              TextButton(onPressed: _loadMore, child: const Text('加载更多评论')),
+              TextButton(onPressed: _loadMore, child: Text(tr('加载更多评论'))),
           ],
         ),
       ],

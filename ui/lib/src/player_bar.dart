@@ -31,6 +31,7 @@ import 'player_volume_button.dart';
 import 'queue.dart' show PlayMode;
 import 'rust/api_all.dart' as rust;
 import 'stream_note.dart' show currentStreamNote, StreamNote;
+import 'i18n/i18n.dart';
 
 /// 常驻播放条的不可变数据快照。
 ///
@@ -179,18 +180,18 @@ class PlayerBarActions {
 }
 
 /// 播放顺序图标/文案: 通知栏、播放条、详情页共用一份口径。
-const Map<PlayMode, IconData> playModeIcons = {
+final Map<PlayMode, IconData> playModeIcons = {
   PlayMode.repeatAll: Icons.repeat,
   PlayMode.repeatOne: Icons.repeat_one,
   PlayMode.sequence: Icons.playlist_play,
   PlayMode.shuffle: Icons.shuffle,
 };
 
-const Map<PlayMode, String> playModeLabels = {
-  PlayMode.repeatAll: '列表循环',
-  PlayMode.repeatOne: '单曲循环',
-  PlayMode.sequence: '顺序播放',
-  PlayMode.shuffle: '随机播放',
+final Map<PlayMode, String> playModeLabels = {
+  PlayMode.repeatAll: tr('列表循环'),
+  PlayMode.repeatOne: tr('单曲循环'),
+  PlayMode.sequence: tr('顺序播放'),
+  PlayMode.shuffle: tr('随机播放'),
 };
 
 /// 宽档播放条是否追加「专辑名」—— 文案分档里「空间还有」的唯一判据。
@@ -262,7 +263,7 @@ class _SlotCentered extends StatelessWidget {
   }
 }
 
-const String seekFailedHint = '跳转没生效：当前音源暂不可跳转';
+final String seekFailedHint = tr('跳转没生效：当前音源暂不可跳转');
 
 /// 进度条的**命中高度与盒高**。视觉仍是 2dp 轨道 + 10dp 拇指(见 [_ProgressSlider])。
 ///
@@ -443,7 +444,7 @@ class MiniPlayerBar extends StatelessWidget {
     required bool liked,
     double? maxWidth,
   }) => _barIcon(
-    tooltip: liked ? '取消喜欢' : '喜欢',
+    tooltip: liked ? tr('取消喜欢') : tr('喜欢'),
     icon: Icon(
       liked ? Icons.favorite : Icons.favorite_border,
       size: 22,
@@ -456,10 +457,10 @@ class MiniPlayerBar extends StatelessWidget {
   /// 播放顺序轮转按钮(含心动/私人FM 引导态的专属图标与文案)。
   Widget _modeButton(BuildContext context, {double? maxWidth}) => _barIcon(
     tooltip: data.fmActive
-        ? '私人FM(点击返回列表循环)'
+        ? tr('私人FM(点击返回列表循环)')
         : data.heartActive
-        ? '心动模式(点击返回列表循环)'
-        : '播放顺序: ${playModeLabels[data.mode] ?? ''}',
+        ? tr('心动模式(点击返回列表循环)')
+        : trArgs('播放顺序: {0}', <Object?>[playModeLabels[data.mode] ?? '']),
     icon: Icon(
       // 全 App 统一: 心动 = local_fire_department(与推荐页入口同图),
       // 私人FM = radio(与推荐页「私人FM」卡片同图)。
@@ -477,7 +478,7 @@ class MiniPlayerBar extends StatelessWidget {
 
   /// 播放/暂停。**触感是既有行为**, 不能在新顺序里弄丢(仅 Android)。
   Widget _playButton(BuildContext context, {double? maxWidth}) => _barIcon(
-    tooltip: data.player.playing ? '暂停' : '播放',
+    tooltip: data.player.playing ? tr('暂停') : tr('播放'),
     icon: Icon(
       data.player.playing ? Icons.pause_circle : Icons.play_circle,
       size: 38,
@@ -494,7 +495,7 @@ class MiniPlayerBar extends StatelessWidget {
 
   /// 上一首 / 下一首(同一对入口, 按 [next] 取一侧)。
   Widget _skipButton({required bool next, double? maxWidth}) => _barIcon(
-    tooltip: next ? '下一首' : '上一首',
+    tooltip: next ? tr('下一首') : tr('上一首'),
     icon: Icon(next ? Icons.skip_next : Icons.skip_previous, size: 26),
     onPressed: next ? actions.onNext : actions.onPrevious,
     maxWidth: maxWidth,
@@ -593,7 +594,7 @@ class MiniPlayerBar extends StatelessWidget {
             ),
             _barSlot(
               builder: (slotWidth) => _barIcon(
-                tooltip: '播放队列',
+                tooltip: tr('播放队列'),
                 icon: const Icon(Icons.queue_music, size: 22),
                 onPressed: actions.onOpenQueue,
                 maxWidth: slotWidth,
@@ -726,7 +727,7 @@ class MiniPlayerBar extends StatelessWidget {
                                         if (current?.paid == true &&
                                             current?.vip != true)
                                           TextSpan(
-                                            text: '付费  ',
+                                            text: tr('付费  '),
                                             style: TextStyle(
                                               color: Theme.of(context)
                                                   .colorScheme
@@ -739,7 +740,7 @@ class MiniPlayerBar extends StatelessWidget {
                                               (current?.name.isNotEmpty ??
                                                   false)
                                               ? current!.name
-                                              : '未在播放',
+                                              : tr('未在播放'),
                                         ),
                                       ],
                                     ),
@@ -783,8 +784,12 @@ class MiniPlayerBar extends StatelessWidget {
                                             // 否则用户拖完等了几十秒不知道到底跳了没有。
                                             if (queued != null)
                                               TextSpan(
-                                                text:
-                                                    '已排队→${formatDurationClock(queued)}  ',
+                                                text: trArgs(
+                                                  '已排队→{0}  ',
+                                                  <Object?>[
+                                                    formatDurationClock(queued),
+                                                  ],
+                                                ),
                                                 style: TextStyle(
                                                   color: Theme.of(context)
                                                       .colorScheme
@@ -848,7 +853,7 @@ class MiniPlayerBar extends StatelessWidget {
                     // 普通控件(音量是宽档独有的额外入口, 窄/中档队列就是最右)。
                     SizedBox(width: gap),
                     _barIcon(
-                      tooltip: '播放队列',
+                      tooltip: tr('播放队列'),
                       icon: const Icon(Icons.queue_music, size: 22),
                       onPressed: actions.onOpenQueue,
                     ),

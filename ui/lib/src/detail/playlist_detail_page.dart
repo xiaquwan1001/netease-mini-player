@@ -32,6 +32,7 @@ import 'playlist_detail_parts.dart'
         PlaylistHeaderCard,
         PlaylistHiddenNote;
 import 'playlist_songs_sliver.dart' show PlaylistSongsSliver;
+import '../i18n/i18n.dart';
 
 /// 打开歌单详情(主从分栏的右栏 **或** 全屏路由). special=true 表示"我喜欢的音乐"
 /// (曲目走 likedSongs)。
@@ -346,7 +347,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
 
   Future<void> _toggleLike(rust.SongDto song) async {
     if (!widget.loggedIn) {
-      _toast('收藏需要先登录');
+      _toast(tr('收藏需要先登录'));
       return;
     }
     // 走主页注入的动作宿主(`SongActionWiring.toggleLikeFor`): 同一行上红心与
@@ -364,12 +365,12 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
         // 没有动作宿主(单测/独立路由): 直接请求, 提示文案与宿主路径一致
         await rust.setLiked(trackId: song.id, liked: !wasLiked);
         widget.onLikeChanged?.call(song.id, !wasLiked);
-        if (wasLiked) _toast('已取消喜欢《${song.name}》');
+        if (wasLiked) _toast(trArgs('已取消喜欢《{0}》', <Object?>[song.name]));
       }
     } catch (e) {
       if (!mounted) return;
       if (host == null) setState(() => _applyLiked(song.id, wasLiked));
-      _toast('收藏失败: ${friendlyError(e)}');
+      _toast(trArgs('收藏失败: {0}', <Object?>[friendlyError(e)]));
     }
     if (!mounted) return;
     // 宿主是唯一真相(成功时已翻转、失败时已回滚), 用它给本页副本对账
@@ -400,17 +401,17 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
       if (ok) {
         setState(() => _subscribed = target);
         if (target) {
-          _toast('已收藏歌单');
+          _toast(tr('已收藏歌单'));
         } else {
           // 取消收藏歌单给 5 秒撤销(公众号召力最大的一次误触)
           showUndoToast(
             context,
-            message: '已取消收藏歌单',
+            message: tr('已取消收藏歌单'),
             onUndo: () => _toggleSubscribe(),
           );
         }
       } else {
-        _toast('操作未生效, 请稍后重试');
+        _toast(tr('操作未生效, 请稍后重试'));
       }
     } catch (e) {
       _toast(friendlyError(e));
@@ -436,10 +437,10 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
       if (edited.desc != d.description) {
         await rust.updatePlaylistDesc(playlistId: d.id, desc: edited.desc);
       }
-      _toast('已保存');
+      _toast(tr('已保存'));
       await _refreshDetailSilently();
     } catch (e) {
-      _toast('保存失败: ${friendlyError(e)}');
+      _toast(trArgs('保存失败: {0}', <Object?>[friendlyError(e)]));
     }
   }
 
@@ -453,10 +454,10 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     try {
       await rust.deletePlaylist(playlistId: widget.playlistId);
       if (!mounted) return;
-      _toast('歌单已删除');
+      _toast(tr('歌单已删除'));
       Navigator.of(context).pop(true);
     } catch (e) {
-      _toast('删除失败: ${friendlyError(e)}');
+      _toast(trArgs('删除失败: {0}', <Object?>[friendlyError(e)]));
     }
   }
 
@@ -471,9 +472,9 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
       );
       if (!mounted) return;
       setState(() => _songs?.removeWhere((s) => s.id == song.id));
-      _toast('已移出《${song.name}》');
+      _toast(trArgs('已移出《{0}》', <Object?>[song.name]));
     } catch (e) {
-      _toast('移出失败: ${friendlyError(e)}');
+      _toast(trArgs('移出失败: {0}', <Object?>[friendlyError(e)]));
     }
   }
 
@@ -524,7 +525,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     if (trackId == null) return;
     final index = _display.indexWhere((s) => s.id == trackId);
     if (index < 0) {
-      _toast('正在播放的曲目不在当前列表里');
+      _toast(tr('正在播放的曲目不在当前列表里'));
       return;
     }
     if (!_scroll.hasClients) return;
@@ -627,9 +628,9 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     const icon = Icon(Icons.mode_comment_outlined);
     final count = _detail?.commentCount.toInt() ?? 0;
     if (count <= 0) {
-      return (icon: icon, tooltip: '查看评论');
+      return (icon: icon, tooltip: tr('查看评论'));
     }
-    return (icon: icon, tooltip: '查看评论($count)');
+    return (icon: icon, tooltip: trArgs('查看评论({0})', <Object?>[count]));
   }
 
   /// AppBar 动作(内嵌形态里挪到顶部一行): 评论 / 搜索 / 收藏 / 管理 / 分享。
@@ -642,21 +643,21 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
         onPressed: _scrollToComments,
       ),
       IconButton(
-        tooltip: '搜索本页',
+        tooltip: tr('搜索本页'),
         icon: const Icon(Icons.search),
         onPressed: _focusFilter,
       ),
       // "我喜欢的音乐"不提供收藏按钮; 详情没拉到时也不知道收藏状态
       if (!widget.special && widget.loggedIn && _detail != null)
         IconButton(
-          tooltip: _subscribed ? '取消收藏' : '收藏歌单',
+          tooltip: _subscribed ? tr('取消收藏') : tr('收藏歌单'),
           icon: Icon(_subscribed ? Icons.favorite : Icons.favorite_border),
           onPressed: _subBusy ? null : _toggleSubscribe,
         ),
       // 自己的歌单才能管理(改名/移出曲目/删除)
       if (_canEdit)
         PopupMenuButton<String>(
-          tooltip: '歌单管理',
+          tooltip: tr('歌单管理'),
           icon: const Icon(Icons.more_vert),
           onSelected: (value) {
             switch (value) {
@@ -669,16 +670,16 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
             }
           },
           itemBuilder: (_) => [
-            const PopupMenuItem(value: 'edit', child: Text('编辑歌单信息')),
+            PopupMenuItem(value: 'edit', child: Text(tr('编辑歌单信息'))),
             PopupMenuItem(
               value: 'remove',
-              child: Text(_editingTracks ? '结束移出曲目' : '移出曲目'),
+              child: Text(_editingTracks ? tr('结束移出曲目') : tr('移出曲目')),
             ),
-            const PopupMenuItem(value: 'delete', child: Text('删除歌单')),
+            PopupMenuItem(value: 'delete', child: Text(tr('删除歌单'))),
           ],
         ),
       IconButton(
-        tooltip: '分享',
+        tooltip: tr('分享'),
         icon: const Icon(Icons.share_outlined),
         onPressed: _showShareSheet,
       ),
@@ -777,7 +778,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     future: _detailFuture,
     onRetry: _retryDetail,
     // detail 是对象(不是 List/String), 不会落到空态; 文案只为断言/兜底
-    emptyText: '歌单详情暂无数据',
+    emptyText: tr('歌单详情暂无数据'),
     loadingBuilder: (_) => _headerCard(null, null, null),
     errorBuilder: (_, error, retry) =>
         _headerCard(null, friendlyError(error), retry),

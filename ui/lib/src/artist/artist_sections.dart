@@ -5,6 +5,7 @@ import '../playback_bridge.dart';
 import '../rust/api_all.dart' as rust;
 import '../song_actions.dart' show SongActionSource;
 import '../song_tile.dart' show SongRow;
+import '../i18n/i18n.dart';
 
 /// 艺人主页的「区块」组件。只吃 DTO, 不发请求,
 /// 数据与回调全部由 artist_page 注入(可测试)。
@@ -35,7 +36,7 @@ class ArtistRecommendedSongsSection extends StatelessWidget {
           child: Align(
             alignment: Alignment.centerLeft,
             child: Tooltip(
-              message: '播放全部',
+              message: tr('播放全部'),
               child: InkWell(
                 borderRadius: BorderRadius.circular(6),
                 onTap: () => PlaybackBridge.instance.playSongs(songs, 0),
@@ -52,7 +53,7 @@ class ArtistRecommendedSongsSection extends StatelessWidget {
                           color: theme.colorScheme.primary,
                         ),
                         const SizedBox(width: 2),
-                        Text('播放全部', style: theme.textTheme.labelMedium),
+                        Text(tr('播放全部'), style: theme.textTheme.labelMedium),
                       ],
                     ),
                   ),

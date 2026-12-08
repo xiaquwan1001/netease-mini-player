@@ -11,6 +11,7 @@ import '../playback.dart';
 import '../rust/api_all.dart' as rust;
 import '../song_share.dart' show shareableLyricLines;
 import '../word_lyric_view.dart';
+import '../i18n/i18n.dart';
 
 /// 歌词状态机(从 main.dart 的 `_HomePageState` 搬出, 2026-11 拆壳 S2)。
 ///
@@ -427,7 +428,7 @@ class LyricController extends ChangeNotifier {
     final idx = currentIndex;
     resumeFollow();
     if (idx < 0) {
-      toast('还没唱到第一句');
+      toast(tr('还没唱到第一句'));
       return;
     }
     _scrollLyricTo(idx);
@@ -468,7 +469,7 @@ class LyricController extends ChangeNotifier {
     }
     notifyListeners();
     if (longPress && _selectedLyricLines.length == 1) {
-      toast('已选中 1 句歌词, 继续点击可多选');
+      toast(tr('已选中 1 句歌词, 继续点击可多选'));
     }
   }
 
@@ -514,8 +515,8 @@ class LyricController extends ChangeNotifier {
 ///
 /// 只存渲染需要的形状(不是 Rust 的原始 DTO), 这样会话缓存不用重新解析。
 class _LyricSnapshot {
-  const _LyricSnapshot({this.word, this.lines, this.times, this.plain})
-    : assert(word != null || lines != null || plain != null, '空快照没有意义');
+  _LyricSnapshot({this.word, this.lines, this.times, this.plain})
+    : assert(word != null || lines != null || plain != null, tr('空快照没有意义'));
 
   /// 逐字歌词源(优先)
   final List<WordLyricLineData>? word;

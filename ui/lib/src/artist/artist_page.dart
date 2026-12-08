@@ -25,6 +25,7 @@ import 'artist_sections.dart'
 import '../expandable_text.dart';
 import '../feed/feed_merge.dart' show mergeFeedEvents;
 import '../wheel_refresh.dart';
+import '../i18n/i18n.dart';
 
 /// 艺人详情页(C1 重构): 顶部信息区(横幅/头像/姓名/作品数/简介/关注) + 纵向 tab。
 ///
@@ -337,7 +338,10 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
         // (用户反馈撤销条常驻遮挡内容)
         if (!next) {
           final name = widget.name ?? _detail?.name ?? '';
-          showToast(context, '已取消关注${name.isEmpty ? '' : ' $name'}');
+          showToast(
+            context,
+            trArgs('已取消关注{0}', <Object?>[name.isEmpty ? '' : ' $name']),
+          );
         }
       }
     } catch (e) {
@@ -350,7 +354,7 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
   Future<void> _openUrl(String url) async {
     final open = widget.onOpenUrl;
     if (open == null) {
-      showToast(context, '暂不支持在当前版本打开动态外链');
+      showToast(context, tr('暂不支持在当前版本打开动态外链'));
       return;
     }
     await open(url);
@@ -365,7 +369,7 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
     if (_error != null) {
       // 与用户页同一份首屏错误形态(之前一边是红字 + 按钮, 一边是 Card/ListTile)
       return ProfileLoadError(
-        title: widget.name ?? _detail?.name ?? '艺人详情',
+        title: widget.name ?? _detail?.name ?? tr('艺人详情'),
         message: _error!,
         onRetry: _load,
       );
@@ -450,7 +454,7 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
       if (detail.fansCount > BigInt.zero)
         ProfileStatChip(
           icon: Icons.people_outline,
-          label: '粉丝 ${formatFanCount(detail.fansCount)}',
+          label: trArgs('粉丝 {0}', <Object?>[formatFanCount(detail.fansCount)]),
         ),
       if (hasWorks)
         ProfileWorksStatChip(
@@ -469,9 +473,9 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
         style: FilledButton.styleFrom(
           visualDensity: VisualDensity.compact,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          padding: EdgeInsets.symmetric(horizontal: 12),
         ),
-        child: Text(followed ? '已关注' : '关注'),
+        child: Text(followed ? tr('已关注') : tr('关注')),
       ),
     );
   }
@@ -488,13 +492,13 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
     return [
       if (detail.briefDesc.trim().isNotEmpty)
         ProfileSection(
-          title: '简介',
+          title: tr('简介'),
           child: ExpandableText(text: detail.briefDesc),
         ),
       // 相似艺人(未登录/接口不支持时整块不渲染): 横排可拖拽, 不做自动滚动
       if (_similar.isNotEmpty)
         ProfileSection(
-          title: '相似艺人',
+          title: tr('相似艺人'),
           child: SimilarArtistsRow(
             artists: _similar,
             onOpen: (a) => showArtistDetail(
@@ -518,8 +522,11 @@ enum _TabKind {
   mvs('MV'),
   dynamics('动态');
 
-  const _TabKind(this.label);
-  final String label;
+  const _TabKind(this._label);
+
+  final String _label;
+
+  String get label => tr(_label);
 }
 
 /// 动态 tab: 艺人动态列表(只有拿到数据时这个 tab 才存在)。
@@ -542,7 +549,7 @@ class _DynamicsTab extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     if (events.isEmpty) {
-      return const EmptyView(icon: Icons.dynamic_feed_outlined, title: '暂无动态');
+      return EmptyView(icon: Icons.dynamic_feed_outlined, title: tr('暂无动态'));
     }
     // 之前这一栏是**一次性快照**(探测时取 10 条, 之后没有刷新入口),
     // 桌面又没有手指下拉 —— 用户口径: 与「关注动态」同一套刷新语义。
@@ -575,7 +582,7 @@ class _DynamicsTab extends StatelessWidget {
                   children: [
                     // 长文走 AdaptiveText(单行跑马灯); 这里允许 3 行换行
                     AdaptiveText(
-                      body.isEmpty ? '（无正文）' : body,
+                      body.isEmpty ? tr('（无正文）') : body,
                       mode: AdaptiveTextMode.wrap,
                       maxLines: 3,
                       style: theme.textTheme.bodyMedium,
@@ -603,10 +610,11 @@ class _DynamicsTab extends StatelessWidget {
                     Text(
                       [
                         feedRelativeTime(e.timeMs),
-                        feedKindLabels[e.kind] ?? '动态',
+                        feedKindLabels[e.kind] ?? tr('动态'),
                         if (e.commentCount > BigInt.zero)
-                          '${e.commentCount} 评论',
-                        if (e.likedCount > BigInt.zero) '${e.likedCount} 赞',
+                          trArgs('{0} 评论', <Object?>[e.commentCount]),
+                        if (e.likedCount > BigInt.zero)
+                          trArgs('{0} 赞', <Object?>[e.likedCount]),
                       ].where((s) => s.isNotEmpty).join(' · '),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -741,7 +749,7 @@ class _AllSongsTabState extends State<_AllSongsTab> {
           child: Row(
             children: [
               Text(
-                '共 ${widget.totalCount} 首',
+                trArgs('共 {0} 首', <Object?>[widget.totalCount]),
                 style: theme.textTheme.labelMedium?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -749,7 +757,7 @@ class _AllSongsTabState extends State<_AllSongsTab> {
               const Spacer(),
               IconButton(
                 icon: Icon(_searchOpen ? Icons.close : Icons.search),
-                tooltip: _searchOpen ? '关闭搜索' : '搜索该艺人的歌曲',
+                tooltip: _searchOpen ? tr('关闭搜索') : tr('搜索该艺人的歌曲'),
                 visualDensity: VisualDensity.compact,
                 onPressed: _toggleSearch,
               ),
@@ -773,7 +781,7 @@ class _AllSongsTabState extends State<_AllSongsTab> {
               },
               decoration: InputDecoration(
                 isDense: true,
-                hintText: '搜索该艺人的歌曲',
+                hintText: tr('搜索该艺人的歌曲'),
                 prefixIcon: const Icon(Icons.search, size: 20),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(24),
@@ -796,7 +804,7 @@ class _AllSongsTabState extends State<_AllSongsTab> {
         key: ValueKey('all-songs-${widget.artistId}'),
         pageSize: _pageSize,
         keyOf: (s) => s.id,
-        emptyText: '暂无歌曲',
+        emptyText: tr('暂无歌曲'),
         loader: (cursor) => widget
             .loader(widget.artistId, cursor)
             .then((p) => PagedPage(p.songs, hasMore: p.hasMore)),
@@ -822,7 +830,7 @@ class _AllSongsTabState extends State<_AllSongsTab> {
     }
     final results = _searchResults ?? const <rust.SongDto>[];
     if (results.isEmpty) {
-      return Center(child: Text('没有匹配「$_ranQuery」的歌曲'));
+      return Center(child: Text(trArgs('没有匹配「{0}」的歌曲', <Object?>[_ranQuery])));
     }
     // 非分页: 搜索结果在本地按 offset 累积到上限(进入即取全), 无游标
     return ListView.builder(
@@ -866,7 +874,7 @@ class _AlbumsTab extends StatelessWidget {
     final theme = Theme.of(context);
     return PagedListView<rust.AlbumBrief>(
       key: ValueKey('artist-albums-$artistId'),
-      emptyText: '暂无专辑',
+      emptyText: tr('暂无专辑'),
       padding: EdgeInsets.fromLTRB(
         kPagePadding,
         12,
@@ -917,8 +925,8 @@ class _AlbumsTab extends StatelessWidget {
               ),
               Text(
                 year != null
-                    ? '$year · ${album.trackCount} 首'
-                    : '${album.trackCount} 首',
+                    ? trArgs('{0} · {1} 首', <Object?>[year, album.trackCount])
+                    : trArgs('{0} 首', <Object?>[album.trackCount]),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelSmall?.copyWith(
@@ -950,13 +958,13 @@ class _MvsTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (firstPage.isEmpty) {
-      return const EmptyView(icon: Icons.movie_outlined, title: '暂无 MV');
+      return EmptyView(icon: Icons.movie_outlined, title: tr('暂无 MV'));
     }
     final theme = Theme.of(context);
     return PagedListView<rust.ArtistMvDto>(
       pageSize: 20,
       keyOf: (m) => m.id,
-      emptyText: '暂无 MV',
+      emptyText: tr('暂无 MV'),
       loader: firstPageHasMore
           ? (cursor) async {
               if (cursor == 0) {
@@ -985,7 +993,11 @@ class _MvsTab extends StatelessWidget {
             : const SizedBox(width: 96, height: 54),
         title: Text(mv.name, maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: Text(
-          '${formatDurationMs(mv.durationMs)} · 播放 ${mv.playCount} · ${mv.publishTime}',
+          trArgs('{0} · 播放 {1} · {2}', <Object?>[
+            formatDurationMs(mv.durationMs),
+            mv.playCount,
+            mv.publishTime,
+          ]),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: theme.textTheme.labelSmall?.copyWith(

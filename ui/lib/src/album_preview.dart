@@ -15,6 +15,7 @@ import 'song_actions.dart';
 import 'song_tile.dart' show SongRow, SongRowLayout, SongRowSubtitle;
 import 'state_views.dart';
 import 'toast.dart' show showToast;
+import 'i18n/i18n.dart';
 
 typedef AlbumLoader = Future<rust.AlbumDetailDto> Function(BigInt albumId);
 
@@ -158,7 +159,7 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
       final picked = await showAppDialog<String>(
         context,
         builder: (ctx) => SimpleDialog(
-          title: const Text('选择艺人'),
+          title: Text(tr('选择艺人')),
           children: [
             for (final n in names)
               SimpleDialogOption(
@@ -194,7 +195,7 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
     }
     if (!context.mounted) return;
     if (id == BigInt.zero) {
-      showToast(context, '没有找到艺人「$name」');
+      showToast(context, trArgs('没有找到艺人「{0}」', <Object?>[name]));
       return;
     }
     final open = widget.onOpenArtist;
@@ -216,7 +217,7 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
 
   @override
   Widget build(BuildContext context) {
-    final name = _album?.name ?? widget.albumName ?? '专辑';
+    final name = _album?.name ?? widget.albumName ?? tr('专辑');
     return Scaffold(
       // 全页骨架对齐歌单详情: AppBar 自带返回键, 破坏性/长内容不再挤在 Dialog 圈里
       appBar: AppBar(
@@ -239,14 +240,14 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
     }
     return AsyncView<rust.AlbumDetailDto>(
       load: _loadAlbum,
-      emptyText: '这张专辑暂无曲目, 先去听听别的吧',
+      emptyText: tr('这张专辑暂无曲目, 先去听听别的吧'),
       // 整页只有"头部 + 曲目表"两块, 加载/出错沿用改前视觉:
       // 加载 = 整页 LoadingView; 出错 = 行内一行 + 右侧重试。
       loadingBuilder: (_) => const LoadingView(),
       errorBuilder: (_, error, retry) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         child: InlineError(
-          message: '专辑加载失败: ${friendlyError(error)}',
+          message: trArgs('专辑加载失败: {0}', <Object?>[friendlyError(error)]),
           onRetry: retry,
         ),
       ),
@@ -285,7 +286,7 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
                           : () => _openArtist(context, album),
                       borderRadius: BorderRadius.circular(4),
                       child: Text(
-                        album?.artist ?? '未知艺人',
+                        album?.artist ?? tr('未知艺人'),
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: album == null
                               ? null
@@ -297,7 +298,7 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
                     ),
                     if (songs.isNotEmpty)
                       Text(
-                        '共 ${songs.length} 首',
+                        trArgs('共 {0} 首', <Object?>[songs.length]),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     if (album != null && album.description.isNotEmpty) ...[
@@ -339,7 +340,7 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
                                         : null,
                                   ),
                             label: Text(
-                              _subscribed ? '已收藏' : '收藏专辑',
+                              _subscribed ? tr('已收藏') : tr('收藏专辑'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -368,9 +369,9 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
         const Divider(height: 16),
         Expanded(
           child: songs.isEmpty
-              ? const EmptyView(
+              ? EmptyView(
                   icon: Icons.music_note_outlined,
-                  title: '这张专辑暂无曲目, 先去听听别的吧',
+                  title: tr('这张专辑暂无曲目, 先去听听别的吧'),
                 )
               : _songsArea(context, songs),
         ),

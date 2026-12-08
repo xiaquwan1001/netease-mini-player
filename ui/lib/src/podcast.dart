@@ -7,6 +7,7 @@ import 'rust/api_all.dart' as rust;
 import 'sheet_header.dart';
 import 'state_views.dart';
 import 'format.dart' show formatDurationMs;
+import 'i18n/i18n.dart';
 
 /// 单集详情加载器. 节目列表里的 description 往往被截断甚至为空,
 /// 点开"节目详情"时用 podcast_program 再拉一次完整数据(简介/时长/音频本体).
@@ -94,7 +95,7 @@ class _ProgramDetailSheetState extends State<ProgramDetailSheet> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SheetHeader(
-                title: '节目详情',
+                title: tr('节目详情'),
                 onClose: () => Navigator.pop(context),
                 trailing: _loading ? const LoadingView.inline(size: 14) : null,
               ),
@@ -145,7 +146,7 @@ class _ProgramDetailSheetState extends State<ProgramDetailSheet> {
                       ),
                       const SizedBox(height: 16),
                       Text(
-                        desc.isEmpty ? '这一集没有文字简介' : desc,
+                        desc.isEmpty ? tr('这一集没有文字简介') : desc,
                         style: theme.textTheme.bodyMedium?.copyWith(
                           height: 1.5,
                         ),
@@ -160,14 +161,14 @@ class _ProgramDetailSheetState extends State<ProgramDetailSheet> {
                 child: FilledButton.icon(
                   onPressed: widget.onPlay,
                   icon: const Icon(Icons.play_arrow, size: 18),
-                  label: const Text('播放本集'),
+                  label: Text(tr('播放本集')),
                 ),
               ),
               if (widget.onPlay == null)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Text(
-                    '这一集没有可播放的音频',
+                    tr('这一集没有可播放的音频'),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),

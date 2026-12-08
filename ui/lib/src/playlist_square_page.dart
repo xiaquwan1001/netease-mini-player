@@ -7,6 +7,7 @@ import 'net_retry.dart';
 import 'paged_list_view.dart';
 import 'rust/api_all.dart' as rust;
 import 'state_views.dart';
+import 'i18n/i18n.dart';
 
 /// 歌单广场: 按分类浏览歌单(热门) / 精品歌单.
 ///
@@ -42,7 +43,7 @@ Future<void> showPlaylistSquare(
   return Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => Scaffold(
-        appBar: AppBar(title: const Text('歌单广场')),
+        appBar: AppBar(title: Text(tr('歌单广场'))),
         body: PlaylistSquareView(
           onOpenPlaylist: onOpenPlaylist,
           loadCategories: loadCategories,
@@ -110,7 +111,7 @@ class _PlaylistSquareViewState extends State<PlaylistSquareView> {
   bool get _highQuality => _mode == _SquareMode.premium;
 
   /// 空态文案: 精品与分类浏览语义不同, 不要共用一句。
-  String get _emptyText => _highQuality ? '暂时没有精品歌单' : '这个分类下暂时没有歌单';
+  String get _emptyText => _highQuality ? tr('暂时没有精品歌单') : tr('这个分类下暂时没有歌单');
 
   @override
   void initState() {
@@ -214,17 +215,17 @@ class _PlaylistSquareViewState extends State<PlaylistSquareView> {
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Padding(
-              padding: const EdgeInsets.only(right: kPagePadding),
+              padding: EdgeInsets.only(right: kPagePadding),
               child: SegmentedButton<_SquareMode>(
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: _SquareMode.hot,
-                    label: Text('热门'),
+                    label: Text(tr('热门')),
                     icon: Icon(Icons.local_fire_department, size: 18),
                   ),
                   ButtonSegment(
                     value: _SquareMode.premium,
-                    label: Text('精品'),
+                    label: Text(tr('精品')),
                     icon: Icon(Icons.workspace_premium, size: 18),
                   ),
                 ],
@@ -242,7 +243,7 @@ class _PlaylistSquareViewState extends State<PlaylistSquareView> {
                 children: [
                   Flexible(
                     child: Text(
-                      '分类加载失败',
+                      tr('分类加载失败'),
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: scheme.error,
                       ),
@@ -256,7 +257,7 @@ class _PlaylistSquareViewState extends State<PlaylistSquareView> {
                       visualDensity: VisualDensity.compact,
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
-                    child: const Text('重试'),
+                    child: Text(tr('重试')),
                   ),
                 ],
               ),
@@ -271,7 +272,7 @@ class _PlaylistSquareViewState extends State<PlaylistSquareView> {
             Padding(
               padding: const EdgeInsets.only(right: kPagePadding),
               child: Text(
-                '官方精选 · 不分分类',
+                tr('官方精选 · 不分分类'),
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: scheme.outline,
                 ),
@@ -292,7 +293,9 @@ class _PlaylistSquareViewState extends State<PlaylistSquareView> {
         children: [
           Flexible(
             child: _CatChip(
-              label: _cat.isEmpty ? '全部分类' : '当前：$_cat',
+              label: _cat.isEmpty
+                  ? tr('全部分类')
+                  : trArgs('当前：{0}', <Object?>[_cat]),
               selected: true,
               // 点摘要 chip = 回到全部分类(顺带把分类区展开)
               onTap: _cat.isEmpty ? null : () => _selectCategory(''),
@@ -309,7 +312,7 @@ class _PlaylistSquareViewState extends State<PlaylistSquareView> {
               _categoriesExpanded ? Icons.expand_less : Icons.expand_more,
               size: 18,
             ),
-            label: Text(_categoriesExpanded ? '收起分类' : '选择分类'),
+            label: Text(_categoriesExpanded ? tr('收起分类') : tr('选择分类')),
             // 窄屏(300dp)+ 1.625 字号下摘要 chip 与这个按钮要挤进同一行,
             // 压掉 TextButton 默认的 16/24 横向留白(纵向触控高度仍走 Material 默认)。
             style: TextButton.styleFrom(
@@ -448,7 +451,7 @@ class _PlaylistCard extends StatelessWidget {
             style: theme.textTheme.bodySmall,
           ),
           Text(
-            '${playlist.trackCount} 首',
+            trArgs('{0} 首', <Object?>[playlist.trackCount]),
             style: theme.textTheme.labelSmall?.copyWith(
               color: theme.colorScheme.outline,
             ),

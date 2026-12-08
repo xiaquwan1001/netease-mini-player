@@ -1,4 +1,5 @@
 import 'rust/api_all.dart' as rust;
+import 'i18n/i18n.dart';
 
 /// 错误 kind 的文本名, 与 Rust 侧 `ncm_provider::ProviderErrorKind::as_str` 一致:
 /// network / auth / riskControl / notFound / unsupported / forbidden / internal。
@@ -79,10 +80,10 @@ Future<T> retryNetwork<T>(
 String friendlyError(Object e) {
   final kind = errorKind(e);
   if (kind == _kindNetwork) {
-    return '网络不稳定, 已自动重试仍失败, 请稍后重试';
+    return tr('网络不稳定, 已自动重试仍失败, 请稍后重试');
   }
   if (kind == _kindAuth) {
-    return '需要登录后才能查看';
+    return tr('需要登录后才能查看');
   }
   if (kind == _kindForbidden) {
     final detail =
@@ -90,7 +91,7 @@ String friendlyError(Object e) {
                 ? e.detail
                 : e.toString().split('[$_kindForbidden]').last)
             .trim();
-    return detail.isEmpty ? '没有权限查看' : detail;
+    return detail.isEmpty ? tr('没有权限查看') : detail;
   }
   if (kind == _kindRiskControl) {
     final detail =
@@ -98,19 +99,19 @@ String friendlyError(Object e) {
                 ? e.detail
                 : e.toString().split('[$_kindRiskControl]').last)
             .trim();
-    const hint = '被网易云安全风控拦截(需人机验证): 换网络(如手机流量)或登录后再试';
+    final hint = tr('被网易云安全风控拦截(需人机验证): 换网络(如手机流量)或登录后再试');
     return detail.isEmpty ? hint : '$hint\n$detail';
   }
   // map_code 的兜底臂与全部未知码都落 internal, 是用户最可能撞到的 kind ——
   // 不能再把 `[internal] code=500` 原文甩给用户(2026-11-18/24 两轮同类反馈)。
   if (kind == _kindInternal) {
-    return '服务开小差了, 请稍后再试';
+    return tr('服务开小差了, 请稍后再试');
   }
   if (kind == _kindNotFound) {
-    return '内容不存在或已下架';
+    return tr('内容不存在或已下架');
   }
   if (kind == _kindUnsupported) {
-    return '当前版本不支持该功能';
+    return tr('当前版本不支持该功能');
   }
   return describeError(e);
 }

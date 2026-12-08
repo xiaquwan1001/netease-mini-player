@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'platform_font.dart' show bundledCjkFallback, bundledCjkPrimary;
+import 'i18n/i18n.dart';
 
 /// 视觉风格(主题色): 同一个 seed 生成整套 M3 配色, 浅色/深色共用同一个 seed,
 /// 只换亮度 ⇒ 两套配色语义一致(默认品牌红 seed 沿用改造前的纯红 0xFFF40000).
@@ -23,10 +24,13 @@ enum AccentPalette {
   /// 与品牌红只差一次色调压缩, 视觉上几乎分不出来
   pink('pink', '樱粉', Color(0xFFE5007E));
 
-  const AccentPalette(this.id, this.label, this.seed);
+  const AccentPalette(this.id, this._label, this.seed);
 
   final String id;
-  final String label;
+  final String _label;
+
+  /// 设置页展示名(枚举值必须是 const ⇒ 存中文原文, 查表在这里)。
+  String get label => tr(_label);
   final Color seed;
 
   /// 读配置: 未知/缺失一律回落默认色板(配置损坏不该让界面没有主题)

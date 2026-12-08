@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'layout.dart';
 import 'profile_banner.dart';
+import 'i18n/i18n.dart';
 
 // ───────────────────────────────────────────────────────────────────────────
 // 艺人主页 / 他人主页共用的**页面骨架**(需求 9)
@@ -173,7 +174,7 @@ class ProfileWorksStatChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return ProfileStatChip(
       icon: Icons.album_outlined,
-      label: '$albumCount 个专辑 · $songCount 首歌曲',
+      label: trArgs('{0} 个专辑 · {1} 首歌曲', <Object?>[albumCount, songCount]),
     );
   }
 }
@@ -252,7 +253,7 @@ class ProfileLoadError extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('加载失败', style: theme.textTheme.titleMedium),
+              Text(tr('加载失败'), style: theme.textTheme.titleMedium),
               const SizedBox(height: 8),
               Text(
                 message,
@@ -262,7 +263,7 @@ class ProfileLoadError extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 16),
-              FilledButton.tonal(onPressed: onRetry, child: const Text('重试')),
+              FilledButton.tonal(onPressed: onRetry, child: Text(tr('重试'))),
             ],
           ),
         ),

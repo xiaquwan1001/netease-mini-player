@@ -7,6 +7,7 @@ import 'daily_playlists_tab.dart' show DailyPlaylistsTab;
 import 'daily_songs_tab.dart' show DailySongsTab;
 import 'discover_types.dart';
 import 'history_tab.dart' show HistoryTab;
+import '../i18n/i18n.dart';
 
 /// 每日推荐: 推荐歌曲 / 推荐歌单 / 历史日推 三个页签.
 /// loadSongs/loadPlaylists/loadHistoryDates 可注入(测试用), 默认走 Rust 接口.
@@ -96,19 +97,19 @@ class DailyRecommendPage extends StatelessWidget {
       initialIndex: initialTab.clamp(0, 2),
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('每日推荐'),
+          title: Text(tr('每日推荐')),
           // B3a(2026-11-19 用户反馈): 三个页签原来均分屏宽, 300dp + 1.25 字号下
           // 每格约 100dp, 4 个汉字 + labelPadding(16×2) 放不下 ⇒ 末尾字被裁。
           // 改成自然宽度 + 可横向拖动(TabAlignment.start), labelPadding 收窄到 12,
           // 页签仍由 TabBar 自己管指示器/联动(不换成自写 chip 行)。
-          bottom: const TabBar(
+          bottom: TabBar(
             isScrollable: true,
             tabAlignment: TabAlignment.start,
             labelPadding: EdgeInsets.symmetric(horizontal: 12),
             tabs: [
-              Tab(text: '推荐歌曲'),
-              Tab(text: '推荐歌单'),
-              Tab(text: '历史日推'),
+              Tab(text: tr('推荐歌曲')),
+              Tab(text: tr('推荐歌单')),
+              Tab(text: tr('历史日推')),
             ],
           ),
         ),

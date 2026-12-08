@@ -66,8 +66,8 @@ void main() {
       host(
         SearchExactBar(
           view: view(
-            orders: const ['artist'],
-            artists: const [
+            orders: ['artist'],
+            artists: [
               SearchExactArtist(id: 6452, name: '周杰伦', subtitle: '华语男艺人'),
               SearchExactArtist(id: 9621, name: '许嵩'),
             ],
@@ -96,8 +96,8 @@ void main() {
         SearchExactBar(
           view: view(
             orders: const ['playlist', 'artist'],
-            artists: const [SearchExactArtist(id: 1, name: '周杰伦')],
-            playlists: const [SearchExactPlaylist(id: 2, name: '周杰伦歌单')],
+            artists: [SearchExactArtist(id: 1, name: '周杰伦')],
+            playlists: [SearchExactPlaylist(id: 2, name: '周杰伦歌单')],
           ),
         ),
       ),
@@ -117,8 +117,8 @@ void main() {
         SearchExactBar(
           view: view(
             orders: const ['artist', 'playlist'],
-            artists: const [SearchExactArtist(id: 1, name: '周杰伦')],
-            playlists: const [SearchExactPlaylist(id: 2, name: '周杰伦歌单')],
+            artists: [SearchExactArtist(id: 1, name: '周杰伦')],
+            playlists: [SearchExactPlaylist(id: 2, name: '周杰伦歌单')],
           ),
         ),
       ),
@@ -133,7 +133,7 @@ void main() {
         SearchExactBar(
           view: view(
             orders: const ['song', 'zzz', 'artist'],
-            artists: const [SearchExactArtist(id: 7, name: '陈奕迅')],
+            artists: [SearchExactArtist(id: 7, name: '陈奕迅')],
           ),
         ),
       ),
@@ -152,7 +152,7 @@ void main() {
         SearchExactBar(
           view: view(
             orders: const ['voice'],
-            podcasts: const [
+            podcasts: [
               SearchExactRadio(
                 id: 3321,
                 name: 'Taylor Swift 电台',
@@ -179,9 +179,9 @@ void main() {
       host(
         SearchExactBar(
           view: view(
-            artists: const [SearchExactArtist(id: 1, name: '薛之谦')],
-            playlists: const [SearchExactPlaylist(id: 2, name: '薛之谦精选')],
-            podcasts: const [SearchExactRadio(id: 3, name: '薛之谦电台')],
+            artists: [SearchExactArtist(id: 1, name: '薛之谦')],
+            playlists: [SearchExactPlaylist(id: 2, name: '薛之谦精选')],
+            podcasts: [SearchExactRadio(id: 3, name: '薛之谦电台')],
           ),
         ),
       ),
@@ -201,14 +201,14 @@ void main() {
         SearchExactBar(
           view: view(
             orders: const ['artist', 'playlist', 'voice'],
-            artists: const [
+            artists: [
               SearchExactArtist(
                 id: 1,
                 name: '一个特别特别长的艺人名字用来测试省略号',
                 subtitle: '艺人 / 音乐人 / 制作人',
               ),
             ],
-            playlists: const [
+            playlists: [
               SearchExactPlaylist(
                 id: 2,
                 name: '超长歌单标题也不能把 300dp 的窄屏撑爆',
@@ -217,7 +217,7 @@ void main() {
                 playCount: 123456789,
               ),
             ],
-            podcasts: const [
+            podcasts: [
               SearchExactRadio(
                 id: 3,
                 name: '超长电台名字超长电台名字超长电台名字',
@@ -256,13 +256,13 @@ void main() {
           child: SearchExactBar(
             view: view(
               orders: const ['artist', 'playlist', 'voice'],
-              artists: const [
+              artists: [
                 SearchExactArtist(id: 1, name: '周杰伦', subtitle: '华语男艺人'),
               ],
-              playlists: const [
+              playlists: [
                 SearchExactPlaylist(id: 2, name: '周杰伦歌单', trackCount: 30),
               ],
-              podcasts: const [
+              podcasts: [
                 SearchExactRadio(id: 3, name: '周杰伦电台', programCount: 24),
               ],
             ),

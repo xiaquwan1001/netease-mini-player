@@ -9,6 +9,7 @@ import '../layout.dart';
 import '../section_header.dart';
 import '../theme.dart' show AccentPalette;
 import 'settings_tiles.dart';
+import '../i18n/i18n.dart';
 
 /// 「主题模式」的三档(2026-11 用户需求 1: 从四档拆回)。
 ///
@@ -42,9 +43,9 @@ void applyThemeChoice(AppSettings settings, ThemeChoice choice) {
 
 /// 三档的副标题文案（与分段控件的选项一一对应）。
 String themeChoiceLabel(ThemeChoice choice) => switch (choice) {
-  ThemeChoice.system => '跟随系统 · 系统深色时用 Material 深灰',
-  ThemeChoice.light => '浅色',
-  ThemeChoice.dark => '深色 · Material 深灰 #121212',
+  ThemeChoice.system => tr('跟随系统 · 系统深色时用 Material 深灰'),
+  ThemeChoice.light => tr('浅色'),
+  ThemeChoice.dark => tr('深色 · Material 深灰 #121212'),
 };
 
 /// 「纯黑 (OLED)」开关此刻是否真的生效: 纯黑只是深色基底的另一种底色,
@@ -61,10 +62,20 @@ bool isOledDarkEffective({
 /// 「纯黑 (OLED)」开关的副标题: 生效时说清效果, 不生效时说明「仅在深色时生效」
 /// (不静默改 themeMode, 也不把开关置灰 —— 用户可以提前开好等切深色)。
 String oledDarkLabel({required bool effective}) => effective
-    ? '深色基底用 #000000 取代 #121212(OLED 省电, 无灰边)'
-    : '仅在深色时生效 · 当前底色不变, 切到深色后自动变纯黑';
+    ? tr('深色基底用 #000000 取代 #121212(OLED 省电, 无灰边)')
+    : tr('仅在深色时生效 · 当前底色不变, 切到深色后自动变纯黑');
 
-/// 设置二级页: 外观与布局(主题 / 字号 / 版面与图片清晰度).
+/// 「界面语言」的副标题：跟随系统时把**当前解析结果**报出来（否则用户只看到
+/// "跟随系统"，不知道系统被认成哪种）。
+String languageChoiceLabel(AppLanguage choice) => switch (choice) {
+  AppLanguage.system => trArgs('跟随系统 · 当前生效: {0}', <Object?>[
+    I18n.isEnglish ? 'English' : '中文',
+  ]),
+  AppLanguage.zh => tr('中文'),
+  AppLanguage.en => 'English',
+};
+
+/// 设置二级页: 外观与布局(主题 / 字号 / 语言 / 版面与图片清晰度).
 ///
 /// 从设置首页拆出(2026-11 用户反馈: 设置页平铺内容太乱, 按主题分二级页).
 /// 只读写 AppSettings.instance, 不接任何 FFI.
@@ -81,11 +92,11 @@ class AppearanceSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final settings = AppSettings.instance;
     return SettingsPageList(
-      title: '外观与布局',
+      title: tr('外观与布局'),
       // 只有外观域的写入才重建本页(播放/搜索等域的写入不重排这张列表)。
-      domains: const {AppSettingsDomain.appearance},
+      domains: {AppSettingsDomain.appearance},
       children: (context) => [
-        const SectionTitle('主题', icon: Icons.palette_outlined),
+        SectionTitle(tr('主题'), icon: Icons.palette_outlined),
         Card(
           margin: EdgeInsets.zero,
           child: Column(
@@ -94,12 +105,18 @@ class AppearanceSettingsPage extends StatelessWidget {
               // 拆成下面的独立开关 —— 「跟随系统 + 纯黑」可以同时成立。
               SegmentedSettingTile<ThemeChoice>(
                 icon: Icons.brightness_6_outlined,
-                title: '主题模式',
+                title: tr('主题模式'),
                 subtitle: themeChoiceLabel(themeChoiceOf(settings)),
-                segments: const [
-                  ButtonSegment(value: ThemeChoice.system, label: Text('跟随')),
-                  ButtonSegment(value: ThemeChoice.light, label: Text('浅色')),
-                  ButtonSegment(value: ThemeChoice.dark, label: Text('深色')),
+                segments: [
+                  ButtonSegment(
+                    value: ThemeChoice.system,
+                    label: Text(tr('跟随')),
+                  ),
+                  ButtonSegment(
+                    value: ThemeChoice.light,
+                    label: Text(tr('浅色')),
+                  ),
+                  ButtonSegment(value: ThemeChoice.dark, label: Text(tr('深色'))),
                 ],
                 selected: themeChoiceOf(settings),
                 onSelectionChanged: (value) =>
@@ -110,7 +127,7 @@ class AppearanceSettingsPage extends StatelessWidget {
               // 浅色/跟随浅色下开关仍可操作, 副标题说明「仅在深色时生效」。
               SwitchListTile(
                 secondary: const Icon(Icons.dark_mode_outlined),
-                title: const Text('纯黑 (OLED)'),
+                title: Text(tr('纯黑 (OLED)')),
                 subtitle: Text(
                   oledDarkLabel(
                     effective: isOledDarkEffective(
@@ -134,28 +151,58 @@ class AppearanceSettingsPage extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        const SectionTitle('字号', icon: Icons.text_fields),
+        SectionTitle(tr('字号'), icon: Icons.text_fields),
         Card(
           margin: EdgeInsets.zero,
           child: _TextScaleSetting(settings: settings),
         ),
         const SizedBox(height: 16),
-        const SectionTitle('版面与图片', icon: Icons.grid_view_outlined),
+        SectionTitle(tr('语言'), icon: Icons.translate),
+        Card(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: [
+              // 2026-12-08: 界面文案中/英。默认跟随系统(非中文系统 ⇒ 英文);
+              // 生效与重建口径见 src/i18n/i18n.dart 与 app_shell.dart 的 MaterialApp.key。
+              SegmentedSettingTile<AppLanguage>(
+                icon: Icons.translate,
+                title: tr('界面语言'),
+                subtitle: languageChoiceLabel(
+                  AppLanguage.fromId(settings.language),
+                ),
+                segments: [
+                  ButtonSegment(
+                    value: AppLanguage.system,
+                    label: Text(tr('跟随系统')),
+                  ),
+                  ButtonSegment(value: AppLanguage.zh, label: Text(tr('中文'))),
+                  ButtonSegment(value: AppLanguage.en, label: Text('English')),
+                ],
+                selected: AppLanguage.fromId(settings.language),
+                onSelectionChanged: (value) {
+                  settings.update(language: value.id);
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        SectionTitle(tr('版面与图片'), icon: Icons.grid_view_outlined),
         Card(
           margin: EdgeInsets.zero,
           child: Column(
             children: [
               SegmentedSettingTile<int>(
                 icon: Icons.view_agenda_outlined,
-                title: '卡片排列(一排 / 两排)',
+                title: tr('卡片排列(一排 / 两排)'),
                 // 用户反馈 16: 这一项不只作用于推荐页 —— 我的页与他人主页的
                 // 歌单/播客/专辑横滑区块同样跟着变(统一走 CoverRow(rows: ...))
                 subtitle: settings.coverRows == 1
-                    ? '一排: 横向滑动, 推荐/我的/他人主页的歌单播客都用'
-                    : '两排: 网格平铺, 推荐/我的/他人主页的歌单播客都用',
-                segments: const [
-                  ButtonSegment(value: 1, label: Text('一排')),
-                  ButtonSegment(value: 2, label: Text('两排')),
+                    ? tr('一排: 横向滑动, 推荐/我的/他人主页的歌单播客都用')
+                    : tr('两排: 网格平铺, 推荐/我的/他人主页的歌单播客都用'),
+                segments: [
+                  ButtonSegment(value: 1, label: Text(tr('一排'))),
+                  ButtonSegment(value: 2, label: Text(tr('两排'))),
                 ],
                 selected: settings.coverRows,
                 onSelectionChanged: (value) {
@@ -165,8 +212,8 @@ class AppearanceSettingsPage extends StatelessWidget {
               const Divider(height: 1),
               SegmentedSettingTile<int>(
                 icon: Icons.grid_view,
-                title: '方格网格列数',
-                subtitle: '艺人专辑 / 精选新碟 / 歌单广场每行几张(均分, 不留空隙)',
+                title: tr('方格网格列数'),
+                subtitle: tr('艺人专辑 / 精选新碟 / 歌单广场每行几张(均分, 不留空隙)'),
                 segments: const [
                   ButtonSegment(value: 2, label: Text('2')),
                   ButtonSegment(value: 3, label: Text('3')),
@@ -180,7 +227,7 @@ class AppearanceSettingsPage extends StatelessWidget {
               const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.image_outlined),
-                title: const Text('封面与图片清晰度'),
+                title: Text(tr('封面与图片清晰度')),
                 subtitle: Text(
                   '${settings.coverQuality.label} · ${settings.coverQuality.hint}',
                   maxLines: 2,
@@ -226,7 +273,7 @@ class _TextScaleSetting extends StatelessWidget {
       children: [
         ListTile(
           leading: const Icon(Icons.format_size),
-          title: const Text('界面字号'),
+          title: Text(tr('界面字号')),
           subtitle: Text(AppSettings.textScaleHint(scale)),
         ),
         // 滑块与两端 'A' 叠在同一个 Stack 里, 而不是并排的 Row:
@@ -290,7 +337,7 @@ class _TextScaleSetting extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           // 预览行: 长文字走 AdaptiveText(2 行截断), 2.0 字号 + 320dp 也不溢出
           child: AdaptiveText(
-            '预览: 歌单 · 播客 · 动态都会按这个字号显示',
+            tr('预览: 歌单 · 播客 · 动态都会按这个字号显示'),
             mode: AdaptiveTextMode.wrap,
             maxLines: 2,
             style: theme.textTheme.bodySmall,
@@ -318,8 +365,8 @@ class _AccentSettingTile extends StatelessWidget {
     // bodyLarge/Padding —— 那正是"同一页里有图标的一行和光秃秃一栏"的来源。
     return SettingsCustomTile(
       icon: Icons.palette_outlined,
-      title: '主题色',
-      subtitle: '${selected.label} · 浅色/深色通用',
+      title: tr('主题色'),
+      subtitle: trArgs('{0} · 浅色/深色通用', <Object?>[selected.label]),
       controlPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       child: Wrap(
         spacing: 12,

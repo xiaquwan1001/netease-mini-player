@@ -13,6 +13,7 @@ import '../state_views.dart';
 import '../toast.dart' show showToast;
 import '../user_nav.dart';
 import 'message_types.dart';
+import '../i18n/i18n.dart';
 
 /// 单人私信历史(只读; 官方 App 才允许回复)
 Future<void> showPrivateChat(
@@ -218,7 +219,7 @@ class _ChatBodyState extends State<_ChatBody> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             child: Text(
-              '这个会话无法回复(缺少用户 id)',
+              tr('这个会话无法回复(缺少用户 id)'),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
@@ -245,7 +246,7 @@ class _ChatBodyState extends State<_ChatBody> {
                 onSubmitted: (_) => _send(),
                 decoration: InputDecoration(
                   isDense: true,
-                  hintText: '发私信…',
+                  hintText: tr('发私信…'),
                   filled: true,
                   fillColor: scheme.surfaceContainerHighest,
                   border: OutlineInputBorder(
@@ -261,7 +262,7 @@ class _ChatBodyState extends State<_ChatBody> {
             ),
             const SizedBox(width: 4),
             IconButton(
-              tooltip: '发送',
+              tooltip: tr('发送'),
               onPressed: _sending ? null : _send,
               icon: _sending
                   ? const SizedBox(
@@ -281,10 +282,10 @@ class _ChatBodyState extends State<_ChatBody> {
   Widget _buildList(BuildContext context) {
     return AsyncView<List<rust.PrivateMessage>>(
       load: _load,
-      emptyText: '还没有消息',
+      emptyText: tr('还没有消息'),
       loadingBuilder: (_) => const LoadingView(),
       emptyBuilder: (_) =>
-          const EmptyView(icon: Icons.notifications_none, title: '还没有消息'),
+          EmptyView(icon: Icons.notifications_none, title: tr('还没有消息')),
       // 聊天记录的错误保持改造前的一行式(文案走 friendlyError, 右侧重试)
       errorBuilder: (_, error, retry) => Padding(
         padding: const EdgeInsets.all(16),
@@ -355,7 +356,7 @@ class _ChatBodyState extends State<_ChatBody> {
       child: Center(
         child: TextButton(
           onPressed: () => _loadOlder(latest),
-          child: const Text('加载更早'),
+          child: Text(tr('加载更早')),
         ),
       ),
     );

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'format.dart' show formatDurationClock;
 import 'rust/api_all.dart' as rust;
+import 'i18n/i18n.dart';
 
 /// 取链结果里"信息无损"那一半的只读展示摘要(方案 A)。
 ///
@@ -60,12 +61,14 @@ class StreamNote {
     if (isTrial) {
       parts.add(
         trialLenMs == null
-            ? '试听'
-            : '试听 ${formatDurationClock(BigInt.from(trialLenMs!))}',
+            ? tr('试听')
+            : trArgs('试听 {0}', <Object?>[
+                formatDurationClock(BigInt.from(trialLenMs!)),
+              ]),
       );
     }
     if (isDegraded) {
-      parts.add('已降级 ${audioLevelLabel(actualLevel)}');
+      parts.add(trArgs('已降级 {0}', <Object?>[audioLevelLabel(actualLevel)]));
     }
     if (parts.isEmpty) return null;
     return '${parts.join(' · ')}  ';
@@ -87,12 +90,12 @@ class StreamNote {
 
 /// 音质档位的中文短名(只在提示里用; 设置页仍显示英文档位名)。
 String audioLevelLabel(String? level) => switch (level) {
-  'standard' => '标准',
-  'higher' => '较高',
-  'exhigh' => '极高',
-  'lossless' => '无损',
+  'standard' => tr('标准'),
+  'higher' => tr('较高'),
+  'exhigh' => tr('极高'),
+  'lossless' => tr('无损'),
   'hires' => 'Hi-Res',
-  _ => level ?? '未知',
+  _ => level ?? tr('未知'),
 };
 
 /// 当前播放曲目的取链提示(null = 整曲且没降级, 播放条不加任何东西)。

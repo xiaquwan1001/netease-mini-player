@@ -16,6 +16,7 @@ import '../section_header.dart';
 import '../state_views.dart';
 import '../toast.dart' show showToast;
 import 'settings_tiles.dart';
+import '../i18n/i18n.dart';
 
 /// 诊断与数据二级页(审查 P1-7.9: 原是设置页里的「诊断」+「数据」两个一级分组).
 ///
@@ -53,15 +54,15 @@ class DiagnosticsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SettingsPageList(
-      title: '诊断与数据',
+      title: tr('诊断与数据'),
       children: (context) => [
-        const SectionTitle('诊断', icon: Icons.bug_report_outlined),
+        SectionTitle(tr('诊断'), icon: Icons.bug_report_outlined),
         Card(
           margin: EdgeInsets.zero,
           child: ChannelSelfCheckTile(ping: ping),
         ),
         const SizedBox(height: 16),
-        const SectionTitle('匿名诊断', icon: Icons.shield_outlined),
+        SectionTitle(tr('匿名诊断'), icon: Icons.shield_outlined),
         Card(
           margin: EdgeInsets.zero,
           child: Column(
@@ -73,10 +74,12 @@ class DiagnosticsPage extends StatelessWidget {
                 domains: const {AppSettingsDomain.diagnostics},
                 builder: (context) => SwitchListTile(
                   secondary: const Icon(Icons.shield_outlined),
-                  title: const Text('允许匿名发送 debug 数据'),
-                  subtitle: const Text(
-                    '只收环境与设置(版本/系统/屏幕/开关), 不含昵称、uid、cookie; '
-                    '打开后仍需手动点下面一行才会生成',
+                  title: Text(tr('允许匿名发送 debug 数据')),
+                  subtitle: Text(
+                    tr(
+                      '只收环境与设置(版本/系统/屏幕/开关), 不含昵称、uid、cookie; '
+                      '打开后仍需手动点下面一行才会生成',
+                    ),
                   ),
                   value: AppSettings.instance.anonymousDebug,
                   onChanged: (value) {
@@ -96,23 +99,23 @@ class DiagnosticsPage extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        const SectionTitle('数据', icon: Icons.data_object),
+        SectionTitle(tr('数据'), icon: Icons.data_object),
         Card(
           margin: EdgeInsets.zero,
           child: Column(
             children: [
               ListTile(
                 leading: const Icon(Icons.badge_outlined),
-                title: const Text('设备 ID'),
+                title: Text(tr('设备 ID')),
                 subtitle: SelectableText(
-                  info?.deviceId ?? '初始化中…',
+                  info?.deviceId ?? tr('初始化中…'),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
               const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.folder_outlined),
-                title: const Text('数据目录'),
+                title: Text(tr('数据目录')),
                 subtitle: SelectableText(
                   info?.dataDir ?? '-',
                   style: Theme.of(context).textTheme.bodySmall,
@@ -126,7 +129,7 @@ class DiagnosticsPage extends StatelessWidget {
         // 归「数据与诊断」): 存了什么 / 占用多少 / 保留天数 / 两个分开的清理动作。
         // 2026-12-01 用户反馈: 以前只有一句「歌单 + 单曲」和一颗含糊的「立即清理」,
         // 用户不知道它删的是什么(歌? 本地歌单?) —— 现在把范围、占用与动作都写在行上。
-        const SectionTitle('每日推荐缓存', icon: Icons.sd_storage_outlined),
+        SectionTitle(tr('每日推荐缓存'), icon: Icons.sd_storage_outlined),
         Card(
           margin: EdgeInsets.zero,
           child: _DailyCacheTile(dataDir: info?.dataDir),
@@ -179,7 +182,7 @@ class _OneClickDiagTileState extends State<_OneClickDiagTile> {
   Future<void> _submit() async {
     if (_busy) return;
     if (!AppSettings.instance.anonymousDebug) {
-      showToast(context, '先在上面打开「允许匿名发送 debug 数据」', isError: true);
+      showToast(context, tr('先在上面打开「允许匿名发送 debug 数据」'), isError: true);
       return;
     }
     setState(() => _busy = true);
@@ -200,13 +203,20 @@ class _OneClickDiagTileState extends State<_OneClickDiagTile> {
       showToast(
         context,
         e.retryable
-            ? '上传失败(${e.code}), 诊断包已存本地: ${localPath ?? '-'}'
-            : '提交被拒绝(${e.code}): ${e.message}',
+            ? trArgs('上传失败({0}), 诊断包已存本地: {1}', <Object?>[
+                e.code,
+                localPath ?? '-',
+              ])
+            : trArgs('提交被拒绝({0}): {1}', <Object?>[e.code, e.message]),
         isError: true,
       );
     } catch (e) {
       if (!mounted) return;
-      showToast(context, '生成失败: ${describeError(e)}', isError: true);
+      showToast(
+        context,
+        trArgs('生成失败: {0}', <Object?>[describeError(e)]),
+        isError: true,
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -218,15 +228,17 @@ class _OneClickDiagTileState extends State<_OneClickDiagTile> {
     await showAppDialog<void>(
       context,
       builder: (ctx) => AlertDialog(
-        title: const Text('已提交'),
+        title: Text(tr('已提交')),
         content: Text(
-          '诊断编号 #${result.number}\n\n'
-          '作者会在 GitHub 上处理这条反馈; 想跟踪进度可以复制下面的链接:\n$url',
+          trArgs(
+            '诊断编号 #{0}\n\n作者会在 GitHub 上处理这条反馈; 想跟踪进度可以复制下面的链接:\n{1}',
+            <Object?>[result.number, url],
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('关闭'),
+            child: Text(tr('关闭')),
           ),
           FilledButton(
             onPressed: () async {
@@ -234,9 +246,9 @@ class _OneClickDiagTileState extends State<_OneClickDiagTile> {
                 ClipboardData(text: '#${result.number} $url'),
               );
               if (ctx.mounted) Navigator.of(ctx).pop();
-              if (mounted) showToast(context, '已复制编号与链接');
+              if (mounted) showToast(context, tr('已复制编号与链接'));
             },
-            child: const Text('复制'),
+            child: Text(tr('复制')),
           ),
         ],
       ),
@@ -254,9 +266,11 @@ class _OneClickDiagTileState extends State<_OneClickDiagTile> {
               child: CircularProgressIndicator(strokeWidth: 2),
             )
           : const Icon(Icons.cloud_upload_outlined),
-      title: const Text('一键匿名提交'),
+      title: Text(tr('一键匿名提交')),
       subtitle: Text(
-        _configured ? '不用账号、不用填表: 点一下就提交给作者(失败会留在本地)' : '作者还没配置接收端, 先只支持本地生成',
+        _configured
+            ? tr('不用账号、不用填表: 点一下就提交给作者(失败会留在本地)')
+            : tr('作者还没配置接收端, 先只支持本地生成'),
       ),
       trailing: const Icon(Icons.chevron_right),
       enabled: enabled,
@@ -276,16 +290,20 @@ class _AnonymousReportTile extends StatelessWidget {
 
   Future<void> _generate(BuildContext context) async {
     if (!AppSettings.instance.anonymousDebug) {
-      showToast(context, '先在上一行打开「允许匿名发送 debug 数据」', isError: true);
+      showToast(context, tr('先在上一行打开「允许匿名发送 debug 数据」'), isError: true);
       return;
     }
     try {
       final path = await DebugReport.write(dataDir: dataDir, info: info);
       if (!context.mounted) return;
-      showToast(context, '已生成匿名诊断包: $path');
+      showToast(context, trArgs('已生成匿名诊断包: {0}', <Object?>[path]));
     } catch (e) {
       if (!context.mounted) return;
-      showToast(context, '生成失败: ${describeError(e)}', isError: true);
+      showToast(
+        context,
+        trArgs('生成失败: {0}', <Object?>[describeError(e)]),
+        isError: true,
+      );
     }
   }
 
@@ -293,8 +311,8 @@ class _AnonymousReportTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListTile(
       leading: const Icon(Icons.description_outlined),
-      title: const Text('生成匿名诊断包'),
-      subtitle: const Text('保存到数据目录的 debug/ 下, 由你自己决定发给谁'),
+      title: Text(tr('生成匿名诊断包')),
+      subtitle: Text(tr('保存到数据目录的 debug/ 下, 由你自己决定发给谁')),
       trailing: const Icon(Icons.chevron_right),
       onTap: () => _generate(context),
     );
@@ -349,12 +367,12 @@ class _ChannelSelfCheckTileState extends State<ChannelSelfCheckTile> {
   @override
   Widget build(BuildContext context) {
     final subtitle = _running
-        ? '正在自检…'
+        ? tr('正在自检…')
         : _result != null
-        ? '通道正常 ($_elapsedMs ms): $_result'
+        ? trArgs('通道正常 ({0} ms): {1}', <Object?>[_elapsedMs, _result])
         : _error != null
-        ? '通道异常 ($_elapsedMs ms): $_error'
-        : '调用 Rust FFI ping 验证 Dart⇄Rust 通道';
+        ? trArgs('通道异常 ({0} ms): {1}', <Object?>[_elapsedMs, _error])
+        : tr('调用 Rust FFI ping 验证 Dart⇄Rust 通道');
     return ListTile(
       leading: _running
           ? const LoadingView.inline(size: 22)
@@ -370,7 +388,7 @@ class _ChannelSelfCheckTileState extends State<ChannelSelfCheckTile> {
                   ? Theme.of(context).colorScheme.error
                   : null,
             ),
-      title: const Text('Rust 通道自检'),
+      title: Text(tr('Rust 通道自检')),
       subtitle: Text(subtitle),
       onTap: _running ? null : _run,
     );
@@ -485,10 +503,19 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
       );
       await _refresh();
       if (!mounted) return;
-      showToast(context, removed == 0 ? '没有超出保留天数的缓存' : '已删除 $removed 天的过期记录');
+      showToast(
+        context,
+        removed == 0
+            ? tr('没有超出保留天数的缓存')
+            : trArgs('已删除 {0} 天的过期记录', <Object?>[removed]),
+      );
     } catch (e) {
       if (!mounted) return;
-      showToast(context, '清理失败: ${describeError(e)}', isError: true);
+      showToast(
+        context,
+        trArgs('清理失败: {0}', <Object?>[describeError(e)]),
+        isError: true,
+      );
     } finally {
       if (mounted) setState(() => _cleaning = false);
     }
@@ -506,20 +533,21 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
     final ok = await showAppDialog<bool>(
       context,
       builder: (ctx) => AlertDialog(
-        title: const Text('清空这个账号的日推缓存?'),
+        title: Text(tr('清空这个账号的日推缓存?')),
         content: Text(
-          '会删掉账号 $key 的全部日期记录(含今天)。\n'
-          '下次打开推荐页要重新联网; 其它账号的缓存不受影响。\n'
-          '不涉及音频文件、登录凭据与云端歌单/收藏。',
+          trArgs(
+            '会删掉账号 {0} 的全部日期记录(含今天)。\n下次打开推荐页要重新联网; 其它账号的缓存不受影响。\n不涉及音频文件、登录凭据与云端歌单/收藏。',
+            <Object?>[key],
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('清空'),
+            child: Text(tr('清空')),
           ),
         ],
       ),
@@ -532,10 +560,14 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
       // 当前账号的清单没了: 让已经打开的推荐页/日推页重新取一次。
       DailyRefresh.bump();
       if (!mounted) return;
-      showToast(context, '已清空账号 $key 的日推缓存');
+      showToast(context, trArgs('已清空账号 {0} 的日推缓存', <Object?>[key]));
     } catch (e) {
       if (!mounted) return;
-      showToast(context, '清空失败: ${describeError(e)}', isError: true);
+      showToast(
+        context,
+        trArgs('清空失败: {0}', <Object?>[describeError(e)]),
+        isError: true,
+      );
     } finally {
       if (mounted) setState(() => _cleaning = false);
     }
@@ -543,10 +575,15 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
 
   String get _cleanupLabel {
     final at = _lastCleanup;
-    if (at == null) return '还没有清理过';
+    if (at == null) return tr('还没有清理过');
     String two(int v) => v.toString().padLeft(2, '0');
-    return '上次清理: ${at.year}-${two(at.month)}-${two(at.day)} '
-        '${two(at.hour)}:${two(at.minute)}';
+    return trArgs('上次清理: {0}-{1}-{2} {3}:{4}', <Object?>[
+      at.year,
+      two(at.month),
+      two(at.day),
+      two(at.hour),
+      two(at.minute),
+    ]);
   }
 
   /// "存了什么 / 多大 / 哪个账号"——一行只读说明, 三个事实都写全。
@@ -556,12 +593,15 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
     // 两行封顶: 第一行说"存的是什么"(顺带排掉用户最容易误解的三样),
     // 第二行说"哪个账号 / 占多大"。三行会在 1.25 字号下被 ListTile 挤掉尾部。
     final meta = <String>[
-      if (key != null) '当前账号: $key',
+      if (key != null) trArgs('当前账号: {0}', <Object?>[key]),
       if (usage != null)
-        '占用 ${_CacheUsage.sizeLabel(usage.bytes)} · ${usage.days} 天记录',
+        trArgs('占用 {0} · {1} 天记录', <Object?>[
+          _CacheUsage.sizeLabel(usage.bytes),
+          usage.days,
+        ]),
     ];
     return [
-      '每日推荐的曲目清单(不含歌单, 不含音频文件、登录凭据与云端收藏)',
+      tr('每日推荐的曲目清单(不含歌单, 不含音频文件、登录凭据与云端收藏)'),
       if (meta.isNotEmpty) meta.join(' · '),
     ].join('\n');
   }
@@ -571,23 +611,25 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
     final settings = AppSettings.instance;
     final theme = Theme.of(context);
     final keepDays = settings.dailyCacheDays;
-    final keepLabel = keepDays <= 0 ? '关闭' : '最近 $keepDays 天';
+    final keepLabel = keepDays <= 0
+        ? tr('关闭')
+        : trArgs('最近 {0} 天', <Object?>[keepDays]);
     return Column(
       children: [
         ListTile(
           leading: const Icon(Icons.info_outline),
-          title: const Text('存了什么'),
+          title: Text(tr('存了什么')),
           subtitle: Text(_scopeLabel),
           isThreeLine: true,
         ),
         const Divider(height: 1),
         ListTile(
           leading: const Icon(Icons.event_repeat_outlined),
-          title: const Text('保留天数'),
+          title: Text(tr('保留天数')),
           subtitle: Text(
             keepDays <= 0
-                ? '关闭: 不落盘, 每次进推荐页都联网拉取; 改动不会删除现有文件'
-                : '决定自动清理与「清理过期缓存」删到哪一天; 改动本身不删文件',
+                ? tr('关闭: 不落盘, 每次进推荐页都联网拉取; 改动不会删除现有文件')
+                : tr('决定自动清理与「清理过期缓存」删到哪一天; 改动本身不删文件'),
           ),
           trailing: DropdownButton<int>(
             value: keepDays,
@@ -613,8 +655,13 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
               : const Icon(Icons.cleaning_services_outlined),
-          title: const Text('清理过期缓存'),
-          subtitle: Text('删除早于$keepLabel的记录(今天的不会删)\n$_cleanupLabel'),
+          title: Text(tr('清理过期缓存')),
+          subtitle: Text(
+            trArgs('删除早于{0}的记录(今天的不会删)\n{1}', <Object?>[
+              keepLabel,
+              _cleanupLabel,
+            ]),
+          ),
           isThreeLine: true,
           onTap: _cleaning ? null : _cleanup,
         ),
@@ -625,10 +672,10 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
             color: theme.colorScheme.error,
           ),
           title: Text(
-            '清空当前账号的全部记录',
+            tr('清空当前账号的全部记录'),
             style: TextStyle(color: theme.colorScheme.error),
           ),
-          subtitle: const Text('含今天, 下次进推荐页要重新联网; 不影响其它账号'),
+          subtitle: Text(tr('含今天, 下次进推荐页要重新联网; 不影响其它账号')),
           onTap: _cleaning ? null : _clearAccount,
         ),
       ],

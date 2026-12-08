@@ -56,6 +56,7 @@ import 'package:minincm/src/detail_pane.dart'
         detachDetailPaneHost,
         detailPaneSlot;
 import 'package:minincm/src/feed_view.dart';
+import 'package:minincm/src/i18n/i18n.dart' show I18n;
 import 'package:minincm/src/layout.dart' show ContentWidthLimit;
 import 'package:minincm/src/messages_page.dart';
 import 'package:minincm/src/mine_view.dart';
@@ -946,6 +947,31 @@ void main() {
       );
     } else {
       debugPrint('golden: 使用 CJK 字体 $path');
+    }
+  });
+
+  // 英文界面回归(2026-12-08, AppImage 目录收录要求): 同一批页面在英文文案下重渲染一遍,
+  // **只查异常与溢出**(不比对金图 —— 两套基准图维护成本高, 而这里最容易出的问题是
+  // 英文更长把窄屏挤溢出, Flutter 在 debug 下会直接抛 RenderFlex overflow 让用例红)。
+  // 12 页 × 300dp 窄屏是最严口径(推荐/我的/动态这类卡片多的页面)。
+  group('英文界面不溢出(不比对金图)', () {
+    setUp(() => I18n.debugSetLanguage('en'));
+    tearDown(() => I18n.debugSetLanguage(null));
+    for (final page in _goldenPages) {
+      testWidgets('${page.name}: 300x640 @1.25 英文', (tester) async {
+        await _pumpPage(
+          tester,
+          page.build(),
+          size: const Size(300, 640),
+          textScale: 1.25,
+          frames: page.frames,
+        );
+        expect(
+          find.byType(ErrorWidget),
+          findsNothing,
+          reason: '${page.name} 渲染出错',
+        );
+      });
     }
   });
 

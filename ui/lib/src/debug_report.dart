@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'app_meta.dart';
 import 'app_settings.dart';
 import 'rust/api_all.dart' as rust;
+import 'i18n/i18n.dart';
 
 /// 匿名诊断包: "复现问题必需的环境与状态", **不含任何账号身份**。
 ///
@@ -30,7 +31,7 @@ class DebugReport {
   }) async {
     final dir = dataDir;
     if (dir == null || dir.isEmpty) {
-      throw StateError('数据目录未知, 先让 App 完成初始化');
+      throw StateError(tr('数据目录未知, 先让 App 完成初始化'));
     }
     final at = (now ?? DateTime.now)();
     final payload = await build(
@@ -73,7 +74,7 @@ class DebugReport {
           {'id': p.id, 'capabilities': p.capabilities.length},
       ],
       'credential': await _credential(credential),
-      'note': '本文件不含账号昵称/uid/cookie, 设备 ID 只保留不可逆摘要。',
+      'note': tr('本文件不含账号昵称/uid/cookie, 设备 ID 只保留不可逆摘要。'),
     };
   }
 

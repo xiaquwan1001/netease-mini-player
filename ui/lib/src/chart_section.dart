@@ -5,6 +5,7 @@ import 'app_settings.dart';
 import 'async_view.dart';
 import 'cover_row.dart';
 import 'rust/api_all.dart' as rust;
+import 'i18n/i18n.dart';
 
 /// 榜单列表加载器(可注入, 测试用)。缺省走 FFI chartList。
 typedef ChartListLoader = Future<List<rust.ChartSummary>> Function();
@@ -33,11 +34,11 @@ class ChartSection extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _Header(
-            title: '排行榜',
+            title: tr('排行榜'),
             trailing: TextButton(
               onPressed: () =>
                   showAllChartsPage(context, onOpenPlaylist: onOpen),
-              child: const Text('全部'),
+              child: Text(tr('全部')),
             ),
           ),
           AsyncView<List<rust.ChartSummary>>(
@@ -46,7 +47,7 @@ class ChartSection extends StatelessWidget {
             // 普通重建复用同一个 future, 避免一离开视野就重新转圈。
             key: ValueKey(load),
             load: load ?? rust.chartList,
-            emptyText: '暂时没有榜单',
+            emptyText: tr('暂时没有榜单'),
             builder: (context, charts, reload) => CoverRow(
               height: kCoverCardHeight,
               rows: AppSettings.instance.coverRows,
@@ -56,7 +57,7 @@ class ChartSection extends StatelessWidget {
                     coverUrl: chart.coverUrl,
                     title: chart.name,
                     subtitle: chart.updateFrequency.isEmpty
-                        ? '${chart.trackCount} 首'
+                        ? trArgs('{0} 首', <Object?>[chart.trackCount])
                         : chart.updateFrequency,
                     onTap: () => onOpen(
                       rust.Playlist(

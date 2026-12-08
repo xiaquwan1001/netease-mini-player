@@ -1,5 +1,6 @@
 import '../format.dart' show formatDateYmd;
 import '../rust/api_all.dart' as rust;
+import '../i18n/i18n.dart';
 
 /// 黑胶会员只读页 · 视图模型(纯 Dart, 不依赖 Rust 绑定)
 /// 数据由注入的 loader 提供, Rust 接入时在外层做 DTO 到 View 的转换。
@@ -147,7 +148,15 @@ class VipPageData {
   final List<VipTaskView> tasks;
 }
 
-const _weekdayLabels = <String>['一', '二', '三', '四', '五', '六', '日'];
+final _weekdayLabels = <String>[
+  tr('一'),
+  tr('二'),
+  tr('三'),
+  tr('四'),
+  tr('五'),
+  tr('六'),
+  tr('日'),
+];
 
 /// vip_overview 未登录时返回 loggedIn=false(不抛鉴权错);
 /// 昵称/头像额外拉一次 profileDetail, 失败只影响资料卡文案, 不影响会员数据.

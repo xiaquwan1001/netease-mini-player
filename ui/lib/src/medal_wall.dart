@@ -6,6 +6,7 @@ import 'error_views.dart' show FullError;
 import 'medal/medal_mapping.dart';
 import 'net_retry.dart';
 import 'state_views.dart';
+import 'i18n/i18n.dart';
 
 export 'medal/medal_mapping.dart';
 
@@ -221,10 +222,10 @@ class _MedalWallPageState extends State<MedalWallPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('我的勋章'),
+        title: Text(tr('我的勋章')),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
-          tooltip: '返回',
+          tooltip: tr('返回'),
           onPressed: _back,
         ),
       ),
@@ -234,7 +235,7 @@ class _MedalWallPageState extends State<MedalWallPage> {
       body: AsyncView<MedalWallData>(
         future: _future,
         onRetry: _reload,
-        emptyText: '还没有勋章',
+        emptyText: tr('还没有勋章'),
         loadingBuilder: (_) => const LoadingView(),
         errorBuilder: (_, error, retry) =>
             FullError(message: friendlyError(error), onRetry: retry),
@@ -256,11 +257,11 @@ class _MedalWallPageState extends State<MedalWallPage> {
           if (level != null) _LevelCard(view: level),
           if (level != null) const SizedBox(height: 16),
           if (medals.isEmpty)
-            const EmptyView(
+            EmptyView(
               padding: EdgeInsets.symmetric(vertical: 40, horizontal: 24),
               icon: Icons.military_tech_outlined,
-              title: '还没有勋章',
-              hint: '多听多分享, 徽章会陆续点亮',
+              title: tr('还没有勋章'),
+              hint: tr('多听多分享, 徽章会陆续点亮'),
             )
           else
             _MedalGrid(medals: medals, medalSize: _medalSize),
@@ -322,7 +323,7 @@ class _LevelCard extends StatelessWidget {
                 Text(
                   view.hasProgress
                       ? '${view.progress}/${view.target}'
-                      : '已达当前最高等级',
+                      : tr('已达当前最高等级'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'cover_art.dart';
 import 'layout.dart';
+import 'i18n/i18n.dart';
 
 // ---------------------------------------------------------------------------
 // 视图模型 —— 纯 Dart, 语义对齐 Rust search_multimatch 的 DTO
@@ -84,21 +85,21 @@ class SearchExactView {
 }
 
 /// orders 缺失时的兜底展示顺序.
-const List<String> kSearchExactFallbackOrder = <String>[
+final List<String> kSearchExactFallbackOrder = <String>[
   'artist',
   'playlist',
   'voice',
 ];
 
 /// 分区标题文案.
-const String kSearchExactTitle = '精确匹配';
+final String kSearchExactTitle = tr('精确匹配');
 
-const Map<String, String> _sectionTitles = <String, String>{
-  'artist': '艺人',
-  'playlist': '歌单',
+final Map<String, String> _sectionTitles = <String, String>{
+  'artist': tr('艺人'),
+  'playlist': tr('歌单'),
   // 官方 8.0 起把「电台」改名为「播客」；搜索侧 type=2000 官方文档叫
   // 「声音」，这里沿用用户可理解的产品名「播客」。
-  'voice': '播客',
+  'voice': tr('播客'),
 };
 
 /// "12.3万" 这类紧凑数字.
@@ -107,7 +108,9 @@ String _compactCount(int n) {
   if (n < 10000) return '$n';
   final v = n / 10000.0;
   final s = v >= 100 ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
-  return '${s.endsWith('.0') ? s.substring(0, s.length - 2) : s}万';
+  return trArgs('{0}万', <Object?>[
+    s.endsWith('.0') ? s.substring(0, s.length - 2) : s,
+  ]);
 }
 
 /// 联想面板里的「精确实体」条: 直接进入艺人/歌单/播客.
@@ -135,7 +138,7 @@ class KeywordSuggestBar extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('猜你想搜', style: Theme.of(context).textTheme.labelMedium),
+          Text(tr('猜你想搜'), style: Theme.of(context).textTheme.labelMedium),
           const SizedBox(height: 4),
           Wrap(
             spacing: 8,
@@ -354,8 +357,9 @@ class SearchExactBar extends StatelessWidget {
   static String? _playlistSubtitle(SearchExactPlaylist p) {
     final parts = <String>[
       if (p.creatorName != null && p.creatorName!.isNotEmpty) p.creatorName!,
-      if (p.trackCount > 0) '${p.trackCount}首',
-      if (p.playCount > 0) '${_compactCount(p.playCount)}播放',
+      if (p.trackCount > 0) trArgs('{0}首', <Object?>[p.trackCount]),
+      if (p.playCount > 0)
+        trArgs('{0}播放', <Object?>[_compactCount(p.playCount)]),
     ];
     return parts.isEmpty ? null : parts.join(' · ');
   }
@@ -363,7 +367,7 @@ class SearchExactBar extends StatelessWidget {
   static String? _radioSubtitle(SearchExactRadio r) {
     final parts = <String>[
       if (r.djName != null && r.djName!.isNotEmpty) r.djName!,
-      if (r.programCount > 0) '${r.programCount}期',
+      if (r.programCount > 0) trArgs('{0}期', <Object?>[r.programCount]),
     ];
     return parts.isEmpty ? null : parts.join(' · ');
   }

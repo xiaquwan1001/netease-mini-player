@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_settings.dart';
 import 'volume_gain.dart';
+import 'i18n/i18n.dart';
 
 /// 播放条最右端的音量入口: 图标 + 点击弹出的小面板(滑条 + 静音/恢复)。
 class PlayerVolumeButton extends StatelessWidget {
@@ -55,7 +56,7 @@ class PlayerVolumeButton extends StatelessWidget {
       visualDensity: VisualDensity.standard,
       style: const ButtonStyle(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
       constraints: const BoxConstraints(minWidth: 34, minHeight: 48),
-      tooltip: '音量 ${volumeGainLabel(gain)}',
+      tooltip: trArgs('音量 {0}', <Object?>[volumeGainLabel(gain)]),
       icon: Icon(volumeGainIcon(gain), size: 22),
       onPressed: () =>
           controller.isOpen ? controller.close() : controller.open(),
@@ -79,7 +80,7 @@ class PlayerVolumeButton extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('音量', style: theme.textTheme.titleSmall),
+                Text(tr('音量'), style: theme.textTheme.titleSmall),
                 Text(label, style: theme.textTheme.titleSmall),
               ],
             ),
@@ -105,7 +106,7 @@ class PlayerVolumeButton extends StatelessWidget {
                 onPressed: () => AppSettings.instance.update(
                   volumeGainDb: muted ? kVolumeGainMaxDb : kVolumeGainMuteDb,
                 ),
-                child: Text(muted ? '恢复' : '静音'),
+                child: Text(muted ? tr('恢复') : tr('静音')),
               ),
             ),
           ],

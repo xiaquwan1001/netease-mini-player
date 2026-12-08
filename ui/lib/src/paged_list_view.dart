@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'net_retry.dart';
 import 'state_views.dart';
 import 'toast.dart' show showToast;
+import 'i18n/i18n.dart';
 
 /// 一页分页结果。
 ///
@@ -225,7 +226,7 @@ class _PagedListViewState<T> extends State<PagedListView<T>> {
               const SizedBox(height: 8),
               FilledButton.tonal(
                 onPressed: _reload,
-                child: Text(widget.retryText),
+                child: Text(tr(widget.retryText)),
               ),
             ],
           ),
@@ -235,7 +236,7 @@ class _PagedListViewState<T> extends State<PagedListView<T>> {
     if (_items.isEmpty) {
       final builder = widget.emptyBuilder;
       if (builder != null) return builder(context, _items);
-      return EmptyView(title: widget.emptyText);
+      return EmptyView(title: tr(widget.emptyText));
     }
 
     Widget body;
@@ -326,7 +327,10 @@ class _PagedListViewState<T> extends State<PagedListView<T>> {
       child: Center(
         child: _loadingMore
             ? const LoadingView.inline(size: 20)
-            : TextButton(onPressed: _loadMore, child: Text(widget.moreText)),
+            : TextButton(
+                onPressed: _loadMore,
+                child: Text(tr(widget.moreText)),
+              ),
       ),
     );
   }

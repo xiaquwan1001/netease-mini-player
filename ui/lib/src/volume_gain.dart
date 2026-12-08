@@ -7,6 +7,8 @@ library;
 
 import 'package:material_ui/material_ui.dart' show IconData, Icons;
 
+import 'i18n/i18n.dart';
+
 /// 增益量程与步进: 与设置页「精细音量」同口径(-40..0 dB, 0.5 dB 一步)。
 const double kVolumeGainMinDb = -40;
 const double kVolumeGainMaxDb = 0;
@@ -26,7 +28,7 @@ double volumeGainSnapHalf(double value) =>
 
 /// 增益文案: 0 dB = 「不变」(旁路), 其余 `x.x dB`。设置页同一份口径。
 String volumeGainLabel(double gain) =>
-    gain == 0 ? '不变' : '${gain.toStringAsFixed(1)} dB';
+    gain == 0 ? tr('不变') : '${gain.toStringAsFixed(1)} dB';
 
 /// 图标随增益切换: 0 dB 满格 / 拉到最低是静音 / 中间是衰减。
 IconData volumeGainIcon(double gain) {

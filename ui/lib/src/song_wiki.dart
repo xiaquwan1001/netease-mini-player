@@ -8,6 +8,7 @@ import 'net_retry.dart';
 import 'rust/api_all.dart' as rust;
 import 'sheet_header.dart';
 import 'state_views.dart';
+import 'i18n/i18n.dart';
 
 typedef WikiLoader = Future<List<rust.WikiFact>> Function(BigInt songId);
 
@@ -40,7 +41,7 @@ Future<void> showSongWiki(
           mainAxisSize: MainAxisSize.min,
           children: [
             SheetHeader(
-              title: '歌曲百科',
+              title: tr('歌曲百科'),
               onClose: () => Navigator.pop(sheetContext),
             ),
             Padding(
@@ -131,7 +132,7 @@ class _WikiBodyState extends State<_WikiBody> {
       );
     }
     if (facts.isEmpty) {
-      return const EmptyView(title: '这首歌还没有百科信息');
+      return EmptyView(title: tr('这首歌还没有百科信息'));
     }
     // 非分页: 百科条目随详情一次全量返回
     return ListView.separated(

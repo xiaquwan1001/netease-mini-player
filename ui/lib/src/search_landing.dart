@@ -7,6 +7,7 @@ import 'layout.dart';
 import 'rust/api_all.dart' as rust;
 import 'section_header.dart';
 import 'state_views.dart';
+import 'i18n/i18n.dart';
 
 /// "猜你想搜"的一个候选词.
 ///
@@ -102,19 +103,23 @@ class SearchLanding extends StatelessWidget {
     final ok = await showAppDialog<bool>(
       context,
       builder: (ctx) => AlertDialog(
-        title: const Text('清空搜索历史'),
-        content: Text(count == 1 ? '将删除这 1 条搜索历史。' : '将删除全部 $count 条搜索历史。'),
+        title: Text(tr('清空搜索历史')),
+        content: Text(
+          count == 1
+              ? tr('将删除这 1 条搜索历史。')
+              : trArgs('将删除全部 {0} 条搜索历史。', <Object?>[count]),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: TextButton.styleFrom(
               foregroundColor: Theme.of(ctx).colorScheme.error,
             ),
-            child: const Text('清空'),
+            child: Text(tr('清空')),
           ),
         ],
       ),
@@ -134,7 +139,7 @@ class SearchLanding extends StatelessWidget {
       children: [
         if (history.isNotEmpty) ...[
           SectionTitle(
-            '搜索历史',
+            tr('搜索历史'),
             // 列表顶部没有额外留白, 这里保留 4dp 上呼吸; 下方统一 kSectionTitleGap。
             padding: const EdgeInsets.only(top: 4, bottom: kSectionTitleGap),
             // 命中区 ≥48dp(审查 P1-7.12): 原来 minimumSize 高 32, 是大字号下最难点的控件
@@ -145,7 +150,7 @@ class SearchLanding extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 tapTargetSize: MaterialTapTargetSize.padded,
               ),
-              child: const Text('清空'),
+              child: Text(tr('清空')),
             ),
           ),
           Wrap(
@@ -172,7 +177,7 @@ class SearchLanding extends StatelessWidget {
         if (candidates.isNotEmpty) ...[
           // 与「搜索历史」同一套格子(Wrap + ActionChip), 两块视觉一致;
           // 2026-11 起候选是"多个 + 会更新", 不再是一张长期不变的卡片。
-          const SectionTitle('猜你想搜'),
+          SectionTitle(tr('猜你想搜')),
           Wrap(
             spacing: 8,
             runSpacing: 4,
@@ -247,7 +252,7 @@ class _HotSectionState extends State<_HotSection> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionTitle(
-          '热门搜索',
+          tr('热门搜索'),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -268,7 +273,7 @@ class _HotSectionState extends State<_HotSection> {
                   minimumSize: const Size(48, 40),
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                 ),
-                child: Text(enabled ? '关闭' : '开启'),
+                child: Text(enabled ? tr('关闭') : tr('开启')),
               ),
             ],
           ),
@@ -277,7 +282,7 @@ class _HotSectionState extends State<_HotSection> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text(
-              '热门搜索已关闭, 点「开启」恢复',
+              tr('热门搜索已关闭, 点「开启」恢复'),
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: scheme.onSurfaceVariant),
             ),
@@ -291,7 +296,7 @@ class _HotSectionState extends State<_HotSection> {
               children: [
                 Expanded(
                   child: Text(
-                    '热词获取失败: ${widget.error}',
+                    trArgs('热词获取失败: {0}', <Object?>[widget.error]),
                     style: TextStyle(color: scheme.error, fontSize: 12),
                   ),
                 ),
@@ -302,20 +307,20 @@ class _HotSectionState extends State<_HotSection> {
                       minimumSize: const Size(48, 48),
                       tapTargetSize: MaterialTapTargetSize.padded,
                     ),
-                    child: const Text('重试'),
+                    child: Text(tr('重试')),
                   ),
               ],
             ),
           )
         else if (widget.loading && hot.isEmpty)
-          const EmptyView(
+          EmptyView(
             padding: EdgeInsets.symmetric(vertical: 8, horizontal: 16),
-            title: '正在加载热词…',
+            title: tr('正在加载热词…'),
           )
         else if (hot.isEmpty)
-          const EmptyView(
+          EmptyView(
             padding: EdgeInsets.symmetric(vertical: 8, horizontal: 16),
-            title: '暂无热词',
+            title: tr('暂无热词'),
           )
         else
           Card(

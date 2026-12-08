@@ -18,6 +18,7 @@ import 'lru.dart';
 import 'net_retry.dart' show describeError;
 import 'state_views.dart' show LoadingView;
 import 'toast.dart';
+import 'i18n/i18n.dart';
 
 /// 歌曲详情页(歌词页)的**两个面**。
 enum DetailFace { lyrics, cover }
@@ -334,10 +335,14 @@ class _DetailFacesState extends State<DetailFaces>
       final bytes = await (widget.fetchImage ?? fetchImageBytes)(_cover);
       final where = await _saveBytes(bytes, filename: _filename(_cover));
       if (!mounted) return;
-      showToast(context, '封面已保存: $where');
+      showToast(context, trArgs('封面已保存: {0}', <Object?>[where]));
     } catch (e) {
       if (!mounted) return;
-      showToast(context, '保存失败: ${describeError(e)}', isError: true);
+      showToast(
+        context,
+        trArgs('保存失败: {0}', <Object?>[describeError(e)]),
+        isError: true,
+      );
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -557,7 +562,7 @@ class _DetailFacesState extends State<DetailFaces>
           if (widget.onOpenComments != null) ...[
             IconButton.filledTonal(
               key: const ValueKey('detail-cover-comments'),
-              tooltip: '查看评论',
+              tooltip: tr('查看评论'),
               icon: const Icon(Icons.forum_outlined, size: 20),
               onPressed: widget.onOpenComments,
             ),
@@ -566,7 +571,7 @@ class _DetailFacesState extends State<DetailFaces>
           if (cover.isNotEmpty) ...[
             IconButton.filledTonal(
               key: const ValueKey('detail-cover-save'),
-              tooltip: '保存封面',
+              tooltip: tr('保存封面'),
               icon: _saving
                   ? const LoadingView.inline(size: 20)
                   : const Icon(Icons.download, size: 20),
@@ -575,7 +580,7 @@ class _DetailFacesState extends State<DetailFaces>
             const SizedBox(width: 8),
             IconButton.filledTonal(
               key: const ValueKey('detail-cover-view'),
-              tooltip: '查看原图',
+              tooltip: tr('查看原图'),
               icon: const Icon(Icons.zoom_out_map, size: 20),
               onPressed: _openViewer,
             ),
@@ -665,7 +670,7 @@ class _DetailFacesState extends State<DetailFaces>
                 Icon(Icons.music_note, size: 40, color: scheme.outline),
                 const SizedBox(height: 8),
                 Text(
-                  '暂无封面',
+                  tr('暂无封面'),
                   maxLines: 1,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,

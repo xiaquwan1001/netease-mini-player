@@ -4,6 +4,7 @@ import 'cover_art.dart';
 import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
 import 'song_tile.dart' show SongTitleWithBadges;
+import 'i18n/i18n.dart';
 
 /// 动态配图: **只渲染用户自己附加的照片**, 并按数量决定排版.
 ///
@@ -231,7 +232,7 @@ class FeedVideoThumb extends StatelessWidget {
                   borderRadius: BorderRadius.circular(4),
                 ),
                 child: Text(
-                  '视频',
+                  tr('视频'),
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: Colors.white,
                   ),

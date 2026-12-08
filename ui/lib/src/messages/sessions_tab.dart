@@ -9,6 +9,7 @@ import '../user_nav.dart';
 import 'message_shared.dart' show MessageUserRow, relativeTime;
 import 'message_types.dart';
 import 'private_chat.dart' show showPrivateChat;
+import '../i18n/i18n.dart';
 
 // ---------------- 私信 ----------------
 
@@ -71,8 +72,8 @@ class SessionsTabState extends State<SessionsTab> {
     return PagedListView<rust.PrivateSession>(
       loader: _sessionLoader,
       keyOf: (s) => s.userId,
-      emptyText: '还没有私信',
-      endText: '没有更多了',
+      emptyText: tr('还没有私信'),
+      endText: tr('没有更多了'),
       separator: const Divider(height: 1, indent: 68),
       header: contacts.isEmpty
           ? null

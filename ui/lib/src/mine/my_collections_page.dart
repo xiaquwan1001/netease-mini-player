@@ -6,6 +6,7 @@ import '../layout.dart' show kPageRowPadding;
 import '../net_retry.dart';
 import '../paged_list_view.dart';
 import '../rust/api_all.dart' as rust;
+import '../i18n/i18n.dart';
 
 /// 「我的」页里的收藏歌单 / 收藏播客 / 收藏专辑的"查看全部"二级页。
 ///
@@ -20,12 +21,12 @@ Future<void> showMyPlaylistsPage(
   return Navigator.of(context).push<void>(
     MaterialPageRoute<void>(
       builder: (_) => _MyCollectionPage<rust.Playlist>(
-        title: '收藏的歌单',
-        emptyText: '还没有收藏歌单',
+        title: tr('收藏的歌单'),
+        emptyText: tr('还没有收藏歌单'),
         load: load,
         leading: (pl) => CoverArt(url: pl.coverUrl, size: 48, radius: 6),
-        titleOf: (pl) => pl.special ? '我喜欢的音乐' : pl.name,
-        subtitleOf: (pl) => '${pl.trackCount} 首',
+        titleOf: (pl) => pl.special ? tr('我喜欢的音乐') : pl.name,
+        subtitleOf: (pl) => trArgs('{0} 首', <Object?>[pl.trackCount]),
         onOpen: onOpen,
       ),
     ),
@@ -40,14 +41,15 @@ Future<void> showMyPodcastsPage(
   return Navigator.of(context).push<void>(
     MaterialPageRoute<void>(
       builder: (_) => _MyCollectionPage<rust.PodcastRadio>(
-        title: '收藏的播客',
-        emptyText: '还没有收藏播客',
+        title: tr('收藏的播客'),
+        emptyText: tr('还没有收藏播客'),
         load: load,
         leading: (r) => CoverArt(url: r.coverUrl, size: 48, radius: 6),
         titleOf: (r) => r.name,
         subtitleOf: (r) => [
           if (r.djName.isNotEmpty) r.djName,
-          if (r.programCount > BigInt.zero) '${r.programCount} 集',
+          if (r.programCount > BigInt.zero)
+            trArgs('{0} 集', <Object?>[r.programCount]),
         ].join(' · '),
         onOpen: onOpen,
       ),
@@ -63,14 +65,15 @@ Future<void> showMyAlbumsPage(
   return Navigator.of(context).push<void>(
     MaterialPageRoute<void>(
       builder: (_) => _MyCollectionPage<rust.AlbumItem>(
-        title: '收藏的专辑',
-        emptyText: '还没有收藏专辑(在专辑页点收藏)',
+        title: tr('收藏的专辑'),
+        emptyText: tr('还没有收藏专辑(在专辑页点收藏)'),
         load: load,
         leading: (a) => CoverArt(url: a.coverUrl, size: 48, radius: 6),
         titleOf: (a) => a.name,
         subtitleOf: (a) => [
           if (a.artist.isNotEmpty) a.artist,
-          if (a.trackCount > BigInt.zero) '${a.trackCount} 首',
+          if (a.trackCount > BigInt.zero)
+            trArgs('{0} 首', <Object?>[a.trackCount]),
         ].join(' · '),
         onOpen: onOpen,
       ),
