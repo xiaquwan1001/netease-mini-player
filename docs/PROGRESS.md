@@ -14,8 +14,14 @@
 > + `golden_pages_test.dart` 新增 9 条**英文渲染不溢出**用例(300dp@1.25 字号, 9 个高价值页面)。
 > 文案翻译由 4 个子代理分批产出 + 编排者校验(键逐字一致、占位符集合一致、`|` 只做复数分隔)。
 > 已知不翻: 歌名/歌词/评论等用户内容、Rust 侧错误的 `detail` 文案。
-> **门禁(编排者独立跑)**: `dart analyze` 0 issue · `dart format` 干净 · Dart **1893 passed**(golden 22 张零重出) ·
+> **门禁(编排者独立跑)**: `dart analyze` 0 issue · `dart format` 干净 · Dart **1894 passed**(golden 22 张零重出) ·
 > tokens/row-padding/sheet-entry/global-slots/lock-poison/write-guard/docs 七道 checker OK · Rust 未改(未跑)。
+> **发版结果(2026-12-08)**: 提交 `708bf01`(feat) + `5d97879`/`fa2c2b2`(fix, 顶层 final 改 getter / 枚举与默认值补翻) +
+> `97c1a6f`(chore(release)), tag `v0.48.0`, 双推 GitHub/USTC; GitHub **CI success**(12m29s) ·
+> **Release success**(2026-12-08 07:52:27Z, **8 资产 + SHA256SUMS**: Android arm64 APK · Linux x64/arm64 tar.gz ·
+> AppImage · deb amd64/arm64 · Windows zip + setup.exe)。**目录那边已回帖**(AppImage/appimage.github.io#13239),
+> 说明「跟随系统语言、非中文默认英文」的口径与已知不翻范围。**遗留**: 发布后追加了 `7ebc331`(语言判定抽纯函数 + 5 组单测 +
+> AGENTS 文案纪律), 只影响仓库、行为不变, 随下一版进产物。
 >
 > 上一版 **v0.47.2(2026-12-07 已发)**(patch: 日推跨天不刷新 + 历史日推「存储错位」, 全部只动 Dart)。**v0.47.2 =** 用户现场(2026-12-07, vivo V2454A 真机截图): 历史日推里 `2026-12-07` 显示**68 首**(= 34 + 34, 点进去前 34 首全是 12-06 的歌), `2026-12-06` 那行有「本地」标记与「含缓存曲目」副标题却只列 **2 首**。三条根因(全在 `daily_cache.dart` / `history_tab.dart`): ① **可信度只看时间窗口** —— `fetchedAt` 落在零点后 10 分钟内才算可疑, 上游翻篇延迟超过 10 分钟时昨天那份被当成「今天的可信缓存」锁一整天 ⇒ 用户说的「每日推荐不刷新」; ② **下拉刷新是「并」不是「换」** —— `replace` 只按 `staleBoundary` 判定, `force`/`requestFreshFetch` 拿到今天真正的清单后仍走 `_growById` 单调合并 ⇒ 34 + 34 = 68, 且错日子的条目永远留在当天索引里; ③ **历史日推「某一天」只信在线** —— 该接口会截断(这天只回 2 首), 本地缓存的 34 首被整个丢掉, 与列表行的「含缓存曲目」自相矛盾。修法: 新增 `kMaxPlausibleSongs`(60, 超过 ⇒ 两天叠加, 不可信且必须替换) 与 `_repeatsPreviousDay()`(今天这份与**昨天逐 id 相同** ⇒ 仍未翻篇; 纯内容判据, 不依赖时间窗口也不依赖客户端时钟), 可疑类型决定方向(「太短」合并、「不是今天这份」替换), 主动刷新在响应不像截断(≥已落盘 80%)时同样以新清单为准(风控截断的短响应仍只做增量补充); 某一天改为**在线在前 + 本地缓存补缺**(按 id 去重, 副标题写明「本地缓存补 N 首」)。**回归**: `ui/test/daily_cache_test.dart` +5 条(force 替换 / 与昨天相同 / 超量替换 / 截断仍合并 / 清理用例改每天不同 id) + 新文件 `ui/test/daily_history_day_merge_test.dart` 3 条; **阴性对照**: 旧代码上新增断言全红(`git stash` 实测), 新代码 57 条全绿。**门禁(编排者独立跑)**: `dart analyze` 0 issue · `dart format` 干净 · Dart **1873 passed** · 七道 checker 全 OK(Rust 未改, 未跑)。**真机验收(vivo `10AF5J0FHQ0039G`, 同签名 in-place 升级, 登录态与缓存未丢)**: `2026-12-07` **68 → 34 首**(>60 自愈)且首曲与「推荐歌曲」页签一致(嘘喰らいの怪物 / fpd ff7 botsu 8 / DIG), `2026-12-06` **2 → 34 首（本地缓存补 32 首）**。**发版结果**: 提交 `d9d46af`(fix) + `f387080`(chore(release)) + tag `v0.47.2`, 双推 GitHub/USTC; GitHub **CI success** · **Release success**(2026-12-07 08:31:45Z, **8 个资产 + SHA256SUMS**: Android arm64 APK 34.1MB · Linux x64/arm64 tar.gz · AppImage · deb amd64/arm64 · Windows zip 21.7MB + setup.exe); 官方 APK 已按 `SHA256SUMS.txt` 校验通过(sha256 `31701380…5191`)。
 >
