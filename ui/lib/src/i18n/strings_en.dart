@@ -645,6 +645,7 @@ const Map<String, String> kEnStrings = <String, String>{
   '收藏到歌单': 'Save to playlist',
   '收藏到歌单需要先登录': 'Sign in to save to a playlist',
   '收藏失败: {0}': 'Save failed: {0}',
+  '打开音频失败: {0}': 'Could not open the audio file: {0}',
   '收藏播客': 'Save podcast',
   '收藏未生效, 请稍后重试': 'Save not applied yet, please try again later',
   '收藏歌单': 'Save playlist',

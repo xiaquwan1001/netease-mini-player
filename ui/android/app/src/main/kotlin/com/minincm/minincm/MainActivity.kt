@@ -61,12 +61,30 @@ class MainActivity : FlutterActivity() {
     /** Dart 侧的通知回调是否已注册(握手方法 = ncm/player#actionHandlersReady) */
     private var dartActionReady = false
 
+    /**
+     * 系统「打开方式」交来的本地音频(ACTION_VIEW 的 audio MIME): 落盘后的路径 + 标题,
+     * 等 Dart 就绪(actionHandlersReady)后再交给它播放 —— 与通知按钮动作同一套排队。
+     */
+    private var pendingLocalAudio: Pair<LocalAudioPayload, Long>? = null
+
+    /** 交给 Dart 的一条「打开这个音频」: path 是已落盘的绝对路径, error 非 null 时不播 */
+    private class LocalAudioPayload(
+        val path: String,
+        val title: String,
+        val mimeType: String?,
+        val uri: String,
+        val error: String? = null,
+    )
+
     companion object {
         private const val REQUEST_PICK_AUDIO = 4201
         private const val REQUEST_SAVE_IMAGE = 4202
 
         /** 拉起 App 到 Dart 回调就绪之间的最大容忍时间; 超过就丢弃(过期的「下一首」执行起来很突兀) */
         private const val PLAYBACK_ACTION_TTL_MS = 60_000L
+
+        /** 打开音频的排队容忍时间比通知按钮宽: 大文件落盘(拷到 cache)本身就要几十秒 */
+        private const val LOCAL_AUDIO_TTL_MS = 5 * 60_000L
 
         private const val TAG = "NCM-PLAYER"
     }
@@ -310,6 +328,10 @@ class MainActivity : FlutterActivity() {
             future.addListener({
                 val c = runCatching { future.get() }.getOrNull()
                 controller = c
+                // 冷启动时系统可能在本 Activity 刚起来的那一刻就把音频 Intent 送进来:
+                // 那时 Dart 已就绪、MediaController 却还在连(play 会报 not_ready)。
+                // 控制器连接完成是这里最可靠的"能播了"信号, 到了再把排队的音频交出去。
+                if (c != null) deliverPendingLocalAudio()
                 // 播完立刻告诉 Dart(而不是等 500ms 轮询发现"位置到末尾了"):
                 // 自动续播的间隙就是这两步的延迟堆出来的, 用户听感上是"每首都卡一下"
                 c?.addListener(object : Player.Listener {
@@ -470,6 +492,8 @@ class MainActivity : FlutterActivity() {
             // Intent 里带的那条时间戳最新, 优先用它; 用了它就作废队列里那条。
             val hadIntentAction = pendingPlaybackAction != null
             deliverPendingPlaybackAction()
+            // 「打开方式」交来的音频同样等这条握手: 此刻 Dart 的回调才真的挂上
+            deliverPendingLocalAudio()
             if (hadIntentAction) {
                 PlaybackService.discardPendingFallback()
             } else {
@@ -758,6 +782,7 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         // 必须在 super.onCreate 之前取: 冷启动时 Intent 里的动作要在 Dart 起来之前先接住
         capturePlaybackAction(intent)
+        captureOpenAudio(intent)
         super.onCreate(savedInstanceState)
     }
 
@@ -765,7 +790,9 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         capturePlaybackAction(intent)
+        captureOpenAudio(intent)
         deliverPendingPlaybackAction()
+        deliverPendingLocalAudio()
     }
 
     /** 取出并抹掉 Intent 里的通知按钮动作(同一次启动只消费一次) */
@@ -790,6 +817,98 @@ class MainActivity : FlutterActivity() {
             return
         }
         dispatchPlaybackAction(action, ageMs)
+    }
+
+    /**
+     * 接住「打开方式」交来的音频(ACTION_VIEW + audio MIME, 见 AndroidManifest 的过滤器)。
+     *
+     * 只在本 Activity 被这份 Intent 拉起时调用(cold start / onNewIntent)。外部 URI 的
+     * 读权限只活在这轮进程里, 所以 content:// 一律先落盘到 cache 再交给 Dart; file://
+     * 直接用它的路径(不复制: 几十 MB 的文件没必要为播一遍再拷一份)。
+     */
+    private fun captureOpenAudio(intent: Intent?) {
+        if (intent == null || intent.action != Intent.ACTION_VIEW) return
+        val uri = intent.data ?: return
+        // 同一次启动只消费一次: 把这些字段抹掉, 免得页面重建时(低内存回收后再回来)
+        // 又从 getIntent() 里读到同一份再播一遍
+        intent.action = null
+        intent.data = null
+        acceptOpenAudio(uri)
+    }
+
+    /** uri → 可播放的本地绝对路径(必要时先落盘), 然后排队等 Dart 就绪 */
+    private fun acceptOpenAudio(uri: Uri) {
+        val mime = runCatching { contentResolver.getType(uri) }.getOrNull()
+        val name = queryDisplayName(uri)
+            ?: uri.lastPathSegment?.substringAfterLast('/')
+            ?: "audio"
+        // 标题 = 显示名去掉扩展名(取不到名字就整串用 name)
+        val title = name.substringBeforeLast('.', name).ifBlank { name }
+        if (uri.scheme == "file") {
+            val path = uri.path
+            if (path.isNullOrBlank()) {
+                queueLocalAudio(LocalAudioPayload("", title, mime, uri.toString(), "文件路径为空"))
+            } else {
+                queueLocalAudio(LocalAudioPayload(path, title, mime, uri.toString()))
+            }
+            return
+        }
+        // content:// (含其它 App 的 FileProvider): 读权限只在本次 Intent 里有效, 先落盘。
+        // 文件名来自外部(ContentProvider 的 DISPLAY_NAME), 路径分隔符必须先抹掉,
+        // 否则 "../../x" 这种名字会把文件写到 cache 之外。
+        val safeName = name.replace(Regex("[/\\\\]"), "_").ifBlank { "opened_audio" }
+        ioExecutor.execute {
+            val payload = try {
+                val dir = File(cacheDir, "opened_audio").apply { mkdirs() }
+                val out = File(dir, safeName)
+                contentResolver.openInputStream(uri)?.use { input ->
+                    out.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("openInputStream 返回 null")
+                LocalAudioPayload(out.absolutePath, title, mime, uri.toString())
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "打开音频失败: " + uri + " " + e.message)
+                LocalAudioPayload("", title, mime, uri.toString(), "读不到这个文件")
+            }
+            runOnUiThread { queueLocalAudio(payload) }
+        }
+    }
+
+    private fun queueLocalAudio(payload: LocalAudioPayload) {
+        pendingLocalAudio = payload to System.currentTimeMillis()
+        deliverPendingLocalAudio()
+    }
+
+    /**
+     * 把排队中的「打开这个音频」交给 Dart。Dart 未就绪就继续等(握手/onNewIntent 还会再调);
+     * 过期的丢弃并记日志(拷一个超大文件拖到 Dart 起来之后太久, 用户早就不期待它了)。
+     */
+    private fun deliverPendingLocalAudio() {
+        val pending = pendingLocalAudio ?: return
+        if (!dartActionReady) return
+        // 控制器还没连上时 play 会被 native 侧拒成 not_ready; 等它连上(见
+        // configureFlutterEngine 里 MediaController 连接完成的回调)再交出去,
+        // 冷启动打开音频才不会"什么都没发生"。
+        if (controller == null) return
+        val channel = playerChannel
+        if (channel == null) return
+        pendingLocalAudio = null
+        val (payload, at) = pending
+        val ageMs = System.currentTimeMillis() - at
+        if (ageMs > LOCAL_AUDIO_TTL_MS) {
+            android.util.Log.w(TAG, "丢弃过期的打开音频意图 " + payload.uri + " (" + ageMs + "ms)")
+            return
+        }
+        android.util.Log.i(TAG, "打开音频 -> Dart: " + payload.path + " (" + payload.title + ")")
+        channel.invokeMethod(
+            "openLocalAudio",
+            mapOf(
+                "path" to payload.path,
+                "title" to payload.title,
+                "mimeType" to payload.mimeType,
+                "uri" to payload.uri,
+                "error" to payload.error,
+            ),
+        )
     }
 
     /** 动作名 -> Dart 方法名的唯一映射(与 PlaybackService.actionListener 的口径保持一致) */

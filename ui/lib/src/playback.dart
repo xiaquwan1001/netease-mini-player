@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:flutter/services.dart';
 
+import 'local_audio.dart';
 import 'platform_is.dart' show isAndroidPlatform;
 import 'rust/api_all.dart' as rust;
 
@@ -111,6 +112,7 @@ class Playback {
     _sentLiked = null;
     _sentModeIcon = null;
     _pendingNativeActions.clear();
+    _pendingOpenLocalAudio = null;
   }
 
   // 原生 → Dart 的单向回调(通知栏/耳机键/蓝牙都只发意图, 逻辑在 Dart):
@@ -144,6 +146,23 @@ class Playback {
     _registerNativeHandler();
   }
 
+  /// 系统「打开方式」交来一个本地音频(文件管理器/其它 App 的 ACTION_VIEW)。
+  ///
+  /// 原生侧已经把 `content://` 落盘并带上标题, 这里只把意图交给 Dart 队列
+  /// (未注册时排队, 注册后补执行 —— 与通知按钮动作同一套时序)。
+  static void setOpenLocalAudioHandler({
+    void Function(LocalAudioOpenIntent intent)? onOpenLocalAudio,
+  }) {
+    _onOpenLocalAudio = onOpenLocalAudio;
+    _registerNativeHandler();
+  }
+
+  /// 本地音频意图的回调(见 [setOpenLocalAudioHandler])与等待中的那一条。
+  ///
+  /// 只留**最后一条**: 连开两个文件时前者已经被后者取代, 补播旧文件是反直觉的。
+  static void Function(LocalAudioOpenIntent intent)? _onOpenLocalAudio;
+  static LocalAudioOpenIntent? _pendingOpenLocalAudio;
+
   /// 原生动作名 → Dart 回调. 未注册的回调返回 null(动作进排队区, 注册后补执行).
   static void Function()? _handlerOf(String method) => switch (method) {
     'skipNext' => _onNext,
@@ -175,6 +194,10 @@ class Playback {
         _resyncActionState();
         return null;
       }
+      if (call.method == 'openLocalAudio') {
+        _dispatchOpenLocalAudio(call.arguments);
+        return null;
+      }
       final handler = _handlerOf(call.method);
       if (handler != null) {
         handler();
@@ -190,8 +213,9 @@ class Playback {
       return null;
     });
     // 先补执行排队中的动作(setSkipHandlers 会先注册、setActionHandlers 后来,
-    // 喜欢/模式可能在中间这批里), 再握手。
+    // 喜欢/模式可能在中间这批里), 再补上等待中的「打开音频」, 最后握手。
     _flushPendingNativeActions();
+    _flushPendingOpenLocalAudio();
     // 握手: 告诉原生"通知回调已注册"。上划清任务后点通知按钮时, 原生会先用 Intent 把 App
     // 拉起来并把动作排队, 收到这条握手才执行(见 MainActivity.deliverPendingPlaybackAction)。
     if (isAndroidPlatform) {
@@ -259,6 +283,30 @@ class Playback {
     } on PlatformException catch (e) {
       debugPrint('[NCM-UA] setUserAgent 失败(${e.code}: ${e.message}), 下次再试');
     }
+  }
+
+  /// 原生交来一条「打开这个音频」意图: 解析后交给已注册的回调, 未注册就排队。
+  static void _dispatchOpenLocalAudio(Object? arguments) {
+    final intent = LocalAudioOpenIntent.fromChannel(arguments);
+    if (intent == null) {
+      debugPrint('[NCM-PLAYER] openLocalAudio 参数不可用, 忽略: $arguments');
+      return;
+    }
+    final handler = _onOpenLocalAudio;
+    if (handler == null) {
+      _pendingOpenLocalAudio = intent;
+      debugPrint('[NCM-PLAYER] 本地音频意图到达时回调未注册, 排队: ${intent.title}');
+      return;
+    }
+    handler(intent);
+  }
+
+  static void _flushPendingOpenLocalAudio() {
+    final pending = _pendingOpenLocalAudio;
+    final handler = _onOpenLocalAudio;
+    if (pending == null || handler == null) return;
+    _pendingOpenLocalAudio = null;
+    handler(pending);
   }
 
   /// 按到达顺序补执行排队中的原生动作; 对应回调仍未注册就停下(保持顺序, 等下一次注册)

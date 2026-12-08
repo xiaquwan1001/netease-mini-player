@@ -23,6 +23,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
@@ -942,12 +943,20 @@ class PlaybackService : MediaSessionService() {
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
             .setAllowCrossProtocolRedirects(true)
-        if (!streamCache) return http
-        // streamCache=true: 边听边存。不设 flags(默认 0) ⇒ 缓存未命中时回源、边读边写缓存;
-        // 与 FLAG_BLOCK_ON_CACHE(强制只读缓存)语义相反, 后者会卡住直链首播。
-        return CacheDataSource.Factory()
-            .setCache(ensureCache())
-            .setUpstreamDataSourceFactory(http)
+        val remote = if (!streamCache) {
+            http
+        } else {
+            // streamCache=true: 边听边存。不设 flags(默认 0) ⇒ 缓存未命中时回源、边读边写缓存;
+            // 与 FLAG_BLOCK_ON_CACHE(强制只读缓存)语义相反, 后者会卡住直链首播。
+            CacheDataSource.Factory()
+                .setCache(ensureCache())
+                .setUpstreamDataSourceFactory(http)
+        }
+        // 本地文件(「打开方式」交给本应用的音频, file:// )不能走上面那套:
+        // CacheDataSource 的上游是 DefaultHttpDataSource, file:// 到它那里就是
+        // "Unexpected URI scheme"。DefaultDataSource 按 scheme 分流 —— file/content 交给
+        // 本地的 File/ContentDataSource, 其余(http/https)才落到 remote(缓存或直连)。
+        return DefaultDataSource.Factory(this, remote)
     }
 
     private fun ensureCache(): SimpleCache {

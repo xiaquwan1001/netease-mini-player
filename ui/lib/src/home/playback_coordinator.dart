@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../app_settings.dart';
 import '../audio_tuning.dart';
 import '../cover_art.dart' show fetchImageBytes, httpsImageUrl, neteaseThumbUrl;
+import '../local_audio.dart';
 import '../net_retry.dart' show friendlyError, retryNetwork;
 import '../playback.dart';
 import '../playback_policy.dart' show shouldSkipVipSong;
@@ -198,13 +199,18 @@ class PlaybackCoordinator extends ChangeNotifier {
     }
     // R2b: 曲目一换就按新曲目的响度给一次增益(未测则后台补测, 先按 0 dB 播)
     final playingId = state.trackId?.toInt();
+    // 本地音频(ACTION_VIEW 打开的文件)没有封面主色/红心/响度缓存这些云端状态要跟:
+    // 拿哨兵 id 去查网易接口只会白跑一趟。
+    final localPlaying = isLocalAudioTrackId(state.trackId);
     if (playingId != _loudnessAppliedTrackId) {
       _loudnessAppliedTrackId = playingId;
-      // 歌词页背景跟随封面主色(node-vibrant 思路, 纯 Dart; 同 URL 有 LRU 缓存)
-      unawaited(syncCoverPalette());
-      // 通知栏红心按钮跟当前曲目走
-      unawaited(syncActionState());
-      if (playingId != null) {
+      if (!localPlaying) {
+        // 歌词页背景跟随封面主色(node-vibrant 思路, 纯 Dart; 同 URL 有 LRU 缓存)
+        unawaited(syncCoverPalette());
+        // 通知栏红心按钮跟当前曲目走
+        unawaited(syncActionState());
+      }
+      if (playingId != null && !localPlaying) {
         unawaited(
           applyLoudnessForTrack(
             playingId,
@@ -216,6 +222,7 @@ class PlaybackCoordinator extends ChangeNotifier {
     }
     // Android: 边听边存要整首存完才有"完整缓存 span", 所以播放中每 20s 补测一次
     if (playingId != null &&
+        !localPlaying &&
         AppSettings.instance.loudnessNormalize &&
         !hasLoudnessGain(playingId)) {
       final now = DateTime.now();
@@ -301,6 +308,12 @@ class PlaybackCoordinator extends ChangeNotifier {
     if (_advancing) return;
     _advancing = true;
     try {
+      // 本地音频播完就停: 队列里只有这一个文件, 自动续播只会把同一首无限重播
+      if (isLocalAudioTrackId(_player?.trackId)) {
+        userStopped = true;
+        if (!_disposed) notifyListeners();
+        return;
+      }
       final timer = sleepTimer;
       if (timer != null) {
         // 「播完这首」: 到点的这一曲播完就停, 不再续播下一首。
@@ -373,6 +386,12 @@ class PlaybackCoordinator extends ChangeNotifier {
     bool explicit = false,
     bool backward = false,
   }) async {
+    // 本地音频(哨兵 id): 云端取链对它没有意义 —— 上一首/下一首/手动重播都回到同一个文件
+    if (isLocalAudioTrackId(song.id)) {
+      final local = _localAudio;
+      if (local != null) await playLocalAudio(local);
+      return;
+    }
     // 先抢代际: 后发起的这次一进来就让先前那次作废(它的取链结果晚到也不许落地)
     final gen = ++_playGen;
     userStopped = false;
@@ -422,6 +441,67 @@ class PlaybackCoordinator extends ChangeNotifier {
       target = next;
     }
   }
+
+  /// 当前这一个本地音频(ACTION_VIEW 打开的文件)。
+  ///
+  /// 只给「上一首/下一首/重播」用: 哨兵 id 没有直链可重新取, 再点就重播同一文件。
+  /// 用户随后点云端曲目时它仍留着, 但只有哨兵 id 的队列条目才会读它。
+  LocalAudioOpenIntent? _localAudio;
+
+  /// 播放系统「打开方式」交来的本地音频(文件管理器/其它 App 的 ACTION_VIEW)。
+  ///
+  /// 与云端曲目共用同一个播放器(Android 走 Media3), 但这条路径**没有云端轨迹**:
+  /// 取直链 / 歌词 / 听歌历史 / 喜欢 / 响度缓存 / 现场记忆全部跳过(trackId 是
+  /// 哨兵 [localAudioTrackId])。队列换成这一个文件 —— 播放条的标题读
+  /// `queue.current`, 不换队列就会显示上一首的歌名。
+  Future<void> playLocalAudio(LocalAudioOpenIntent intent) async {
+    final error = intent.error;
+    if (error != null) {
+      if (!_disposed) toastError(trArgs('打开音频失败: {0}', <Object?>[error]));
+      return;
+    }
+    if (_disposed) return;
+    _localAudio = intent;
+    // 抢代际: 正在取链的那一次必须作废, 否则它晚到会把播放器改成别的曲目
+    _playGen++;
+    userStopped = false;
+    _restoredFromDisk = false;
+    queue.setAll(<rust.SongDto>[_localSongDto(intent)], startAt: 0);
+    onPlaybackStarted(null, SongActionSource.other);
+    queueChanged();
+    try {
+      final state = await playback.play(
+        trackId: localAudioTrackId,
+        // 必须是 file:// URI: 裸路径没有 scheme, Media3 的数据源分不出 file 与 http
+        // (见 PlaybackService.buildDataSourceFactory 的 DefaultDataSource)
+        url: Uri.file(intent.path).toString(),
+        title: intent.title,
+        artist: '',
+      );
+      if (_disposed) return;
+      adoptPlayer(state);
+    } catch (e) {
+      if (_disposed) return;
+      // 原生侧失败(控制器未就绪/数据源报错)必须留痕: 这个入口没有可见的调用栈
+      debugPrint('[NCM-PLAYER] 本地音频起播失败(${intent.title}): $e');
+      toastError(friendlyError(e));
+    }
+  }
+
+  /// 队列/播放条用的本地音频条目: 只有标题有意义, 云端字段一律 0/空。
+  rust.SongDto _localSongDto(LocalAudioOpenIntent intent) => rust.SongDto(
+    id: localAudioTrackId,
+    name: intent.title,
+    artist: '',
+    artistId: BigInt.zero,
+    album: '',
+    albumId: BigInt.zero,
+    durationMs: BigInt.zero,
+    fee: 0,
+    vip: false,
+    paid: false,
+    playable: true,
+  );
 
   /// 预取的下一首直链(曲目 id → 直链 + 档位 + 取得时间)。
   ///
@@ -723,6 +803,8 @@ class PlaybackCoordinator extends ChangeNotifier {
   void _persist({bool force = false}) {
     final dir = dataDirOf();
     if (dir == null || dir.isEmpty || _restoredFromDisk) return;
+    // 本地音频不进现场记忆: 下次启动会恢复出一个没有云端 id 的空壳, 点播放只会去取链
+    if (isLocalAudioTrackId(_player?.trackId)) return;
     final songs = queue.items;
     if (songs.isEmpty) return;
     final now = DateTime.now();
@@ -756,6 +838,8 @@ class PlaybackCoordinator extends ChangeNotifier {
   // ---------------- 响度增益簿记(轮询里用) ----------------
 
   /// 已经为哪首曲目应用过响度增益(避免每 500ms 轮询都重算)
+  ///
+  /// 本地音频同样靠它去重: 轮询里对哨兵 id 只跳过一次, 不会每 500ms 重算一遍。
   int? _loudnessAppliedTrackId;
 
   /// 最近取到的直链(曲目 id -> url): Android 的响度测量要靠它去 SimpleCache 里找缓存文件

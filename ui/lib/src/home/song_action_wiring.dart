@@ -14,6 +14,7 @@ import '../daily_refresh.dart' show DailyRefresh;
 import '../detail/comments_sheet.dart' show showCommentsSheet;
 import '../format.dart' show formatCountMagnitude;
 import '../layout.dart' show AppMetrics;
+import '../local_audio.dart' show isLocalAudioTrackId;
 import '../lru.dart' show LruMap;
 import '../mv_page.dart' show showMvPage;
 import '../net_retry.dart' show friendlyError, retryNetwork;
@@ -216,6 +217,8 @@ class SongActionWiring {
   Future<void> toggleCurrentLike() async {
     final song = currentSong();
     if (song == null) return;
+    // 本地音频(哨兵 id)在云端没有对应曲目: 红心对它没有意义, 别拿 -1 去调接口
+    if (isLocalAudioTrackId(song.id)) return;
     try {
       await toggleLikeFor(song);
     } catch (e) {

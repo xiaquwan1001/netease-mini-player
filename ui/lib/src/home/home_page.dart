@@ -386,6 +386,8 @@ class _HomePageState extends State<HomePage> {
       onPrevious: _previous,
       onEnded: _coordinator.onNativeTrackEnded,
       onToggleLike: _songActions.toggleCurrentLike,
+      // 系统「打开方式」交来的本地音频(文件管理器 ACTION_VIEW): 直接起播这个文件
+      onOpenLocalAudio: _coordinator.playLocalAudio,
       // Linux 托盘「播放/暂停」= 播放条上那个按钮(同一个控制器入口, 不新造旋钮)
       onTogglePlay: () => _coordinator.toggle(),
       onCycleMode: _queueUI.cycleMode,

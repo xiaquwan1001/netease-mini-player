@@ -38,6 +38,18 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- 「打开方式」/文件管理器: 把音频文件交给本应用播放(MainActivity 接住
+                 ACTION_VIEW, 落盘后经 ncm/player#openLocalAudio 交给 Dart)。
+                 scheme 两个都要: content:// 来自其它 App 的 ContentProvider/FileProvider,
+                 file:// 来自老式文件管理器。MIME 由系统按 audio/* 过滤。
+                 不声明 BROWSABLE: 网页链接不该把本应用拉起来。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="audio/*"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+            </intent-filter>
         </activity>
 
         <activity

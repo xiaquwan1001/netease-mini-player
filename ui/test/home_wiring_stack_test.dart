@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_shell.dart' show actionsHost, playerBarActions;
 import 'package:minincm/src/artist_nav.dart';
 import 'package:minincm/src/home/home_wiring.dart';
+import 'package:minincm/src/local_audio.dart';
 import 'package:minincm/src/player_bar.dart';
 import 'package:minincm/src/song_actions.dart' show SongActionHost;
 
@@ -63,6 +64,7 @@ class Fake {
     onToggleLike: () async {},
     onCycleMode: () async {},
     onTogglePlay: () {},
+    onOpenLocalAudio: (LocalAudioOpenIntent intent) async {},
     buildActionsHost: () => host,
     barActions: barActions,
     openAlbum: openAlbum,
