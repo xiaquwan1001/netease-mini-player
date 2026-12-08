@@ -63,10 +63,16 @@ jobs:
         working-directory: ui
         run: flutter build windows --release -v
 
+      # 版本号解析走同一实现(tools/ci-gates.sh version, 与 release.yml 一致);
+      # 不再在 pwsh 里二次手抄 pubspec 正则。
+      - name: Resolve version
+        shell: bash
+        run: echo "APP_VER=$(bash tools/ci-gates.sh version)" >> "$GITHUB_ENV"
+
       - name: Package
         shell: pwsh
         run: |
-          $ver = (Select-String -Path ui/pubspec.yaml -Pattern '^version:\s*([0-9.]+)\+' ).Matches.Groups[1].Value
+          $ver = $env:APP_VER
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path ui/build/windows/x64/runner/Release/* -DestinationPath "dist/MiniNCM-$ver-windows-x64.zip"
           Get-ChildItem dist | Format-Table Name, Length

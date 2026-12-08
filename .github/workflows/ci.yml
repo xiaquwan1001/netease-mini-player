@@ -123,8 +123,7 @@ jobs:
       # bindgen 的 libclang(build-time 依赖)。
       - name: Install libclang (bindgen for rquickjs on Android)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang libclang-dev
+          bash tools/apt-install.sh clang libclang-dev
 
       - uses: subosito/flutter-action@v2
         with:
@@ -189,8 +188,7 @@ jobs:
       # 插件宿主的 rquickjs 在 Android 目标用构建期 bindgen ⇒ build-time 依赖 libclang(不进产物)。
       - name: Install libclang (bindgen for rquickjs on Android)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang libclang-dev
+          bash tools/apt-install.sh clang libclang-dev
 
       # 四个 Android target 全装: 产物只留 arm64 + x86_64(--target-platform 限制),
       # 但 cargokit 在构建期会按它认得的 ABI 列表逐个编, 缺 target 会直接报错。

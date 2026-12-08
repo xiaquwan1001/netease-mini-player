@@ -39,8 +39,7 @@ jobs:
       # bindgen 要 libclang(build-time 依赖, 不进产物)。
       - name: Install libclang (bindgen for rquickjs on Android)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang libclang-dev
+          bash tools/apt-install.sh clang libclang-dev
       # 版本号解析唯一实现: tools/ci-gates.sh(workflow 里不再 sed pubspec)
       - name: Tag / pubspec 版本一致性
         if: startsWith(github.ref, 'refs/tags/v')

@@ -42,7 +42,7 @@ rsync -az --exclude build/ --exclude .dart_tool/ --exclude core/target/ --exclud
 ssh elden 'export PATH=$HOME/flutter/bin:$HOME/.cargo/bin:$PATH; cd ~/ncm-src/ui && flutter build linux --release'
 
 # 2) 平板网络只有 USTC 镜像可用时: 让平板借用 PC 的代理(仅绑 USB 直连地址, 不暴露给局域网)
-python3 tools/lan_proxy_forward.py &     # 监听 192.168.7.9:7890 → 127.0.0.1:7890
+socat TCP-LISTEN:7890,bind=192.168.7.9,fork TCP:127.0.0.1:7890 &   # 平板/局域网: 监听 192.168.7.9:7890 → PC 本机 7890
 ssh elden 'export https_proxy=http://192.168.7.9:7890 http_proxy=$https_proxy; ...'
 
 # 3) 起 App: 只带 RUNTIME/WAYLAND —— **不要**给 http(s)_proxy!

@@ -139,7 +139,7 @@ source tools/env.sh && cd core && cargo test -p ncm-service liked_measure_tmp --
 //! C5 **临时测量**用例(2026-11-29): 只用来数「我喜欢的音乐」进页打了几次上游、传多少字节.
 //!
 //! 本文件在测量完成后删除, 不进仓库 —— 数字的复现方式见
-//! `.pi/plans/c5-liked-measure-20261129.md`。
+//! `.pi/plans/archive/c5-liked-measure-20261129.md`。
 //!
 //! 假服务按**路径**分派(cloud.rs 的 `CountingHttp` 只回同一份 body, 这里需要三种响应):
 //!   `/user/playlist`     → 歌单列表(含 specialType=5 的「我喜欢的音乐」)
