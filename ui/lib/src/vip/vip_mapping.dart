@@ -148,7 +148,8 @@ class VipPageData {
   final List<VipTaskView> tasks;
 }
 
-final _weekdayLabels = <String>[
+/// 周一..周日短标签。getter 而不是 final：切语言后要读新文案。
+List<String> get _weekdayLabels => <String>[
   tr('一'),
   tr('二'),
   tr('三'),

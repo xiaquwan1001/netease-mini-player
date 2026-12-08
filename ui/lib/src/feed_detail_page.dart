@@ -47,7 +47,8 @@ Future<void> showFeedDetail(
 /// 实现只有一份, 在 `format.dart`(D01)。
 String feedRelativeTime(BigInt timeMs) => relativeTime(timeMs);
 
-final Map<String, String> feedKindLabels = {
+/// 动态类型 → 展示词。getter 而不是 final：切语言后要读新文案。
+Map<String, String> get feedKindLabels => <String, String>{
   'song': tr('单曲'),
   'playlist': tr('歌单'),
   'album': tr('专辑'),

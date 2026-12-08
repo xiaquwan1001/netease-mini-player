@@ -24,4 +24,5 @@ const String kDiagUploadEndpoint =
 const String kGithubUrl = 'https://github.com/xiaquwan1001/netease-mini-player';
 
 /// 许可摘要: 本项目 MIT; 内置 vendor 的 ncm-api 上游为 WTFPL。
-final String kLicenseSummary = tr('本项目 MIT · vendor ncm-api 上游 WTFPL');
+/// 许可摘要。getter 而不是 final：切语言后要读新文案。
+String get kLicenseSummary => tr('本项目 MIT · vendor ncm-api 上游 WTFPL');

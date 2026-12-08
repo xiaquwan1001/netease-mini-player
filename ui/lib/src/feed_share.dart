@@ -63,7 +63,9 @@ const Color _cardMuted = Color(0xFF9AA0AC);
 const Color _cardAccent = Color(0xFFEC4141);
 
 /// 卡片右下角的品牌水印文本(测试与截图共用同一份文案)
-final String kShareWatermarkText = tr('轻音 MiniNCM');
+/// 分享图水印。**getter 而不是 final**：切语言后同一棵新树要读新文案
+/// （顶层 final 只初始化一次，会把旧语言的字符串钉死到进程结束）。
+String get kShareWatermarkText => tr('轻音 MiniNCM');
 
 /// 分享卡片(动态): 作者头像/昵称 + 正文或单曲/配图 + 时间 + 可选二维码 + 可选水印.
 class FeedShareCard extends StatelessWidget {

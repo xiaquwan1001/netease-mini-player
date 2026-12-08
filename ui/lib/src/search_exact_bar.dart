@@ -92,9 +92,11 @@ final List<String> kSearchExactFallbackOrder = <String>[
 ];
 
 /// 分区标题文案.
-final String kSearchExactTitle = tr('精确匹配');
+/// 分组标题。getter 而不是 final：切语言后要读新文案（见 i18n/i18n.dart）。
+String get kSearchExactTitle => tr('精确匹配');
 
-final Map<String, String> _sectionTitles = <String, String>{
+/// 精确匹配分区标题。getter 而不是 final：切语言后要读新文案。
+Map<String, String> get _sectionTitles => <String, String>{
   'artist': tr('艺人'),
   'playlist': tr('歌单'),
   // 官方 8.0 起把「电台」改名为「播客」；搜索侧 type=2000 官方文档叫

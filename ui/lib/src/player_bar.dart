@@ -263,7 +263,8 @@ class _SlotCentered extends StatelessWidget {
   }
 }
 
-final String seekFailedHint = tr('跳转没生效：当前音源暂不可跳转');
+/// 拖进度条失败的提示。getter 而不是 final：切语言后要读新文案。
+String get seekFailedHint => tr('跳转没生效：当前音源暂不可跳转');
 
 /// 进度条的**命中高度与盒高**。视觉仍是 2dp 轨道 + 10dp 拇指(见 [_ProgressSlider])。
 ///
