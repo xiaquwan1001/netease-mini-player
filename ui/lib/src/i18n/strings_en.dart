@@ -10,6 +10,11 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '英文界面补齐: 首启「集成到应用菜单」弹窗正文、列表空态、消息中心评论页标题等之前会夹中文的地方现在都是英文': 'English coverage completed: the first-run "Add to the application menu?" dialog body, list empty states and the comment page title no longer fall back to Chinese',
+  '修: 英文界面下左侧导航/底部导航的「推荐」不再从单词中间折断(改为 For you)': 'Fix: on the English UI the "Recommended" tab no longer breaks mid-word in the side rail or bottom bar (now "For you")',
+  '修: 英文界面下「关闭」不再被错译成 Off —— 弹层提示用 Close、热门搜索按钮用 Hide/Show、插件宿主开关用 Turn on/Turn off': 'Fix: the "close" action is no longer mistranslated as Off on the English UI — sheet tooltips use Close, the popular-searches button uses Hide/Show, and the plugin host switch uses Turn on/Turn off',
+  '修: 外观设置里切到英文后, 「逐字歌词来源」「淡入淡出时长」下拉不会再停在旧语言': 'Fix: after switching to English, the "Word-by-word lyrics source" and "Fade in/out" dropdowns no longer stay in the previous language',
+  '热门搜索右侧按钮改为「隐藏/显示」, 日推保留天数选 0 时的清理说明改为「不自动清理旧记录」': 'The popular-searches button now reads Hide/Show, and with "keep days = 0" the cleanup row says old records are not cleaned up automatically',
   ' · 桌面端由系统混音, 此项只在 Android 生效': ' · On desktop, mixing is handled by the system, so this only applies to Android',
   '(热评 {0})': '(Top comment {0})',
   '-14 LUFS(响亮)': '-14 LUFS (Loud)',

@@ -1,4 +1,30 @@
-> 最近更新: **2026-12-08**。**v0.48.0(minor: 界面中/英双语)** —— 起因是 AppImage 目录
+> 最近更新: **2026-12-08**。**v0.48.1(patch: 英文界面实测收口 + 稳定性/CI 去重)** —— 起因是拿**真产物**验收
+> v0.48.0 的英文界面（方法：`vscreen exec geom-ci`（裸 X，无 WM）+ `LANG=C.UTF-8` 启动 + `ffmpeg x11grab` 截图；
+> **别用 sway profile 的 x11grab**，合成器画面不在 X root，抓出来是黑屏），截图抓到 3 个静态门禁看不见的缺陷：
+> ① 首启「集成到应用菜单」弹窗**正文仍是中文** —— 根因是源码为排版写成相邻字面量拼接
+> `tr('甲\n' '乙')`，运行时键是整句而表里只登了前半截，`i18n_coverage_test` 又只扫单字面量 ⇒ 源码与表「错得一致」，
+> 门禁失明；修法 = `extractKeys` 重建拼接后的运行时键 + fixture 阴性对照，并补全 18 条被换行拆开的键；
+> ② 英文 `Recommended` 在 80dp 侧栏折成 `Recomme/nded`、420dp 底栏折成 `Recommende/d`（随包字体实测该词单行需 >84dp，
+> 底栏 label 是 String 无 maxLines 可调）⇒ `'推荐' => 'For you'`，中文几何零变化、`kRailWidth` 仍 80，
+> 新增真字体回归 `nav_rail_label_test.dart`（单行 16dp / 两行 32dp，判据 ≤20）；
+> ③ `'关闭'` 一键三义（设置值 Off / 弹层 tooltip / 区块收起按钮）⇒ owner 同意**拆键**：`关闭弹层`/`关闭图片`=Close、
+> 诊断弹窗左键复用`知道了`、热门搜索`隐藏/显示`=Hide/Show、插件宿主`启用/停用`=Turn on/Turn off，设置值仍是 Off。
+> 顺带修 `lyricSourceOptions`/`fadeOptions` 的 `static final ... tr()`（首次访问钉死语言，同 12-08 顶层 final 事故类型），
+> 以及日推保留天数=0 时拼出「删除早于关闭的记录」的别扭句。
+> **同批非 UI 改动**：④ **测试稳定性**（`d39a911`）—— 功能用例不再共用 300ms `call_timeout`（只留超时语义用例），
+> `worker_limits` 的「立即拒绝」从 `elapsed < 200ms` 改成相对判据（被拒耗时 < 同次运行最快被受理调用，实测 58µs vs 249ms），
+> `cover_art_test` 的 `runAsync(50ms)` 改有界轮询；⑤ **CI/工具去重**（`400cc9d`）—— libclang apt 块 ×3 改走
+> `tools/apt-install.sh`、`.gitlab-ci.yml` 6 条手抄门禁命令与 3 处版本 sed 改调 `ci-gates.sh`、`windows.yml` 版本解析去重、
+> gradle 镜像载荷内联（渲染产物逐字 diff 一致）、删 `lan_proxy_forward.py` 改 socat；⑥ **仓库精简审计**
+> （`.pi/plans/continue-20261208/SLIM-CANDIDATES.md`）：`tools/` 已无零引用脚本，11 篇 plan 移入 `archive/`。
+> **中文文案变化**（用户可见）：弹层提示「关闭弹层」、看图提示「关闭图片」、诊断弹窗「知道了」、热门搜索「隐藏/显示」、
+> 插件宿主「启用/停用」、日推清理「不自动清理旧记录」。
+> **门禁（编排者独立跑）**：Dart **1917 passed + 1 skipped**（全量）· golden 32 张（仅 search_landing 两张按文案重出，
+> 其余零重出）· `dart analyze` 0 issue · `dart format` 干净 · `ci-gates.sh version` = 0.48.1 · docs-gate PASS ·
+> 4 份 YAML `safe_load` OK · Rust `cargo test -p ncm-plugin` 80 passed。**真产物复验**：新构建 bundle 的 420x800 底栏
+> 显示 `For you` 单行、搜索页按钮显示 `Hide`、侧栏 `For you`（截图在 `.pi/plans/continue-20261208/fin*.png`）。
+>
+> 上一版 **v0.48.0(2026-12-08 已发)**(minor: 界面中/英双语) —— 起因是 AppImage 目录
 > (AppImage/appimage.github.io#13239)只收录「默认英文界面」的应用, 审阅者希望非中文系统能用英文。
 > **做法(全部在 `ui/`)**: 新增 `ui/lib/src/i18n/`(`i18n.dart` = 语言解析 + `tr()`/`trArgs()` 唯一入口,
 > `strings_en.dart` = 中文原文→英文的 `const` 表, 现 **1120 条**); **键就是中文原文**, 漏翻回落到中文
