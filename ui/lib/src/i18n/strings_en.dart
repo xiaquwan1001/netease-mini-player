@@ -10,6 +10,8 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '安卓端可以被设为音频文件的默认打开方式: 在文件管理器/其它 App 里选「打开方式」就能用本应用播放, 也可以设为默认': 'On Android the app can now be chosen as the default handler for audio files: pick it under "Open with" in a file manager or another app, and you can make it the default',
+  '修: 从本地构建或测试包升级到官方安装包时, 系统把新包当成「更老的版本」而拒绝安装 —— 现在两条构建链的版本号口径一致了': 'Fix: upgrading from a local/CI build to the official release could be rejected as a downgrade — both build paths now use the same version code scheme',
   '英文界面补齐: 首启「集成到应用菜单」弹窗正文、列表空态、消息中心评论页标题等之前会夹中文的地方现在都是英文': 'English coverage completed: the first-run "Add to the application menu?" dialog body, list empty states and the comment page title no longer fall back to Chinese',
   '修: 英文界面下左侧导航/底部导航的「推荐」不再从单词中间折断(改为 For you)': 'Fix: on the English UI the "Recommended" tab no longer breaks mid-word in the side rail or bottom bar (now "For you")',
   '修: 英文界面下「关闭」不再被错译成 Off —— 弹层提示用 Close、热门搜索按钮用 Hide/Show、插件宿主开关用 Turn on/Turn off': 'Fix: the "close" action is no longer mistranslated as Off on the English UI — sheet tooltips use Close, the popular-searches button uses Hide/Show, and the plugin host switch uses Turn on/Turn off',

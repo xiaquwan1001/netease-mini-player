@@ -1,4 +1,24 @@
-> 最近更新: **2026-12-08**。**v0.48.1(patch: 英文界面实测收口 + 稳定性/CI 去重)** —— 起因是拿**真产物**验收
+> 最近更新: **2026-12-08**。**v0.48.2(patch: 两个安卓用户反馈)** —— ① **0.47.1 老用户升级被判「更老」**:
+> 根因是**同一版本两条构建链的 versionCode 不一致** —— GitHub Release/GitLab 发布件用
+> `flutter build apk --release --target-platform android-arm64`（不带 `--split-per-abi`）⇒ versionCode = pubspec 的 build 号
+> （实测 0.47.1=120、0.47.2=121），而 `tools/build-android.sh` 用 `--split-per-abi` ⇒ Flutter 加 `1000*ABI` 偏移
+> （arm64=+2000，实测本地 0.47.1=2120）；装过本地/CI split 包的用户去装官方包就是降级 ⇒ 系统拒绝安装。
+> 修法 = 发布构建也加 `--split-per-abi`（产物 `app-arm64-v8a-release.apk`，资产名不变），并加发布门
+> `aapt2` 断言 versionCode >= 2000（以后谁去掉 split 直接红）；实测本地产物 **2123**（arm64）/ 4123（x64）。
+> ② **没被注册为安卓音频播放器**：调研结论是系统当前**没有 `ROLE_MUSIC` 这类「默认音乐应用」角色**
+> （AOSP roles.xml / RoleManager 常量都没有 MUSIC），成为某类型默认处理者靠 `ACTION_VIEW`。
+> 落地 = MainActivity 加 `ACTION_VIEW + CATEGORY_DEFAULT + audio/* + content/file`（不声明 BROWSABLE），
+> `content://` 先落盘到 `cache/opened_audio`（文件名抹路径分隔符防穿越）、`file://` 直接用路径，复用「排队 → 等 Dart 就绪 +
+> MediaController 连上 → 交 Dart」的既有模式（TTL 5min）；`PlaybackService.buildDataSourceFactory` 改
+> `DefaultDataSource(remote)`（file/content 走本地源，http 仍走 SimpleCache）；Dart 新增 `local_audio.dart`
+> （哨兵 `trackId=-1`）与 `PlaybackCoordinator.playLocalAudio`（换单曲队列，跳过取直链/歌词/历史/红心/响度/主色/现场记忆，
+> 播完即停）。模拟器实测 `ACTION_VIEW file://` 冷启动 → ExoPlayer 播完 3s wav、media_session 显示文件名。
+> **门禁（编排者独立跑）**：`dart analyze` 0 issue · `dart format` 干净 · 全量 Dart **1910 passed** ·
+> `local_audio_intent_test`（清单断言 + 意图解析 + 起播参数）6 passed · `tools/build-android.sh release` 出包 ·
+> 两份 YAML `safe_load` OK。**真机待验**：厂商文件管理器 `content://`、系统「默认应用」列表、大文件 flac/m4a、
+> 后台/锁屏打开。
+>
+> 上一版 **v0.48.1(2026-12-08 已发)**(patch: 英文界面实测收口 + 稳定性/CI 去重) —— 起因是拿**真产物**验收
 > v0.48.0 的英文界面（方法：`vscreen exec geom-ci`（裸 X，无 WM）+ `LANG=C.UTF-8` 启动 + `ffmpeg x11grab` 截图；
 > **别用 sway profile 的 x11grab**，合成器画面不在 X root，抓出来是黑屏），截图抓到 3 个静态门禁看不见的缺陷：
 > ① 首启「集成到应用菜单」弹窗**正文仍是中文** —— 根因是源码为排版写成相邻字面量拼接
