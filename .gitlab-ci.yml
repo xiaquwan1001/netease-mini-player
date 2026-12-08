@@ -113,9 +113,11 @@ build-android-arm64:
         SIGN=debug-signed
         echo "WARN: 无 key.properties, 本次 APK 用 debug 签名"
       fi
-      cd ui && flutter pub get && flutter build apk --release --target-platform android-arm64 && cd ..
+      # --split-per-abi: 与 GitHub Release / 本地 build-android.sh 同口径(带 1000*ABI
+      # 的 versionCode 偏移), 否则同一版本的包互相升不上去(2026-12-08 用户反馈)。
+      cd ui && flutter pub get && flutter build apk --release --split-per-abi --target-platform android-arm64 && cd ..
       mkdir -p dist
-      cp ui/build/app/outputs/flutter-apk/app-release.apk "dist/MiniNCM-$VERSION-android-arm64-$SIGN.apk"
+      cp ui/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/MiniNCM-$VERSION-android-arm64-$SIGN.apk"
       ls -lh dist
   artifacts:
     name: "MiniNCM-${CI_COMMIT_TAG:-manual}-android-arm64"

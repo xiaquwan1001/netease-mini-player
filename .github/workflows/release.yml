@@ -203,7 +203,11 @@ jobs:
         run: |
           ../tools/android-bindgen-env.sh bash -c '
             set -euo pipefail
-            flutter build apk --release --target-platform android-arm64
+            # --split-per-abi 与本地 tools/build-android.sh 保持同一口径: Flutter 会给
+            # split 包加 1000*ABI 的 versionCode 偏移。发布包不加时同一版本是 121、
+            # 本地包是 2121 —— 从本地包升上来的用户会被系统判成「降级」
+            # (2026-12-08 用户反馈: 0.47.1 老用户无法升级到 0.47.2)。
+            flutter build apk --release --split-per-abi --target-platform android-arm64
           '
 
       # ABI 自检(2026-11-28 构建链审计): 发布件只允许 64 位 ABI。
@@ -211,7 +215,7 @@ jobs:
       # 既超出发布口径, 也意味着 --target-platform 传错了。
       - name: Verify APK ABIs (64-bit only)
         run: |
-          APK=ui/build/app/outputs/flutter-apk/app-release.apk
+          APK=ui/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           ABIS=$(unzip -Z1 "$APK" | sed -n 's#^lib/\([^/]*\)/.*#\1#p' | sort -u | tr '\n' ' ')
           echo "ABI -> ${ABIS:-<none>}"
           case " $ABIS " in
@@ -221,10 +225,24 @@ jobs:
               ;;
           esac
 
+      # 自检(2026-12-08 用户反馈的降级事故): 发布包的 versionCode 必须带 ABI 偏移
+      # (arm64 = 2000 + pubspec 的 build 号)。不带偏移说明 --split-per-abi 被去掉,
+      # 装过本地 split 包(212x)的用户会被系统判成「版本更老」而装不上。
+      - name: Verify APK versionCode (ABI offset)
+        run: |
+          APK=ui/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | tail -1)
+          VC=$("$AAPT2" dump badging "$APK" | sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p")
+          echo "versionCode=$VC"
+          if [ -z "$VC" ] || [ "$VC" -lt 2000 ]; then
+            echo "::error::发布 APK 的 versionCode=$VC 没有 ABI 偏移(应 >= 2000) —— 检查 --split-per-abi"
+            exit 1
+          fi
+
       # 自检: 配了正式 keystore 就不许产出 debug 签名的包
       - name: Verify APK signature
         run: |
-          APK=ui/build/app/outputs/flutter-apk/app-release.apk
+          APK=ui/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
           "$APKSIGNER" verify --print-certs "$APK" | grep -E 'certificate (DN|SHA-256)' || true
           if [ -f ui/android/key.properties ]; then
@@ -259,7 +277,7 @@ jobs:
         run: |
           VERSION=$(bash tools/ci-gates.sh version)
           mkdir -p dist
-          cp ui/build/app/outputs/flutter-apk/app-release.apk "dist/MiniNCM-${VERSION}-android-arm64.apk"
+          cp ui/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/MiniNCM-${VERSION}-android-arm64.apk"
           bash packaging/linux/build-tarball.sh dist
 
       # 桌面分发: deb(apt 安装) + AppImage(免安装单文件)。同一套脚本本地也能跑, 见 packaging/linux/。

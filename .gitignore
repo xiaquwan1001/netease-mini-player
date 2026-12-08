@@ -3,6 +3,7 @@ core/target
 ui/build
 ui/.dart_tool/
 ui/android/.gradle/
+ui/android/.kotlin/
 ui/linux/flutter/ephemeral/
 ui/.flutter-plugins*
 ui/.packages
