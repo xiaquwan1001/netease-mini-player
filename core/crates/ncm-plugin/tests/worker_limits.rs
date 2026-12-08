@@ -138,6 +138,14 @@ fn call_queue_is_bounded_and_rejects_immediately() {
         "队列深度 2 时应拒 1~2 次, 实际 {}",
         rejected.len()
     );
+    // 被受理的调用全都要先跑完 `busy_music_url.js` 的忙等(BUSY_MS), 所以
+    // "最快被受理的那次"就是「排队/执行」的耗时下界。
+    let fastest_accepted = results
+        .iter()
+        .filter(|(_, result)| result.is_ok())
+        .map(|(elapsed, _)| *elapsed)
+        .min()
+        .expect("队列深度 2, 至少一次调用要被受理");
     for (elapsed, result) in &rejected {
         let err = result.as_ref().expect_err("已筛过");
         assert_eq!(
@@ -148,10 +156,13 @@ fn call_queue_is_bounded_and_rejects_immediately() {
         );
         assert!(err.retryable, "队列满要可重试");
         assert!(err.detail.contains("排队"), "detail: {}", err.detail);
-        // 忙等 250ms ⇒ 立即拒绝必须远早于它(宽松阈值, 重负载下也不假红).
+        // 判据是「立即拒绝」= 根本没排队等 worker 空位。用**同一次运行里的相对先后**判,
+        // 不用写死的毫秒数: 忙等脚本每次至少占 BUSY_MS, 所以"被拒的比最快的被受理调用
+        // 还早返回"就意味着它没有排队 —— 与机器快慢无关(2 核 CI 上的调度抖动不会假红),
+        // 而实现若把拒绝改成"等有空位再拒", 被拒耗时会至少一次忙等 ⇒ 这里必红。
         assert!(
-            *elapsed < Duration::from_millis(200),
-            "拒绝应立即可返回, 实际 {elapsed:?}"
+            *elapsed < fastest_accepted,
+            "拒绝应立即可返回: 被拒耗时 {elapsed:?} 必须早于最快被受理调用 {fastest_accepted:?}"
         );
     }
     let accepted = CALLS - rejected.len();

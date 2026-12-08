@@ -13,11 +13,24 @@ use ncm_plugin::{
 };
 use serde_json::{json, Value};
 
+/// 功能类用例的配置: 判据都不是"多久返回", 所以调用预算取生产默认(8s), 只压内存上限。
+///
+/// 300ms 那档只给 `tight_cfg()` 的超时语义用例 —— 阈值贴着机器速度就会随机红:
+/// 2026-12-08 CI(2 核)把"跑满请求预算 + 每次 fsync"判成 500ms 调用超时(commit 3e392ba)
+/// 是同一类事故, 这里的引擎装载也吃 `call_timeout`, 2 核机上 QuickJS 起栈 + 脚本求值
+/// 没有理由被 300ms 卡死。
 fn cfg() -> SandboxConfig {
     SandboxConfig {
-        call_timeout: Duration::from_millis(300),
         memory_limit_bytes: 8 * 1024 * 1024,
         ..SandboxConfig::default()
+    }
+}
+
+/// 超时语义用例专用: 调用预算压到 300ms, 让"预算必须生效"在守护时限内收口。
+fn tight_cfg() -> SandboxConfig {
+    SandboxConfig {
+        call_timeout: Duration::from_millis(300),
+        ..cfg()
     }
 }
 
@@ -54,11 +67,18 @@ fn invoke_with_guard(
     source: &'static str,
     event: &'static str,
     args: Value,
+    config: SandboxConfig,
     guard: Duration,
 ) -> Result<Value, PluginError> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut engine = engine(source);
+        let mut engine = engine_with(
+            source,
+            Arc::new(MockTransport::new()),
+            Arc::new(MemoryStorage::new()),
+            config,
+            "test",
+        );
         let _ = tx.send(engine.invoke(event, args));
     });
     match rx.recv_timeout(guard) {
@@ -168,6 +188,7 @@ fn pending_timer_without_settle_hits_call_timeout() {
         include_str!("fixtures/lx_timer_hang.js"),
         "musicUrl",
         json!(["script", {}, "320k"]),
+        tight_cfg(),
         Duration::from_secs(5),
     )
     .expect_err("挂住的定时器必须被时间预算截断");
@@ -246,6 +267,7 @@ fn timeout_interrupts_infinite_loop() {
         include_str!("fixtures/loop.js"),
         "musicUrl",
         json!([]),
+        tight_cfg(),
         Duration::from_secs(10),
     )
     .expect_err("死循环必须被时间预算打断");
@@ -259,6 +281,7 @@ fn memory_limit_stops_memory_bomb() {
         include_str!("fixtures/memory_bomb.js"),
         "musicUrl",
         json!([]),
+        cfg(),
         Duration::from_secs(30),
     )
     .expect_err("内存炸弹必须被内存上限拒绝");

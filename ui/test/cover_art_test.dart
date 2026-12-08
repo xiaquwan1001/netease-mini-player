@@ -59,11 +59,15 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(client.calls, 2);
-      // 真实引擎解码在 FakeAsync 之外完成: runAsync 给它一点真实时间, 再收帧断言出图
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      await tester.pumpAndSettle();
+      // 真实引擎解码在 FakeAsync 之外完成: 只能靠 runAsync 让真实时间前进, 且解码耗时不归测试管
+      // ⇒ 有界轮询到出图为止(最多 1s), 不用写死的 50ms 赌"解码够快"(2 核 CI 上会假红)。
+      // 判据不变: 仍然要求"第二次请求后真的出图", 只是把固定等待换成"等到/等到超时"。
+      for (var i = 0; i < 40 && !_hasDecodedImage(tester); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pumpAndSettle();
+      }
       expect(_hasDecodedImage(tester), isTrue, reason: '瞬时异常后重试应能出图');
       expect(find.byIcon(Icons.music_note), findsNothing);
     });
