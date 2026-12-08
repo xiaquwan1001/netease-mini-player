@@ -38,4 +38,8 @@
 - 改 Rust API 固定三步：`flutter_rust_bridge_codegen generate --rust-input crate::api --rust-root core/crates/ncm-ffi --dart-output ui/lib/src/rust` → `cargo build -p ncm_ffi` → `flutter test`；漏第二步报 `Content hash on Dart side ... different from Rust side`。codegen 需 rustfmt。
 - 静态检查门固定 `cd ui && dart analyze`（`flutter analyze` 本机会偶发 SIGSEGV，别重试或重装 Flutter）；Rust 侧 `cargo clippy --workspace --all-targets` 必须 0 warning（2026-11-13 清零，别再引入）。`dart format` 用 Dart 3.13 tall style 会重排全仓（~10k 行 diff），**不要顺手跑**；要统一格式就单独立一次提交并同时加 CI 门。
 - **发布纪律（2026-11-15 用户口径；双远端/CI 归属 = 全局 `rules/publish-ci.md`，本仓不复述）**：本仓增量 = **CI 与 Release 必须同时做**（不许只跑 CI 而不发 release）+ 版本号分级：**≤5 个 bug 反馈只加最小号**（patch +1，如 0.12.2→0.12.3）；**≤15 个反馈、或含架构改动加 0.1**（minor，如 0.12.x→0.13.0）；**1.0 只在用户明确认可「可以真实发布」时才提**。流程：`tools/bump-version.sh` → 提交 `chore(release): vX.Y.Z` → `git-dual-push`（分支 + tag）→ **GitHub CI + Release 绿就发完**（USTC 只作镜像，不等/不贴其 pipeline 号）。
+- **界面文案走 `tr()`**：新增/改写用户可见文案一律 `tr('中文原文')`（带插值用 `trArgs('… {0}', [...])`），
+  并补 `ui/lib/src/i18n/strings_en.dart` 的英文条目 —— `ui/test/i18n_coverage_test.dart` 会红（漏翻 / 死键 / 残留中文）。
+  枚举与默认参数值里**不能**调函数：枚举用 switch 写字面量再 `tr()`，默认值存中文原文、展示处 `tr(字段)`；
+  命令行参数、`.desktop` 文件内容等数据串不要翻。语言判定顺序与口径见 `ui/lib/src/i18n/i18n.dart` 头注释。
 - UI 新代码固定入口：四态走 `AsyncView`；小组标题走 `SectionTitle`、区块标题走 `SectionHeader`；长文本/徽标走 `AdaptiveText`/`AdaptiveTextRow`；间距圆角字号只允许 `layout.dart` 与 `tools/check-tokens.sh` 的有限集合(例外写 `// token-ok: 理由`)。

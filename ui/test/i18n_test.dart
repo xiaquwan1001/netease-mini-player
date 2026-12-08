@@ -2,6 +2,7 @@
 //
 // 这里只测**判据**：语言怎么选、查不到怎么回落、占位符/复数怎么填。
 // 覆盖率（每个中文键都有英文）在 i18n_coverage_test.dart 里机械守着。
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/i18n/i18n.dart';
 
@@ -77,5 +78,53 @@ void main() {
   test('同一条文案在中文侧不需要进英文表也不出错', () {
     I18n.configure(AppLanguage.zh.id);
     expect(trArgs('共 {0} 首', [1]), '共 1 首');
+  });
+
+  group('resolveWith: 语言判定的纯函数口径', () {
+    String r({
+      String preference = 'system',
+      String? env,
+      bool isTest = false,
+      List<Locale> locales = const <Locale>[],
+    }) => I18n.resolveWith(
+      preference: preference,
+      env: env,
+      isTest: isTest,
+      locales: locales,
+    );
+
+    test('显式设置优先于环境变量与系统语言', () {
+      expect(
+        r(preference: 'en', env: 'zh_CN', locales: const [Locale('zh')]),
+        'en',
+      );
+      expect(
+        r(preference: 'zh', env: 'en_US', locales: const [Locale('en')]),
+        'zh',
+      );
+    });
+
+    test('NCM_LANG 覆盖系统语言（桌面冒烟用）', () {
+      expect(r(env: 'en_US', locales: const [Locale('zh', 'CN')]), 'en');
+      expect(r(env: 'zh_TW', locales: const [Locale('en', 'US')]), 'zh');
+      expect(r(env: '', locales: const [Locale('en', 'US')]), 'en');
+    });
+
+    test('测试进程默认中文（金图/既有断言的口径）', () {
+      expect(r(isTest: true, locales: const [Locale('en', 'US')]), 'zh');
+    });
+
+    test('非中文系统 ⇒ 英文；中文系统（含 zh_TW/zh_HK）⇒ 中文', () {
+      expect(r(locales: const [Locale('en', 'US')]), 'en');
+      expect(r(locales: const [Locale('de')]), 'en');
+      expect(r(locales: const [Locale('ja', 'JP')]), 'en');
+      expect(r(locales: const [Locale('zh', 'CN')]), 'zh');
+      expect(r(locales: const [Locale('zh', 'TW')]), 'zh');
+      expect(r(locales: const [Locale('zh', 'HK')]), 'zh');
+    });
+
+    test('拿不到系统语言时兜底中文（不会突然变英文）', () {
+      expect(r(), 'zh');
+    });
   });
 }

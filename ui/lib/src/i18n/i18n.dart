@@ -75,23 +75,43 @@ class I18n {
   /// 生效语言码的解析顺序（每次调用都重算，进程内很快）。
   static String resolve() {
     if (_debugCode != null) return _debugCode!;
-    final pref = _preference;
-    if (pref == AppLanguage.zh.id || pref == AppLanguage.en.id) return pref;
-    final env = _env('NCM_LANG');
+    List<Locale> locales;
+    try {
+      locales = WidgetsBinding.instance.platformDispatcher.locales;
+    } catch (_) {
+      // 还没有 binding（纯 Dart 单测）：按中文处理，与既有用例口径一致
+      locales = const <Locale>[];
+    }
+    return resolveWith(
+      preference: _preference,
+      env: _env('NCM_LANG'),
+      isTest: _env('FLUTTER_TEST') == 'true',
+      locales: locales,
+    );
+  }
+
+  /// [resolve] 的纯函数内核（判定顺序可单测，见 `test/i18n_test.dart`）。
+  ///
+  /// 顺序: 显式设置(zh/en) > `NCM_LANG` 环境变量 > `flutter test` 进程默认中文
+  /// > 系统语言(`zh*` ⇒ 中文, 其余一律英文, 空列表兜底中文)。
+  @visibleForTesting
+  static String resolveWith({
+    required String preference,
+    String? env,
+    bool isTest = false,
+    required List<Locale> locales,
+  }) {
+    if (preference == AppLanguage.zh.id || preference == AppLanguage.en.id) {
+      return preference;
+    }
     if (env != null && env.isNotEmpty) {
       return env.toLowerCase().startsWith('zh') ? 'zh' : 'en';
     }
-    // `flutter test` 的 locale 是 en_US；现有用例/金图都按中文断言，
+    // `flutter test` 的 locale 是 en_US；现有用例与金图都按中文断言，
     // 所以测试进程默认中文（要测英文的用例自己 debugSetLanguage('en')）。
-    if (_env('FLUTTER_TEST') == 'true') return 'zh';
-    try {
-      final locales = WidgetsBinding.instance.platformDispatcher.locales;
-      if (locales.isEmpty) return 'zh';
-      return locales.first.languageCode.toLowerCase() == 'zh' ? 'zh' : 'en';
-    } catch (_) {
-      // 还没有 binding（纯 Dart 单测）：按中文处理，与既有用例口径一致
-      return 'zh';
-    }
+    if (isTest) return 'zh';
+    if (locales.isEmpty) return 'zh';
+    return locales.first.languageCode.toLowerCase() == 'zh' ? 'zh' : 'en';
   }
 
   static String? _env(String key) {
