@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'error_views.dart' show InlineError;
+import 'i18n/i18n.dart';
 import 'net_retry.dart';
 import 'state_views.dart';
 
@@ -200,7 +201,7 @@ class _AsyncViewState<T> extends State<AsyncView<T>>
           return Padding(
             padding: const EdgeInsets.symmetric(vertical: 10),
             child: Text(
-              widget.emptyText,
+              tr(widget.emptyText),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           );

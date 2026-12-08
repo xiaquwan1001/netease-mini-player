@@ -701,7 +701,7 @@ class UserEventsList extends StatelessWidget {
     super.key,
     required this.load,
     this.onOpenUrl,
-    this.emptyText = '还没有发布动态',
+    this.emptyText,
     this.maxItems,
   });
 
@@ -709,7 +709,9 @@ class UserEventsList extends StatelessWidget {
   final Future<List<rust.FeedEventDto>> Function() load;
 
   final Future<void> Function(String url)? onOpenUrl;
-  final String emptyText;
+
+  /// 空态文案; null = 用内置的「还没有发布动态」。值存中文原文, 展示处过 [tr]。
+  final String? emptyText;
 
   /// 只展示前 N 条(「我的」页只放 3 条预览, 查看全部进用户主页)
   final int? maxItems;
@@ -718,7 +720,7 @@ class UserEventsList extends StatelessWidget {
   Widget build(BuildContext context) {
     return AsyncView<List<rust.FeedEventDto>>(
       load: load,
-      emptyText: emptyText,
+      emptyText: emptyText ?? tr('还没有发布动态'),
       keepAlive: true,
       builder: (context, events, reload) {
         final limit = maxItems;

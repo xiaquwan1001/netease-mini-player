@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'comment_thread.dart';
+import 'i18n/i18n.dart';
 
 /// 独立评论区页: 从消息中心(评论 / @我)直接跳到对应线程。
 ///
@@ -27,7 +28,7 @@ class _CommentThreadPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
+      appBar: AppBar(title: Text(tr(title))),
       // CommentThread 是 Column(不自带滚动), 外面必须包一个滚动容器
       body: SafeArea(
         child: SingleChildScrollView(

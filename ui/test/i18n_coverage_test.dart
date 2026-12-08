@@ -14,34 +14,65 @@ import 'package:minincm/src/i18n/strings_en.dart';
 
 import 'i18n_allowlist.dart';
 
-/// 从 Dart 源码里抽出所有 `tr('…')` / `trArgs('…', …)` 的第一个字符串字面量（未转义）。
+/// 从 Dart 源码里抽出所有 `tr('…')` / `trArgs('…', …)` 的**运行时**键（已解转义）。
+///
+/// 关键是「相邻字面量拼接」：源码里为了排版把长句写成 `'甲。\n' '乙'`，运行时键
+/// 是拼好的整句 `甲。\n乙`。早先这里只取第一段字面量，于是 startup.dart 那种换行
+/// 拆开的长句在源码侧抽到前半截、表里也只登了前半截 —— 两边错得一致，门禁看不出来，
+/// 真机英文界面却回落中文（2026-12-08 实测：AppImage 首启「集成到应用菜单」弹窗正文）。
 Set<String> extractKeys(String source) {
   final keys = <String>{};
   final call = RegExp(r'(?<![A-Za-z0-9_])(tr|trArgs)\(');
   for (final m in call.allMatches(source)) {
-    var i = m.end;
-    while (i < source.length && ' \t\r\n'.contains(source[i])) {
-      i++;
-    }
-    if (i >= source.length) continue;
-    final q = source[i];
-    if (q != "'" && q != '"') continue;
-    i++;
     final buf = StringBuffer();
+    var i = _skipTrivia(source, m.end);
+    var found = false;
     while (i < source.length) {
-      final c = source[i];
-      if (c == '\\' && i + 1 < source.length) {
-        buf.write(source.substring(i, i + 2));
-        i += 2;
-        continue;
-      }
-      if (c == q) break;
-      buf.write(c);
+      final q = source[i];
+      if (q != "'" && q != '"') break;
+      found = true;
       i++;
+      while (i < source.length && source[i] != q) {
+        if (source[i] == '\\' && i + 1 < source.length) {
+          buf.write(source.substring(i, i + 2));
+          i += 2;
+          continue;
+        }
+        buf.write(source[i]);
+        i++;
+      }
+      i = _skipTrivia(source, i + 1); // 越过收尾引号
+      // 相邻字面量拼接（也容忍显式 `+`）: '甲' '乙' ⇒ 运行时 '甲乙'
+      if (i < source.length && source[i] == '+') {
+        i = _skipTrivia(source, i + 1);
+      }
     }
+    if (!found) continue;
     keys.add(unescapeDart(buf.toString()));
   }
   return keys;
+}
+
+/// 跳过空白与注释（相邻字面量之间可能夹着换行和 `//` 说明）。
+int _skipTrivia(String source, int i) {
+  while (i < source.length) {
+    if (' \t\r\n'.contains(source[i])) {
+      i++;
+      continue;
+    }
+    if (source.startsWith('//', i)) {
+      final end = source.indexOf('\n', i);
+      i = end < 0 ? source.length : end + 1;
+      continue;
+    }
+    if (source.startsWith('/*', i)) {
+      final end = source.indexOf('*/', i + 2);
+      i = end < 0 ? source.length : end + 2;
+      continue;
+    }
+    break;
+  }
+  return i;
 }
 
 /// Dart 转义 → 运行时字符串（只需要覆盖源码里实际出现的那些转义）。
@@ -96,6 +127,17 @@ String unescapeDart(String s) {
 }
 
 void main() {
+  test('相邻字面量拼接按运行时整句取键（长句被换行拆开也要拼回去）', () {
+    // 阴性对照: 拿旧实现（只取第一段字面量）跑这段 fixture 会得到前半截。
+    const src = '''
+      Text(tr(
+        '当前以 AppImage 方式运行。\\n'
+        '是否写入菜单入口与图标?',
+      ));
+    ''';
+    expect(extractKeys(src), <String>{'当前以 AppImage 方式运行。\n是否写入菜单入口与图标?'});
+  });
+
   test('每个中文 key 都有英文：源码里的键 ⊆ 表 + 白名单', () {
     final missing = <String>[];
     final files = Directory('lib')

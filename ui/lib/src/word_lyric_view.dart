@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 
+import 'i18n/i18n.dart';
 import 'layout.dart' show rowExtentFor;
 import 'lru.dart';
 import 'marquee_text.dart'
@@ -291,7 +292,7 @@ class _WordLyricViewState extends State<WordLyricView> {
   @override
   Widget build(BuildContext context) {
     if (widget.lines.isEmpty) {
-      return Center(child: Text(widget.emptyText));
+      return Center(child: Text(tr(widget.emptyText)));
     }
     final scheme = Theme.of(context).colorScheme;
     return ValueListenableBuilder<int>(

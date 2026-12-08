@@ -48,7 +48,7 @@ class PagedListView<T> extends StatefulWidget {
     required this.itemBuilder,
     this.pageSize = 30,
     this.keyOf,
-    this.emptyText = '暂无内容',
+    this.emptyText,
     this.emptyBuilder,
     this.header,
     this.separator,
@@ -72,7 +72,8 @@ class PagedListView<T> extends StatefulWidget {
   /// 去重键(同 key 不重复入列); null 表示不去重。
   final Object? Function(T item)? keyOf;
 
-  final String emptyText;
+  /// 空态文案; null = 用内置的「暂无内容」。值存中文原文, 展示处过 [tr]。
+  final String? emptyText;
   final Widget Function(BuildContext context, List<T> items)? emptyBuilder;
 
   /// 列表头(如筛选条、最近联系人横滑条), 随列表一起滚动。
@@ -236,7 +237,8 @@ class _PagedListViewState<T> extends State<PagedListView<T>> {
     if (_items.isEmpty) {
       final builder = widget.emptyBuilder;
       if (builder != null) return builder(context, _items);
-      return EmptyView(title: tr(widget.emptyText));
+      final emptyText = widget.emptyText;
+      return EmptyView(title: emptyText == null ? tr('暂无内容') : tr(emptyText));
     }
 
     Widget body;
