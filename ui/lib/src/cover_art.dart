@@ -661,7 +661,7 @@ class _ImageViewerState extends State<_ImageViewer> {
             children: [
               IconButton(
                 icon: const Icon(Icons.close, color: Colors.white),
-                tooltip: tr('关闭'),
+                tooltip: tr('关闭图片'),
                 onPressed: () => Navigator.of(context).pop(),
               ),
               const Spacer(),

@@ -265,15 +265,15 @@ class _HotSectionState extends State<_HotSection> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   ),
                 ),
-              // 一个按钮即可: 关闭时同时收起内容并记住, 再点开启恢复。
-              // (原来这里还有一枚 ❌, 与「关闭」完全重合, 2026-11 用户要求删掉。)
+              // 一个按钮即可: 隐藏时同时收起内容并记住, 再点显示恢复。
+              // (原来这里还有一枚 ❌, 与「隐藏」完全重合, 2026-11 用户要求删掉。)
               TextButton(
                 onPressed: _toggle,
                 style: TextButton.styleFrom(
                   minimumSize: const Size(48, 40),
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                 ),
-                child: Text(enabled ? tr('关闭') : tr('开启')),
+                child: Text(enabled ? tr('隐藏') : tr('显示')),
               ),
             ],
           ),
@@ -282,7 +282,7 @@ class _HotSectionState extends State<_HotSection> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text(
-              tr('热门搜索已关闭, 点「开启」恢复'),
+              tr('热门搜索已隐藏, 点「显示」恢复'),
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: scheme.onSurfaceVariant),
             ),

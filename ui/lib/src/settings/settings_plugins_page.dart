@@ -175,7 +175,7 @@ class _PluginsPageState extends State<PluginsPage> {
     final confirmed = await showAppDialog<bool>(
       context,
       builder: (ctx) => AlertDialog(
-        title: Text(enable ? tr('打开插件宿主?') : tr('关闭插件宿主?')),
+        title: Text(enable ? tr('启用插件宿主?') : tr('停用插件宿主?')),
         content: Text(
           enable
               ? tr(
@@ -195,7 +195,7 @@ class _PluginsPageState extends State<PluginsPage> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(enable ? tr('打开') : tr('关闭')),
+            child: Text(enable ? tr('启用') : tr('停用')),
           ),
         ],
       ),
@@ -203,7 +203,7 @@ class _PluginsPageState extends State<PluginsPage> {
     if (confirmed != true || !mounted) return;
     await _run(() async {
       await rust.pluginSetEnabled(enabled: enable);
-      return enable ? tr('插件宿主已打开') : tr('插件宿主已关闭');
+      return enable ? tr('插件宿主已启用') : tr('插件宿主已停用');
     });
   }
 

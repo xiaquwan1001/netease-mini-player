@@ -45,36 +45,36 @@ void main() {
   testWidgets('showHotSearch=false: 栏目标题常驻, 只收起内容, 历史/猜你想搜仍在', (tester) async {
     AppSettings.instance.showHotSearch = false;
     await tester.pumpWidget(host(landing));
-    // 开关从设置页搬到搜索页后: 栏目不再整块消失, 而是显示「已关闭 + 开启」
+    // 开关从设置页搬到搜索页后: 栏目不再整块消失, 而是显示「已隐藏 + 显示」
     expect(find.text('热门搜索'), findsOneWidget);
     expect(find.text('晴天'), findsNothing);
     expect(find.text('稻香'), findsNothing);
-    expect(find.textContaining('热门搜索已关闭'), findsOneWidget);
-    expect(find.text('开启'), findsOneWidget);
+    expect(find.textContaining('热门搜索已隐藏'), findsOneWidget);
+    expect(find.text('显示'), findsOneWidget);
     expect(find.text('搜索历史'), findsOneWidget);
     expect(find.text('七里香'), findsOneWidget);
     expect(find.text('猜你想搜'), findsOneWidget);
     expect(find.text('周杰伦'), findsOneWidget);
   });
 
-  testWidgets('只有一个开关按钮: 「开启」/「关闭」直接改设置, 不再有重复的 ❌', (tester) async {
+  testWidgets('只有一个开关按钮: 「显示」/「隐藏」直接改设置, 不再有重复的 ❌', (tester) async {
     AppSettings.instance.showHotSearch = false;
     await tester.pumpWidget(host(landing));
     expect(find.byIcon(Icons.close), findsNothing, reason: '右侧 ❌ 与开关功能重复, 已删除');
-    await tester.tap(find.text('开启'));
+    await tester.tap(find.text('显示'));
     await tester.pumpAndSettle();
     expect(AppSettings.instance.showHotSearch, isTrue);
     expect(find.text('晴天'), findsOneWidget);
 
-    // 关闭 = 收起内容 + 记住(落盘), 一个按钮完成
-    await tester.tap(find.text('关闭'));
+    // 隐藏 = 收起内容 + 记住(落盘), 一个按钮完成
+    await tester.tap(find.text('隐藏'));
     await tester.pumpAndSettle();
     expect(AppSettings.instance.showHotSearch, isFalse);
     expect(find.text('晴天'), findsNothing);
-    expect(find.textContaining('热门搜索已关闭'), findsOneWidget);
+    expect(find.textContaining('热门搜索已隐藏'), findsOneWidget);
   });
 
-  testWidgets('隐藏后无历史无猜你想搜时显示占位提示; 打开开关后立即出现', (tester) async {
+  testWidgets('隐藏后无历史无猜你想搜时显示占位提示; 点「显示」后立即出现', (tester) async {
     AppSettings.instance.showHotSearch = false;
     await tester.pumpWidget(
       host(
@@ -87,13 +87,13 @@ void main() {
         ),
       ),
     );
-    // 空历史 + 无推荐 + 热词关闭: 仍是「栏目 + 关闭提示」, 不再有设置页文案
+    // 空历史 + 无推荐 + 热词隐藏: 仍是「栏目 + 已隐藏提示」, 不再有设置页文案
     expect(find.text('热门搜索'), findsOneWidget);
-    expect(find.textContaining('热门搜索已关闭'), findsOneWidget);
+    expect(find.textContaining('热门搜索已隐藏'), findsOneWidget);
     expect(find.textContaining('显示热搜建议'), findsNothing);
 
-    // 页内按钮开启: notifyListeners 驱动重建, build 内读取最新值
-    await tester.tap(find.text('开启'));
+    // 页内按钮显示: notifyListeners 驱动重建, build 内读取最新值
+    await tester.tap(find.text('显示'));
     await tester.pumpAndSettle();
     expect(find.text('热门搜索'), findsOneWidget);
     expect(find.text('晴天'), findsOneWidget);

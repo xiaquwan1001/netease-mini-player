@@ -86,7 +86,7 @@ class SheetHeader extends StatelessWidget {
           if (onClose != null)
             IconButton(
               icon: const Icon(Icons.close),
-              tooltip: tr('关闭'),
+              tooltip: tr('关闭弹层'),
               onPressed: onClose,
             ),
           if (onClose == null) const SizedBox(width: 12),

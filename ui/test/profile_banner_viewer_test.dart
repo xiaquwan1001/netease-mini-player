@@ -36,7 +36,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byTooltip('保存原图'), findsOneWidget);
-    expect(find.byTooltip('关闭'), findsOneWidget);
+    expect(find.byTooltip('关闭图片'), findsOneWidget);
   });
 
   testWidgets('保存原图: 取的是不带 param 的原图字节', (tester) async {

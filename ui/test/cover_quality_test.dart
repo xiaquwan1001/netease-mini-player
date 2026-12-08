@@ -396,7 +396,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('1/2'), findsOneWidget);
-      await tester.tap(find.byTooltip('关闭'));
+      await tester.tap(find.byTooltip('关闭图片'));
       await tester.pumpAndSettle();
       expect(find.byTooltip('保存原图'), findsNothing);
     });

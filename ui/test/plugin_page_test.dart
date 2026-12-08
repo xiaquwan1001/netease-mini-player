@@ -497,7 +497,7 @@ void main() {
 
     await tester.tap(_masterTile());
     await tester.pumpAndSettle();
-    expect(find.text('打开插件宿主?'), findsOneWidget);
+    expect(find.text('启用插件宿主?'), findsOneWidget);
     expect(find.textContaining('会真的执行它们'), findsOneWidget);
 
     await tester.tap(find.text('取消'));
@@ -506,12 +506,12 @@ void main() {
 
     await tester.tap(_masterTile());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('打开'));
+    await tester.tap(find.text('启用'));
     await tester.pumpAndSettle();
 
     expect(_fake.calls, ['setEnabled(true)']);
     expect(tester.widget<SwitchListTile>(_masterTile()).value, isTrue);
-    expect(find.text('插件宿主已打开'), findsOneWidget);
+    expect(find.text('插件宿主已启用'), findsOneWidget);
   });
 
   testWidgets('重扫: 在飞时换行内 spinner 且按钮消失(不可重复点)', (tester) async {

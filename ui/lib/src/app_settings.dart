@@ -685,7 +685,11 @@ class AppSettings extends ChangeNotifier {
   /// settings.json 结构版本(用于一次性迁移旧默认值)。
   static final int settingsSchemaVersion = 2;
 
-  static final lyricSourceOptions = <String, String>{
+  /// 逐字歌词来源的选项文字(键 = 稳定的偏好值)。
+  ///
+  /// 必须是 getter 而不是 `static final`: 值里的 `tr()` 要按**访问时**的语言取表,
+  /// 写成 `static final` 会在首次访问时把当时的语言永久钉死(切到英文后不重启不生效)。
+  static Map<String, String> get lyricSourceOptions => <String, String>{
     'amll': tr('AMLL 优先'),
     'auto': tr('自动择优'),
     'netease': tr('网易云优先'),
@@ -706,7 +710,8 @@ class AppSettings extends ChangeNotifier {
     -14.0: tr('-14 LUFS(响亮)'),
   };
 
-  static final fadeOptions = <int, String>{
+  /// 淡入淡出时长的选项文字, 同理用 getter 让 `tr('关闭')` 跟着当前语言走。
+  static Map<int, String> get fadeOptions => <int, String>{
     0: tr('关闭'),
     200: '200 ms',
     500: '500 ms',

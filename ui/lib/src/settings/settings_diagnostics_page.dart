@@ -238,7 +238,7 @@ class _OneClickDiagTileState extends State<_OneClickDiagTile> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(tr('关闭')),
+            child: Text(tr('知道了')),
           ),
           FilledButton(
             onPressed: () async {
@@ -611,9 +611,8 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
     final settings = AppSettings.instance;
     final theme = Theme.of(context);
     final keepDays = settings.dailyCacheDays;
-    final keepLabel = keepDays <= 0
-        ? tr('关闭')
-        : trArgs('最近 {0} 天', <Object?>[keepDays]);
+    // keepDays=0 是「不落盘」: 拼「删除早于{0}的记录」会得到「删除早于关闭的记录」这种别扭句,
+    // 所以整句换成「不自动清理」口径(两分支都要带上 {0} = 上次清理结果)。
     return Column(
       children: [
         ListTile(
@@ -657,10 +656,12 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
               : const Icon(Icons.cleaning_services_outlined),
           title: Text(tr('清理过期缓存')),
           subtitle: Text(
-            trArgs('删除早于{0}的记录(今天的不会删)\n{1}', <Object?>[
-              keepLabel,
-              _cleanupLabel,
-            ]),
+            keepDays <= 0
+                ? trArgs('不自动清理旧记录(今天的也不会删)\n{0}', <Object?>[_cleanupLabel])
+                : trArgs('删除早于{0}的记录(今天的不会删)\n{1}', <Object?>[
+                    trArgs('最近 {0} 天', <Object?>[keepDays]),
+                    _cleanupLabel,
+                  ]),
           ),
           isThreeLine: true,
           onTap: _cleaning ? null : _cleanup,

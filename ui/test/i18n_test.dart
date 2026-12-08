@@ -4,6 +4,7 @@
 // 覆盖率（每个中文键都有英文）在 i18n_coverage_test.dart 里机械守着。
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/i18n/i18n.dart';
 
 void main() {
@@ -78,6 +79,18 @@ void main() {
   test('同一条文案在中文侧不需要进英文表也不出错', () {
     I18n.configure(AppLanguage.zh.id);
     expect(trArgs('共 {0} 首', [1]), '共 1 首');
+  });
+
+  // 回归: 两个选项表曾是 `static final` 且值里调 tr(), 首次访问就把当时语言钉死 ——
+  // 应用内切到英文后下拉文字不再跟随(2026-12-08 CLOSE-KEY-SPLIT §6a)。
+  test('设置项选项文字跟着语言切，不是首次访问就钉死', () {
+    I18n.debugSetLanguage('zh');
+    expect(AppSettings.fadeOptions[0], '关闭');
+    expect(AppSettings.lyricSourceOptions['amll'], 'AMLL 优先');
+
+    I18n.debugSetLanguage('en');
+    expect(AppSettings.fadeOptions[0], 'Off');
+    expect(AppSettings.lyricSourceOptions['amll'], 'Prefer AMLL');
   });
 
   group('resolveWith: 语言判定的纯函数口径', () {
