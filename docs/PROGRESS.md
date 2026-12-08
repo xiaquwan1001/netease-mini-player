@@ -17,6 +17,12 @@
 > `local_audio_intent_test`（清单断言 + 意图解析 + 起播参数）6 passed · `tools/build-android.sh release` 出包 ·
 > 两份 YAML `safe_load` OK。**真机待验**：厂商文件管理器 `content://`、系统「默认应用」列表、大文件 flac/m4a、
 > 后台/锁屏打开。
+> **发版结果(2026-12-08)**: 提交 `664c3b7`(fix) + `c395317`(feat) + `9016e98`(chore(release)), tag `v0.48.2`, 双推
+> GitHub/USTC; GitHub **CI success** · **Release success**(2026-12-08T11:45:07Z, 8 资产 + SHA256SUMS) ——
+> 中途撞过一次 Maven Central 429(`repo.maven.apache.org` 对 `kotlin-stdlib` / `io.flutter:arm64_v8a_release`
+> 限流, 12 条同因), `gh run rerun --failed` 后绿, 与本版改动无关。**产物层验收**: 发布运行自己的
+> `Verify APK versionCode (ABI offset)` 步骤打印 **versionCode=2124**(≥2000) ⇒ 0.47.x 官方包(120/121)与本地
+> split 包(2120)都能升到 2124; `releases/latest` 已翻到 **v0.48.2**。
 >
 > 上一版 **v0.48.1(2026-12-08 已发)**(patch: 英文界面实测收口 + 稳定性/CI 去重) —— 起因是拿**真产物**验收
 > v0.48.0 的英文界面（方法：`vscreen exec geom-ci`（裸 X，无 WM）+ `LANG=C.UTF-8` 启动 + `ffmpeg x11grab` 截图；
