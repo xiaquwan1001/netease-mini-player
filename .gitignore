@@ -1,6 +1,6 @@
 target/
-core/target/
-ui/build/
+core/target
+ui/build
 ui/.dart_tool/
 ui/android/.gradle/
 ui/linux/flutter/ephemeral/
@@ -35,3 +35,6 @@ tools/diag-worker/*.secret
 
 # Python 缓存(tools/*.py 会用: gen-icon.py 等)
 __pycache__/
+
+# 本地构建/测试日志(tools/build-*.sh 的 tee 输出)
+logs/

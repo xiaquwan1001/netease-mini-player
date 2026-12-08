@@ -16,6 +16,8 @@
 #   printf 'storeFile=%s/release.keystore\nstorePassword=%s\nkeyAlias=mykey\nkeyPassword=%s\n' "$HOME" "$SP" "$KP" > ui/android/key.properties
 # 缺 key.properties 时 Gradle 会回落到 debug 签名(产物不能当发布包, workflow 里有自检)。
 set -euo pipefail
+# 维护期（2026-12-03 起）本地打包默认不做：APK 取 CI（gh release download -D dist/ --pattern '*.apk'），
+# 只验代码就用 `tools/ci-gates.sh verify`（含 Android JVM 单测与 lint）。
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 source tools/env.sh
