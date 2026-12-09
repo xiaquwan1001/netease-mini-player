@@ -72,7 +72,7 @@ pub async fn playlists_by_category(
     limit: u32,
     offset: u32,
 ) -> Result<Vec<Playlist>, FfiError> {
-    let provider = with_provider(Capability::Playlist)?;
+    let provider = route_target(Capability::Playlist)?;
     let list = provider
         .playlists_by_category(&cat, limit, offset)
         .await
@@ -82,7 +82,7 @@ pub async fn playlists_by_category(
 
 /// 精品歌单(编辑精选)
 pub async fn high_quality_playlists(cat: String, limit: u32) -> Result<Vec<Playlist>, FfiError> {
-    let provider = with_provider(Capability::Playlist)?;
+    let provider = route_target(Capability::Playlist)?;
     let list = provider
         .high_quality_playlists(&cat, limit)
         .await
@@ -120,7 +120,7 @@ pub async fn new_albums(limit: u32, offset: u32) -> Result<Vec<AlbumItem>, FfiEr
 
 /// 相似歌曲
 pub async fn similar_songs(song_id: u64, limit: u32) -> Result<Vec<SongDto>, FfiError> {
-    let provider = with_provider(Capability::Similar)?;
+    let provider = route_target(Capability::Similar)?;
     let list = provider
         .similar_songs(song_id, limit)
         .await
@@ -130,7 +130,7 @@ pub async fn similar_songs(song_id: u64, limit: u32) -> Result<Vec<SongDto>, Ffi
 
 /// 相似歌单
 pub async fn similar_playlists(song_id: u64, limit: u32) -> Result<Vec<Playlist>, FfiError> {
-    let provider = with_provider(Capability::Similar)?;
+    let provider = route_target(Capability::Similar)?;
     let list = provider
         .similar_playlists(song_id, limit)
         .await

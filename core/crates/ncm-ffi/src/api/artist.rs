@@ -40,7 +40,7 @@ pub struct ArtistDetailDto {
 
 /// 歌手详情(头像/简介/热门歌曲/专辑)
 pub async fn artist_detail(artist_id: u64) -> Result<ArtistDetailDto, FfiError> {
-    let provider = with_provider(Capability::Artist)?;
+    let provider = route_target(Capability::Artist)?;
     let a = provider
         .artist_detail(artist_id)
         .await
@@ -109,7 +109,7 @@ pub async fn artist_songs_page(
     offset: u32,
     limit: u32,
 ) -> Result<ArtistSongPageDto, FfiError> {
-    let provider = with_provider(Capability::Artist)?;
+    let provider = route_target(Capability::Artist)?;
     let page = provider
         .artist_songs_page(artist_id, offset, limit)
         .await
@@ -132,7 +132,7 @@ pub async fn artist_albums_page(
     offset: u32,
     limit: u32,
 ) -> Result<ArtistAlbumPageDto, FfiError> {
-    let provider = with_provider(Capability::Artist)?;
+    let provider = route_target(Capability::Artist)?;
     let page = provider
         .artist_albums_page(artist_id, offset, limit)
         .await
@@ -149,7 +149,7 @@ pub async fn artist_mvs_page(
     offset: u32,
     limit: u32,
 ) -> Result<ArtistMvPageDto, FfiError> {
-    let provider = with_provider(Capability::Artist)?;
+    let provider = route_target(Capability::Artist)?;
     let page = provider
         .artist_mvs_page(artist_id, offset, limit)
         .await
@@ -173,7 +173,7 @@ pub async fn artist_mvs_page(
 
 /// MV 详情(mv_detail)
 pub async fn mv_detail(mv_id: u64) -> Result<MvDetailDto, FfiError> {
-    let provider = with_provider(Capability::Artist)?;
+    let provider = route_target(Capability::Artist)?;
     let d = provider.mv_detail(mv_id).await.map_err(FfiError::from)?;
     Ok(MvDetailDto {
         id: d.id,
@@ -191,7 +191,7 @@ pub async fn mv_detail(mv_id: u64) -> Result<MvDetailDto, FfiError> {
 
 /// MV 播放链接(mv_url, r=清晰度档位, 0 表示请求最高)
 pub async fn mv_url(mv_id: u64, r: u32) -> Result<MvUrlDto, FfiError> {
-    let provider = with_provider(Capability::Artist)?;
+    let provider = route_target(Capability::Artist)?;
     let u = provider.mv_url(mv_id, r).await.map_err(FfiError::from)?;
     Ok(MvUrlDto {
         url: u.url,
@@ -207,13 +207,13 @@ pub async fn mv_url(mv_id: u64, r: u32) -> Result<MvUrlDto, FfiError> {
 /// 无权限才上抛 [`FfiError`] —— 调用方按 kind 决定是否重试/隐藏入口.
 /// 与 mv_detail/mv_url 同属 MV 能力面, 能力声明沿用 [`Capability::Artist`].
 pub async fn song_mv_id(track_id: u64) -> Result<Option<u64>, FfiError> {
-    let provider = with_provider(Capability::Artist)?;
+    let provider = route_target(Capability::Artist)?;
     provider.song_mv_id(track_id).await.map_err(FfiError::from)
 }
 
 /// 关注/取消关注歌手(需要登录). 返回 true 表示接口接受.
 pub async fn artist_sub_toggle(artist_id: u64, sub: bool) -> Result<bool, FfiError> {
-    let provider = with_provider(Capability::Artist)?;
+    let provider = route_target(Capability::Artist)?;
     provider
         .toggle_artist_sub(artist_id, sub)
         .await

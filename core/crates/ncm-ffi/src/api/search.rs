@@ -121,7 +121,7 @@ pub async fn search_suggest(keywords: String) -> Result<Vec<SuggestItem>, FfiErr
 }
 
 fn history_store() -> Result<ncm_service::HistoryStore, FfiError> {
-    ncm_service::HistoryStore::open(data_dir()?).map_err(FfiError::from)
+    handles()?.history_store()
 }
 
 /// 搜索历史(最近在前)
@@ -168,7 +168,7 @@ pub async fn recent_songs(limit: u32) -> Result<Vec<SongDto>, FfiError> {
         guard.session.is_logged_in()
     };
     if logged_in {
-        if let Ok(provider) = with_provider(Capability::Recent) {
+        if let Ok(provider) = route_target(Capability::Recent) {
             if let Ok(list) = provider.recent_songs(limit).await {
                 if !list.is_empty() {
                     return Ok(list.into_iter().map(song_dto).collect());

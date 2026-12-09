@@ -23,7 +23,7 @@ use crate::caps::{
 use crate::error::ProviderResult;
 use crate::params::BoxFuture;
 use ncm_domain::Song;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 /// 音源 provider: 身份 + 能力声明 + 13 个能力域(`caps`)的超 trait 组合。
 pub trait Provider:
@@ -105,8 +105,18 @@ pub trait Provider:
             let details = self.songs_detail(&joined).await?;
             // 详情接口不保证按请求顺序返回(还可能缺曲): 按 wanted 的顺序还原,
             // 对不上的条数就是本页的 `missing`.
-            let mut by_id: HashMap<u64, Song> = details.into_iter().map(|s| (s.id.0, s)).collect();
-            let songs: Vec<Song> = wanted.iter().filter_map(|id| by_id.remove(id)).collect();
+            //
+            // 同一 id 在 id 序列里出现多次时(脏 trackIds, 现网几乎不可能)**每处都要给一条** ——
+            // 旧的全量路径会回重复曲。一张 `id -> Song` 表办不到(第二次取值时表里已经空了,
+            // 第二条会被错记成缺曲), 所以按 id 存一个队列, 每次 `pop_front` 一条。
+            let mut by_id: HashMap<u64, VecDeque<Song>> = HashMap::new();
+            for s in details {
+                by_id.entry(s.id.0).or_default().push_back(s);
+            }
+            let songs: Vec<Song> = wanted
+                .iter()
+                .filter_map(|id| by_id.get_mut(id).and_then(VecDeque::pop_front))
+                .collect();
             let missing = u32::try_from(wanted.len() - songs.len()).unwrap_or(u32::MAX);
             Ok(SongPage {
                 songs,
@@ -138,6 +148,11 @@ pub trait Provider:
 
     /// "我喜欢的音乐"的一页(展示序); 顺序真相来自
     /// [`PlaylistReadProvider::liked_song_ids_ordered`](最新收藏在前)。
+    ///
+    /// 回落规则只有一条: 有序 id 是**空集**时退回 [`PlaylistReadProvider::liked_ids`]
+    /// 的 likelist 顺序(老 provider / 匿名会话给不出 `trackIds[].at`)。有序序列的
+    /// **错误原样上抛** —— 以前 FFI 自己重写这段时把网络错误也当空集吞掉, 真实错因会被
+    /// likelist 的结果或它的错误盖住(PLAN §8 F1/F3)。
     fn liked_songs_page(
         &self,
         offset: u32,
@@ -146,6 +161,11 @@ pub trait Provider:
     ) -> BoxFuture<'_, ProviderResult<SongPage>> {
         Box::pin(async move {
             let ids = self.liked_song_ids_ordered().await?;
+            let ids = if ids.is_empty() {
+                self.liked_ids().await?.into_iter().map(|t| t.0).collect()
+            } else {
+                ids
+            };
             self.song_page_from_ids(ids, offset, limit, descending)
                 .await
         })

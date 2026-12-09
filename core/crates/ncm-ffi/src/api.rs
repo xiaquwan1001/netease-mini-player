@@ -37,8 +37,6 @@ use ncm_service::Core;
 ///
 /// 现在三者是同一个 `Arc` 一起发布(见 [`init`]), 不存在"半套"状态。
 struct Inited {
-    /// 实际生效的数据目录: 所有 FFI 侧落盘(缓存/历史/响度/TTML/设置)都在它下面。
-    dir: std::path::PathBuf,
     core: Mutex<Core>,
     /// 插件宿主的共享句柄(与 `core` 里那份是**同一个** `Arc`).
     ///
@@ -46,6 +44,55 @@ struct Inited {
     /// QuickJS(单插件装载预算 8s), 持 `Core` 锁做这些会让所有其它域的 FFI 排队(隔离二期切片 A).
     /// 锁序纪律: 允许 `Core -> 插件句柄`, **禁止**反过来.
     plugin: ncm_service::PluginHostHandle,
+    /// 本地状态句柄(音频缓存/响度/历史) + **实际生效的数据目录**:
+    /// 所有 FFI 侧落盘(缓存/历史/响度/TTML/设置)都在它下面。目录只在这里存一份。
+    handles: Handles,
+}
+
+impl Inited {
+    /// 实际生效的数据目录(唯一来源 = [`Handles`] 持有的那个).
+    fn dir(&self) -> &Path {
+        &self.handles.dir
+    }
+}
+
+/// 本地状态句柄: 音频缓存 / 响度库 / 搜索历史 —— 三者的根目录都是同一个 data_dir。
+///
+/// 以前三个域的 helper 各自用 `data_dir()` 隐式取目录(`playback.rs` 的 `audio_cache()` /
+/// `loudness_store()`、`search.rs` 的 `history_store()`), 调用点又各自 `data_dir()?.join(..)` ——
+/// 同一个事实在 6 处被重新推导(`audit/d-backend.md` §2 C6)。现在目录只在 `init()` 发布
+/// [`Inited`] 时取一次, 句柄自己知道该开在哪: 所有 "open 一个本地状态" 都过这里。
+///
+/// 只持目录不持打开的句柄: `AudioCache`/`HistoryStore` 的 `open` 会 `create_dir_all`,
+/// 保留它在调用点返回 `io::Result` 的原样(行为零变化, 不把 IO 错误提前到 `init()`)。
+struct Handles {
+    dir: std::path::PathBuf,
+}
+
+impl Handles {
+    fn new(dir: std::path::PathBuf) -> Self {
+        Self { dir }
+    }
+
+    /// 音频缓存(`<data_dir>/audio`)
+    fn audio_cache(&self) -> Result<ncm_service::cache::AudioCache, FfiError> {
+        ncm_service::cache::AudioCache::open(&self.dir.join("audio")).map_err(FfiError::from)
+    }
+
+    /// 音频缓存目录本身(响度测量/目录回归用例要路径而不是句柄)
+    fn audio_dir(&self) -> std::path::PathBuf {
+        self.dir.join("audio")
+    }
+
+    /// 响度库(`<data_dir>/loudness.json`)
+    fn loudness_store(&self) -> ncm_service::LoudnessStore {
+        ncm_service::LoudnessStore::open(&self.dir)
+    }
+
+    /// 搜索历史(`<data_dir>/history.json`)
+    fn history_store(&self) -> Result<ncm_service::HistoryStore, FfiError> {
+        ncm_service::HistoryStore::open(&self.dir).map_err(FfiError::from)
+    }
 }
 
 static INITED: OnceLock<std::sync::Arc<Inited>> = OnceLock::new();
@@ -75,7 +122,7 @@ fn inited_or_open(dir: &str) -> Result<&'static std::sync::Arc<Inited>, FfiError
     let core = Core::open(Path::new(dir)).map_err(FfiError::from)?;
     let plugin = core.plugin_host_handle();
     let published = INITED.set(std::sync::Arc::new(Inited {
-        dir: Path::new(dir).to_path_buf(),
+        handles: Handles::new(Path::new(dir).to_path_buf()),
         core: Mutex::new(core),
         plugin,
     }));
@@ -190,7 +237,12 @@ fn plugin_host() -> Result<ncm_service::PluginHostHandle, FfiError> {
 
 /// 实际生效的数据目录(未初始化 ⇒ 与 `core()` 同一个错误口径).
 fn data_dir() -> Result<&'static Path, FfiError> {
-    Ok(&inited()?.dir)
+    Ok(inited()?.dir())
+}
+
+/// 本地状态句柄(音频缓存/响度/历史), 目录已在 `init()` 时取定 —— 不再每次自己拼路径.
+fn handles() -> Result<&'static Handles, FfiError> {
+    Ok(&inited()?.handles)
 }
 
 /// D5: 纯 provider 转发型 FFI 封装统一 helper。
@@ -253,17 +305,17 @@ pub fn data_dir_default() -> String {
 pub fn init(data_dir: Option<String>) -> Result<InitInfo, FfiError> {
     let requested = data_dir.unwrap_or_else(data_dir_default);
     let inited = inited_or_open(&requested)?;
-    if inited.dir.as_path() != Path::new(&requested) {
+    if inited.dir() != Path::new(&requested) {
         // 已经初始化过且这次传了别的目录: 以**生效中**的目录为准(见 `Inited` 的注释),
         // 但要把不一致说出来 —— 静默沿用会让"Dart 用 dir2、Rust 用 dir1"再次变成隐形缺陷。
         eprintln!(
             "[ncm-ffi] init(dataDir={requested}) 与已生效的 {} 不一致: 沿用已生效的目录",
-            inited.dir.display()
+            inited.dir().display()
         );
     }
     let guard = inited.core.lock().map_err(FfiError::from)?;
     Ok(InitInfo {
-        data_dir: inited.dir.to_string_lossy().into_owned(),
+        data_dir: inited.dir().to_string_lossy().into_owned(),
         device_id: guard.session.device_id.clone(),
         logged_in: guard.session.is_logged_in(),
         vip: guard
@@ -407,17 +459,32 @@ pub fn ping(name: String) -> String {
 /// 本次调用该用哪个 provider 的**目标选择**: 判定归 `ncm_service::plugins::route`
 /// (`Core::route_decision`), 这里只把判定结果翻成 `Arc`, 不自己挑人。
 ///
-/// 只选目标、不负责回落 —— 需要"插件失败回落内置"的调用点用 [`routed_call`]
-/// (单个 provider 方法调用的标准形态), 多步拼装(如 `search_all` 的 DTO 转换)也用
-/// [`routed_call`] 包住那一次调用即可。这里保留下来的直连形态只用于"取到 provider
-/// 之后还要做别的事"的少数调用点, 它们因此拿到的是路由判定后的目标(插件命中即插件)。
-fn with_provider(cap: Capability) -> Result<std::sync::Arc<dyn ncm_provider::Provider>, FfiError> {
-    let guard = core()?.lock().map_err(FfiError::from)?;
-    let decision = guard.route_decision(cap);
-    decision
-        .plugin
-        .or(decision.builtin)
-        .ok_or_else(|| FfiError::unsupported(format!("no provider supports {}", cap.as_str())))
+/// **选择上插件优先、失败不回落**: 命中插件就用插件, 没有插件才用内置, 两者都没有 ⇒
+/// `unsupported`。取到之后插件自己失败(超时/脚本错/协议错)**不会被这里改走内置** ——
+/// 本函数没有第二档。
+///
+/// 这是与 [`routed_call`] **两档不同的语义, 禁止合并**:
+/// - [`route_target`]: 只取目标。用于"取到 provider 之后还要做别的事"的调用点
+///   (多步拼装 / DTO 转换 / 逐条调用), 那些地方回落无处安放;
+/// - [`routed_call`]: 一次**路由调用**。单个 provider 方法调用一律用它 —— 插件侧失败
+///   回落内置, 内置自身错误直接上抛。
+///
+/// 两个名字刻意不复用: 45 处调用点看着一样、语义不同, 同名才是最容易误改的地方
+/// (见 `.pi/plans/order-lazy-ia-20261209/audit/d-backend.md` §2 C1)。
+fn route_target(cap: Capability) -> Result<std::sync::Arc<dyn ncm_provider::Provider>, FfiError> {
+    route_target_of(core()?.lock().map_err(FfiError::from)?.route_decision(cap))
+}
+
+/// [`route_target`] 的**纯选择部分**: 不取锁、不碰网络, 单测直接打这里。
+///
+/// 插件优先, 否则内置; 谁都不支持该能力 ⇒ `unsupported`。
+fn route_target_of(
+    decision: ncm_service::RouteDecision,
+) -> Result<std::sync::Arc<dyn ncm_provider::Provider>, FfiError> {
+    let capability = decision.capability;
+    decision.plugin.or(decision.builtin).ok_or_else(|| {
+        FfiError::unsupported(format!("no provider supports {}", capability.as_str()))
+    })
 }
 
 /// 一次**路由调用**: 判定 + 「插件先试、失败回落内置」都由
@@ -459,7 +526,7 @@ fn program_dto(p: ncm_domain::PodcastProgram) -> PodcastProgramDto {
 }
 
 // 域子模块: 每个文件只放一个域的函数与 DTO(mirror), 拆自原 3334 行 api.rs。
-// 子模块靠 use super::*; 拿到上面的共享 helper(FfiError/core/with_provider/
+// 子模块靠 use super::*; 拿到上面的共享 helper(FfiError/core/route_target/
 // song_dto/ffi_forward! 等); pub use 必须保留 —— frb 生成的 wire 代码按
 // crate::api::<fn> 取函数, 少了这行就编译不过。
 //
@@ -482,6 +549,9 @@ pub mod plugin;
 pub mod podcast;
 pub mod radio;
 pub mod recommend;
+#[cfg(test)]
+#[path = "api/route_tests.rs"]
+mod route_tests;
 pub mod search;
 pub mod social;
 

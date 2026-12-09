@@ -80,7 +80,7 @@ pub async fn user_playlists_of(user_id: u64, limit: u32) -> Result<Vec<Playlist>
 
 /// 收藏曲目到指定歌单(需登录)
 pub async fn add_to_playlist(playlist_id: u64, track_id: u64) -> Result<bool, FfiError> {
-    let provider = with_provider(Capability::PlaylistEdit)?;
+    let provider = route_target(Capability::PlaylistEdit)?;
     provider
         .add_to_playlist(playlist_id, ncm_domain::TrackId::new(track_id))
         .await
@@ -128,7 +128,7 @@ pub async fn song_url(
     // T2(2026-11-18): 记下"这条曲子这次按什么音质取的链", 供桌面缓存键
     // (`AudioCache::path_for_level`) 打标 —— 旧键不含音质, 换档会误命中别的码率文件。
     // 走进程内旁路而不是给 `play_track` 加参数: 那个签名是 FFI 导出, 改它要动 codegen。
-    ncm_service::cache::remember_level(track_id, level.as_str());
+    ncm_service::cache::remember_level(&handles()?.audio_dir(), track_id, level.as_str());
     Ok(stream)
 }
 
@@ -270,16 +270,21 @@ fn session_snapshot() -> Result<ncm_domain::Session, FfiError> {
     Ok(core()?.lock().map_err(FfiError::from)?.session.clone())
 }
 
+/// 内置账号 provider(**登录域专用**): 扫码/短信/RPC 这几条链路只走内置实现,
+/// 不参与插件路由(凭据必须落在我们自己的会话里), 因此不走 `route_target`.
+///
+/// 拿到的是 trait object(`Arc<dyn AccountProvider>`)而不是内置实现的具体类型:
+/// 行为不变, 但 service 的实现类型不再钉进 FFI 的可见面(`audit/d-backend.md` §2 E1).
+fn builtin_account() -> Result<std::sync::Arc<dyn ncm_provider::AccountProvider>, FfiError> {
+    Ok(core()?.lock().map_err(FfiError::from)?.builtin_account())
+}
+
 /// 扫码登录 ①(桌面端官方网页登录通道): 申请二维码.
 ///
 /// 桌面端没有 WebView, 也就无法读浏览器里 HttpOnly 的 MUSIC_U; 官方扫码通道把凭据
 /// 放在轮询响应的 Set-Cookie 里, 因此 Linux/Windows 共用这一条实现, 不需要平台代码.
 pub async fn login_qr_create() -> Result<QrLoginKey, FfiError> {
-    let provider = {
-        let guard = core()?.lock().map_err(FfiError::from)?;
-        guard.netease.clone()
-    };
-    use ncm_provider::AccountProvider;
+    let provider = builtin_account()?;
     provider.login_qr_create().await.map_err(FfiError::from)
 }
 
@@ -288,11 +293,7 @@ pub async fn login_qr_check(
     key: String,
     secure_captcha: Option<String>,
 ) -> Result<QrLoginCheck, FfiError> {
-    let provider = {
-        let guard = core()?.lock().map_err(FfiError::from)?;
-        guard.netease.clone()
-    };
-    use ncm_provider::AccountProvider;
+    let provider = builtin_account()?;
     let outcome = provider
         .login_qr_check(&key, secure_captcha.as_deref())
         .await
@@ -396,11 +397,7 @@ pub fn credential_pending_writes() -> Result<Vec<CredentialOpDto>, FfiError> {
 /// 与扫码同一族(网页登录), 不走 App 原生登录族; 命中交互式风控时错误带
 /// `[riskControl]` 前缀(官方 code 8821), UI 应引导改用扫码.
 pub async fn login_sms_send(phone: String, country_code: String) -> Result<SmsCodeSent, FfiError> {
-    let provider = {
-        let guard = core()?.lock().map_err(FfiError::from)?;
-        guard.netease.clone()
-    };
-    use ncm_provider::AccountProvider;
+    let provider = builtin_account()?;
     provider
         .login_sms_send(&phone, &country_code)
         .await
@@ -413,11 +410,7 @@ pub async fn login_sms_verify(
     code: String,
     country_code: String,
 ) -> Result<PhoneLoginResult, FfiError> {
-    let provider = {
-        let guard = core()?.lock().map_err(FfiError::from)?;
-        guard.netease.clone()
-    };
-    use ncm_provider::AccountProvider;
+    let provider = builtin_account()?;
     let outcome = provider
         .login_sms_verify(&phone, &code, &country_code)
         .await

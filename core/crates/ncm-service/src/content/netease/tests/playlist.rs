@@ -189,7 +189,7 @@ fn parse_playlist_reads_subscribed() {
 
 use crate::content::netease::tests::cloud::CountingHttp;
 use ncm_domain::Song;
-use ncm_provider::{LyricProvider, ReadProvider, SongPage};
+use ncm_provider::{LyricProvider, PlaylistReadProvider, ReadProvider, SongPage};
 
 /// 只回放固定曲目详情的 provider: `details` 里没有的 id 就是"上游缺曲".
 struct PageStub {
@@ -460,4 +460,228 @@ async fn songs_detail_takes_500_ids_in_one_request() {
     assert!(songs.is_empty());
     assert_eq!(http.hits(), 1, "500 个 id 必须一次请求装下");
     assert_eq!(http.finish(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// F1/F2/F3: “我喜欢的音乐”一页的默认实现 —— 回落只有一条(空集),
+// 网络错误原样上抛, 重复 id 各给一条且不记缺曲
+// ---------------------------------------------------------------------------
+
+/// “我喜欢的音乐”分页的替身: 有序 id / likelist 两个来源都由用例指定,
+/// 并**各自计数** —— 断言“该调的调了、不该调的没调”比只看结果强。
+struct LikedStub {
+    ordered_ids: Vec<u64>,
+    /// Some ⇒ 有序 id 这一步报错(模拟网络失败)
+    ordered_err: Option<ProviderError>,
+    likelist_ids: Vec<u64>,
+    details: Vec<Song>,
+    ordered_calls: std::sync::atomic::AtomicUsize,
+    likelist_calls: std::sync::atomic::AtomicUsize,
+}
+
+impl LikedStub {
+    fn new(ordered_ids: &[u64], likelist_ids: &[u64], detail_ids: &[u64]) -> Self {
+        Self {
+            ordered_ids: ordered_ids.to_vec(),
+            ordered_err: None,
+            likelist_ids: likelist_ids.to_vec(),
+            details: detail_ids.iter().map(stub_song).collect(),
+            ordered_calls: std::sync::atomic::AtomicUsize::new(0),
+            likelist_calls: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn failing(ordered_ids: &[u64], likelist_ids: &[u64], detail_ids: &[u64]) -> Self {
+        let mut stub = Self::new(ordered_ids, likelist_ids, detail_ids);
+        stub.ordered_err = Some(ProviderError::network("网络断了"));
+        stub
+    }
+
+    fn ordered_calls(&self) -> usize {
+        self.ordered_calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn likelist_calls(&self) -> usize {
+        self.likelist_calls
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+fn stub_song(id: &u64) -> Song {
+    Song {
+        id: TrackId::new(*id),
+        name: format!("歌{id}"),
+        artists: Vec::new(),
+        album: None,
+        duration_ms: 0,
+        fee: None,
+        playable: true,
+    }
+}
+
+impl ReadProvider for LikedStub {
+    fn search<'a>(
+        &'a self,
+        _query: &'a SearchQuery,
+    ) -> BoxFuture<'a, ProviderResult<ncm_domain::SearchPage>> {
+        Box::pin(async { Err(ProviderError::unsupported("stub")) })
+    }
+
+    fn song_url<'a>(
+        &'a self,
+        _req: &'a SongUrlRequest,
+    ) -> BoxFuture<'a, ProviderResult<ncm_domain::StreamUrl>> {
+        Box::pin(async { Err(ProviderError::unsupported("stub")) })
+    }
+
+    fn songs_detail<'a>(&'a self, ids: &'a str) -> BoxFuture<'a, ProviderResult<Vec<Song>>> {
+        let wanted: Vec<u64> = ids
+            .split(',')
+            .filter_map(|s| s.trim().parse::<u64>().ok())
+            .collect();
+        Box::pin(async move {
+            // 上游不保证顺序, 这里再故意反过来
+            Ok(wanted
+                .iter()
+                .rev()
+                .filter_map(|id| self.details.iter().find(|s| s.id.0 == *id).cloned())
+                .collect())
+        })
+    }
+}
+
+impl PlaylistReadProvider for LikedStub {
+    fn liked_ids<'a>(&'a self) -> BoxFuture<'a, ProviderResult<Vec<TrackId>>> {
+        self.likelist_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let ids = self.likelist_ids.clone();
+        Box::pin(async move { Ok(ids.into_iter().map(TrackId::new).collect()) })
+    }
+
+    fn liked_song_ids_ordered(&self) -> BoxFuture<'_, ProviderResult<Vec<u64>>> {
+        self.ordered_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let ids = self.ordered_ids.clone();
+        let err = self.ordered_err.as_ref().map(|e| ProviderError {
+            kind: e.kind,
+            retryable: e.retryable,
+            detail: e.detail.clone(),
+        });
+        Box::pin(async move {
+            if let Some(e) = err {
+                return Err(e);
+            }
+            Ok(ids)
+        })
+    }
+}
+
+impl Provider for LikedStub {
+    fn id(&self) -> &'static str {
+        "liked-stub"
+    }
+    fn name(&self) -> &str {
+        "liked-stub"
+    }
+    fn capabilities(&self) -> &'static [Capability] {
+        &[Capability::Playlist]
+    }
+}
+
+impl LyricProvider for LikedStub {
+    fn lyric<'a>(&'a self, _track: TrackId) -> BoxFuture<'a, ProviderResult<ncm_domain::Lyric>> {
+        Box::pin(async { Err(ProviderError::unsupported("stub")) })
+    }
+}
+
+ncm_provider::impl_default_caps!(
+    LikedStub,
+    RecommendProvider,
+    PlaylistWriteProvider,
+    CommentProvider,
+    AccountProvider,
+    ArtistAlbumProvider,
+    RadioProvider,
+    CommunityProvider,
+    VipProvider,
+    CloudProvider,
+    MessageProvider
+);
+
+/// 有序 id 非空 ⇒ 用它, likelist 一次都不碰。
+#[tokio::test]
+async fn liked_page_uses_ordered_ids_when_present() {
+    let stub = LikedStub::new(&[3, 2, 1], &[9, 9], &[1, 2, 3]);
+    let page = stub
+        .liked_songs_page(0, 10, false)
+        .await
+        .expect("有序 id 有值 ⇒ 直接用");
+    assert_eq!(
+        page.songs.iter().map(|s| s.id.0).collect::<Vec<_>>(),
+        vec![3, 2, 1],
+        "顺序真相 = 有序 id(最新在前)"
+    );
+    assert_eq!(page.total, 3);
+    assert_eq!(page.missing, 0);
+    assert_eq!(stub.ordered_calls(), 1);
+    assert_eq!(stub.likelist_calls(), 0, "有序 id 有值就不该再问 likelist");
+}
+
+/// 有序 id 是**空集** ⇒ 回落 likelist 顺序(老 provider / 匿名会话)。
+#[tokio::test]
+async fn liked_page_falls_back_to_likelist_when_ordered_is_empty() {
+    let stub = LikedStub::new(&[], &[9, 8], &[8, 9]);
+    let page = stub.liked_songs_page(0, 10, false).await.expect("空集回落");
+    assert_eq!(
+        page.songs.iter().map(|s| s.id.0).collect::<Vec<_>>(),
+        vec![9, 8],
+        "空集时顺序真相 = likelist 顺序"
+    );
+    assert_eq!(page.total, 2);
+    assert_eq!(stub.ordered_calls(), 1);
+    assert_eq!(
+        stub.likelist_calls(),
+        1,
+        "空集才回落: likelist 必须被问一次"
+    );
+}
+
+/// **网络错误不被吞**: 有序 id 报错 ⇒ 错误原样上抛, 且不拿 likelist 去盖住它。
+///
+/// 改造前 FFI 把任何 Err 都当空集处理, 于是“网络断了”会变成 likelist 的结果
+/// (或 likelist 的错), 真实错因丢失(PLAN §8 F3)。
+#[tokio::test]
+async fn liked_page_propagates_ordered_network_error() {
+    let stub = LikedStub::failing(&[], &[9, 8], &[8, 9]);
+    let err = match stub.liked_songs_page(0, 10, false).await {
+        Ok(page) => panic!("网络错误必须上抛, 却回了 {} 条", page.songs.len()),
+        Err(e) => e,
+    };
+    assert_eq!(err.kind, ProviderErrorKind::Network);
+    assert_eq!(err.detail, "网络断了", "错误细节原样保留");
+    assert_eq!(
+        stub.likelist_calls(),
+        0,
+        "错误不是空集: 不许回落到 likelist(那会把错因盖掉)"
+    );
+}
+
+/// 重复 id: 每处都给一条(**条数不少**), 且不算缺曲。
+///
+/// 改造前按 `id -> Song` 建表再逐个 remove, 第二次取值时表里已空 ⇒ 第二条被记进
+/// `missing` 且少一条(PLAN §8 F2)。
+#[tokio::test]
+async fn song_page_keeps_duplicate_ids_and_does_not_count_them_missing() {
+    let stub = LikedStub::new(&[], &[], &[5, 7]);
+    let page = stub
+        .song_page_from_ids(vec![5, 5, 7], 0, 10, false)
+        .await
+        .expect("分页不应报错");
+    assert_eq!(
+        page.songs.iter().map(|s| s.id.0).collect::<Vec<_>>(),
+        vec![5, 5, 7],
+        "重复 id 各给一条, 顺序不变"
+    );
+    assert_eq!(page.total, 3, "total 是 id 序列长度(含重复)");
+    assert_eq!(page.missing, 0, "重复 id 不是缺曲");
 }

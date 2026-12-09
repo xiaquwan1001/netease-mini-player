@@ -96,7 +96,7 @@ pub async fn radio_recommend(cate_id: u64) -> Result<Vec<PodcastRadio>, FfiError
 
 /// 电台榜单(kind: hot/new/pay/hours/newcomer/popular/program).
 pub async fn radio_toplist(kind: String) -> Result<RadioToplistDto, FfiError> {
-    let provider = with_provider(Capability::RadioExplore)?;
+    let provider = route_target(Capability::RadioExplore)?;
     let r = provider
         .radio_toplist(&kind)
         .await

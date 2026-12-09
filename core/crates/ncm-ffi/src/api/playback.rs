@@ -152,10 +152,10 @@ pub async fn play_track(
     url: String,
     duration_ms: Option<u64>,
 ) -> Result<PlayerStateDto, FfiError> {
-    let dir = data_dir()?.join("audio");
-    let cache = ncm_service::cache::AudioCache::open(&dir).map_err(FfiError::from)?;
-    // 缓存键带音质: 取链时记过(见 `song_url`), 没记过就退回旧键(向后兼容)
-    let level = ncm_service::cache::level_hint(track_id);
+    let cache = handles()?.audio_cache()?;
+    // 缓存键带音质: 取链时记过(见 `song_url`), 没记过就退回旧键(向后兼容)。
+    // 提示按缓存目录分维度(同名曲目在两个数据目录里不串).
+    let level = ncm_service::cache::level_hint(&handles()?.audio_dir(), track_id);
     let level = level.as_deref();
     if let Some(path) = cache.cached_with_level(track_id, &url, level) {
         // 已缓存直接播: 之前那首还在飞的下载没必要再占带宽(它会按块检查发现代际过期)
@@ -371,8 +371,7 @@ pub fn player_tuning() -> PlaybackTuningDto {
 // ---------------- 音频缓存占用上限 (R5) ----------------
 
 fn audio_cache() -> Result<ncm_service::cache::AudioCache, FfiError> {
-    let dir = data_dir()?.join("audio");
-    ncm_service::cache::AudioCache::open(&dir).map_err(FfiError::from)
+    handles()?.audio_cache()
 }
 
 /// 缓存占用(limit_mb = 0 表示不限制)
@@ -442,7 +441,7 @@ fn loudness_dto(track_id: u64, l: ncm_domain::TrackLoudness, target_lufs: f64) -
 }
 
 fn loudness_store() -> Result<ncm_service::LoudnessStore, FfiError> {
-    Ok(ncm_service::LoudnessStore::open(data_dir()?))
+    Ok(handles()?.loudness_store())
 }
 
 /// 读缓存的响度(没测过就是 None, 播放时按 0 dB 处理)
@@ -463,8 +462,7 @@ pub async fn loudness_measure_cached(
             return Ok(Some(loudness_dto(track_id, *existing, target_lufs)));
         }
     }
-    let dir = data_dir()?.join("audio");
-    let cache = ncm_service::cache::AudioCache::open(&dir).map_err(FfiError::from)?;
+    let cache = handles()?.audio_cache()?;
     let Some(path) = cache.cached_path(track_id) else {
         return Ok(None);
     };

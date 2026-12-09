@@ -29,7 +29,10 @@ pub mod fsutil;
 pub mod history;
 pub mod liked_cache;
 pub mod loudness_store;
-pub mod netease;
+// 旧顶层路径(PLAN R2 的兼容层): 实现已在 `content::netease` / `social`, 这一层只剩
+// `NeteaseProvider` / `thread_id_for` 两个 re-export; 因为唯一的外部消费者(`ncm-ffi`)
+// R3 已改走 [`Core::builtin_account`], 模块本身降为 crate 内可见(对外用 `ncm_service::NeteaseProvider`)。
+pub(crate) mod netease;
 // 插件宿主: 四端同一份实现(2026-11-21 起 Android 走构建期 bindgen,
 // 见 docs/audit/2026-11-21-plugin-android-crosscompile.md)。
 pub mod plugins;
@@ -50,7 +53,7 @@ pub use ttml_source::{
     fetch_ttml, word_lyric_with_fallback, LyricSource, TtmlDoc, WordLyricWithSource,
 };
 
-use ncm_provider::{Capability, ProviderRegistry};
+use ncm_provider::{AccountProvider, Capability, ProviderRegistry};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
@@ -71,7 +74,11 @@ pub struct Core {
     pub store: Arc<IdentityStore>,
     pub session: ncm_domain::Session,
     pub providers: ProviderRegistry,
-    pub netease: Arc<NeteaseProvider>,
+    /// 内置 provider 的具体实现: **crate 内可见**。
+    ///
+    /// 外部不该拿它 —— FFI 的登录域需要"只用内置"的读/写入口, 那是
+    /// [`Core::builtin_account`] 返回的 trait object(`audit/d-backend.md` §2 E1)。
+    pub(crate) netease: Arc<NeteaseProvider>,
     /// 插件宿主: 缺省不扫描, 详见 `plugins::host` 头注释.
     ///
     /// 存**共享句柄**而不是裸 `PluginHost`: 装载/扫描很慢(单插件 8s), 而 `Core` 只有唯一一把锁,
@@ -370,6 +377,17 @@ impl Core {
             plugin,
             builtin: self.providers.first_with(cap),
         }
+    }
+
+    /// 内置 provider 的**账号面**(trait object; 登录域专用).
+    ///
+    /// 登录/扫码/短信/RPC 只走内置实现, **不参与插件路由**(插件也不声明 `Capability::Login`
+    /// 之外的东西, 而凭据落盘必须落在我们自己的会话里), 所以这里不给路由入口、不走
+    /// [`Core::route_decision`]。返回 `Arc<dyn AccountProvider>` 而不是
+    /// `Arc<NeteaseProvider>`: 行为不变, 但 FFI 不必再拿 `Core` 的具体实现类型
+    /// (`audit/d-backend.md` §2 E1 / PLAN R3 第 1 项)。
+    pub fn builtin_account(&self) -> Arc<dyn AccountProvider> {
+        self.netease.clone()
     }
 }
 

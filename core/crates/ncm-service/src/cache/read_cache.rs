@@ -12,7 +12,7 @@
 //!
 //! ## 纪律(测试守着, 别放宽)
 //!
-//! **只缓存与账号无关的只读接口**, 白名单见 [`CACHEABLE_ENDPOINTS`]。
+//! **只缓存与账号无关的只读接口**, 白名单见 [`ENDPOINTS`] 的 `cacheable` 列。
 //! 依赖登录态/凭据的结果(user_*、每日推荐、收藏、私信、喜欢状态、VIP 等)
 //! 绝对不进缓存: 缓存 key 里没有 uid, 一旦缓存就可能在账号切换后把别人的数据
 //! 端给当前用户。即便在白名单内, 会话变化时也会整体清空(`ReadCache::clear`),
@@ -22,7 +22,7 @@
 //! ## 语义
 //!
 //! - TTL 默认 [`DEFAULT_TTL`](300s): 搜索/详情这类数据变化慢, 5 分钟内复用足够;
-//!   内容更稳定的端点(歌词 / 艺人·专辑·MV·播客详情)在 [`ENDPOINT_TTLS`] 里各自声明更长的 TTL。
+//!   内容更稳定的端点(歌词 / 艺人·专辑·MV·播客详情)在 [`ENDPOINTS`] 里各自声明更长的 TTL。
 //! - 容量 [`DEFAULT_CAPACITY`](400 条) + **字节上限** [`DEFAULT_MAX_BYTES`](24MB),
 //!   满了按最近最少使用淘汰; 单条超过 [`DEFAULT_MAX_ENTRY_BYTES`](4MB) 的不入池。
 //! - body 以 `Arc<Value>` 存放与返回: 命中只 `Arc::clone`, 不深拷贝(审计 R1)。
@@ -51,7 +51,7 @@ use ncm_provider::{ProviderError, ProviderResult};
 
 /// 默认 TTL: 300s。
 ///
-/// **未**在 [`ENDPOINT_TTLS`] 里声明的端点一律用它 —— 新增端点不用先想 TTL。
+/// **未**在 [`ENDPOINTS`] 里声明 `ttl` 的端点一律用它 —— 新增端点不用先想 TTL。
 pub const DEFAULT_TTL: Duration = Duration::from_secs(300);
 /// 歌词类端点的 TTL: 6h。
 ///
@@ -63,25 +63,97 @@ pub const LYRIC_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 /// 这些是公开只读数据, 只有简介/曲目数这类字段会变; 榜单/新歌/分类仍然走 300s。
 pub const DETAIL_TTL: Duration = Duration::from_secs(60 * 60);
 
-/// 端点的 TTL 覆盖表(端点名 → TTL)。未列出的端点用 [`DEFAULT_TTL`]。
+/// 端点登记表的**表头**: 一个端点在这里只出现一次, 三件事一起定。
 ///
-/// 只按**端点**分档, 不看参数: 同一个端点的所有 key 共用一个 TTL, 语义与旧实现一致,
-/// 只是把"一刀切 300s"拆成按内容变化率的三档。写后失效([`ReadCache::invalidate`])
-/// 仍然优先于 TTL —— 用户自己刚改过的资源不靠过期时间来兜。
-pub const ENDPOINT_TTLS: &[(&str, Duration)] = &[
-    (endpoint::LYRIC, LYRIC_TTL),
-    (endpoint::LYRIC_NEW, LYRIC_TTL),
-    (endpoint::ARTIST_DETAIL, DETAIL_TTL),
-    (endpoint::ALBUM_DETAIL, DETAIL_TTL),
-    (endpoint::MV_DETAIL, DETAIL_TTL),
-    (endpoint::RADIO_DETAIL, DETAIL_TTL),
+/// 名字进缓存 key([`cache_key`]); `cacheable` = 是否允许结果落池(白名单);
+/// `ttl` = TTL 覆盖(`None` ⇒ 用 [`DEFAULT_TTL`])。三列以前是三张必须手工同步的
+/// 表(32 个 `endpoint::*` 常量 → [`CACHEABLE_ENDPOINTS`] 31 条 → [`ENDPOINT_TTLS`] 6 条),
+/// 新增端点要改 2–4 处、漏一处就静默走默认(2026-12-09 后端审计 D-B4)。
+/// 现在唯一真相是 [`ENDPOINTS`], 另外两列只是它的**派生视图**:
+/// [`cacheable_endpoints`] / [`endpoint_ttls`] / [`is_cacheable`] / [`ttl_for`]。
+pub struct Endpoint {
+    /// 接口名(进缓存 key, 与 `endpoint::*` 常量同源)
+    name: &'static str,
+    /// 是否允许结果落池(**白名单成员**; 理由见 [`ENDPOINTS`] 下方的大段注释)
+    cacheable: bool,
+    /// TTL 覆盖(`None` ⇒ [`DEFAULT_TTL`])。只按**端点**分档, 不看参数:
+    /// 同一个端点的所有 key 共用一个 TTL, 与旧实现一致。写后失效
+    /// ([`ReadCache::invalidate`]) 仍然优先于 TTL —— 用户自己刚改过的资源不靠过期时间兜。
+    ttl: Option<Duration>,
+}
+
+impl Endpoint {
+    const fn new(name: &'static str, cacheable: bool, ttl: Option<Duration>) -> Self {
+        Self {
+            name,
+            cacheable,
+            ttl,
+        }
+    }
+}
+
+/// 全部端点的登记表 —— **本文件唯一需要改的表**。
+///
+/// 成员与取值逐字来自三张旧表(端点集合 / 白名单 / TTL 覆盖), 一行一个端点:
+/// 每行 `Endpoint::new(名字, 是否可缓存, TTL 覆盖)`。顺序不影响语义(查表按名字),
+/// 这里保持"先搜索族、再详情族、再扩容族"的阅读顺序。
+pub const ENDPOINTS: &[Endpoint] = &[
+    // ---- 搜索族(匿名可用, 405 限流的直接来源) ----
+    Endpoint::new(endpoint::CLOUDSEARCH, true, None),
+    Endpoint::new(endpoint::SEARCH_SUGGEST, true, None),
+    Endpoint::new(endpoint::SEARCH_MULTIMATCH, true, None),
+    Endpoint::new(endpoint::SEARCH_HOT, true, None),
+    Endpoint::new(endpoint::SEARCH_HOT_DETAIL, true, None),
+    // ---- 歌单/专辑 ----
+    Endpoint::new(endpoint::PLAYLIST_DETAIL, true, None),
+    Endpoint::new(endpoint::PLAYLIST_TRACK_ALL, true, None),
+    Endpoint::new(endpoint::ALBUM_DETAIL, true, Some(DETAIL_TTL)),
+    // ---- 歌词(内容几乎不变, 6h) ----
+    Endpoint::new(endpoint::LYRIC, true, Some(LYRIC_TTL)),
+    Endpoint::new(endpoint::LYRIC_NEW, true, Some(LYRIC_TTL)),
+    // ---- 曲目详情: **不在白名单**(见该常量的注释), 只借用单飞 ----
+    Endpoint::new(endpoint::SONG_DETAIL, false, None),
+    // ---- R5(2026-11-28): 公开只读端点扩容 ----
+    Endpoint::new(endpoint::ARTIST_SONGS, true, None),
+    Endpoint::new(endpoint::ARTIST_ALBUMS, true, None),
+    Endpoint::new(endpoint::ARTIST_MVS, true, None),
+    Endpoint::new(endpoint::ARTIST_DETAIL, true, Some(DETAIL_TTL)),
+    Endpoint::new(endpoint::ARTIST_TOP_SONG, true, None),
+    Endpoint::new(endpoint::HOT_ARTISTS, true, None),
+    Endpoint::new(endpoint::SIMILAR_ARTISTS, true, None),
+    Endpoint::new(endpoint::MV_DETAIL, true, Some(DETAIL_TTL)),
+    Endpoint::new(endpoint::RADIO_DETAIL, true, Some(DETAIL_TTL)),
+    Endpoint::new(endpoint::RADIO_PROGRAMS, true, None),
+    Endpoint::new(endpoint::RADIO_PROGRAM_DETAIL, true, None),
+    Endpoint::new(endpoint::RADIO_HOT, true, None),
+    Endpoint::new(endpoint::CHARTS, true, None),
+    Endpoint::new(endpoint::TOPLIST_CATALOG, true, None),
+    Endpoint::new(endpoint::NEW_SONGS, true, None),
+    Endpoint::new(endpoint::NEW_ALBUMS, true, None),
+    Endpoint::new(endpoint::NEWEST_ALBUMS, true, None),
+    Endpoint::new(endpoint::TOP_ALBUMS, true, None),
+    Endpoint::new(endpoint::PLAYLIST_CATEGORIES, true, None),
+    Endpoint::new(endpoint::CATEGORY_PLAYLISTS, true, None),
+    Endpoint::new(endpoint::HIGH_QUALITY_PLAYLISTS, true, None),
 ];
+
+/// 允许进缓存的接口名(**派生视图**: [`ENDPOINTS`] 里 `cacheable` 的那些, 顺序同表)。
+pub fn cacheable_endpoints() -> impl Iterator<Item = &'static str> {
+    ENDPOINTS.iter().filter(|e| e.cacheable).map(|e| e.name)
+}
+
+/// 声明了 TTL 覆盖的端点(**派生视图**: [`ENDPOINTS`] 里 `ttl` 非 `None` 的那些)。
+pub fn endpoint_ttls() -> impl Iterator<Item = (&'static str, Duration)> {
+    ENDPOINTS
+        .iter()
+        .filter_map(|e| e.ttl.map(|ttl| (e.name, ttl)))
+}
 
 /// 该端点的 TTL 覆盖(没有覆盖 ⇒ `None`, 调用方回落到缓存实例的默认值)。
 pub fn ttl_for(endpoint: &str) -> Option<Duration> {
-    ENDPOINT_TTLS
+    ENDPOINTS
         .iter()
-        .find_map(|(name, ttl)| (*name == endpoint).then_some(*ttl))
+        .find_map(|e| (e.name == endpoint).then_some(e.ttl).flatten())
 }
 
 /// 从缓存 key 里取端点名: key 的形态是 `接口名` 或 `接口名 \x1f k=v ...`。
@@ -104,7 +176,7 @@ pub const DEFAULT_MAX_BYTES: usize = 24 << 20;
 /// 单条上限: 4MB。超过就不入缓存(宁可每次重取, 也不让一条大 body 把整池挤空)。
 pub const DEFAULT_MAX_ENTRY_BYTES: usize = 4 << 20;
 
-/// 接口名常量. 名字进缓存 key, 必须与 [`CACHEABLE_ENDPOINTS`] 里的字符串一致。
+/// 接口名常量. 名字进缓存 key, 也必须在 [`ENDPOINTS`] 里登记(表里的名字取自这里)。
 pub mod endpoint {
     /// 搜索通用入口(cloudsearch, type 区分单曲/歌手/专辑/歌单/播客/用户)
     pub const CLOUDSEARCH: &str = "cloudsearch";
@@ -204,43 +276,8 @@ pub mod endpoint {
 /// song_like_state / song_detail(body 带按账号算的 privileges) / comment* /
 /// msg_* / vip* / digital_album* / default_search(登录后是「猜你想搜」个性化结果) /
 /// signin* / event*。
-pub const CACHEABLE_ENDPOINTS: &[&str] = &[
-    endpoint::CLOUDSEARCH,
-    endpoint::SEARCH_SUGGEST,
-    endpoint::SEARCH_MULTIMATCH,
-    endpoint::SEARCH_HOT,
-    endpoint::SEARCH_HOT_DETAIL,
-    endpoint::PLAYLIST_DETAIL,
-    endpoint::PLAYLIST_TRACK_ALL,
-    endpoint::ALBUM_DETAIL,
-    endpoint::LYRIC,
-    endpoint::LYRIC_NEW,
-    endpoint::ARTIST_SONGS,
-    endpoint::ARTIST_ALBUMS,
-    endpoint::ARTIST_MVS,
-    endpoint::ARTIST_DETAIL,
-    endpoint::ARTIST_TOP_SONG,
-    endpoint::HOT_ARTISTS,
-    endpoint::SIMILAR_ARTISTS,
-    endpoint::MV_DETAIL,
-    endpoint::RADIO_DETAIL,
-    endpoint::RADIO_PROGRAMS,
-    endpoint::RADIO_PROGRAM_DETAIL,
-    endpoint::RADIO_HOT,
-    endpoint::CHARTS,
-    endpoint::TOPLIST_CATALOG,
-    endpoint::NEW_SONGS,
-    endpoint::NEW_ALBUMS,
-    endpoint::NEWEST_ALBUMS,
-    endpoint::TOP_ALBUMS,
-    endpoint::PLAYLIST_CATEGORIES,
-    endpoint::CATEGORY_PLAYLISTS,
-    endpoint::HIGH_QUALITY_PLAYLISTS,
-];
-
-/// 该接口是否允许缓存(白名单命中)。
 pub fn is_cacheable(endpoint: &str) -> bool {
-    CACHEABLE_ENDPOINTS.contains(&endpoint)
+    ENDPOINTS.iter().any(|e| e.name == endpoint && e.cacheable)
 }
 
 /// key 是否属于该接口。
@@ -425,7 +462,7 @@ impl ReadCache {
         }
     }
 
-    /// 该缓存的**默认** TTL(端点若在 [`ENDPOINT_TTLS`] 里声明了就用它自己的, 见
+    /// 该缓存的**默认** TTL(端点若在 [`ENDPOINTS`] 里声明了 `ttl` 就用它自己的, 见
     /// [`Self::ttl_of`])。
     pub fn ttl(&self) -> Duration {
         self.ttl
@@ -937,7 +974,12 @@ mod tests {
     /// 声明 TTL 的端点必须是可缓存端点: 否则那条声明是死代码(永远走不到)。
     #[test]
     fn endpoint_ttls_only_declare_cacheable_endpoints() {
-        for (name, _) in ENDPOINT_TTLS {
+        for e in ENDPOINTS {
+            if e.ttl.is_some() {
+                assert!(e.cacheable, "{} 不在白名单, TTL 声明无效", e.name);
+            }
+        }
+        for (name, _) in endpoint_ttls() {
             assert!(is_cacheable(name), "{name} 不在白名单, TTL 声明无效");
         }
         assert_eq!(ttl_for(endpoint::LYRIC), Some(LYRIC_TTL));
@@ -948,6 +990,35 @@ mod tests {
         let key = cache_key(endpoint::LYRIC, &[("id", "7".into())]);
         assert_eq!(cache.ttl_of(&key), LYRIC_TTL);
         assert_eq!(cache.ttl_of(endpoint::CHARTS), DEFAULT_TTL);
+    }
+
+    /// 一张表说清三件事: 派生视图(白名单/TTL 覆盖)与表本身必须一致, 且没有重复端点。
+    ///
+    /// 数字是**契约**(D-B4 要求成员与 TTL 逐字不变): 32 个端点 / 31 条白名单 / 6 条 TTL 覆盖。
+    /// 加端点时改表 + 改这里的数字, 不许只改一处。
+    #[test]
+    fn endpoint_table_is_the_single_truth() {
+        assert_eq!(ENDPOINTS.len(), 32, "端点总数变了 ⇒ 记得同步断言");
+        assert_eq!(cacheable_endpoints().count(), 31, "白名单成员数不得变化");
+        assert_eq!(endpoint_ttls().count(), 6, "TTL 覆盖条数不得变化");
+        // 没有重复端点名(重复会让 is_cacheable/ttl_for 的语义取决于表顺序)
+        let mut names: Vec<&str> = ENDPOINTS.iter().map(|e| e.name).collect();
+        let total = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), total, "端点名不得在表里重复");
+        // 两个派生视图与表逐条对得上
+        for e in ENDPOINTS {
+            assert_eq!(
+                is_cacheable(e.name),
+                e.cacheable,
+                "{} 白名单列不一致",
+                e.name
+            );
+            assert_eq!(ttl_for(e.name), e.ttl, "{} TTL 列不一致", e.name);
+        }
+        // 刻意不缓存的对照项: 曲目详情只借单飞, 不落池
+        assert!(!is_cacheable(endpoint::SONG_DETAIL));
     }
 
     #[test]

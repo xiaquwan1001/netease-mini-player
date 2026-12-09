@@ -43,7 +43,7 @@ pub struct FeedPageDto {
 
 /// 关注动态的一页(带游标). 需要"加载更多"的界面用这个.
 pub async fn feed_page(limit: u32, last_time: i64) -> Result<FeedPageDto, FfiError> {
-    let provider = with_provider(Capability::Feed)?;
+    let provider = route_target(Capability::Feed)?;
     let page = provider
         .feed_page(limit, last_time)
         .await
@@ -84,7 +84,7 @@ pub async fn user_events(
     limit: u32,
     last_time: i64,
 ) -> Result<Vec<FeedEventDto>, FfiError> {
-    let provider = with_provider(Capability::Feed)?;
+    let provider = route_target(Capability::Feed)?;
     let list = provider
         .user_events(uid, limit, last_time)
         .await
@@ -126,7 +126,7 @@ pub async fn like_comment(
     comment_id: u64,
     liked: bool,
 ) -> Result<bool, FfiError> {
-    let provider = with_provider(Capability::Comment)?;
+    let provider = route_target(Capability::Comment)?;
     provider
         .like_comment(&thread_id, comment_id, liked)
         .await
@@ -152,7 +152,7 @@ pub async fn reply_comment(
     comment_id: u64,
     content: String,
 ) -> Result<bool, FfiError> {
-    let provider = with_provider(Capability::Comment)?;
+    let provider = route_target(Capability::Comment)?;
     provider
         .reply_comment(&thread_id, comment_id, &content)
         .await
@@ -188,7 +188,7 @@ pub async fn user_followeds(uid: u64, limit: u32, offset: u32) -> Result<Vec<Use
 
 /// 关注/取关某人(需登录)
 pub async fn set_follow(uid: u64, follow: bool) -> Result<bool, FfiError> {
-    let provider = with_provider(Capability::Follow)?;
+    let provider = route_target(Capability::Follow)?;
     provider
         .set_follow(uid, follow)
         .await
@@ -202,7 +202,7 @@ pub async fn recent_albums(limit: u32) -> Result<Vec<AlbumItem>, FfiError> {
 
 /// 最近播放的歌单(需登录)
 pub async fn recent_playlists(limit: u32) -> Result<Vec<Playlist>, FfiError> {
-    let provider = with_provider(Capability::Recent)?;
+    let provider = route_target(Capability::Recent)?;
     let list = provider
         .recent_playlists(limit)
         .await
@@ -226,7 +226,7 @@ pub struct MessageCountsDto {
 
 /// 未读消息计数(需登录)
 pub async fn message_counts() -> Result<MessageCountsDto, FfiError> {
-    let provider = with_provider(Capability::Message)?;
+    let provider = route_target(Capability::Message)?;
     let c = provider.message_counts().await.map_err(FfiError::from)?;
     Ok(MessageCountsDto {
         private: c.private,

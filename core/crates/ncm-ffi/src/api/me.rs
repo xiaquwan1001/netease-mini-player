@@ -17,7 +17,7 @@ pub struct PlayRankEntryDto {
 /// 听歌排行(需登录): period = "all"(总量排行) | "week"(当周排行).
 /// 返回顺序即名次(1 开始由 UI 用下标表达).
 pub async fn play_ranking(period: String) -> Result<Vec<PlayRankEntryDto>, FfiError> {
-    let provider = with_provider(Capability::ListeningRank)?;
+    let provider = route_target(Capability::ListeningRank)?;
     let period = RankingPeriod::parse(&period).unwrap_or_default();
     let list = provider
         .play_ranking(period)
@@ -46,7 +46,7 @@ pub async fn user_play_ranking(
     uid: u64,
     period: String,
 ) -> Result<Vec<PlayRankEntryDto>, FfiError> {
-    let provider = with_provider(Capability::ListeningRank)?;
+    let provider = route_target(Capability::ListeningRank)?;
     let period = RankingPeriod::parse(&period).unwrap_or_default();
     let list = provider
         .play_ranking_of(uid, period)
@@ -79,7 +79,7 @@ pub async fn style_preference() -> Result<Vec<StyleTag>, FfiError> {
 
 /// 某个曲风下的歌曲
 pub async fn style_songs(tag_id: String, limit: u32) -> Result<Vec<SongDto>, FfiError> {
-    let provider = with_provider(Capability::StyleRecommend)?;
+    let provider = route_target(Capability::StyleRecommend)?;
     let list = provider
         .style_songs(&tag_id, limit)
         .await
@@ -147,7 +147,7 @@ pub async fn song_wiki(song_id: u64) -> Result<Vec<WikiFact>, FfiError> {
 
 /// 新歌速递(按地区; area = all|zh|ea|jp|kr)
 pub async fn new_songs_by_area(area: String, limit: u32) -> Result<Vec<SongDto>, FfiError> {
-    let provider = with_provider(Capability::NewRelease)?;
+    let provider = route_target(Capability::NewRelease)?;
     let list = provider
         .new_songs_by_area(&area, limit)
         .await
@@ -229,7 +229,7 @@ pub struct _VipOverview {
 /// 黑胶会员总览: 会员等级/成长值/每日签到(云贝)/任务.
 /// 未登录返回 logged_in=false 的空态; 四个子接口互相独立, 单个失败只让对应字段为 None.
 pub async fn vip_overview() -> Result<VipOverview, FfiError> {
-    let provider = with_provider(Capability::Vip)?;
+    let provider = route_target(Capability::Vip)?;
     let o = provider.vip_overview().await.map_err(FfiError::from)?;
     Ok(o)
 }
@@ -285,7 +285,7 @@ pub async fn user_level() -> Result<UserLevel, FfiError> {
 
 /// 账号勋章墙(需要登录). 全部勋章按服务端分类顺序平铺.
 pub async fn user_medals() -> Result<Vec<UserMedal>, FfiError> {
-    let provider = with_provider(Capability::ProfileDetail)?;
+    let provider = route_target(Capability::ProfileDetail)?;
     let wall = provider.user_medals().await.map_err(FfiError::from)?;
     Ok(wall.medals)
 }

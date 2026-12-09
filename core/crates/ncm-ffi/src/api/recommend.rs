@@ -10,7 +10,7 @@ pub(crate) use super::*;
 
 /// 每日推荐歌曲(原版每日推荐)
 pub async fn daily_recommend_songs() -> Result<Vec<SongDto>, FfiError> {
-    let provider = with_provider(Capability::DailyRecommend)?;
+    let provider = route_target(Capability::DailyRecommend)?;
     let songs = provider
         .daily_recommend_songs()
         .await
@@ -32,7 +32,7 @@ pub async fn heart_mode_songs(
     playlist_id: u64,
     count: u32,
 ) -> Result<Vec<SongDto>, FfiError> {
-    let provider = with_provider(Capability::DailyRecommend)?;
+    let provider = route_target(Capability::DailyRecommend)?;
     let songs = provider
         .intelligence_songs(song_id, playlist_id, count)
         .await
@@ -44,7 +44,7 @@ pub async fn heart_mode_songs(
 
 /// 私人 FM(需登录)
 pub async fn personal_fm(limit: u32) -> Result<Vec<SongDto>, FfiError> {
-    let provider = with_provider(Capability::PersonalFm)?;
+    let provider = route_target(Capability::PersonalFm)?;
     let songs = provider.personal_fm(limit).await.map_err(FfiError::from)?;
     Ok(songs.into_iter().map(song_dto).collect())
 }

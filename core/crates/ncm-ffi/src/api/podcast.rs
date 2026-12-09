@@ -54,7 +54,7 @@ pub async fn podcast_programs(
     limit: u32,
     offset: u32,
 ) -> Result<Vec<PodcastProgramDto>, FfiError> {
-    let provider = with_provider(Capability::Podcast)?;
+    let provider = route_target(Capability::Podcast)?;
     let list = provider
         .podcast_programs(radio_id, limit, offset)
         .await
@@ -70,7 +70,7 @@ pub async fn podcast_programs_ordered(
     offset: u32,
     ascending: bool,
 ) -> Result<Vec<PodcastProgramDto>, FfiError> {
-    let provider = with_provider(Capability::Podcast)?;
+    let provider = route_target(Capability::Podcast)?;
     let list = provider
         .podcast_programs_ordered(radio_id, limit, offset, ascending)
         .await
@@ -80,7 +80,7 @@ pub async fn podcast_programs_ordered(
 
 /// 单个节目详情
 pub async fn podcast_program(program_id: u64) -> Result<PodcastProgramDto, FfiError> {
-    let provider = with_provider(Capability::Podcast)?;
+    let provider = route_target(Capability::Podcast)?;
     let p = provider
         .podcast_program(program_id)
         .await

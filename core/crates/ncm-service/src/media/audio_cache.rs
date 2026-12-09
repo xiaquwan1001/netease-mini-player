@@ -395,30 +395,37 @@ fn now_unix() -> u64 {
 /// 为什么用旁路而不是加参数: `play_track` 是 FFI 导出, 签名变更要动 codegen
 /// (另一车道正在改 FFI), 而缓存键只需要"最近一次这条曲子按什么音质取的链"。
 /// 容量有上限, 超出直接清空 —— 这只是一条提示, 丢了就退回旧键, 不影响正确性。
-pub fn remember_level(track_id: u64, level: &str) {
+///
+/// `cache_dir` 是**音频缓存目录**(`<data_dir>/audio`): 提示按目录分开存。以前是进程级
+/// `track -> 音质` 一张表, 而缓存键(`AudioCache::path_for_level`)是目录级的 —— 多实例/
+/// 多用例共存时后写的那份会给别的目录的缓存键打错标。行为不变(单目录进程看到的就是
+/// 同一张表), 只是多一个维度; 键就是 `AudioCache` 自己的 `dir`(`cached_path` 直接用 `self.dir` 查)。
+pub fn remember_level(cache_dir: &Path, track_id: u64, level: &str) {
     let map = level_hints();
-    if let Ok(mut map) = map.lock() {
-        if map.len() >= LEVEL_HINT_CAPACITY {
-            map.clear();
+    if let Ok(mut all) = map.lock() {
+        let per_dir = all.entry(cache_dir.to_path_buf()).or_default();
+        if per_dir.len() >= LEVEL_HINT_CAPACITY {
+            per_dir.clear();
         }
-        map.insert(track_id, level.to_string());
+        per_dir.insert(track_id, level.to_string());
     }
 }
 
-/// 取这条曲子最近一次取链用的音质(没有记录 ⇒ None, 缓存键退回旧格式)
-pub fn level_hint(track_id: u64) -> Option<String> {
+/// 取这条曲子最近一次取链用的音质(没有记录 ⇒ None, 缓存键退回旧格式)。
+///
+/// `cache_dir` 同 [`remember_level`]: 只查这个音频缓存目录记下的那条。
+pub fn level_hint(cache_dir: &Path, track_id: u64) -> Option<String> {
     level_hints()
         .lock()
         .ok()
-        .and_then(|m| m.get(&track_id).cloned())
+        .and_then(|all| all.get(cache_dir).and_then(|m| m.get(&track_id).cloned()))
 }
 
 const LEVEL_HINT_CAPACITY: usize = 512;
 
-fn level_hints() -> &'static std::sync::Mutex<std::collections::HashMap<u64, String>> {
-    static HINTS: OnceLock<std::sync::Mutex<std::collections::HashMap<u64, String>>> =
-        OnceLock::new();
-    HINTS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+fn level_hints() -> &'static Mutex<HashMap<PathBuf, HashMap<u64, String>>> {
+    static HINTS: OnceLock<Mutex<HashMap<PathBuf, HashMap<u64, String>>>> = OnceLock::new();
+    HINTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 impl AudioCache {
@@ -1137,7 +1144,7 @@ impl AudioCache {
     /// (2026-11-28 缓存审计 C11)。候选顺序: 进程内记过的音质(那正是本次下载实际用的档) →
     /// 旧键(全局唯一, 不含音质) → 全部已知音质档。同一曲目有多份缓存文件时取第一个命中的。
     pub fn cached_path(&self, track_id: u64) -> Option<PathBuf> {
-        if let Some(level) = level_hint(track_id) {
+        if let Some(level) = level_hint(&self.dir, track_id) {
             for ext in CACHE_EXTS {
                 if let Some(hit) = Self::valid_audio_file(&self.leveled_path(track_id, &level, ext))
                 {
@@ -1279,6 +1286,46 @@ mod tests {
     /// 让文件大于 64 KiB 的门槛
     fn write_track(dir: &Path, name: &str, kib: usize) {
         std::fs::write(dir.join(name), vec![0u8; kib * KIB]).unwrap();
+    }
+
+    /// 取链音质提示按**音频缓存目录**分维度: 同一个 track 在两个目录里各自命中,
+    /// 互不覆盖(以前是进程级一张 `track -> 音质` 表, 后写的会污染别的目录的缓存键)。
+    #[test]
+    fn level_hints_are_per_cache_dir() {
+        let a = TempDir::new("hint-a");
+        let b = TempDir::new("hint-b");
+        // 用不同的 track id 段, 免得与并行用例的全局表互相干扰
+        let (ta, tb) = (9_100_001u64, 9_100_002u64);
+
+        remember_level(&a.0, ta, "flac");
+        remember_level(&b.0, tb, "mp3");
+
+        assert_eq!(level_hint(&a.0, ta).as_deref(), Some("flac"));
+        assert_eq!(level_hint(&b.0, tb).as_deref(), Some("mp3"));
+        assert_eq!(
+            level_hint(&a.0, tb),
+            None,
+            "B 目录记的音质不能在 A 目录里读到(两 data_dir 不串)"
+        );
+        assert_eq!(level_hint(&b.0, ta), None);
+
+        // 同一 track 在两个目录各记一份: 各读各的(谁也不覆盖谁)
+        remember_level(&b.0, ta, "exhigh");
+        assert_eq!(
+            level_hint(&a.0, ta).as_deref(),
+            Some("flac"),
+            "B 目录后写不得覆盖 A 目录的那条"
+        );
+        assert_eq!(level_hint(&b.0, ta).as_deref(), Some("exhigh"));
+
+        // `AudioCache::cached_path` 用的是它自己的目录 ⇒ 只认本目录记的音质
+        write_track(&a.0, "9100001.flac", 100);
+        let cache = AudioCache::open(&a.0).expect("打开缓存目录");
+        assert_eq!(
+            cache.cached_path(ta),
+            Some(a.0.join("9100001.flac")),
+            "按本目录记下的 flac 档命中"
+        );
     }
 
     /// 逐个文件设置 mtime, 用相对顺序模拟"最久未使用"

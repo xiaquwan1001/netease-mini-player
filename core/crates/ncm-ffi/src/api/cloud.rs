@@ -45,7 +45,7 @@ pub struct _CloudPage {
 
 /// 音乐云盘列表(需要登录). offset 翻页.
 pub async fn user_cloud(limit: u32, offset: u32) -> Result<CloudPage, FfiError> {
-    let provider = with_provider(Capability::Cloud)?;
+    let provider = route_target(Capability::Cloud)?;
     provider
         .user_cloud(limit, offset)
         .await
@@ -54,7 +54,7 @@ pub async fn user_cloud(limit: u32, offset: u32) -> Result<CloudPage, FfiError> 
 
 /// 删除云盘歌曲(需要登录). ids 是**云盘条目 id**(CloudSong.id).
 pub async fn cloud_delete(ids: Vec<u64>) -> Result<bool, FfiError> {
-    let provider = with_provider(Capability::Cloud)?;
+    let provider = route_target(Capability::Cloud)?;
     provider.cloud_delete(&ids).await.map_err(FfiError::from)
 }
 
@@ -64,7 +64,7 @@ pub async fn cloud_delete(ids: Vec<u64>) -> Result<bool, FfiError> {
 // 「有意保留(4)」), 不再按「候选删除」处理。
 #[frb(ignore)]
 pub async fn cloud_song_url(song_id: u64) -> Result<Option<String>, FfiError> {
-    let provider = with_provider(Capability::Cloud)?;
+    let provider = route_target(Capability::Cloud)?;
     provider
         .cloud_song_url(song_id)
         .await

@@ -23,7 +23,7 @@ pub struct _Playlist {
 
 /// "我喜欢的音乐"里的曲目 id(红心状态的唯一真相)
 pub async fn liked_ids() -> Result<Vec<u64>, FfiError> {
-    let provider = with_provider(Capability::Playlist)?;
+    let provider = route_target(Capability::Playlist)?;
     let ids = provider.liked_ids().await.map_err(FfiError::from)?;
     Ok(ids.into_iter().map(|t| t.0).collect())
 }
@@ -43,7 +43,7 @@ pub async fn my_playlists() -> Result<Vec<Playlist>, FfiError> {
 
 /// 某个歌单的曲目
 pub async fn playlist_songs(playlist_id: u64) -> Result<Vec<SongDto>, FfiError> {
-    let provider = with_provider(Capability::Playlist)?;
+    let provider = route_target(Capability::Playlist)?;
     let songs = provider
         .playlist_songs(playlist_id)
         .await
@@ -89,7 +89,7 @@ pub async fn playlist_songs_page(
     limit: u32,
     descending: bool,
 ) -> Result<PlaylistSongPageDto, FfiError> {
-    let provider = with_provider(Capability::Playlist)?;
+    let provider = route_target(Capability::Playlist)?;
     let limit = limit.clamp(1, MAX_SONG_PAGE);
     let page = provider
         .playlist_songs_page(playlist_id, offset, limit, descending)
@@ -99,26 +99,20 @@ pub async fn playlist_songs_page(
 }
 
 /// "我喜欢的音乐"一页(展示序): 正序 = 最新收藏在前(现状), 倒序 = 最早在前。
+///
+/// 取 id 顺序与回落(有序 id 空集 ⇒ likelist 顺序)**只有一份实现**:
+/// `ncm_provider::Provider::liked_songs_page` 的默认实现。本层只夹 limit 与转 DTO,
+/// 所以换 provider 覆盖时这里的回落也跟着换(PLAN §8 F1); 有序 id 的**错误原样上抛**,
+/// 不再被静默当成空集(F3)。
 pub async fn liked_songs_page(
     offset: u32,
     limit: u32,
     descending: bool,
 ) -> Result<PlaylistSongPageDto, FfiError> {
-    let provider = with_provider(Capability::Playlist)?;
+    let provider = route_target(Capability::Playlist)?;
     let limit = limit.clamp(1, MAX_SONG_PAGE);
-    // 与 liked_songs 同口径: 有序 id 取不到时回落到 likelist 顺序(老 provider / 匿名)
-    let ids = match provider.liked_song_ids_ordered().await {
-        Ok(ids) if !ids.is_empty() => ids,
-        _ => provider
-            .liked_ids()
-            .await
-            .map_err(FfiError::from)?
-            .into_iter()
-            .map(|t| t.0)
-            .collect(),
-    };
     let page = provider
-        .song_page_from_ids(ids, offset, limit, descending)
+        .liked_songs_page(offset, limit, descending)
         .await
         .map_err(FfiError::from)?;
     Ok(playlist_song_page_dto(page))
@@ -126,7 +120,7 @@ pub async fn liked_songs_page(
 
 /// "我喜欢的音乐"曲目详情(按收藏时间从新到旧)
 pub async fn liked_songs() -> Result<Vec<SongDto>, FfiError> {
-    let provider = with_provider(Capability::Playlist)?;
+    let provider = route_target(Capability::Playlist)?;
     // 优先用歌单详情的 addTime(真实收藏时间)排序; 老 provider 回落到 likelist 顺序
     match provider.liked_songs_ordered().await {
         Ok(songs) if !songs.is_empty() => return Ok(songs.into_iter().map(song_dto).collect()),
