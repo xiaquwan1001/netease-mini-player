@@ -7,6 +7,7 @@ import 'app_sheet.dart';
 import 'async_view.dart';
 import 'artist_page.dart';
 import 'cover_art.dart';
+import 'detail/playlist_detail_parts.dart' show PlaylistActionRow;
 import 'error_views.dart' show InlineError;
 import 'net_retry.dart';
 import 'playback_bridge.dart';
@@ -237,27 +238,9 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
       appBar: AppBar(
         title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
-          if (widget.albumId > BigInt.zero)
-            IconButton(
-              tooltip: _subscribed ? tr('取消收藏') : tr('收藏专辑'),
-              // 收藏在飞: spinner 叠在图标位, 不额外占宽(与 cloud_page 上传按钮同做法)
-              icon: _subBusy
-                  ? const SizedBox(
-                      // token-ok: 行内 spinner 的方形尺寸, 与图标同档 18
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Icon(
-                      _subscribed ? Icons.favorite : Icons.favorite_border,
-                      color: _subscribed
-                          ? Theme.of(context).colorScheme.primary
-                          : null,
-                    ),
-              onPressed: _subBusy ? null : _toggleSubscribe,
-            ),
-          // 与收藏同一门槛: 没有专辑 id 的预览态不提供分享(否则会复制出
-          // `#/album?id=0` 这类失效链接), 菜单里也没有第二项可留。
+          // 收藏已收进头部下沿的主行动区(与歌单/播客统一: 三个动作同处一行),
+          // AppBar 只留「更多」；没有专辑 id 的预览态连分享也不给(会复制出
+          // `#/album?id=0` 的失效链接), 菜单里没有第二项可留。
           if (widget.albumId > BigInt.zero)
             PopupMenuButton<String>(
               tooltip: tr('更多'),
@@ -376,6 +359,23 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
             ),
           ),
         const Divider(height: 16),
+        PlaylistActionRow(
+          onPlayAll: songs.isEmpty
+              ? null
+              : () => PlaybackBridge.instance.playSongs(songs, 0),
+          onShuffle: songs.isEmpty
+              ? null
+              : () {
+                  final shuffled = List<rust.SongDto>.of(songs)..shuffle();
+                  PlaybackBridge.instance.playSongs(shuffled, 0);
+                },
+          onToggleSubscribe: widget.albumId > BigInt.zero
+              ? _toggleSubscribe
+              : null,
+          subscribeLabel: tr('收藏专辑'),
+          subscribed: _subscribed,
+          subscribeBusy: _subBusy,
+        ),
         Expanded(
           child: songs.isEmpty
               ? EmptyView(

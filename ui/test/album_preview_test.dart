@@ -79,18 +79,62 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
-    // 收藏在 AppBar 图标位(审计 c-ia P4: 与歌单/播客同一形态), 头部文字按钮已下线
-    expect(find.text('收藏专辑'), findsNothing, reason: '头部不再有文字收藏按钮');
-    expect(find.byTooltip('收藏专辑'), findsOneWidget);
-    await tester.tap(find.byTooltip('收藏专辑'));
+    // 收藏收进头部下沿的主行动区(与歌单/播客统一: 三个动作同一行), AppBar 不再有收藏图标
+    expect(
+      find.byTooltip('收藏专辑'),
+      findsNothing,
+      reason: 'AppBar 不再有收藏图标(统一到主行动区)',
+    );
+    expect(find.text('收藏专辑'), findsOneWidget, reason: '主行动区的收藏按钮');
+    await tester.tap(find.text('收藏专辑'));
     await tester.pumpAndSettle();
     expect(calls, ['9:true']);
-    expect(find.byTooltip('取消收藏'), findsOneWidget);
+    expect(find.text('取消收藏'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('取消收藏'));
+    await tester.tap(find.text('取消收藏'));
     await tester.pumpAndSettle();
     expect(calls, ['9:true', '9:false']);
-    expect(find.byTooltip('收藏专辑'), findsOneWidget);
+    expect(find.text('收藏专辑'), findsOneWidget);
+  });
+
+  testWidgets('专辑预览: 主行动区有播放全部/随机播放, 队列来自整张专辑', (tester) async {
+    List<rust.SongDto>? played;
+    int? playedIndex;
+    installPlaybackSpy((songs, index) {
+      played = songs;
+      playedIndex = index;
+    });
+    addTearDown(resetPlaybackSpy);
+    await tester.pumpWidget(
+      host(() {
+        showAlbumPreview(
+          tester.element(find.text('open')),
+          albumId: BigInt.from(9),
+          loadAlbum: (_) async => album(),
+        );
+      }),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('播放全部'), findsOneWidget);
+    expect(find.text('随机播放'), findsOneWidget);
+
+    await tester.tap(find.text('播放全部'));
+    await tester.pumpAndSettle();
+    expect([for (final s in played!) s.id], [BigInt.from(1), BigInt.from(2)]);
+    expect(playedIndex, 0);
+
+    // 随机: 同一批曲目的排列(多重集相等), 且从第 1 首起播
+    played = null;
+    playedIndex = null;
+    await tester.tap(find.text('随机播放'));
+    await tester.pumpAndSettle();
+    expect([for (final s in played!) s.id]..sort((a, b) => a.compareTo(b)), [
+      BigInt.from(1),
+      BigInt.from(2),
+    ]);
+    expect(playedIndex, 0);
   });
 
   testWidgets('专辑预览: albumId 为 0 时只显示封面标题(无网络请求)', (tester) async {

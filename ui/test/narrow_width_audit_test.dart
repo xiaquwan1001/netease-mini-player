@@ -921,7 +921,7 @@ void main() {
   // 2026-12-09(审计 c-ia P4): 收藏从头部文字按钮挪到 AppBar 图标位(spinner 叠在
   // 图标上, 不额外占宽), 头部只剩封面/艺人/计数/简介。
   // ──────────────────────────────────────────────────────────────────────
-  testWidgets('专辑头卡(封面/AppBar 收藏): 9 组合无溢出, 收藏在飞也算', (tester) async {
+  testWidgets('专辑头卡(封面/主行动区收藏): 9 组合无溢出, 收藏在飞也算', (tester) async {
     final album = rust.AlbumDetailDto(
       id: BigInt.from(9),
       name: _longAlbum,
@@ -933,7 +933,7 @@ void main() {
     for (final width in const [300.0, 360.0, 420.0]) {
       for (final scale in const [1.0, 1.3, 1.625]) {
         final tag = _tag('专辑头卡', width, scale);
-        // 收藏请求停在闸门里: spinner 一直挂在图标位上参与布局
+        // 收藏请求停在闸门里: 主行动区的收藏按钮一直是"忙碌"形态参与布局
         final gate = Completer<bool>();
         final errors = await pumpAudited(
           tester,
@@ -949,26 +949,25 @@ void main() {
           scale: scale,
           height: 800,
           after: () async {
-            await tester.tap(find.byTooltip('收藏专辑'));
-            // 不 pumpAndSettle: 让 spinner 留在树里
+            await tester.tap(find.text('收藏专辑'));
+            // 不 pumpAndSettle: 请求还挂着, 按钮保持忙碌(禁用)
             await tester.pump();
             await tester.pump(const Duration(milliseconds: 80));
-            expect(
-              find.byType(CircularProgressIndicator),
-              findsOneWidget,
-              reason: '收藏在飞时 spinner 必须在上树参与布局(审查 P1-5)',
+            final btn = tester.widget<OutlinedButton>(
+              find.widgetWithText(OutlinedButton, '收藏专辑'),
             );
+            expect(btn.onPressed, isNull, reason: '收藏在飞时按钮必须禁用(防连点)');
           },
         );
         expectNoOverflow(errors, tag);
 
-        // AppBar 只有 收藏 + 更多▾(审计 c-ia P4: 动作图标 ≤2; 本用例是根路由, 无返回键)
+        // AppBar 只剩 更多▾(收藏已统一到主行动区; 本用例是根路由, 无返回键)
         expect(
           find.descendant(
             of: find.byType(AppBar),
             matching: find.byType(IconButton),
           ),
-          findsNWidgets(2),
+          findsOneWidget,
           reason: tag,
         );
 
