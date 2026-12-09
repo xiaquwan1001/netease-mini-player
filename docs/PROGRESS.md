@@ -1,4 +1,39 @@
-> 最近更新: **2026-12-08**。**v0.48.2(patch: 两个安卓用户反馈)** —— ① **0.47.1 老用户升级被判「更老」**:
+> **设备口径（2026-12-09 起）**：安卓模拟器已全部退役（AVD/system-images/emulator 包已删，`~/bin/avd` 只打退役提示 exit 3）。本文中 `emulator-5554/5556`、`a34/a35/median-ui/pihub-a35` 均为**历史记录**，不可再复现；现行唯一测试设备 = 真机 P40 Pro `MDX5T20730009849`（Android 12 / SDK 31），跨项目先用 `dev-lease`。高版本安卓用例登记在 `android-test-ledger`。
+
+> 最近更新: **2026-12-09**。**v0.49.1(patch: v0.49.0 发版失败后的修复版)** —— 功能主体四件事:
+> ① **歌单/播客/队列正序倒序**(队列是**真实重排** `setAll(reversed,startAt)`,不是视图翻转);
+> ② **长列表分页懒加载** + 队列续页 + 乐观移出收藏(顺带修 **>1000 首截断** —— `offset` 是展示序、`total=trackIds.length`);
+> ③ **UI 渐进呈现**(详情页主行动区 `[播放全部][随机][收藏]` + AppBar ≤2 个动作、歌曲菜单 4 组、我的资产 2×2、设置两卡、排行榜折叠);
+> ④ **后端分域**(`content/social/identity/media/cache/plugin/store/fs` + 旧路径兼容层、`route_target` 45 处显式化、
+> `Core::builtin_account()`、`netease/` 降 `pub(crate)` + `deny(unreachable_pub)`、缓存三表合一、`level_hints` 键加 data_dir)。
+> 两个真机反馈修复: **1「我喜欢的音乐」退出重进仍等几秒**(分页路径绕过 uid 键曲目缓存 ⇒ provider 加 `song_page_details` 钩子,
+> `NeteaseProvider` 覆盖为 `liked_chunk(uid, ids)`,`813befa`)、**6 专辑页缺主行动区**(`6820b13`)。
+> 计划与审计: `.pi/plans/order-lazy-ia-20261209/`(`PLAN.md` §2.1 口径 / §8 遗留 F1–F15 + 四份车道审计 + `TEST-CHECKLIST.md`)。
+>
+> **发版经过(踩坑)**: `v0.49.0`(tag → `ef7071e`)**CI 与 Release 双红** —— ① `cargo fmt --check` 挂了
+> (`liked_cache` 新测试行宽超 rustfmt ⇒ 修 `d236de7`); ② `i18n_coverage_test` 红(v0.49.0 公告新文案缺 6 条英文 ⇒ 修 `ef7071e`)。
+> 按发版纪律**不重打 v0.49.0**,改为 `tools/bump-version.sh patch` → `f79d048 chore(release): v0.49.1` → 双推
+> `git-dual-push HEAD v0.49.1`。**`v0.49.0` tag 仍在远端但没有 Release**(它的 Release run 在 tests gate 就红,从未产资产),
+> `releases/latest` 直接是 **v0.49.1**。**教训**: 发版前本地至少跑 `cargo fmt --check` + i18n_coverage 两条 —— 这两条是
+> `ci-gates.sh verify` 里最容易被「只跑 dart analyze」漏掉的。
+>
+> **验收结果(CI 为准,本机不编 Android)**: main **CI `48322592323` success 14m17s**(`b18becd`)
+> (Flutter 5m02s / Rust 1m25s / Android JVM 3m47s / Debug APK 8m48s / Linux x64 2m55s · arm64 2m47s);
+> tag **Release `48322003947` success 22m05s**(tests gate 9m47s → Windows 11m36s · Android+Linux 11m38s · Linux arm64 4m26s → publish 29s)。
+> 门禁数字(从 run 日志抄): Dart **1951 passed + 10 skipped** · golden **21 张金图零重出**(`golden_pages_test` 32 组,
+> 含 10 组英文不溢出) · Rust workspace **660 passed**(17 个 bin,`ncm-service` 449) · `dart analyze` **0 issue** ·
+> `cargo fmt --check` + `clippy -D warnings` **干净** · Kotlin `:app:testDebugUnitTest` + `lintDebug` **PASS** ·
+> 七道 checker(design token / 浮层入口 / 文档 / 锁中毒 / 行留白 / 全局槽位 / 图标复现)+ write-guard **全 OK**。
+> **产物层版本 `versionCode=2126`**(pubspec `0.49.1+126`,发布门 `aapt2` 已断言 ≥2000)。
+> **资产 9 项**(8 产物 + `SHA256SUMS.txt`):`MiniNCM-0.49.1-android-arm64.apk` 34.85 MB ·
+> `MiniNCM-0.49.1-linux-x64.tar.gz` 19.59 MB · `MiniNCM-0.49.1-linux-arm64.tar.gz` 18.91 MB ·
+> `MiniNCM-0.49.1-linux-x86_64.AppImage` 18.70 MB · `MiniNCM-0.49.1-windows-x64.zip` 22.08 MB ·
+> `MiniNCM-0.49.1-windows-x64-setup.exe` 17.13 MB · `minincm_0.49.1_amd64.deb` 14.40 MB ·
+> `minincm_0.49.1_arm64.deb` 13.17 MB · `SHA256SUMS.txt` 782 B。
+> **真机验收(P40 Pro `MDX5T20730009849`)**: 用户复测 2/3/4/5 通过,1 与 6 的修复随后合入 ⇒ v0.49.1 需**再复测 1 与 6**
+> (清单 `.pi/plans/order-lazy-ia-20261209/TEST-CHECKLIST.md`)。
+>
+> 上一版 **v0.48.2(2026-12-08 已发)**(patch: 两个安卓用户反馈) —— ① **0.47.1 老用户升级被判「更老」**:
 > 根因是**同一版本两条构建链的 versionCode 不一致** —— GitHub Release/GitLab 发布件用
 > `flutter build apk --release --target-platform android-arm64`（不带 `--split-per-abi`）⇒ versionCode = pubspec 的 build 号
 > （实测 0.47.1=120、0.47.2=121），而 `tools/build-android.sh` 用 `--split-per-abi` ⇒ Flutter 加 `1000*ABI` 偏移
