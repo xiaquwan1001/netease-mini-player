@@ -161,7 +161,7 @@ impl NeteaseProvider {
         }
     }
 
-    pub fn update_session(&self, session: Session) {
+    pub(crate) fn update_session(&self, session: Session) {
         let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         let domain = guard.domain.clone();
         let ua = guard.ua.clone();
@@ -439,19 +439,19 @@ pub(super) fn take_body(
     }
 }
 
-pub use self::account::*;
-pub use self::album::*;
-pub use self::artist::*;
-pub use self::cloud::*;
-pub use self::comment::*;
-pub use self::community::*;
-pub use self::lyric::*;
-pub use self::parse::*;
-pub use self::playlist::*;
-pub use self::radio::*;
-pub use self::search::*;
-pub use self::song::*;
-pub use self::vip::*;
+// 语义: 只有下面这批"跨文件共用"的解析函数与 `thread_id_for` 需要摊平到
+// `netease` 这一层(crate 内可见); 其余一律留在各自子模块里.
+pub(crate) use self::account::*;
+pub use self::comment::thread_id_for;
+pub(crate) use self::comment::*;
+pub(crate) use self::parse::*;
+pub(crate) use self::radio::*;
+// 下面这 9 个子模块的 `parse_*` 只被 `tests/*`(以 `use crate::netease::*;` 取)消费,
+// lib target 里没有任何消费方 —— 收成 `#[cfg(test)]` 让"实现面不外泄"成为编译期约束.
+#[cfg(test)]
+pub(crate) use self::{
+    album::*, artist::*, cloud::*, community::*, lyric::*, playlist::*, search::*, song::*, vip::*,
+};
 
 mod account;
 mod album;

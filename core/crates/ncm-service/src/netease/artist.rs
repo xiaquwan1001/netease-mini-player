@@ -313,7 +313,11 @@ impl NeteaseProvider {
 }
 
 /// 歌手详情: 头部(data.artist) + 热门歌曲(songs) + 专辑(hotAlbums)
-pub fn parse_artist_detail(detail: &Value, top: &Value, albums: &Value) -> ArtistDetail {
+///
+/// 生产路径走 [`parse_artist_detail_with_follow`](多带一份 follow body);
+/// 本函数只由 `tests/album_artist.rs` 调用.
+#[allow(dead_code)]
+pub(crate) fn parse_artist_detail(detail: &Value, top: &Value, albums: &Value) -> ArtistDetail {
     parse_artist_detail_with_follow(detail, top, albums, &Value::Null)
 }
 
@@ -322,7 +326,7 @@ pub fn parse_artist_detail(detail: &Value, top: &Value, albums: &Value) -> Artis
 /// 该接口响应形如 `{code:200, data:{fansCnt, followCnt, isFollow, follow}}`:
 /// 粉丝数取 fansCnt, 关注态优先 isFollow、回退 follow。拿不到(Value::Null)时
 /// fans_count=0 / followed=false —— 与「没有这条数据」同一口径, UI 不渲染 0 粉丝。
-pub fn parse_artist_detail_with_follow(
+pub(crate) fn parse_artist_detail_with_follow(
     detail: &Value,
     top: &Value,
     albums: &Value,
@@ -405,7 +409,7 @@ pub fn parse_artist_detail_with_follow(
 }
 
 /// 关注艺人的响应形如 {code:200, data:[{id,name,picUrl,albumSize,...}]}
-pub fn parse_subscribed_artists(body: &Value) -> Vec<Artist> {
+pub(crate) fn parse_subscribed_artists(body: &Value) -> Vec<Artist> {
     let arr = body
         .get("data")
         .or_else(|| body.get("artists"))
@@ -433,7 +437,7 @@ pub fn parse_subscribed_artists(body: &Value) -> Vec<Artist> {
 
 /// 歌手全部歌曲: {code, more, songs:[...]}(artist_songs, 每首歌自带 privilege)
 /// 专辑简项(hotAlbums[] / albums[] 共用): id + name + 封面 + 曲目数 + 发行时间
-pub fn parse_album_brief(a: &Value) -> Option<AlbumBrief> {
+pub(crate) fn parse_album_brief(a: &Value) -> Option<AlbumBrief> {
     let id = u64_of(a, "id")?;
     Some(AlbumBrief {
         id,
@@ -445,7 +449,7 @@ pub fn parse_album_brief(a: &Value) -> Option<AlbumBrief> {
 }
 
 /// 歌手专辑一页: {code, hotAlbums|albums, more}
-pub fn parse_artist_albums(body: &Value) -> ArtistAlbumPage {
+pub(crate) fn parse_artist_albums(body: &Value) -> ArtistAlbumPage {
     let albums = body
         .get("hotAlbums")
         .or_else(|| body.get("albums"))
@@ -458,7 +462,7 @@ pub fn parse_artist_albums(body: &Value) -> ArtistAlbumPage {
     }
 }
 
-pub fn parse_artist_songs(body: &Value) -> ArtistSongPage {
+pub(crate) fn parse_artist_songs(body: &Value) -> ArtistSongPage {
     ArtistSongPage {
         songs: parse_song_list(body),
         has_more: body.get("more").and_then(Value::as_bool).unwrap_or(false),
@@ -466,7 +470,7 @@ pub fn parse_artist_songs(body: &Value) -> ArtistSongPage {
 }
 
 /// 歌手 MV: {code, hasMore, mvs:[{id,name,duration,playCount,publishTime,imgurl16v9}]}
-pub fn parse_artist_mvs(body: &Value) -> ArtistMvPage {
+pub(crate) fn parse_artist_mvs(body: &Value) -> ArtistMvPage {
     let mvs = body
         .get("mvs")
         .and_then(Value::as_array)
@@ -502,7 +506,7 @@ pub fn parse_artist_mvs(body: &Value) -> ArtistMvPage {
 }
 
 /// MV 详情: {code, data:{id,name,artistName,duration,playCount,publishTime,cover,brs:[{br,size}],desc}}
-pub fn parse_mv_detail(body: &Value) -> MvDetail {
+pub(crate) fn parse_mv_detail(body: &Value) -> MvDetail {
     let d = body.get("data").cloned().unwrap_or(Value::Null);
     let mut brs: Vec<u32> = d
         .get("brs")
@@ -534,7 +538,7 @@ pub fn parse_mv_detail(body: &Value) -> MvDetail {
 }
 
 /// MV 播放链接: {code, data:{url,r,size,expi,...}} (data 是对象, video 版才是数组)
-pub fn parse_mv_url(body: &Value) -> MvUrl {
+pub(crate) fn parse_mv_url(body: &Value) -> MvUrl {
     let d = body.get("data").cloned().unwrap_or(Value::Null);
     let url = str_of(&d, "url").filter(|s| s.starts_with("http"));
     MvUrl {
@@ -545,7 +549,7 @@ pub fn parse_mv_url(body: &Value) -> MvUrl {
 }
 
 /// 相似歌手: {code, artists:[{id,name,picUrl,img1v1Url}]}
-pub fn parse_similar_artists(body: &Value) -> Vec<Artist> {
+pub(crate) fn parse_similar_artists(body: &Value) -> Vec<Artist> {
     let arr = body
         .get("artists")
         .or_else(|| body.get("data"))
@@ -571,7 +575,7 @@ pub fn parse_similar_artists(body: &Value) -> Vec<Artist> {
 }
 
 /// 热门歌手榜: {artists:[{id,name,picUrl,fansCount}]}
-pub fn parse_hot_artists(body: &Value) -> Vec<HotArtist> {
+pub(crate) fn parse_hot_artists(body: &Value) -> Vec<HotArtist> {
     body.get("artists")
         .and_then(Value::as_array)
         .map(|arr| {

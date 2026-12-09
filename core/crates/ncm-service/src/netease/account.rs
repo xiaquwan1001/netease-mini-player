@@ -221,7 +221,7 @@ impl NeteaseProvider {
 }
 
 /// 账号资料详情: user_detail 的 `profile` 对象
-pub fn parse_profile_detail(body: &Value) -> ProfileDetail {
+pub(crate) fn parse_profile_detail(body: &Value) -> ProfileDetail {
     let p = body.get("profile").unwrap_or(body);
     ProfileDetail {
         user_id: u64_of(p, "userId").unwrap_or(0),
@@ -522,7 +522,7 @@ pub(super) fn parse_profile(body: &Value) -> ProviderResult<ncm_domain::Profile>
 /// 签到进度: {code, data:{records:[{day,signed}], stats:[{id,currentProgress,description}],
 /// today:{todaySignedIn}}}
 /// stats 的 id: 6001 累计签到 / 4001 每周签到 / 5001 连续签到(28 天循环).
-pub fn parse_signin_progress(body: &Value) -> SigninStatus {
+pub(crate) fn parse_signin_progress(body: &Value) -> SigninStatus {
     let data = body.get("data").unwrap_or(body);
     let signed_today = data
         .get("today")

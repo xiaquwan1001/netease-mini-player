@@ -198,7 +198,7 @@ impl NeteaseProvider {
 /// vip_info_v2: data.associator + redVipLevel.
 /// is_vip 判定用 associator.expireTime > now(服务端 data.now, 缺省本机时间);
 /// **不要**按 vipCode/vipLevel 判断 —— 过期账号这两个字段仍是旧值.
-pub fn parse_vip_membership(body: &Value) -> Option<VipMembership> {
+pub(crate) fn parse_vip_membership(body: &Value) -> Option<VipMembership> {
     let data = body.get("data")?;
     let associator = data.get("associator").unwrap_or(&Value::Null);
     let expire_time_ms = u64_of(associator, "expireTime").unwrap_or(0);
@@ -227,7 +227,7 @@ pub fn parse_vip_membership(body: &Value) -> Option<VipMembership> {
 
 /// vip_growthpoint: data.userLevel(成长值/今日成长值) + data.levelCard(等级名/图).
 /// 今日成长值藏在 userLevel.extJson 这个"JSON 字符串"里(不是对象).
-pub fn parse_vip_growth(body: &Value) -> Option<VipGrowth> {
+pub(crate) fn parse_vip_growth(body: &Value) -> Option<VipGrowth> {
     let data = body.get("data")?;
     let user = data.get("userLevel").unwrap_or(&Value::Null);
     let card = data.get("levelCard").unwrap_or(&Value::Null);
@@ -256,7 +256,7 @@ pub fn parse_vip_growth(body: &Value) -> Option<VipGrowth> {
 /// vip_tasks: data.taskList[].taskItems[] 平铺.
 /// 实测 name 常为空串(action 才是可读标题); targets 为 null = 没有可量化目标(不显示进度条).
 /// 非 null 的 targets 形状未实测, 这里兼容 数字 / 数组 两种.
-pub fn parse_vip_tasks(body: &Value) -> (Vec<VipTask>, i64) {
+pub(crate) fn parse_vip_tasks(body: &Value) -> (Vec<VipTask>, i64) {
     let data = body.get("data").unwrap_or(&Value::Null);
     let task_score = data.get("taskScore").and_then(Value::as_i64).unwrap_or(0);
     let mut out: Vec<VipTask> = Vec::new();
@@ -304,7 +304,7 @@ pub fn parse_vip_tasks(body: &Value) -> (Vec<VipTask>, i64) {
 /// user_level: data = {level, nowPlayCount, nextPlayCount, nowLoginCount, nextLoginCount,
 /// progress, info, userId}. 实测(2026-11-08): level=9, 2301/12000, progress=0.19175(= 听歌数比).
 /// data 缺失时返回 None(由调用方按"接口成功但没有数据"处理).
-pub fn parse_user_level(body: &Value) -> Option<UserLevel> {
+pub(crate) fn parse_user_level(body: &Value) -> Option<UserLevel> {
     let data = body.get("data")?;
     if !data.is_object() {
         return None;
@@ -335,7 +335,7 @@ pub fn parse_user_level(body: &Value) -> Option<UserLevel> {
 /// **只解析 categoryMedalBlockVos**, 否则会重复计数。
 ///
 /// medalCode 是字符串(乐迷徽章形如 "20170503_1081839"), 缺 code 的条目直接跳过。
-pub fn parse_user_medals(body: &Value) -> MedalWall {
+pub(crate) fn parse_user_medals(body: &Value) -> MedalWall {
     let data = body.get("data").unwrap_or(&Value::Null);
     let mut medals: Vec<UserMedal> = Vec::new();
     if let Some(groups) = data.get("categoryMedalBlockVos").and_then(Value::as_array) {
@@ -378,7 +378,7 @@ pub fn parse_user_medals(body: &Value) -> MedalWall {
 /// - **顶层是 paidAlbums + total, 没有 data 包装**; 分页字段只有 total, 没有 hasMore/more;
 /// - `paidTime` 是毫秒时间戳, `boughtCount` 是购买数量, 封面字段就叫 `cover`;
 /// - paidAlbums 缺失/为 null 时当空列表(总数仍取 total), 不报错.
-pub fn parse_digital_album_purchased(body: &Value) -> ProviderResult<DigitalAlbumPurchased> {
+pub(crate) fn parse_digital_album_purchased(body: &Value) -> ProviderResult<DigitalAlbumPurchased> {
     let albums = body
         .get("paidAlbums")
         .and_then(Value::as_array)
@@ -410,7 +410,7 @@ pub fn parse_digital_album_purchased(body: &Value) -> ProviderResult<DigitalAlbu
 /// 已购单曲(song/purchased)的响应形如
 ///   {code:200, data:{count:0, hasMore:false, list:[]}}
 /// 本账号无已购单曲, list 元素形状未实测到, 字段宽松取常见命名(id/name/paidTime 等).
-pub fn parse_song_purchased(body: &Value) -> ProviderResult<SongPurchasedPage> {
+pub(crate) fn parse_song_purchased(body: &Value) -> ProviderResult<SongPurchasedPage> {
     let data = body.get("data");
     let songs = data
         .and_then(|d| d.get("list"))
@@ -454,7 +454,7 @@ pub fn parse_song_purchased(body: &Value) -> ProviderResult<SongPurchasedPage> {
 ///    album:{albumId, albumName, artistName, artistId, coverUrl, …},
 ///    product:{price:22.0, pubTime, saleNum, tags:[…], descr:[{resource,type}], …}}
 /// 实测要点: 专辑字段在 album, 价格/上架/标签在 product; descr 的 `</br>` 是分隔占位要过滤.
-pub fn parse_digital_album_detail(body: &Value) -> ProviderResult<DigitalAlbumDetail> {
+pub(crate) fn parse_digital_album_detail(body: &Value) -> ProviderResult<DigitalAlbumDetail> {
     let album = body
         .get("album")
         .ok_or_else(|| ProviderError::not_found("digital_album_detail: missing album"))?;
@@ -504,7 +504,7 @@ pub fn parse_digital_album_detail(body: &Value) -> ProviderResult<DigitalAlbumDe
 /// 数字专辑销量(vipmall/albumproduct/album/query/sales)的响应形如
 ///   {code:200, data:{"120605500":1300052}}
 /// `data` 是 {专辑id字符串: 销量} 的 map, 不是数组(实测, 与工单里 bizType/limit 的说法不符).
-pub fn parse_digital_album_sales(body: &Value) -> Vec<DigitalAlbumSalesEntry> {
+pub(crate) fn parse_digital_album_sales(body: &Value) -> Vec<DigitalAlbumSalesEntry> {
     body.get("data")
         .and_then(Value::as_object)
         .map(|m| {

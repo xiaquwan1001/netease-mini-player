@@ -371,7 +371,7 @@ pub(super) fn check_follow_list(
 
 /// 关注/粉丝列表: {code, follow:[{userId,nickname,avatarUrl,signature}]} /
 /// 粉丝接口把数组放在 "followeds"
-pub fn parse_user_items(body: &Value, key: &str, followed: bool) -> Vec<UserItem> {
+pub(crate) fn parse_user_items(body: &Value, key: &str, followed: bool) -> Vec<UserItem> {
     let arr = body
         .get(key)
         .or_else(|| body.get("data"))
@@ -403,7 +403,7 @@ pub fn parse_user_items(body: &Value, key: &str, followed: bool) -> Vec<UserItem
 
 /// 私信/通知里那段 JSON 字符串(`"{\"msg\":\"...\"}"`)抽成一句纯文本。
 /// 富消息(卡片/会员通知)没有 `msg`, 就退到 generalMsg 的标题/摘要/pushMsg。
-pub fn msg_text(raw: &str) -> String {
+pub(crate) fn msg_text(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return String::new();
@@ -436,7 +436,7 @@ pub fn msg_text(raw: &str) -> String {
 
 /// 私信会话列表: {code, msgs:[{fromUser:{userId,nickname,avatarUrl},
 /// lastMsg(JSON 字符串), lastMsgTime, newMsgCount}], newMsgCount}
-pub fn parse_private_sessions(body: &Value) -> Vec<PrivateSession> {
+pub(crate) fn parse_private_sessions(body: &Value) -> Vec<PrivateSession> {
     body.get("msgs")
         .and_then(Value::as_array)
         .map(|arr| {
@@ -462,7 +462,7 @@ pub fn parse_private_sessions(body: &Value) -> Vec<PrivateSession> {
 
 /// 私信历史: {code, msgs:[{id, fromUser:{userId,nickname,avatarUrl}, toUser, msg(JSON 字符串), time}]}
 /// 接口按时间倒序给, 这里翻成正序(老的在前), 方便 UI 直接往下排。
-pub fn parse_private_history(body: &Value, my_uid: u64) -> Vec<PrivateMessage> {
+pub(crate) fn parse_private_history(body: &Value, my_uid: u64) -> Vec<PrivateMessage> {
     let mut out: Vec<PrivateMessage> = body
         .get("msgs")
         .and_then(Value::as_array)
@@ -493,7 +493,7 @@ pub fn parse_private_history(body: &Value, my_uid: u64) -> Vec<PrivateMessage> {
 
 /// 通知: {code, notices:[{id, time, notice(JSON 字符串:
 /// {generalNotice:{actionDesc,content,nativeUrl}, user:{userId,nickname,avatarUrl}})}]}
-pub fn parse_notices(body: &Value) -> Vec<InboxItem> {
+pub(crate) fn parse_notices(body: &Value) -> Vec<InboxItem> {
     body.get("notices")
         .and_then(Value::as_array)
         .map(|arr| {
@@ -580,7 +580,7 @@ fn thread_from_resource(v: &Value) -> Option<String> {
 
 /// 评论/回复消息: {code, comments:[{commentId, content, beRepliedContent, time,
 /// user:{userId,nickname,avatarUrl}, resourceJson(JSON 字符串:{name,...})}]}
-pub fn parse_comment_messages(body: &Value) -> Vec<InboxItem> {
+pub(crate) fn parse_comment_messages(body: &Value) -> Vec<InboxItem> {
     body.get("comments")
         .and_then(Value::as_array)
         .map(|arr| {
@@ -632,7 +632,7 @@ pub fn parse_comment_messages(body: &Value) -> Vec<InboxItem> {
 /// 兼容: {id|msgId, time|forwardTime, type, content|comment, json(JSON 字符串),
 /// user|fromUser:{userId,nickname,avatarUrl}, eventId|event.id, picUrl|json.pics[].picUrl}.
 /// 解析不出任何 id 的条目直接跳过.
-pub fn parse_forwards(body: &Value) -> Vec<ForwardItem> {
+pub(crate) fn parse_forwards(body: &Value) -> Vec<ForwardItem> {
     body.get("forwards")
         .and_then(Value::as_array)
         .map(|arr| {
@@ -689,7 +689,7 @@ pub fn parse_forwards(body: &Value) -> Vec<ForwardItem> {
 /// vipType, gender, userType, remarkName, py, avatarDetail{...}}]}}
 /// 实测(2026-11): 只有 data.follow 一个数组, 是"可发起私信的联系人/关注列表",
 /// 不是"最近聊天"; 顺序是服务端顺序.
-pub fn parse_recent_contacts(body: &Value) -> Vec<RecentContact> {
+pub(crate) fn parse_recent_contacts(body: &Value) -> Vec<RecentContact> {
     body.get("data")
         .and_then(|d| d.get("follow"))
         .and_then(Value::as_array)
@@ -727,7 +727,7 @@ pub(super) fn event_kind(event_type: i64) -> &'static str {
 /// 动态配图. 线上 pics 是对象数组(2026-11-06 实测), 用 originUrl 拿最大图,
 /// 退化到 pcSquareUrl/pcRectangleUrl/squareUrl/rectangleUrl;
 /// 老的字符串数组形态也认.
-pub fn parse_event_images(value: &Value) -> Vec<String> {
+pub(crate) fn parse_event_images(value: &Value) -> Vec<String> {
     let Some(arr) = value.as_array() else {
         return Vec::new();
     };
@@ -772,7 +772,7 @@ pub(super) fn video_from_pics(value: &Value) -> Option<String> {
 ///
 /// 上游 event 响应的游标字段叫 lasttime(全小写), 少数包装给 lastTime;
 /// more 缺失时按"本页有事件且 lasttime 可用"推断, 免得一页翻不下去.
-pub fn parse_feed_page(body: &Value) -> FeedPage {
+pub(crate) fn parse_feed_page(body: &Value) -> FeedPage {
     let events = parse_feed_events(body);
     let last_time = body
         .get("lasttime")
@@ -790,7 +790,7 @@ pub fn parse_feed_page(body: &Value) -> FeedPage {
     }
 }
 
-pub fn parse_feed_events(body: &Value) -> Vec<FeedEvent> {
+pub(crate) fn parse_feed_events(body: &Value) -> Vec<FeedEvent> {
     // 线上实测(2026-11-05, /api/v1/event/get)顶层字段叫 event(单数);
     // 旧包装/其它通道可能给 events, 两种都认.
     let Some(arr) = body

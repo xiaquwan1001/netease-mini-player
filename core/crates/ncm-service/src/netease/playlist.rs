@@ -457,7 +457,7 @@ impl NeteaseProvider {
 
 /// 新建歌单响应 → (id, name). id 在顶层, 老形态回退 playlist.id(2026-11-10 实测,
 /// 样例见 docs/archive/api-notes-full-20261119.md). 拿不到 id 视为解析失败.
-pub fn parse_created_playlist(body: &Value) -> Option<ncm_domain::CreatedPlaylist> {
+pub(crate) fn parse_created_playlist(body: &Value) -> Option<ncm_domain::CreatedPlaylist> {
     let playlist = body.get("playlist");
     let id = body
         .get("id")
@@ -478,7 +478,7 @@ pub fn parse_created_playlist(body: &Value) -> Option<ncm_domain::CreatedPlaylis
 
 /// 歌单写操作(tracks add / delete)通用结果. 成功判定 = code==200;
 /// add 成功时 count=接受数, 无 message; 失败给 msg/message.
-pub fn parse_playlist_edit_result(body: &Value) -> ncm_domain::PlaylistEditResult {
+pub(crate) fn parse_playlist_edit_result(body: &Value) -> ncm_domain::PlaylistEditResult {
     let code = body.get("code").and_then(Value::as_i64).unwrap_or(0);
     let message = ["message", "msg"]
         .iter()
@@ -494,7 +494,7 @@ pub fn parse_playlist_edit_result(body: &Value) -> ncm_domain::PlaylistEditResul
 }
 
 /// 每日推荐歌单的响应形如 {code:200, recommend:[{id,name,picUrl,trackCount,...}]}
-pub fn parse_recommend_playlists(body: &Value) -> Vec<Playlist> {
+pub(crate) fn parse_recommend_playlists(body: &Value) -> Vec<Playlist> {
     body.get("recommend")
         .and_then(Value::as_array)
         .map(|arr| arr.iter().filter_map(parse_playlist).collect())
@@ -503,7 +503,7 @@ pub fn parse_recommend_playlists(body: &Value) -> Vec<Playlist> {
 
 /// 歌单详情的响应形如 {code:200, playlist:{id,name,coverImgUrl,description,creator:{nickname},
 /// trackCount,playCount,subscribed,subscribedCount,shareCount,commentCount,tags:[]}}
-pub fn parse_playlist_detail(body: &Value) -> ProviderResult<PlaylistDetail> {
+pub(crate) fn parse_playlist_detail(body: &Value) -> ProviderResult<PlaylistDetail> {
     let pl = body
         .get("playlist")
         .ok_or_else(|| ProviderError::not_found("playlist_detail: missing playlist"))?;
@@ -545,7 +545,7 @@ pub fn parse_playlist_detail(body: &Value) -> ProviderResult<PlaylistDetail> {
 
 /// 歌单分类: {code, categories:{0:"语种",1:"风格",...}, sub:[{category:0,name:"华语"},...]}
 /// 结果按 categories 的 key 顺序给出, 同一一级分类下的子分类按接口顺序.
-pub fn parse_playlist_categories(body: &Value) -> Vec<PlaylistCategory> {
+pub(crate) fn parse_playlist_categories(body: &Value) -> Vec<PlaylistCategory> {
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
     let mut index_of = std::collections::HashMap::new();
     let categories = body.get("categories").and_then(Value::as_object);
@@ -583,7 +583,7 @@ pub fn parse_playlist_categories(body: &Value) -> Vec<PlaylistCategory> {
 }
 
 /// 歌单桶: {code, playlists:[{id,name,coverImgUrl,trackCount}]}
-pub fn parse_playlist_bucket(body: &Value, key: &str) -> Vec<Playlist> {
+pub(crate) fn parse_playlist_bucket(body: &Value, key: &str) -> Vec<Playlist> {
     body.get(key)
         .and_then(Value::as_array)
         .map(|arr| arr.iter().filter_map(parse_playlist).collect())

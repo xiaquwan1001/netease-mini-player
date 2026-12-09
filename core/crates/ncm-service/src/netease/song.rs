@@ -708,7 +708,7 @@ impl NeteaseProvider {
     }
 }
 
-pub fn parse_stream(body: &Value, level: &str) -> ProviderResult<StreamUrl> {
+pub(crate) fn parse_stream(body: &Value, level: &str) -> ProviderResult<StreamUrl> {
     let entry = body
         .get("data")
         .and_then(Value::as_array)
@@ -784,7 +784,7 @@ fn trial_to_ms(raw: u64) -> u64 {
 }
 
 /// 每日推荐歌曲的响应形如 {code:200, data:{dailySongs:[...], privileges:[...]}}
-pub fn parse_recommend_songs(body: &Value) -> Vec<Song> {
+pub(crate) fn parse_recommend_songs(body: &Value) -> Vec<Song> {
     let privileges = parse_privileges(body);
     body.get("data")
         .and_then(|d| d.get("dailySongs"))
@@ -802,7 +802,7 @@ pub fn parse_recommend_songs(body: &Value) -> Vec<Song> {
 /// 实测(2026-11-04, 登录态)形如:
 ///   {code:200, data:[{alg, id, recommended, songInfo:{...完整 song 对象...}}, ...]}
 /// 早期/其它变体也可能直接是 song 数组, 两种都认.
-pub fn parse_intelligence(body: &Value) -> Vec<Song> {
+pub(crate) fn parse_intelligence(body: &Value) -> Vec<Song> {
     let privileges = parse_privileges(body);
     body.get("data")
         .and_then(Value::as_array)
@@ -827,7 +827,7 @@ pub fn parse_intelligence(body: &Value) -> Vec<Song> {
 }
 
 /// 最近播放的响应形如 {code:200, data:{list:[{data:{song}, playCount, ...}]}}
-pub fn parse_recent(body: &Value) -> Vec<Song> {
+pub(crate) fn parse_recent(body: &Value) -> Vec<Song> {
     let privileges = parse_privileges(body);
     body.get("data")
         .and_then(|d| d.get("list"))
@@ -841,7 +841,7 @@ pub fn parse_recent(body: &Value) -> Vec<Song> {
 }
 
 /// 私人 FM 的响应形如 {code:200, data:[{id,name,ar,al,dt,fee,...}, ...]}
-pub fn parse_fm_songs(body: &Value) -> Vec<Song> {
+pub(crate) fn parse_fm_songs(body: &Value) -> Vec<Song> {
     let privileges = parse_privileges(body);
     body.get("data")
         .and_then(Value::as_array)
@@ -861,7 +861,7 @@ pub fn parse_fm_songs(body: &Value) -> Vec<Song> {
 
 /// 历史日推日期: {code, data:{dates:["2024-06-20", ...]}}.
 /// 兼容两种形态: 纯字符串数组 或 [{date: "..."}] 对象数组.
-pub fn parse_history_dates(body: &Value) -> Vec<String> {
+pub(crate) fn parse_history_dates(body: &Value) -> Vec<String> {
     let data = body.get("data").unwrap_or(body);
     let Some(arr) = data.get("dates").and_then(Value::as_array) else {
         return Vec::new();
@@ -878,7 +878,7 @@ pub fn parse_history_dates(body: &Value) -> Vec<String> {
 }
 
 /// 新歌速递: {code, result:[{id,name,picUrl,song:{完整歌曲}}]} —— 曲目在 item.song 里
-pub fn parse_new_songs(body: &Value) -> Vec<Song> {
+pub(crate) fn parse_new_songs(body: &Value) -> Vec<Song> {
     let privileges = parse_privileges(body);
     body.get("result")
         .and_then(Value::as_array)
@@ -894,13 +894,13 @@ pub fn parse_new_songs(body: &Value) -> Vec<Song> {
 /// 单曲的官方 MV id: `song/detail` 的 `songs[0].mv`(0 = 没有 MV)。
 ///
 /// 缺失/0/非数字一律 `None` —— 上游把"没有 MV"写成 `mv:0`, 有些曲目干脆不给这个字段。
-pub fn parse_song_mv(body: &Value) -> Option<u64> {
+pub(crate) fn parse_song_mv(body: &Value) -> Option<u64> {
     let first = body.get("songs")?.as_array()?.first()?;
     u64_of(first, "mv").filter(|mv| *mv > 0)
 }
 
 /// 通用"songs 数组"桶: 相似歌曲/搜索结果等
-pub fn parse_song_bucket(body: &Value, key: &str) -> Vec<Song> {
+pub(crate) fn parse_song_bucket(body: &Value, key: &str) -> Vec<Song> {
     let privileges = parse_privileges(body);
     body.get(key)
         .and_then(Value::as_array)
@@ -914,7 +914,7 @@ pub fn parse_song_bucket(body: &Value, key: &str) -> Vec<Song> {
 
 /// 排行榜列表: {code, list:[{id,name,coverImgUrl,updateFrequency,trackCount,playCount,tracks}]}.
 /// 只取摘要, 曲目进榜单详情时再拉(接口本来也只给前 3 首做预览).
-pub fn parse_charts(body: &Value) -> Vec<ChartSummary> {
+pub(crate) fn parse_charts(body: &Value) -> Vec<ChartSummary> {
     body.get("list")
         .and_then(Value::as_array)
         .map(|arr| {
@@ -941,7 +941,7 @@ pub fn parse_charts(body: &Value) -> Vec<ChartSummary> {
 
 /// 榜单 v2 目录: {code, data:[{categoryCode, list:[{id,name,coverUrl,updateFrequency,
 ///                targetType,canPlay}]}]}. data 缺失/为空都返回空目录.
-pub fn parse_toplist_catalog(body: &Value) -> Vec<ToplistCatalogGroup> {
+pub(crate) fn parse_toplist_catalog(body: &Value) -> Vec<ToplistCatalogGroup> {
     body.get("data")
         .and_then(Value::as_array)
         .map(|groups| {
@@ -984,7 +984,7 @@ pub fn parse_toplist_catalog(body: &Value) -> Vec<ToplistCatalogGroup> {
 }
 
 /// 新歌速递: {code, data:[完整 song 对象(ar/artists + al/album + duration + privilege)]}
-pub fn parse_top_songs(body: &Value) -> Vec<Song> {
+pub(crate) fn parse_top_songs(body: &Value) -> Vec<Song> {
     let privileges = parse_privileges(body);
     body.get("data")
         .and_then(Value::as_array)
@@ -999,7 +999,7 @@ pub fn parse_top_songs(body: &Value) -> Vec<Song> {
 /// 歌曲百科: {code, data:{blocks:[{code, creatives:[{creativeType, uiElement:{mainTitle, textLinks},
 /// resources:[{uiElement:{mainTitle, subTitles}}]}]}]}}
 /// 只取 "音乐百科" 那个块(其余是相似歌曲/相关歌单/回忆坐标, 我们已有等价入口).
-pub fn parse_song_wiki(body: &Value) -> Vec<WikiFact> {
+pub(crate) fn parse_song_wiki(body: &Value) -> Vec<WikiFact> {
     let blocks = body
         .get("data")
         .and_then(|d| d.get("blocks"))
@@ -1086,7 +1086,7 @@ pub fn parse_song_wiki(body: &Value) -> Vec<WikiFact> {
 /// 这个键), 一律解析成**空列表**而不是错误; 条目缺 song 的跳过。
 /// 计数用 [`u64_count_of`] (数字/字符串/浮点整数值都认),
 /// 缺计数或读不出来就存 0 交给 UI **隐藏**次数列, 不用 score 反推、也不丢条目。
-pub fn parse_play_ranking(body: &Value, period: RankingPeriod) -> Vec<PlayRankEntry> {
+pub(crate) fn parse_play_ranking(body: &Value, period: RankingPeriod) -> Vec<PlayRankEntry> {
     let key = match period {
         RankingPeriod::All => "allData",
         RankingPeriod::Week => "weekData",
@@ -1113,7 +1113,7 @@ pub fn parse_play_ranking(body: &Value, period: RankingPeriod) -> Vec<PlayRankEn
 
 /// 曲风偏好的响应: {code:200, data:{tagPreferenceVos:[...], tags:[...]}}.
 /// 登录态下真正有内容的是这两个数组之一, 字段名各版本略有差异, 统一容错.
-pub fn parse_style_preference(body: &Value) -> Vec<StyleTag> {
+pub(crate) fn parse_style_preference(body: &Value) -> Vec<StyleTag> {
     let data = body.get("data").unwrap_or(body);
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -1147,7 +1147,7 @@ pub fn parse_style_preference(body: &Value) -> Vec<StyleTag> {
 /// 通用曲风表(style_list)的响应: {code:200, data:[{tagId,tagName,picUrl,childrenTags:[...]}]}.
 /// 取二级标签(level 2)作为推荐页入口; 二级为空时退回一级标签本身.
 /// 这是"我的曲风偏好"为空时的兜底, 也是未登录用户能看到的风格入口.
-pub fn parse_style_list(body: &Value, limit: usize) -> Vec<StyleTag> {
+pub(crate) fn parse_style_list(body: &Value, limit: usize) -> Vec<StyleTag> {
     let Some(arr) = body.get("data").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -1208,7 +1208,7 @@ pub(super) fn parse_style_tag(v: &Value) -> Option<StyleTag> {
 }
 
 /// 曲风歌曲的响应: {code:200, data:{songs:[{...完整 song 对象...}], page:{...}}}
-pub fn parse_style_songs(body: &Value) -> Vec<Song> {
+pub(crate) fn parse_style_songs(body: &Value) -> Vec<Song> {
     let data = body.get("data").unwrap_or(body);
     let privileges = parse_privileges(body);
     data.get("songs")
@@ -1222,7 +1222,7 @@ pub fn parse_style_songs(body: &Value) -> Vec<Song> {
 }
 
 /// 曲风歌单的响应: {code:200, data:{playlist:[{id,name,cover,songCount,...}], page:{...}}}
-pub fn parse_style_playlists(body: &Value) -> Vec<Playlist> {
+pub(crate) fn parse_style_playlists(body: &Value) -> Vec<Playlist> {
     let data = body.get("data").unwrap_or(body);
     data.get("playlist")
         .and_then(Value::as_array)

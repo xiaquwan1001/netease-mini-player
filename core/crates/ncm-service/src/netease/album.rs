@@ -135,7 +135,7 @@ impl NeteaseProvider {
 }
 
 /// 专辑详情的响应形如 {code:200, album:{id,name,picUrl,artist,description}, songs:[...]}
-pub fn parse_album(body: &Value) -> ProviderResult<AlbumDetail> {
+pub(crate) fn parse_album(body: &Value) -> ProviderResult<AlbumDetail> {
     let album = body
         .get("album")
         .ok_or_else(|| ProviderError::not_found("album: missing album"))?;
@@ -161,7 +161,7 @@ pub fn parse_album(body: &Value) -> ProviderResult<AlbumDetail> {
 }
 
 /// 新碟: {code, weekData:[album], monthData:[album]} —— 两边合并去重后截断
-pub fn parse_new_albums(body: &Value, limit: u32) -> Vec<AlbumItem> {
+pub(crate) fn parse_new_albums(body: &Value, limit: u32) -> Vec<AlbumItem> {
     let mut out: Vec<AlbumItem> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for key in ["weekData", "monthData"] {

@@ -4,6 +4,10 @@
 //! 1. 身份持久化(device_id 首启生成后永久复用, 设备 cookie 落盘)
 //! 2. 把 vendor 的 ncm-api-rs 包成我们的 Provider
 
+// 对外面收口: 内部实现一律 `pub(crate)`, 真正对外的项在下面逐个 `pub use`.
+// 见 `.pi/plans/order-lazy-ia-20261209/PLAN.md` §5 的 R1 / `audit/d-backend.md` §3.
+#![deny(unreachable_pub)]
+
 pub mod cache;
 pub mod cloud_chunk;
 pub mod credential_channel;

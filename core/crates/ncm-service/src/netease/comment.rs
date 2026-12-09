@@ -296,7 +296,7 @@ pub fn thread_id_for(kind: &str, id: u64) -> Option<String> {
 
 /// threadId → (vendor 的 type 参数, id 段). 用于点赞/楼层这类"只吃 type+id"的接口.
 /// 动态的 threadId 是 A_EV_2_<eventId>_<userId>, id 段要原样保留这两段.
-pub fn split_thread_id(thread_id: &str) -> Option<(&'static str, String)> {
+pub(crate) fn split_thread_id(thread_id: &str) -> Option<(&'static str, String)> {
     const MAP: &[(&str, &str)] = &[
         ("R_SO_4_", "0"),
         ("R_MV_5_", "1"),
@@ -319,7 +319,7 @@ pub fn split_thread_id(thread_id: &str) -> Option<(&'static str, String)> {
 }
 
 /// 楼层回复: {code, data:{comments:[...], hasMore, time}}
-pub fn parse_comment_floor(body: &Value) -> ProviderResult<CommentPage> {
+pub(crate) fn parse_comment_floor(body: &Value) -> ProviderResult<CommentPage> {
     let data = body.get("data").unwrap_or(body);
     let arr = data.get("comments").and_then(Value::as_array);
     let Some(arr) = arr else {
@@ -375,7 +375,7 @@ pub(super) fn parse_comment(v: &Value, hot: bool) -> Option<Comment> {
 
 /// 评论列表的响应形如 {code:200, total, more, hotComments:[...], comments:[...]}
 /// 精彩评论在前(hotComments), 其后是最新评论, 按 commentId 去重.
-pub fn parse_comments(body: &Value) -> ProviderResult<CommentPage> {
+pub(crate) fn parse_comments(body: &Value) -> ProviderResult<CommentPage> {
     let mut seen = std::collections::HashMap::new();
     let mut comments: Vec<Comment> = Vec::new();
     for (key, hot) in [("hotComments", true), ("comments", false)] {
@@ -424,7 +424,7 @@ pub fn parse_comments(body: &Value) -> ProviderResult<CommentPage> {
 /// - `data` 缺失、空数组、空对象都当"全 0"返回(用请求的 threadId 兜底), 不报错也不 panic ——
 ///   评论数缺失不该让整个详情页失败;
 /// - 服务端回显的 threadId 优先(与请求一致), 缺失时用入参兜底.
-pub fn parse_comment_stats(body: &Value, thread_id: &str) -> ProviderResult<CommentStats> {
+pub(crate) fn parse_comment_stats(body: &Value, thread_id: &str) -> ProviderResult<CommentStats> {
     let first = body
         .get("data")
         .and_then(|d| match d {

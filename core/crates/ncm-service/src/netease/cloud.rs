@@ -69,7 +69,7 @@ impl NeteaseProvider {
 /// data[] 里既有云盘文件字段(id/fileSize/bitrate/addTime), 也有内嵌的
 /// simpleSong(歌曲元信息: 名字/歌手/专辑封面). 老数据可能没有 simpleSong,
 /// 这时退回 fileName 当歌名.
-pub fn parse_cloud_page(body: &Value) -> CloudPage {
+pub(crate) fn parse_cloud_page(body: &Value) -> CloudPage {
     let songs = body
         .get("data")
         .and_then(Value::as_array)
@@ -88,7 +88,7 @@ pub fn parse_cloud_page(body: &Value) -> CloudPage {
     }
 }
 
-pub fn parse_cloud_song(v: &Value) -> Option<CloudSong> {
+pub(crate) fn parse_cloud_song(v: &Value) -> Option<CloudSong> {
     let simple = v.get("simpleSong");
     let song_id = u64_of(v, "songId")
         .or_else(|| simple.and_then(|s| u64_of(s, "id")))
@@ -128,7 +128,7 @@ pub fn parse_cloud_song(v: &Value) -> Option<CloudSong> {
 }
 
 /// /api/cloud/dowonload 的响应: 直链可能在 data.url, 也可能在 data[0].url.
-pub fn parse_cloud_song_url(body: &Value) -> Option<String> {
+pub(crate) fn parse_cloud_song_url(body: &Value) -> Option<String> {
     let data = body.get("data");
     let url = data
         .and_then(|d| str_of(d, "url"))

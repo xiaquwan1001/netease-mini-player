@@ -502,7 +502,7 @@ pub(super) fn should_fallback_for_mv(page_empty: bool, candidates: &[String]) ->
 ///   同播放量保持上游顺序(`sort_by` 是稳定排序)。
 /// - 关键词归一化后为空(纯标点/空白)时全部丢弃: 没有任何可比对的文本, 按
 ///   「MV 分区宁可空」处理, 单曲等主板块不受影响。
-pub fn filter_sort_mvs(keywords: &str, mvs: &mut Vec<MvItem>) {
+pub(crate) fn filter_sort_mvs(keywords: &str, mvs: &mut Vec<MvItem>) {
     let kw = normalize_keyword(keywords);
     if kw.is_empty() {
         mvs.clear();
@@ -583,7 +583,7 @@ fn is_keyword_noise(c: char) -> bool {
 /// 用于空分类兜底: cloudsearch 对一字之差的拼写没有纠错, 但前缀搜索通常能命中
 /// (「大树王容」→「大树王」→ 歌手「大树王荣」)。全部失败时分类仍为空, UI 显示
 /// 「该分类没有匹配结果」而不是隐藏分类。
-pub fn prefix_candidates(keywords: &str) -> Vec<String> {
+pub(crate) fn prefix_candidates(keywords: &str) -> Vec<String> {
     let chars: Vec<char> = keywords.chars().collect();
     let mut out = Vec::new();
     for drop in 1..=3usize {
@@ -595,7 +595,7 @@ pub fn prefix_candidates(keywords: &str) -> Vec<String> {
     out
 }
 
-pub fn parse_search(body: &Value) -> ProviderResult<SearchPage> {
+pub(crate) fn parse_search(body: &Value) -> ProviderResult<SearchPage> {
     let result = body
         .get("result")
         .ok_or_else(|| ProviderError::internal("search: missing result"))?;
@@ -621,7 +621,7 @@ pub fn parse_search(body: &Value) -> ProviderResult<SearchPage> {
 }
 
 /// 综合搜索各板块的解析. 入参是 cloudsearch 的 `result` 对象.
-pub fn parse_search_artists(result: &Value) -> Vec<SearchArtist> {
+pub(crate) fn parse_search_artists(result: &Value) -> Vec<SearchArtist> {
     result
         .get("artists")
         .and_then(Value::as_array)
@@ -661,7 +661,7 @@ pub fn parse_search_artists(result: &Value) -> Vec<SearchArtist> {
         .unwrap_or_default()
 }
 
-pub fn parse_search_albums(result: &Value) -> Vec<SearchAlbum> {
+pub(crate) fn parse_search_albums(result: &Value) -> Vec<SearchAlbum> {
     result
         .get("albums")
         .and_then(Value::as_array)
@@ -700,7 +700,7 @@ pub fn parse_search_albums(result: &Value) -> Vec<SearchAlbum> {
         .unwrap_or_default()
 }
 
-pub fn parse_search_playlists(result: &Value) -> Vec<SearchPlaylistItem> {
+pub(crate) fn parse_search_playlists(result: &Value) -> Vec<SearchPlaylistItem> {
     result
         .get("playlists")
         .and_then(Value::as_array)
@@ -730,7 +730,7 @@ pub fn parse_search_playlists(result: &Value) -> Vec<SearchPlaylistItem> {
 }
 
 /// 搜索「MV」: result.mvs[{id,name,cover,artistName,artists[{name}],playCount}]
-pub fn parse_search_mvs(result: &Value) -> Vec<MvItem> {
+pub(crate) fn parse_search_mvs(result: &Value) -> Vec<MvItem> {
     result
         .get("mvs")
         .and_then(Value::as_array)
@@ -771,7 +771,7 @@ pub fn parse_search_mvs(result: &Value) -> Vec<MvItem> {
 }
 
 /// 搜索「用户」: result.userprofiles[{userId,nickname,avatarUrl,signature}]
-pub fn parse_search_users(result: &Value) -> Vec<UserItem> {
+pub(crate) fn parse_search_users(result: &Value) -> Vec<UserItem> {
     result
         .get("userprofiles")
         .or_else(|| result.get("users"))
@@ -801,7 +801,7 @@ pub fn parse_search_users(result: &Value) -> Vec<UserItem> {
         .unwrap_or_default()
 }
 
-pub fn parse_search_podcasts(result: &Value) -> Vec<SearchPodcast> {
+pub(crate) fn parse_search_podcasts(result: &Value) -> Vec<SearchPodcast> {
     result
         .get("djRadios")
         .and_then(Value::as_array)
@@ -1026,12 +1026,19 @@ fn rank_suggest(
 }
 
 /// 公开解析入口(单测/不关心个性化的调用方): 不做关注重排.
-pub fn parse_suggest(body: &Value) -> Vec<SuggestItem> {
+///
+/// 生产路径一律走 [`parse_suggest_with_followed`], 本函数只由 `tests/search.rs` 调用
+/// (解析函数收紧成 `pub(crate)` 后不再算 public API, 故这里显式标注).
+#[allow(dead_code)]
+pub(crate) fn parse_suggest(body: &Value) -> Vec<SuggestItem> {
     parse_suggest_with_followed(body, &[])
 }
 
 /// 带上「我关注的艺人 id」解析: 与 provider 生产路径同一条排序(便于单测/诊断).
-pub fn parse_suggest_with_followed(body: &Value, followed: &[u64]) -> Vec<SuggestItem> {
+///
+/// 同 [`parse_suggest`]: 只由 `tests/search.rs` 直接调用, 生产路径经 `rank_suggest`.
+#[allow(dead_code)]
+pub(crate) fn parse_suggest_with_followed(body: &Value, followed: &[u64]) -> Vec<SuggestItem> {
     let followed: std::collections::HashSet<u64> = followed.iter().copied().collect();
     rank_suggest(parse_suggest_groups(body), &followed)
 }
@@ -1039,7 +1046,7 @@ pub fn parse_suggest_with_followed(body: &Value, followed: &[u64]) -> Vec<Sugges
 /// 搜索热词榜的响应形如
 ///   {code:200, result:{hots:[{first:"...", keyword:"晴天", iconType:1}, ...]}}
 /// 老版本/其它通道也可能给 result.hotKeywords 或 data[] 字符串.
-pub fn parse_hot_search(body: &Value) -> Vec<HotSearchTerm> {
+pub(crate) fn parse_hot_search(body: &Value) -> Vec<HotSearchTerm> {
     let arr = body
         .get("result")
         .and_then(|r| r.get("hots").or_else(|| r.get("hotKeywords")))
@@ -1074,7 +1081,7 @@ pub fn parse_hot_search(body: &Value) -> Vec<HotSearchTerm> {
 /// (实测固定 6 条, 无分页). 只有 `keyword` 可用, alg/feature 是埋点, 忽略.
 ///
 /// 处理: 去掉首尾空白 + 丢弃空串 + **去重保序**(服务端可能给重复词), 最多 6 条.
-pub fn parse_suggest_keywords(body: &Value) -> Vec<String> {
+pub(crate) fn parse_suggest_keywords(body: &Value) -> Vec<String> {
     const MAX: usize = 6;
     let Some(arr) = body
         .get("result")
@@ -1112,7 +1119,7 @@ pub fn parse_suggest_keywords(body: &Value) -> Vec<String> {
 ///
 /// **空命中伪装成功**: 无命中回 `{"code":200,"result":{"orders":[]}}`, 各类型 key 直接不存在.
 /// 这里按 orders 判空 → 返回 [`SearchExact::default()`], 绝不报错.
-pub fn parse_search_exact(body: &Value) -> SearchExact {
+pub(crate) fn parse_search_exact(body: &Value) -> SearchExact {
     let Some(result) = body.get("result") else {
         return SearchExact::default();
     };
@@ -1185,7 +1192,7 @@ pub fn parse_search_exact(body: &Value) -> SearchExact {
 ///      … 固定 20 条 …]}
 /// 注意: **服务端不给 rank 字段**, 榜位就是数组顺序(rank = 下标 + 1);
 /// iconType 0 = 无图标, 2/4/5 = 不同角标; content/url/source 目前恒空.
-pub fn parse_hot_search_detail(body: &Value) -> Vec<HotSearchDetailItem> {
+pub(crate) fn parse_hot_search_detail(body: &Value) -> Vec<HotSearchDetailItem> {
     let Some(arr) = body.get("data").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -1215,7 +1222,7 @@ pub fn parse_hot_search_detail(body: &Value) -> Vec<HotSearchDetailItem> {
 /// 线上(2026-11-06 实测)只有这一条: showKeyword 是"关键词 + 推荐理由"拼成的
 /// 展示文案, realkeyword 才是应该拿去搜的词。两者必须分开交给 UI,
 /// 否则点一下会把"最近很火哦"也当成关键词搜出去。
-pub fn parse_default_search(body: &Value) -> Option<DefaultSearch> {
+pub(crate) fn parse_default_search(body: &Value) -> Option<DefaultSearch> {
     let data = body.get("data").unwrap_or(body);
     // showKeyword 只在没有 realkeyword 时兜底(它的文案里带推荐理由)
     let keyword = ["realkeyword", "defaultKeyword", "keyword", "showKeyword"]

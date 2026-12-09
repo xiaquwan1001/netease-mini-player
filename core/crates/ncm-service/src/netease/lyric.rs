@@ -58,7 +58,7 @@ fn section_lyric(body: &Value, section: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-pub fn parse_lyric(body: &Value) -> ProviderResult<Lyric> {
+pub(crate) fn parse_lyric(body: &Value) -> ProviderResult<Lyric> {
     Ok(Lyric {
         lrc: section_lyric(body, "lrc"),
         translated: section_lyric(body, "tlyric"),
@@ -69,7 +69,7 @@ pub fn parse_lyric(body: &Value) -> ProviderResult<Lyric> {
 /// 从 lyric_new 响应解析逐字歌词; 无 yrc 时 lines 为空(不报错, 由调用方退化),
 /// 但同一 body 里的行级 `lrc`/`tlyric` 一并带回 `line_level` ——
 /// 老歌(无逐字)本来就要靠它显示歌词, 不该再去 `/api/song/lyric` 打第二次。
-pub fn parse_word_lyric_body(body: &Value) -> ProviderResult<WordLyric> {
+pub(crate) fn parse_word_lyric_body(body: &Value) -> ProviderResult<WordLyric> {
     let lrc = section_lyric(body, "lrc");
     let tlyric = section_lyric(body, "tlyric");
     let line_level = ncm_domain::parse_lrc_with_translation(

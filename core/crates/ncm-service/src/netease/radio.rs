@@ -289,7 +289,7 @@ pub(super) fn parse_radio(v: &Value) -> Option<PodcastRadio> {
 }
 
 /// 热门播客的响应形如 {code:200, djRadios:[...]}
-pub fn parse_podcast_hot(body: &Value) -> Vec<PodcastRadio> {
+pub(crate) fn parse_podcast_hot(body: &Value) -> Vec<PodcastRadio> {
     body.get("djRadios")
         .and_then(Value::as_array)
         .map(|arr| arr.iter().filter_map(parse_radio).collect())
@@ -319,7 +319,7 @@ pub(super) fn parse_program(v: &Value) -> Option<PodcastProgram> {
 }
 
 /// 节目列表的响应形如 {code:200, programs:[...], more}
-pub fn parse_podcast_programs(body: &Value) -> Vec<PodcastProgram> {
+pub(crate) fn parse_podcast_programs(body: &Value) -> Vec<PodcastProgram> {
     body.get("programs")
         .and_then(Value::as_array)
         .map(|arr| arr.iter().filter_map(parse_program).collect())
@@ -327,14 +327,14 @@ pub fn parse_podcast_programs(body: &Value) -> Vec<PodcastProgram> {
 }
 
 /// 节目详情的响应形如 {code:200, program:{...}}
-pub fn parse_podcast_program(body: &Value) -> ProviderResult<PodcastProgram> {
+pub(crate) fn parse_podcast_program(body: &Value) -> ProviderResult<PodcastProgram> {
     body.get("program")
         .and_then(parse_program)
         .ok_or_else(|| ProviderError::not_found("program: missing program"))
 }
 
 /// 电台分类(dj_catelist). **顶层直接是 categories, 没有 code 字段**, 判断空数组即可.
-pub fn parse_radio_categories(body: &Value) -> Vec<RadioCategory> {
+pub(crate) fn parse_radio_categories(body: &Value) -> Vec<RadioCategory> {
     body.get("categories")
         .and_then(Value::as_array)
         .map(|arr| {
@@ -352,7 +352,7 @@ pub fn parse_radio_categories(body: &Value) -> Vec<RadioCategory> {
 }
 
 /// 各分类精选(dj_category_recommend 的 data[] 元素 = {categoryId, categoryName, radios}).
-pub fn parse_radio_picks(body: &Value) -> Vec<RadioPick> {
+pub(crate) fn parse_radio_picks(body: &Value) -> Vec<RadioPick> {
     body.get("data")
         .and_then(Value::as_array)
         .map(|arr| {
@@ -394,7 +394,7 @@ pub(super) fn ranked_radio(v: &Value) -> Option<RadioRankedRadio> {
     })
 }
 
-pub fn parse_radio_toplist_radios(body: &Value) -> RadioToplist {
+pub(crate) fn parse_radio_toplist_radios(body: &Value) -> RadioToplist {
     let radios = body
         .get("toplist")
         .or_else(|| body.get("data").and_then(|d| d.get("list")))
@@ -408,7 +408,7 @@ pub fn parse_radio_toplist_radios(body: &Value) -> RadioToplist {
 }
 
 /// 主播榜(hours/newcomer/popular): data.list, 元素是用户(nickName 驼峰).
-pub fn parse_radio_toplist_djs(body: &Value) -> RadioToplist {
+pub(crate) fn parse_radio_toplist_djs(body: &Value) -> RadioToplist {
     let djs = body
         .get("data")
         .and_then(|d| d.get("list"))
@@ -436,7 +436,7 @@ pub fn parse_radio_toplist_djs(body: &Value) -> RadioToplist {
 }
 
 /// 节目榜(dj_program_toplist): 顶层 toplist, 元素 = {rank,lastRank,program}.
-pub fn parse_radio_toplist_programs(body: &Value) -> RadioToplist {
+pub(crate) fn parse_radio_toplist_programs(body: &Value) -> RadioToplist {
     let programs = body
         .get("toplist")
         .and_then(Value::as_array)
@@ -459,7 +459,7 @@ pub fn parse_radio_toplist_programs(body: &Value) -> RadioToplist {
 }
 
 /// 电台订阅者(dj_subscriber): 顶层 hasMore + subscribers(完整 user 对象).
-pub fn parse_radio_subscribers(body: &Value) -> ProviderResult<RadioSubscriberPage> {
+pub(crate) fn parse_radio_subscribers(body: &Value) -> ProviderResult<RadioSubscriberPage> {
     let subs = body
         .get("subscribers")
         .and_then(Value::as_array)
@@ -487,7 +487,7 @@ pub fn parse_radio_subscribers(body: &Value) -> ProviderResult<RadioSubscriberPa
 }
 
 /// 电台详情(dj_detail)的响应形如 {code:200, data:{id,name,picUrl,desc,dj:{nickname},programCount,playCount}}
-pub fn parse_podcast_radio_detail(body: &Value) -> ProviderResult<PodcastRadio> {
+pub(crate) fn parse_podcast_radio_detail(body: &Value) -> ProviderResult<PodcastRadio> {
     body.get("data")
         .and_then(parse_radio)
         .ok_or_else(|| ProviderError::not_found("podcast_radio: missing data"))
@@ -534,7 +534,7 @@ pub(super) fn parse_voice_radio(v: &Value) -> Option<PodcastRadio> {
 
 /// 已订阅播客的响应形如 {code:200, djRadios:[{id,name,picUrl,...}]}
 /// 部分通道返回 data:[{radio:{...}}], 两种都认.
-pub fn parse_subscribed_podcasts(body: &Value) -> Vec<PodcastRadio> {
+pub(crate) fn parse_subscribed_podcasts(body: &Value) -> Vec<PodcastRadio> {
     let arr = body
         .get("djRadios")
         .or_else(|| body.get("data"))

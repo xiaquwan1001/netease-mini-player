@@ -239,7 +239,7 @@ pub(super) fn normalize_ms(t: u64) -> u64 {
 }
 
 /// 收藏的专辑: {code, data:[{id,name,picUrl,artist:{name},size,subTime}], hasMore}
-pub fn parse_album_items(body: &Value) -> Vec<AlbumItem> {
+pub(crate) fn parse_album_items(body: &Value) -> Vec<AlbumItem> {
     body.get("data")
         .or_else(|| body.get("albums"))
         .and_then(Value::as_array)
@@ -248,7 +248,7 @@ pub fn parse_album_items(body: &Value) -> Vec<AlbumItem> {
 }
 
 /// 单个专辑对象(收藏专辑/最近播放专辑/新碟共用)
-pub fn parse_album_item(v: &Value) -> Option<AlbumItem> {
+pub(crate) fn parse_album_item(v: &Value) -> Option<AlbumItem> {
     let id = u64_of(v, "id")?;
     let name = str_of(v, "name")?;
     if name.is_empty() {
@@ -310,7 +310,7 @@ pub(super) fn image_url(raw: Option<&str>) -> Option<String> {
 
 /// 最近播放(专辑/歌单/电台)的响应形状: {code, data:{list:[{data:{...}}]}}
 /// 只留下每条记录的 data 对象, 由各类型的解析器处理.
-pub fn recent_items(body: &Value) -> Vec<Value> {
+pub(crate) fn recent_items(body: &Value) -> Vec<Value> {
     body.get("data")
         .and_then(|d| d.get("list"))
         .and_then(Value::as_array)
