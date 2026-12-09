@@ -189,7 +189,7 @@ impl NeteaseProvider {
     /// 只读接口的统一出口: 一次 body 取回就顺手过白名单校验 + 同 key 单飞.
     ///
     /// 存在的意义是让「新增一个可缓存端点」变成一行接线而不是一段样板 ——
-    /// `endpoint` 不在 [`crate::cache::read_cache::CACHEABLE_ENDPOINTS`] 里时它**不缓存结果**,
+    /// `endpoint` 不在 [`crate::cache::read_cache::is_cacheable`] 里时它**不缓存结果**,
     /// 但仍会合并同时在飞的同 key 请求(单飞): 所以没资格缓存的接口也能安全地少打一次上游
     /// (典型 = `song_detail`, body 带按账号算的 `privileges`)。白名单是缓存归属的唯一闸门。
     ///

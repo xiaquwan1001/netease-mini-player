@@ -67,7 +67,7 @@ pub const DETAIL_TTL: Duration = Duration::from_secs(60 * 60);
 ///
 /// 名字进缓存 key([`cache_key`]); `cacheable` = 是否允许结果落池(白名单);
 /// `ttl` = TTL 覆盖(`None` ⇒ 用 [`DEFAULT_TTL`])。三列以前是三张必须手工同步的
-/// 表(32 个 `endpoint::*` 常量 → [`CACHEABLE_ENDPOINTS`] 31 条 → [`ENDPOINT_TTLS`] 6 条),
+/// 表(32 个 `endpoint::*` 常量 → 31 条白名单 → 6 条 TTL 覆盖),
 /// 新增端点要改 2–4 处、漏一处就静默走默认(2026-12-09 后端审计 D-B4)。
 /// 现在唯一真相是 [`ENDPOINTS`], 另外两列只是它的**派生视图**:
 /// [`cacheable_endpoints`] / [`endpoint_ttls`] / [`is_cacheable`] / [`ttl_for`]。
