@@ -1248,4 +1248,10 @@ const Map<String, String> kEnStrings = <String, String>{
   '播完这首': 'After this song',
   '推荐单曲': 'Top songs',
   '全部歌曲': 'All songs',
+  '歌单/播客/专辑详情页把「播放全部 / 随机播放 / 收藏」提到首屏一行，评论、搜索本页、管理、分享收进右上「更多」': 'Playlist, podcast and album pages now show Play all / Shuffle / Save on the first screen, while comments, search-in-page, manage and share move into the top-right More menu',
+  '歌单、播客节目和播放队列都支持正序/倒序切换：倒序后从该列表起播，顺序播放也会按倒序走；队列面板倒序时当前播放那首不变': 'Playlists, podcast episodes and the play queue can be switched between ascending and descending order: starting playback from a list follows that order, and reversing the queue keeps the current track playing',
+  '数百上千首的大歌单和「我喜欢的音乐」改为分段加载：头部先出、曲目分段到达，点第一首就能起播，不再等整份列表；顺带修掉超过 1000 首只显示前 1000 首': 'Large playlists and Liked Songs now load in pages: the header shows first, tracks arrive page by page, and you can start the first track immediately instead of waiting for the whole list; this also fixes playlists over 1000 tracks being cut off after the first 1000',
+  '「我喜欢的音乐」重新进入时不再每次重新加载（曲目详情按账号缓存 10 分钟，红心变更会立即刷新）': 'Reopening Liked Songs no longer reloads everything (track details are cached per account for 10 minutes and refresh immediately when you change a like)',
+  '「我的」页把云盘/数字专辑/会员/勋章收进「我的资产」；设置页按「账号与内容 / 系统」分组；搜索页排行榜收成一行入口': 'The Mine page groups cloud drive, digital albums, membership and medals under My assets; Settings is split into Account & content and System; the charts block on Search is now a single row entry',
+  '歌曲「更多」菜单按「播放与收藏 / 社区 / 跳转 / 更多」分组，常用动作更容易找到': 'The song More menu is grouped into Play & save / Community / Go to / More so common actions are easier to find',
 };
