@@ -626,6 +626,7 @@ const Map<String, String> kEnStrings = <String, String>{
   '播客榜单': 'Podcast charts',
   '播放': 'Play',
   '播放 {0}': '{0} play|{0} plays',
+  '播放与收藏': 'Play & save',
   '播放与音质': 'Playback & quality',
   '播放全部': 'Play all',
   '播放参数暂未生效, 下次启动会重新应用': 'Playback settings not applied yet; they will be reapplied on next launch',
@@ -928,6 +929,7 @@ const Map<String, String> kEnStrings = <String, String>{
   '硬件解码': 'Hardware decoding',
   '确定删除《{0}》? 删除后无法恢复。': 'Delete "{0}"? This cannot be undone.',
   '确认后不再展示': 'Don\'t show again after confirming',
+  '社区': 'Community',
   '私人 FM 需要先登录': 'Personal FM requires sign-in',
   '私人FM': 'Personal FM',
   '私人FM(点击返回列表循环)': 'Personal FM (tap to return to list repeat)',
@@ -1069,6 +1071,7 @@ const Map<String, String> kEnStrings = <String, String>{
   '跟随系统 · 当前生效: {0}': 'Follow system · Currently active: {0}',
   '跟随系统 · 系统深色时用 Material 深灰':
       'Follow system · Uses Material dark grey when the system is dark',
+  '跳转': 'Go to',
   '跳转没生效：当前音源暂不可跳转':
       'Jump did not take effect: the current routing source cannot jump',
   '转发': 'Repost',

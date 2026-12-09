@@ -2,10 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_sheet.dart';
 import 'cover_art.dart';
-import 'layout.dart' show AppMetrics;
+import 'layout.dart' show AppMetrics, kPagePadding, kSectionTitleGap;
 import 'net_retry.dart';
 import 'toast.dart' show showToastWith;
 import 'rust/api_all.dart' as rust;
+import 'section_header.dart' show SectionTitle;
 import 'sheet_header.dart';
 import 'i18n/i18n.dart';
 
@@ -292,7 +293,11 @@ Widget? _countLabel(BuildContext context, String? text) {
   );
 }
 
-/// 面板菜单项列表
+/// 面板菜单项列表, 按 4 组排列(组标题见 [SectionTitle]):
+/// 播放与收藏 / 社区 / 跳转 / 更多。
+///
+/// 分组只做**归类**: 菜单项本身(图标/文案/onTap)与「不感兴趣」的来源门控原样搬进
+/// 新位置, 不新增也不删除任何动作 —— 改分组时也别顺手增删, 菜单项集合是测试锁住的。
 List<Widget> _menu(
   BuildContext context,
   rust.SongDto song,
@@ -326,93 +331,129 @@ List<Widget> _menu(
   final artistEnabled = song.artistId != BigInt.zero;
   final albumEnabled = song.albumId != BigInt.zero;
 
+  final groups = <({String title, List<Widget> items})>[
+    (
+      title: tr('播放与收藏'),
+      items: [
+        ListTile(
+          leading: const Icon(Icons.queue_play_next),
+          title: Text(tr('下一首播放')),
+          onTap: () => run(() => host.playNext(song)),
+        ),
+        ListTile(
+          leading: Icon(liked ? Icons.favorite : Icons.favorite_border),
+          title: Text(liked ? tr('取消喜欢') : tr('喜欢')),
+          // 喜欢人数(与原版对齐): 未登录/接口不可用时为 null, 行照常可点
+          trailing: _countLabel(context, counts?.liked),
+          // 未登录也显示, 由 host 回调方提示登录
+          onTap: () => run(() => host.toggleLike(song)),
+        ),
+        ListTile(
+          leading: const Icon(Icons.playlist_add),
+          title: Text(tr('收藏到歌单')),
+          onTap: () => run(() => host.addToPlaylist(song)),
+        ),
+      ],
+    ),
+    (
+      title: tr('社区'),
+      items: [
+        ListTile(
+          leading: const Icon(Icons.share_outlined),
+          title: Text(tr('分享')),
+          trailing: _countLabel(context, counts?.shares),
+          onTap: () => run(() => host.share(song)),
+        ),
+        ListTile(
+          leading: const Icon(Icons.comment_outlined),
+          title: Text(tr('查看评论')),
+          trailing: _countLabel(context, counts?.comments),
+          onTap: () => run(() => host.comments(song)),
+        ),
+      ],
+    ),
+    (
+      title: tr('跳转'),
+      items: [
+        ListTile(
+          leading: const Icon(Icons.person_outline),
+          title: Text(
+            tr('艺人信息'),
+            style: artistEnabled ? null : TextStyle(color: colorScheme.outline),
+          ),
+          onTap: artistEnabled ? () => run(() => host.openArtist(song)) : null,
+        ),
+        ListTile(
+          leading: const Icon(Icons.album_outlined),
+          title: Text(
+            tr('专辑信息'),
+            style: albumEnabled ? null : TextStyle(color: colorScheme.outline),
+          ),
+          onTap: albumEnabled ? () => run(() => host.openAlbum(song)) : null,
+        ),
+        if (host.similarSongs != null)
+          ListTile(
+            leading: const Icon(Icons.auto_awesome_motion_outlined),
+            title: Text(tr('相似歌曲')),
+            onTap: () => run(() => host.similarSongs!(song)),
+          ),
+        // 只有真的查到官方 MV 才出现(异步预取; 没有 MV/查询失败时不出现这一行)
+        if (mvId != null)
+          ListTile(
+            leading: const Icon(Icons.smart_display_outlined),
+            title: Text(tr('官方 MV')),
+            subtitle: Text(tr('这首歌的官方 MV')),
+            onTap: () => run(() => host.openMv!(song, mvId)),
+          ),
+        if (host.songWiki != null)
+          ListTile(
+            leading: const Icon(Icons.menu_book_outlined),
+            title: Text(tr('歌曲百科')),
+            subtitle: Text(tr('曲风/语种/BPM/获奖成就')),
+            onTap: () => run(() => host.songWiki!(song)),
+          ),
+      ],
+    ),
+    (
+      title: tr('更多'),
+      items: [
+        ListTile(
+          leading: const Icon(Icons.download_outlined),
+          title: Text(tr('下载')),
+          onTap: () => run(() => host.download(song)),
+        ),
+        // 后门保留: host.dislike == null 时任何来源都不显示;
+        // 来源不是日推/FM 时也不显示(后端只接受这两个来源的写操作)。
+        if (host.dislike != null && source.allowsDislike)
+          ListTile(
+            leading: const Icon(Icons.do_not_disturb_on_outlined),
+            title: Text(tr('不感兴趣')),
+            subtitle: Text(tr('少推这类歌(日推/FM)')),
+            onTap: () => run(() => host.dislike!(song)),
+          ),
+      ],
+    ),
+  ];
+
   return [
-    // 顶部: 封面 + 歌名 + 艺人
+    // 顶部: 封面 + 歌名 + 艺人(曲目本身, 不属于任何动作组)
     ListTile(
       leading: CoverArt(url: song.coverUrl, size: 40, radius: 4),
       title: Text(song.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(song.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
     ),
-    ListTile(
-      leading: const Icon(Icons.queue_play_next),
-      title: Text(tr('下一首播放')),
-      onTap: () => run(() => host.playNext(song)),
-    ),
-    ListTile(
-      leading: Icon(liked ? Icons.favorite : Icons.favorite_border),
-      title: Text(liked ? tr('取消喜欢') : tr('喜欢')),
-      // 喜欢人数(与原版对齐): 未登录/接口不可用时为 null, 行照常可点
-      trailing: _countLabel(context, counts?.liked),
-      // 未登录也显示, 由 host 回调方提示登录
-      onTap: () => run(() => host.toggleLike(song)),
-    ),
-    ListTile(
-      leading: const Icon(Icons.playlist_add),
-      title: Text(tr('收藏到歌单')),
-      onTap: () => run(() => host.addToPlaylist(song)),
-    ),
-    ListTile(
-      leading: const Icon(Icons.share_outlined),
-      title: Text(tr('分享')),
-      trailing: _countLabel(context, counts?.shares),
-      onTap: () => run(() => host.share(song)),
-    ),
-    ListTile(
-      leading: const Icon(Icons.comment_outlined),
-      title: Text(tr('查看评论')),
-      trailing: _countLabel(context, counts?.comments),
-      onTap: () => run(() => host.comments(song)),
-    ),
-    // 只有真的查到官方 MV 才出现(异步预取; 没有 MV/查询失败时不出现这一行)
-    if (mvId != null)
-      ListTile(
-        leading: const Icon(Icons.smart_display_outlined),
-        title: Text(tr('官方 MV')),
-        subtitle: Text(tr('这首歌的官方 MV')),
-        onTap: () => run(() => host.openMv!(song, mvId)),
+    // 组标题: 首组紧接头部行, 其余组靠上间距与上一组分隔(水平与 SheetHeader 同线)
+    for (var i = 0; i < groups.length; i++) ...[
+      SectionTitle(
+        groups[i].title,
+        padding: EdgeInsets.only(
+          left: kPagePadding,
+          right: kPagePadding,
+          top: i == 0 ? 0 : kSectionTitleGap,
+          bottom: kSectionTitleGap,
+        ),
       ),
-    ListTile(
-      leading: const Icon(Icons.person_outline),
-      title: Text(
-        tr('艺人信息'),
-        style: artistEnabled ? null : TextStyle(color: colorScheme.outline),
-      ),
-      onTap: artistEnabled ? () => run(() => host.openArtist(song)) : null,
-    ),
-    // 后门保留: host.dislike == null 时任何来源都不显示;
-    // 来源不是日推/FM 时也不显示(后端只接受这两个来源的写操作)。
-    if (host.dislike != null && source.allowsDislike)
-      ListTile(
-        leading: const Icon(Icons.do_not_disturb_on_outlined),
-        title: Text(tr('不感兴趣')),
-        subtitle: Text(tr('少推这类歌(日推/FM)')),
-        onTap: () => run(() => host.dislike!(song)),
-      ),
-    if (host.similarSongs != null)
-      ListTile(
-        leading: const Icon(Icons.auto_awesome_motion_outlined),
-        title: Text(tr('相似歌曲')),
-        onTap: () => run(() => host.similarSongs!(song)),
-      ),
-    if (host.songWiki != null)
-      ListTile(
-        leading: const Icon(Icons.menu_book_outlined),
-        title: Text(tr('歌曲百科')),
-        subtitle: Text(tr('曲风/语种/BPM/获奖成就')),
-        onTap: () => run(() => host.songWiki!(song)),
-      ),
-    ListTile(
-      leading: const Icon(Icons.album_outlined),
-      title: Text(
-        tr('专辑信息'),
-        style: albumEnabled ? null : TextStyle(color: colorScheme.outline),
-      ),
-      onTap: albumEnabled ? () => run(() => host.openAlbum(song)) : null,
-    ),
-    ListTile(
-      leading: const Icon(Icons.download_outlined),
-      title: Text(tr('下载')),
-      onTap: () => run(() => host.download(song)),
-    ),
+      ...groups[i].items,
+    ],
   ];
 }

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
+import 'package:minincm/src/section_header.dart' show SectionTitle;
 import 'package:minincm/src/song_actions.dart';
 
 import 'support/fakes.dart' as fakes;
@@ -253,6 +254,159 @@ void main() {
     // 计数是装饰: 原有菜单项一个都不能少
     expect(find.text('喜欢'), findsOneWidget);
     expect(find.text('查看评论'), findsOneWidget);
+  });
+
+  // 分组(2026-12-09 渐进呈现 P2): 12~14 项平铺 → 4 组。
+  //
+  // 锁的是两件事: ①同一来源下菜单项**文案多重集**与改前逐字一致(不新增/不删除动作);
+  // ②组标题与组内项顺序。门控与禁用态另有用例(song_action_source_test 等)。
+  group('菜单按 4 组排列', () {
+    /// 菜单项文案(按视觉顺序)。组标题是 [SectionTitle], 不在 ListTile 里;
+    /// 首个 ListTile 是曲目头部(歌名/艺人), 所以按 ListTile 取就是纯动作项。
+    List<String> labels(WidgetTester tester) => tester
+        .widgetList<ListTile>(find.byType(ListTile))
+        .map((tile) => (tile.title as Text).data!)
+        .skip(1)
+        .toList();
+
+    List<String> groupTitles(WidgetTester tester) => tester
+        .widgetList<SectionTitle>(find.byType(SectionTitle))
+        .map((title) => title.title)
+        .toList();
+
+    /// 挂了全部可选动作(相似/百科/MV/不感兴趣)的 host
+    SongActionHost fullHost() => SongActionHost(
+      loggedIn: true,
+      isLiked: (_) => false,
+      toggleLike: (_) async {},
+      playNext: (_) async {},
+      addToPlaylist: (_) async {},
+      share: (_) async {},
+      comments: (_) async {},
+      openArtist: (_) async {},
+      openAlbum: (_) async {},
+      download: (_) async {},
+      similarSongs: (_) async {},
+      dislike: (_) async {},
+      songWiki: (_) async {},
+      mvId: (_) async => BigInt.from(5432),
+      openMv: (_, _) async {},
+    );
+
+    Future<void> open(WidgetTester tester, SongActionSource source) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AppActions(
+              host: fullHost(),
+              child: SongOverflowButton(song: fakeSong(), source: source),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byType(SongOverflowButton));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('日推来源: 项目文案多重集与改前一致 + 组内顺序固定', (tester) async {
+      await open(tester, SongActionSource.dailyRecommend);
+
+      expect(labels(tester), [
+        // 播放与收藏
+        '下一首播放',
+        '喜欢',
+        '收藏到歌单',
+        // 社区
+        '分享',
+        '查看评论',
+        // 跳转
+        '艺人信息',
+        '专辑信息',
+        '相似歌曲',
+        '官方 MV',
+        '歌曲百科',
+        // 更多
+        '下载',
+        '不感兴趣',
+      ]);
+      expect(groupTitles(tester), ['播放与收藏', '社区', '跳转', '更多']);
+    });
+
+    testWidgets('歌单来源: 只少了「不感兴趣」, 4 个组标题照旧', (tester) async {
+      await open(tester, SongActionSource.playlist);
+
+      expect(labels(tester), [
+        '下一首播放',
+        '喜欢',
+        '收藏到歌单',
+        '分享',
+        '查看评论',
+        '艺人信息',
+        '专辑信息',
+        '相似歌曲',
+        '官方 MV',
+        '歌曲百科',
+        '下载',
+      ]);
+      // 「更多」组只剩下载, 组标题不因组内少一项而消失
+      expect(groupTitles(tester), ['播放与收藏', '社区', '跳转', '更多']);
+    });
+
+    testWidgets('最小 host(无可选动作): 项集与改前一致, 无空组', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AppActions(
+              host: FakeHost().host,
+              child: SongOverflowButton(song: fakeSong()),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byType(SongOverflowButton));
+      await tester.pumpAndSettle();
+
+      expect(labels(tester), [
+        '下一首播放',
+        '喜欢',
+        '收藏到歌单',
+        '分享',
+        '查看评论',
+        '艺人信息',
+        '专辑信息',
+        '下载',
+      ]);
+      expect(groupTitles(tester), ['播放与收藏', '社区', '跳转', '更多']);
+    });
+
+    testWidgets('组标题在 300dp + 1.25 字号下不溢出', (tester) async {
+      tester.view.physicalSize = const Size(300, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(1.25)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: AppActions(
+              host: fullHost(),
+              child: SongOverflowButton(
+                song: fakeSong(),
+                source: SongActionSource.dailyRecommend,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byType(SongOverflowButton));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(groupTitles(tester), ['播放与收藏', '社区', '跳转', '更多']);
+    });
   });
 
   testWidgets('计数加载失败时菜单照常可用(不显示计数, 不报错)', (tester) async {
