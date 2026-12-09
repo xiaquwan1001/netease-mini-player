@@ -1,8 +1,10 @@
 # C5 测量：「我喜欢的音乐」进页的真实成本（2026-11-29，只读评估）
 
+> 2026-12-09 校订: 下文路径按迁后位置书写（`ncm-service` 的 `netease` 模块 2026-11 已拆到 `content/netease/`, 评论/社区在 `social/`）, 行号仍是当时的读数。
+
 - 基线：HEAD `03add3b`（v0.44.0），测量前后工作区都干净（`git status --porcelain` 空）。
 - 任务来源：`.pi/plans/audit-cache-2-20261128.md` §C5（"曲目层无缓存、非白名单端点零单飞"，标注为**可疑，先数再改**）。
-- 本轮只做测量：**不改产品代码**，临时用例 `core/crates/ncm-service/src/netease/tests/liked_measure_tmp.rs` 测完已删除（复现代码见文末附录）。
+- 本轮只做测量：**不改产品代码**，临时用例 `core/crates/ncm-service/src/content/netease/tests/liked_measure_tmp.rs` 测完已删除（复现代码见文末附录）。
 
 ## 1. 复现方式（命令 + 用例出处）
 
@@ -18,8 +20,8 @@
 复现行（临时文件落地后）：
 
 ```
-# 1) 把附录代码存成 core/crates/ncm-service/src/netease/tests/liked_measure_tmp.rs
-# 2) 在 core/crates/ncm-service/src/netease/tests/mod.rs 里加一行 mod liked_measure_tmp;
+# 1) 把附录代码存成 core/crates/ncm-service/src/content/netease/tests/liked_measure_tmp.rs
+# 2) 在 core/crates/ncm-service/src/content/netease/tests/mod.rs 里加一行 mod liked_measure_tmp;
 source tools/env.sh && cd core && cargo test -p ncm-service liked_measure_tmp -- --nocapture --test-threads=1
 # 3) 测完删文件并撤掉 mod 行；笔记里的数字全部来自这次输出
 ```
@@ -133,7 +135,7 @@ source tools/env.sh && cd core && cargo test -p ncm-service liked_measure_tmp --
 
 ## 附录：临时测量用例源码（已从仓库删除，仅留档以便复现）
 
-`core/crates/ncm-service/src/netease/tests/liked_measure_tmp.rs`，配套在 `tests/mod.rs` 里加一行 `mod liked_measure_tmp;`。
+`core/crates/ncm-service/src/content/netease/tests/liked_measure_tmp.rs`，配套在 `tests/mod.rs` 里加一行 `mod liked_measure_tmp;`。
 
 ```rust
 //! C5 **临时测量**用例(2026-11-29): 只用来数「我喜欢的音乐」进页打了几次上游、传多少字节.

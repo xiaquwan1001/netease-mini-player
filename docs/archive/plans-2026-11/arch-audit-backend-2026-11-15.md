@@ -1,5 +1,7 @@
 # 后端(core/) 架构可维护性审计 — 2026-11-15
 
+> 2026-12-09 校订: 下文路径按迁后位置书写（`ncm-service` 的 `netease` 模块 2026-11 已拆到 `content/netease/`, 评论/社区在 `social/`）, 行号仍是当时的读数。
+
 > 仓库: /home/xuqianhui/netease-mini-player ｜ 基线: HEAD of `main`(见 §0)
 > 性质: **只读审计**, 不改代码, 不动 `.pi/memory/`。所有数字由 rg/wc/git 本机静态取得, 未跑全量测试。
 > 关联: `docs/archive/plans-2026-11/arch-slim-2026-11-15.md`(文档层精简) — 本文只谈 `core/` 代码结构。
@@ -49,7 +51,7 @@ ncm-cli  ──→ 全部 5 个 crate + vendor(调试后门, 3 处 ApiClient)
 
 | 检查 | 结果 |
 |---|---|
-| `rg ncm_api` 全仓引用点 | **5 处**: `ncm-service/src/netease/mod.rs`(2, import + `finish()` 私有签名) · `netease/song.rs`(2, 一处 `RequestOption`/`CryptoType`) · `ncm-cli`(3 段调试命令) |
+| `rg ncm_api` 全仓引用点 | **5 处**: `ncm-service/src/content/netease/mod.rs`(2, import + `finish()` 私有签名) · `netease/song.rs`(2, 一处 `RequestOption`/`CryptoType`) · `ncm-cli`(3 段调试命令) |
 | domain / provider / playback / ffi 里 vendor 类型 | **零命中** |
 | vendor 类型出现在 `pub` 签名或 `pub use` | **零**(`map_error`/`finish` 都是 `pub(super)`/私有) |
 | FFI 出参类型 | 全部 `ncm_domain` 类型 + 67 个 `#[frb(mirror)]` 影子结构, 无 vendor 类型 |

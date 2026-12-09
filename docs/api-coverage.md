@@ -3,7 +3,7 @@
 > 最近更新: **2026-12-02**(v0.46.0)现算(`bash tools/api-coverage.sh`): vendor endpoint 模块 **137** / service 已调用 **136**(99%)/ 未接入 **1**(`vip_sign_info`, 有意弃用); FFI 导出 **183** 个里 **6** 个无 UI 入口。
 > 那 6 个**全都是有意保留的宿主口/备用口/内部回落**(见下表), 没有「待产品决策」项了(`user_play_ranking` 已随 v0.37.0 接进他人主页)。
 > **2026-12-02 归并**: 删了两个真实零调用的导出 —— `feed_events`(与 `feed_page` 服务端实现逐字相同, 后者带游标更全) 与 `follow_counts`(与 `ProfileDetail.follows/followeds` 同源同义); 185 → 183。`follow_counts` 的 provider 能力与 `FollowCount` DTO 保留(是能力面, 不是导出面)。
-> 口径: 「已接入」= `core/crates/ncm-service/src/netease/**` 里出现 `client.<method>(`(跨行匹配);「UI 有没有入口」= `ui/lib/src`(排除 `src/rust/`)里出现 `rust.<camelCase>`, **匹配大小写不敏感**(frb 生成名不总是严格 camelCase, 如 `lyric_lines_i18n` → `lyricLinesI18N`)。
+> 口径: 「已接入」= `core/crates/ncm-service/src/content/netease/**` 与 `core/crates/ncm-service/src/social/**` 里出现 `client.<method>(`(跨行匹配);「UI 有没有入口」= `ui/lib/src`(排除 `src/rust/`)里出现 `rust.<camelCase>`, **匹配大小写不敏感**(frb 生成名不总是严格 camelCase, 如 `lyric_lines_i18n` → `lyricLinesI18N`)。
 > 剩余待办怎么分批、哪些能并行、怎么派工: [`docs/remaining-batches.md`](remaining-batches.md) §2(流程)+ §11(8 条活项)。
 
 复算(数字只信脚本, 本文件不维护第二套):

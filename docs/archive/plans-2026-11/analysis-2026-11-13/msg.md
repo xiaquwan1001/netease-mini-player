@@ -1,7 +1,9 @@
 # 消息中心分析（角标/私信/@我/评论回复是否只读）
 
+> 2026-12-09 校订: 下文路径按迁后位置书写（`ncm-service` 的 `netease` 模块 2026-11 已拆到 `content/netease/`, 评论/社区在 `social/`）, 行号仍是当时的读数。
+
 日期: 2026-11-13  |  只读分析, 未改任何源码
-范围: ui/lib/src/mine_view.dart、ui/lib/src/messages_page.dart、core/crates/ncm-ffi/src/api.rs、core/crates/ncm-service/src/netease/community.rs / comment.rs、core/vendor/ncm-api
+范围: ui/lib/src/mine_view.dart、ui/lib/src/messages_page.dart、core/crates/ncm-ffi/src/api.rs、core/crates/ncm-service/src/social/community.rs / comment.rs、core/vendor/ncm-api
 
 ## 1. 「我的」页消息角标实现与文字化改造点
 
@@ -44,7 +46,7 @@ leading: Badge(
 | comment_messages(limit) | 2767 | msg_comments |
 | forward_messages(limit, last_time_ms) | ~2785 | msg_forwards（无游标，恒最新一页，见 community.rs:197-199 注释） |
 
-service 实现：core/crates/ncm-service/src/netease/community.rs:85-230（message_counts:85 / private_sessions:107 / private_history:127 / message_notices:150 / comment_messages:175 / forward_messages:197 / recent_contacts:~222），全部只调读接口、只做 parse_*。
+service 实现：core/crates/ncm-service/src/social/community.rs:85-230（message_counts:85 / private_sessions:107 / private_history:127 / message_notices:150 / comment_messages:175 / forward_messages:197 / recent_contacts:~222），全部只调读接口、只做 parse_*。
 
 **Rust 侧已有但消息页未用的写能力**（在评论线程 UI 已接入，messages_page 未接入）：
 - reply_comment(thread_id, comment_id, content)（ncm-ffi api.rs:2518；service: comment.rs:58，eapi 老路 + weapi comment_reply 404 回退）

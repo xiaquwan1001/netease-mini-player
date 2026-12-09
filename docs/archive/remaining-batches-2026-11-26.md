@@ -1,5 +1,7 @@
 # 剩余待办 · 分批与并行派发规划
 
+> 2026-12-09 校订: 下文路径按迁后位置书写（`ncm-service` 的 `netease` 模块 2026-11 已拆到 `content/netease/`, 评论/社区在 `social/`）, 行号仍是当时的读数。
+
 > 📦 **只读留档(2026-11-28)**: 这是 `docs/remaining-batches.md` 在**瘦身前**的全量原文(479 行, 2026-11-26 口径),
 > 正文一字未删 —— 只把 7 处相对链接改指本目录(`../PROGRESS.md` / `../audit/…` / `remaining-batches-history.md` / `api-notes-full-20261119.md`)。
 > 现行版本(≤110 行, 只留 8 条活项)在 [`../remaining-batches.md`](../remaining-batches.md)。
@@ -36,7 +38,7 @@
 
 | 约束 | 影响 |
 |---|---|
-| provider 实现按能力域分模块: `core/crates/ncm-service/src/netease/{song,playlist,comment,…}.rs`(2026-11-13 起, 最大 `song.rs` 1091 行) | 同一能力域的两批同时加接口 = 同文件冲突 |
+| provider 实现按能力域分模块: `core/crates/ncm-service/src/content/netease/{song,playlist,search,…}.rs`(2026-11-13 起, 最大 `song.rs` 1091 行) | 同一能力域的两批同时加接口 = 同文件冲突 |
 | Provider trait 在 `core/crates/ncm-provider/src/trait.rs`(+ `caps/` 13 个能力 trait), FFI 在 `core/crates/ncm-ffi/src/api.rs` | 同上, 且必须成对改 |
 | `flutter_rust_bridge_codegen` 一次重写 `ui/lib/src/rust/*` + `core/crates/ncm-ffi/src/frb_generated.rs` | **codegen 是全局串行点**, 同一时刻只能有一个批次跑它 |
 | `cargo` 共用 `core/target`, Gradle/Flutter 共用 `ui/build` | 两个批次同时 `cargo test`/`flutter build` 会互相排队或锁死 |

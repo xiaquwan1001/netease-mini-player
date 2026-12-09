@@ -1,5 +1,7 @@
 # 死代码清账 (H 车道 · 2026-11-18)
 
+> 2026-12-09 校订: 下文路径按迁后位置书写（`ncm-service` 的 `netease` 模块 2026-11 已拆到 `content/netease/`, 评论/社区在 `social/`）, 行号仍是当时的读数。
+
 > 上游依据: `docs/archive/plans-2026-11/deadcode-audit-2026-11-18.md`(E 车道只读审计)。基线 `5b79e5a`。
 > 本车道只动 A/B 批 7 条(**A 级中需产品决策的 `requiresPurchase`/`validateEqProfile` 按上游口径排除**),
 > 外加 `cupertino_icons` 依赖 chore。**零行为改动, 只删未引用符号**。
@@ -14,7 +16,7 @@
 | # | 符号 | 文件:原行 | 删行 | 复核输出 |
 |---|---|---|---|---|
 | 1 | `PROVIDER_NETEASE` | `core/crates/ncm-service/src/lib.rs:34` | 2 | `rg -n 'PROVIDER_NETEASE' . -g '!core/target' -g '!.git'` → `./core/crates/ncm-service/src/lib.rs:34:pub const PROVIDER_NETEASE: &str = "netease";`(唯一);`git log -S` 只有 `41daac3`(首个 core 提交), **从未被引用** |
-| 2 | `NeteaseProvider::with_channel` | `core/crates/ncm-service/src/netease/mod.rs:139-147` | 10 | `rg -n -w with_channel core/crates -g '*.rs' -g '!**/frb_generated.rs'` → `mod.rs:140: pub fn with_channel(...)`(唯一);`git log -S` = 模块拆分 `9592343` + 首提交, 无调用方 |
+| 2 | `NeteaseProvider::with_channel` | `core/crates/ncm-service/src/content/netease/mod.rs:139-147` | 10 | `rg -n -w with_channel core/crates -g '*.rs' -g '!**/frb_generated.rs'` → `mod.rs:140: pub fn with_channel(...)`(唯一);`git log -S` = 模块拆分 `9592343` + 首提交, 无调用方 |
 | 3 | `Player::set_gain_db` | `core/crates/ncm-playback/src/lib.rs:433-438` | 7 | `rg -n -w set_gain_db core/crates -g '*.rs' -g '!**/frb_generated.rs'` → `lib.rs:434: pub fn set_gain_db(&self, gain_db: f32)`(唯一) |
 | 4 | `DiagUploader.uploadJson` | `ui/lib/src/diag_upload.dart:52-69` | 19 | `rg -n -w uploadJson ui/lib ui/test -g '*.dart' -g '!**/src/rust/**'` → `diag_upload.dart:53: Future<DiagUploadResult> uploadJson(...)`(唯一)。删后 `jsonDecode` 仍被 `:170` 使用(`import 'dart:convert'` 不悬空) |
 | 5 | `kImageHeaders` | `ui/lib/src/cover_art.dart:29-33` | 6 | `rg -n -w kImageHeaders ui/lib ui/test -g '*.dart' -g '!**/src/rust/**'` → `cover_art.dart:30: const Map<String, String> kImageHeaders = {`(唯一);实际请求头在 `_UaNetworkImage` 内自设(`kImageUserAgent` 保留, 仍被 `:45` 用) |

@@ -1,5 +1,7 @@
 # L10 — 网易云客户端指纹 / 风控详查（只读研究，2026-11-25）
 
+> 2026-12-09 校订: 下文路径按迁后位置书写（`ncm-service` 的 `netease` 模块 2026-11 已拆到 `content/netease/`, 评论/社区在 `social/`）, 行号仍是当时的读数。
+
 > 本文件即任务书要求的 `.pi/plans/audit-2026-11-25/fingerprint.md`（子代理只能写 hits 输出目录，请编排者归档到该路径）。
 > 全程只读：未改 `core/**`、`ui/**`、`docs/**`，未 commit。文中无任何真实 cookie/token；设备值一律脱敏为 `***`。
 > 标注约定：**〔直接证据〕**=我在代码/资料里逐字读到的；**〔解释〕**=我对证据的推断；**〔推测〕**=无证据的假设，必须真机验。
@@ -21,8 +23,8 @@ D11 的判词需要修正一半：`identity.rs` 的 os/appver/osver/channel **�
 | vendor 决定 `os` 档位 | `let os = get_os_config(cookie_map.get("os").unwrap_or("pc"))`，随后把 `osver/os/channel/appver/deviceId` 作为 **cookie 缺省值**注入 | `core/vendor/ncm-api/src/request.rs`（cookie 注入段）**〔直接证据〕** |
 | vendor 决定 eapi `header` 对象 | `header` = `{osver, deviceId, os, appver, versioncode, mobilename, buildver, resolution, __csrf, channel, requestId, [MUSIC_U/MUSIC_A]}`，全部**优先取 cookie**，缺了才用默认值 `versioncode=140`、`mobilename=""`、`buildver=<当前 unix 秒>`、`resolution=1920x1080` | 同上 **〔直接证据〕** |
 | vendor 决定 UA | eapi/api 分支 `options.ua.unwrap_or_else(|| choose_user_agent("api", "iphone"))` ⇒ **默认发 iPhone UA** `NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)` | `request.rs` eapi/api 分支 + `config.rs:72+` **〔直接证据〕** |
-| 我们覆盖 UA | `Inner.ua = NCM_UA || platform_profile().ua`，注释明写"vendor 对 eapi 的默认值是 iPhone UA，与我们的 os 声明不一致，必须显式覆盖"；所有能力模块经 `make_query(&cookie,&domain,&ua)` 带上 | `ncm-service/src/netease/mod.rs`（`NeteaseProvider::new` / `Inner::query` / `make_query`）；抽查 `search.rs`、`account.rs`（`user_detail_raw`/`signin`/`update_signature`）全部走 `make_query` **〔直接证据〕** |
-| 登录通道**不**用客户端 UA | 扫码/短信登录用独立 `qr_option(domain)`（weapi，不注入客户端 UA）⇒ 登录态是"浏览器身份"，与客户端身份分离 | `ncm-service/src/netease/account.rs`（`login_qr_create`/`login_qr_check`/`login_sms_send`/`login_sms_verify` 全用 `qr_option`，故意丢弃 `_ua`）**〔直接证据〕** |
+| 我们覆盖 UA | `Inner.ua = NCM_UA || platform_profile().ua`，注释明写"vendor 对 eapi 的默认值是 iPhone UA，与我们的 os 声明不一致，必须显式覆盖"；所有能力模块经 `make_query(&cookie,&domain,&ua)` 带上 | `ncm-service/src/content/netease/mod.rs`（`NeteaseProvider::new` / `Inner::query` / `make_query`）；抽查 `search.rs`、`account.rs`（`user_detail_raw`/`signin`/`update_signature`）全部走 `make_query` **〔直接证据〕** |
+| 登录通道**不**用客户端 UA | 扫码/短信登录用独立 `qr_option(domain)`（weapi，不注入客户端 UA）⇒ 登录态是"浏览器身份"，与客户端身份分离 | `ncm-service/src/content/netease/account.rs`（`login_qr_create`/`login_qr_check`/`login_sms_send`/`login_sms_verify` 全用 `qr_option`，故意丢弃 `_ua`）**〔直接证据〕** |
 | 网页/WebView 登录（Android） | 系统 WebView 默认 UA，未接管 | 本轮未逐行核对 **〔缺失证据〕** |
 
 ### 1.2 字段清单（这是交付①）
@@ -141,7 +143,7 @@ Coolapk 与网易云的机制不同（Token V3 签名 + 数盟 DUID），但**�
 
 ### 4.4 一个必须先解决的测量阻塞
 
-`ncm-service/src/netease/mod.rs::map_code` 只把 `8821 | -462` 映射 `riskControl`，**`-460` 落 `internal`** ⇒ 用户看到"服务端异常"，日志里也没有 `[riskControl]` 前缀（`docs/audit/2026-11-24-error-codes.md` P2 已记同样的坑）。**在改指纹之前先补这条映射**，否则 A/B 实验根本统计不到因变量。
+`ncm-service/src/content/netease/mod.rs::map_code` 只把 `8821 | -462` 映射 `riskControl`，**`-460` 落 `internal`** ⇒ 用户看到"服务端异常"，日志里也没有 `[riskControl]` 前缀（`docs/audit/2026-11-24-error-codes.md` P2 已记同样的坑）。**在改指纹之前先补这条映射**，否则 A/B 实验根本统计不到因变量。
 
 ---
 
@@ -260,7 +262,7 @@ Coolapk 与网易云的机制不同（Token V3 签名 + 数盟 DUID），但**�
 - **zhangnjsd/mygo-music issue #10** — <https://github.com/zhangnjsd/mygo-music/issues/10> — 独立复核同一现象（5/4 → 10/10），并给出 eapi 取链 vs Web API 的对照（15/20 `-460` vs 20/20 成功）。**为什么重要**：第二个独立样本，且示范了"用通道差异定位"的方法。
 - **himatthew/mygo-cloudmusic v0.2.18 release notes** — <https://github.com/himatthew/mygo-cloudmusic/releases/tag/v0.2.18> — 同方向修复（移动端 UA → 桌面 CEF UA + 补 Referer/Origin/Accept）。**为什么重要**：说明这类修法在多个项目里被独立采纳（弱但同向）。
 - **api-enhanced issue #174**（搜索摘要层） — <https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced/issues/174> — 安卓 rooted 抓包：UA 由客户端代码 `NeteaseMusic/ + J(context) + ( + H(context) + ); + http.agent` 生成、`x-appver` 与 cookie `appver`/`versionName` 同值。**为什么重要**：安卓侧"UA 版本 ≡ appver"的唯一线索（置信偏低，仅摘要）。
-- **本仓第一手代码**：`core/vendor/ncm-api/src/util/config.rs`、`src/request.rs`、`core/crates/ncm-service/src/identity.rs`、`src/netease/mod.rs`、`src/netease/account.rs`、`src/netease/search.rs`、`ui/lib/src/cover_art.dart`、`ui/lib/src/platform.dart`、`ui/lib/src/home/song_action_wiring.dart`；`.pi/memory/notes-api.md`；`docs/audit/2026-11-24-error-codes.md`。
+- **本仓第一手代码**：`core/vendor/ncm-api/src/util/config.rs`、`src/request.rs`、`core/crates/ncm-service/src/identity.rs`、`src/content/netease/mod.rs`、`src/content/netease/account.rs`、`src/content/netease/search.rs`、`ui/lib/src/cover_art.dart`、`ui/lib/src/platform.dart`、`ui/lib/src/home/song_action_wiring.dart`；`.pi/memory/notes-api.md`；`docs/audit/2026-11-24-error-codes.md`。
 - **coolapk 参照**：`~/coolapk-desktop-dev/src-tauri/src/coolapk/{auth.rs,client.rs,native_device.rs,shuzilm.rs}` + `README.md`（隐私段："客户端标识在每次启动时临时生成，不使用开发者或用户的固定设备指纹"）。
 
 ### Rejected / deprioritized

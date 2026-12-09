@@ -1,5 +1,7 @@
 # 音源获取入口(多来源 / 出口 IP)调研 —— 2026-11-18
 
+> 2026-12-09 校订: 下文路径按迁后位置书写（`ncm-service` 的 `netease` 模块 2026-11 已拆到 `content/netease/`, 评论/社区在 `social/`）, 行号仍是当时的读数。
+
 > 角色 R1 · 只做调查, 不改代码, 不 commit。
 > 主线已按编排者澄清: **香港用户卡顿的归因**, 核心问题是「上游 API 是否暴露随网络 IP 切换 CDN 节点的能力」。
 > 全部网络命令都套 `timeout -k`; 报告不含任何 cookie/token/账号/代理密钥; 文中域名只写官方 CDN 族(`*.music.126.net`)与官方接口。
@@ -28,10 +30,10 @@
 | 3 | FFI 导出 | `core/crates/ncm-ffi/src/api.rs:668-682` | `song_url(track_id, level)`: `providers.first_with(Capability::SongUrl)` → `SongUrlRequest{track, level}` → `provider.song_url()` |
 | 4 | 路由 | `core/crates/ncm-provider/src/registry.rs:41-43` | `first_with` 只取**第一个**支持该能力的 provider(**单 provider、单结果**, 无候选列表) |
 | 5 | 能力 trait | `core/crates/ncm-provider/src/caps/read.rs:39` | `fn song_url(&self, req: &SongUrlRequest) -> ProviderResult<StreamUrl>` —— 返回**单个** `StreamUrl` |
-| 6 | provider 实现 | `core/crates/ncm-service/src/netease/song.rs:14-27` | `snapshot()` 拿 (client, domain, ua, cookie) → `client.song_url_v1(&q)` → `check_body` → `parse_stream` |
+| 6 | provider 实现 | `core/crates/ncm-service/src/content/netease/song.rs:14-27` | `snapshot()` 拿 (client, domain, ua, cookie) → `client.song_url_v1(&q)` → `check_body` → `parse_stream` |
 | 7 | 协议 | `core/vendor/ncm-api/src/api/song_url_v1.rs:20-27` | `POST /api/song/enhance/player/url/v1`, body `{ids:"[id]", level, encodeType:"flac"}`; 加密方式默认 eapi, 但 `ENCRYPT` 关闭时退化成**明文 `/api` 通道** |
 | 8 | 请求装配 | `core/vendor/ncm-api/src/request.rs:196-241` | 注入 cookie: `os/appver/osver/deviceId/channel/_ntes_nuid/WNMCID/NMTID`; `MUSIC_U` 存在时才带登录态 |
-| 9 | 解析 | `core/crates/ncm-service/src/netease/song.rs:605-637` | 取 `data[0]`; `code!=200` → `map_code`; 只取 `url/br/size/expi`; **`quality` 写的是「请求的 level」, 不是响应里的 `level`** |
+| 9 | 解析 | `core/crates/ncm-service/src/content/netease/song.rs:605-637` | 取 `data[0]`; `code!=200` → `map_code`; 只取 `url/br/size/expi`; **`quality` 写的是「请求的 level」, 不是响应里的 `level`** |
 | 10 | DTO | `core/crates/ncm-domain/src/lib.rs:411-429` | `StreamUrl{url, quality, br, size, expire_at}` + `is_playable()` |
 | 11 | 桥镜像 | `core/crates/ncm-ffi/src/api.rs:293-300` | `#[frb(mirror(StreamUrl))]` 5 个字段, 与上一条一一对应 |
 | 12 | 播放 | `ui/lib/src/playback.dart:317`(Android) / `:324-327`(桌面) | Android: `preferHttpsStreamUrl(url)` → Media3 + SimpleCache; **桌面: 直接把原始 url 交给 Rust**(不升级 https) |
@@ -40,7 +42,7 @@
 | 15 | 解码 | `core/crates/ncm-playback/src/lib.rs:580-625` | `GrowingFile`: 读到 EOF **阻塞等待**, 无新字节 **>90s 才判死**; 解码器 `with_seekable(false)` |
 | 16 | 缓存 | `core/crates/ncm-service/src/read_cache.rs:46+` 白名单 | **`song_url` 不在白名单** ⇒ 每次取链都真打上游(只有 UI 层 4 分钟预取挡一下) |
 | 17 | 磁盘缓存键 | `core/crates/ncm-service/src/cache.rs::path_for` | `{track_id}.{mp3|m4a|flac}` —— **键里没有来源、没有音质、没有地区** |
-| 18 | 错误 | `core/crates/ncm-service/src/netease/mod.rs:263-276` | `code 301/401→auth`, `8821/-462→riskControl`, `-110/404→notFound`, 其余 `internal`; `Display = "[kind] detail"` 是跨桥文本协议 |
+| 18 | 错误 | `core/crates/ncm-service/src/content/netease/mod.rs:263-276` | `code 301/401→auth`, `8821/-462→riskControl`, `-110/404→notFound`, 其余 `internal`; `Display = "[kind] detail"` 是跨桥文本协议 |
 
 ### 1.2 已经存在的「多来源缝隙」
 

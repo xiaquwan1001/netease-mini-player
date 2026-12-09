@@ -15,7 +15,7 @@
 
 | 约束 | 影响 |
 |---|---|
-| provider 实现按能力域分模块: `core/crates/ncm-service/src/netease/{song,playlist,comment,…}.rs`(2026-11-29 `wc -l` 实测最大 `search.rs` **1270 行**, `song.rs` 1201) | 同一能力域的两批同时加接口 = 同文件冲突 |
+| provider 实现按能力域分模块: `core/crates/ncm-service/src/content/netease/{song,playlist,search,…}.rs`(评论域在 `core/crates/ncm-service/src/social/{comment,community}.rs`; 2026-11-29 `wc -l` 实测最大 `search.rs` **1270 行**, `song.rs` 1201) | 同一能力域的两批同时加接口 = 同文件冲突 |
 | `Provider` trait 在 `core/crates/ncm-provider/src/trait.rs`(+ `caps/` **13** 个能力 trait); FFI 在 `core/crates/ncm-ffi/src/api/`(**18** 个域文件, 原单文件 `api.rs` 已按域拆) | 同上, 且 trait 与 FFI 必须成对改 |
 | `flutter_rust_bridge_codegen` 一次重写 `ui/lib/src/rust/*` + `core/crates/ncm-ffi/src/frb_generated.rs` | **codegen 是全局串行点**, 同一时刻只能有一个批次跑它 |
 | `cargo` 共用 `core/target`, Gradle/Flutter 共用 `ui/build` | 两个批次同时 `cargo test`/`flutter build` 会互相排队或锁死 |
@@ -80,7 +80,7 @@
 > 2026-11-29 第二轮已落地并从本表移除: C5 方案 A/B(liked 单飞 + 曲目层账号缓存, `96aa7c0`/`8746287`)、C6 下载 Range 续传(`ad91855`)。
 > 2026-11-29 已落地并从本表移除: C7② `lyric_new` 内嵌 `lrc` 复用(`WordLyric.line_level`, 老歌不再打第二次 `/api/song/lyric`)、
 > P2-7 底部 inset 归属(`listBottomPadding` + `app_shell` 的 `removePadding`)、P2-11 播客详情 `embedded` 闸门; 判据用例在
-> `core/crates/ncm-service/src/netease/tests/song.rs`、`ui/test/list_bottom_inset_test.dart`、`ui/test/podcast_detail_two_column_test.dart`。
+> `core/crates/ncm-service/src/content/netease/tests/song.rs`、`ui/test/list_bottom_inset_test.dart`、`ui/test/podcast_detail_two_column_test.dart`。
 
 | # | 项 | 需要的动作 / 先决条件 | 来源 |
 |---|---|---|---|

@@ -1,5 +1,7 @@
 # T1 方案 A: 音源「信息无损」+ 试听片段识别(记录)
 
+> 2026-12-09 校订: 下文路径按迁后位置书写（`ncm-service` 的 `netease` 模块 2026-11 已拆到 `content/netease/`, 评论/社区在 `social/`）, 行号仍是当时的读数。
+
 > 角色 T1 · 2026-11-18 · **不 commit**(工作区由编排者统一快照)。
 > 依据 `docs/archive/plans-2026-11/source-acquisition-research-2026-11-18.md` §2.1 / §3.2 / §7.1 / §8(方案 A) / §9。
 > 本车道边界: 方案 A 的 **Rust 侧 + 只读展示侧**; 下载鲁棒性/边下边播/缓存键(方案 A ③⑤⑥)归 T2,
@@ -34,7 +36,7 @@
 - **单位归一**: `freeTrialInfo` 上游无文档, 社区实现按**秒**(`{"start":0,"end":45}`), 但本轮拿不到线上
   逐字样本 ⇒ `trial_to_ms()`: 值 ≤ 600 当秒 ×1000, > 600 当毫秒原样。两种形状都有单测。
 
-## 2. 解析(`core/crates/ncm-service/src/netease/song.rs::parse_stream`)
+## 2. 解析(`core/crates/ncm-service/src/content/netease/song.rs::parse_stream`)
 
 - 新增 `text_of()`(非空字符串取值)与 `trial_to_ms()`; `freeTrialInfo` 必须是对象且 `end > start` 才算试听,
   空对象 / `end<=start` / null 一律 `is_trial=false`(避免 UI 挂个假标签)。

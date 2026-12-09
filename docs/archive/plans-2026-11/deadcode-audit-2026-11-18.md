@@ -1,5 +1,7 @@
 # 死代码审计报告 (E 车道 · 2026-11-18)
 
+> 2026-12-09 校订: 下文路径按迁后位置书写（`ncm-service` 的 `netease` 模块 2026-11 已拆到 `content/netease/`, 评论/社区在 `social/`）, 行号仍是当时的读数。
+
 > **只读审计**: 本报告没有删改任何一行产品代码。基线 HEAD `5b79e5a`(v0.21.0 后 8 个未发版切片)。
 > 工作树里同时有 D 车道(docs/)与另一条 UI 车道(ui/lib/src/{app_shell,home_page,layout}.dart + 3 个新测试)在飞,
 > 本报告的候选**已逐条交叉核过**: 没有任何一条候选的唯一引用者落在在飞改动里(grep 三个改动文件 + 4 个新文件 = 只命中 `layout.dart:31` 的声明本身)。
@@ -143,11 +145,11 @@ provider 名字的真实出口是 `netease/provider.rs:15` 的 `fn name()`, 其�
 
 ### A7 · `NeteaseProvider::with_channel` — 9 行
 
-`core/crates/ncm-service/src/netease/mod.rs:139-147`
+`core/crates/ncm-service/src/content/netease/mod.rs:139-147`
 
 ```
 $ rg -n -w with_channel core/crates -g '*.rs' -g '!**/frb_generated.rs'
-core/crates/ncm-service/src/netease/mod.rs:140:    pub fn with_channel(session: Session, domain: Option<String>, ua: Option<String>) -> Self {
+core/crates/ncm-service/src/content/netease/mod.rs:140:    pub fn with_channel(session: Session, domain: Option<String>, ua: Option<String>) -> Self {
 ```
 
 注释自称"风控实验用", 与 `new()`(124-138)是同一份构造体的两份拷贝(唯一差异是 domain/ua 从环境变量读)。
@@ -284,7 +286,7 @@ ui/pubspec.yaml:  cupertino_icons: ^1.0.8
 | # | 符号 | 级别 | 文件:行 | 行数 |
 |---|---|---|---|---|
 | 1 | `DiagUploader.uploadJson` | A | `ui/lib/src/diag_upload.dart:52-69` | 18 |
-| 2 | `NeteaseProvider::with_channel` | A | `core/crates/ncm-service/src/netease/mod.rs:139-147` | 9 |
+| 2 | `NeteaseProvider::with_channel` | A | `core/crates/ncm-service/src/content/netease/mod.rs:139-147` | 9 |
 | 3 | `Player::set_gain_db` | A | `core/crates/ncm-playback/src/lib.rs:433-438` | 6 |
 | 4 | `kImageHeaders` | A | `ui/lib/src/cover_art.dart:29-33` | 5 |
 | 5 | `validateEqProfile`(先确认是否接回) | A | `ui/lib/src/audio_tuning.dart:88-90` | 4 |
