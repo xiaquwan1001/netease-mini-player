@@ -1,29 +1,35 @@
-# 多端测试指南(Android 模拟器 · Linux · Windows)
+# 多端测试指南(Android 真机 · Linux · Windows)
 
 > **2026-11-19 合并**: 本文件由 `docs/testing-dual-platform.md`(旧标题写「dual」= 两端, 实为三端)与
 > `docs/smoke-desktop.md`(桌面发布前 31 条冒烟清单)合并而来, **原文零删改**: 上篇=日常自测流程,
 > 下篇=桌面发布前冒烟清单。旧的两条路径已删除, 代码注释/脚本里的旧路径按本文件解析。
 >
-> 分工: **日常回归**用上篇(Android 模拟器 + Linux, 语义树驱动, 可 agent 自测); **发版前**再走上篇 §1–§4
+> 分工: **日常回归**用上篇(Android 真机 + Linux, 语义树驱动, 可 agent 自测); **发版前**再走上篇 §1–§4
 > 起底 + 下篇 31 条人工清单(每条都写了通过判据, 不写"检查一下")。
 
 ---
 
-## 上篇: 日常自测流程(Android 模拟器 / Linux, 语义驱动)
+## 上篇: 日常自测流程(Android 真机 / Linux, 语义驱动)
 
 > **2026-11-10 补 Windows**: 第三端 Windows 桌面版已合入, 但**本机是 Linux, 无法本地构建/运行 Windows 版** ——
 > Windows 侧的验证口径只有两条: ①`.github/workflows/windows.yml` 在 `windows-latest` 上编出 zip 并成功(实测 ~17 MB);
-> ②用户在有 Windows 的机器上解压运行冒烟。本文件其余流程仍以 Android 模拟器 + Linux 为主。
+> ②用户在有 Windows 的机器上解压运行冒烟。本文件其余流程仍以 Android 真机 + Linux 为主。
 
-> 最近验证: **2026-11-28**(上篇旧的验证项表已迁出, 见 `docs/archive/testing-2026-11-08-snapshot.md`)。
-> 日常功能回归优先 Android 模拟器(**本项目默认 a34; a36 常被另一项目借走**);
-> Linux 验证 UI 布局 + 真实网络/播放链路。真机只在打包发布时做冒烟。
+> 最近验证: **2026-12-09**(上篇旧的验证项表已迁出, 见 `docs/archive/testing-2026-11-08-snapshot.md`)。
+> 日常功能回归在 Android **真机 P40 Pro**(`MDX5T20730009849`, Android 12 / SDK 31)上做;
+> Linux 验证 UI 布局 + 真实网络/播放链路。
+>
+> **2026-12-09 模拟器退役**: 本机 AVD(`median-ui`/`a34`/`a35`/`pihub-a35`)、system-images 与 emulator 包
+> 已全部删除, `~/bin/avd` 现在只打印退役提示并 `exit 3`。**不要再建 AVD 或起 `emulator -avd`**;
+> 命令一律 `adb -s MDX5T20730009849`, 本机默认 adb server(5037)即可看到它。
+> 覆盖度缺口: 真机是 **SDK 31**, targetSdk 35+ 的行为(edge-to-edge 强制、BAL 通知点击限制、
+> 新版权限弹窗)在这里**测不出来** —— 这类用例标 SKIP/待定并在报告写明「需 Android 15+ 真机」。
 
 ## 1. 环境
 
 | 端 | 环境 |
 |---|---|
-| Android | AVD **`a34`**(API 34, x86_64 google_apis, 无窗口启动; 命令一律带 `adb -s emulator-XXXX`)。**现只维护 a34**, `a36` 仅在 a34 被别的项目占用时临时借用(单台内串行, 写操作别抢同一账号) |
+| Android | **真机 P40 Pro** `MDX5T20730009849`(ELS-AN00 / Android 12 / SDK 31), 命令一律 `adb -s MDX5T20730009849`。**模拟器已退役(2026-12-09)**, 不再有 AVD; `uiautomator`/语义树仍可用(见 §1.1) |
 | Linux | 虚拟屏 = `~/bin/vscreen` 的 **`ncm-ui`** profile(headless sway + Xwayland, 1280x720)+ `GDK_BACKEND=x11`,`flutter build linux --debug`。**不要**再自己起 `Xvfb :99`(2026-12-02 迁移) |
 | **Linux arm64 真机** | 平板 `elden`(TB322FC / Debian trixie / phosh): `ssh elden`, Flutter 3.47.9 在 `~/flutter`、Rust 在 `~/.cargo`、桌面构建依赖(clang/cmake/ninja/gtk3/alsa/dbus)已装。源码同步 `rsync -az --exclude build/ --exclude .tar* ~/netease-mini-player/ elden:~/ncm-src/` 后在平板 `cd ~/ncm-src/ui && flutter build linux --release`(arm64 只能原生编)。见 §1.1 |
 
@@ -69,41 +75,39 @@ grim -o DSI-1 /tmp/shot.png              # 桌面: phoc 是 wlroots, grim 直接
 - **装包验证**: `packaging/linux/build-deb.sh` 会校验 bundle 架构与 `ARCH` 一致
   (曾经能把 x86 内容打成 `Architecture: arm64` 的包, 装到设备上才报 Invalid ELF image)。
 
-启动/安装(本项目用 **a34**;若 a36 空闲也可用):
+连接/装包(真机 **P40 Pro**, USB 直连):
 
 ```bash
 source tools/env.sh
-~/bin/avd headless a34                       # 无窗口 + 自动关 netsim wifi
-DEV=$(adb devices | awk '/emulator-/{print $1; exit}')   # a34 若排在第二台会是 emulator-5556
+DEV=MDX5T20730009849          # 固定序列号, 不要用 `adb devices | head -1`(别的项目也有真机)
+adb -s "$DEV" devices -l      # 在位判定: 输出里有这一行且第二列是 device
 echo "DEV=$DEV"
 ```
 
-> **headless 必须显式给 GPU 后端**: `~/bin/avd` 的 `COMMON` 里是 `-gpu host`, 无窗口时 gfxstream 会拿到空 ctx
-> 然后**段错误** —— 表现是跑到一半 `device offline` / `device 'emulator-5554' not found`, 很容易误判成测试挂了
-> (2026-11-19 实测; 日志判据是 `/tmp/avd-a34-*.log` 里的 `null ctx` + `段错误(核心已转储)`)。稳妥起法:
->
-> ```bash
-> nohup ~/bin/avd headless a34 -gpu swiftshader_indirect -no-snapshot > /tmp/avd-a34.log 2>&1 &
-> ```
->
-> 排查顺序: `pgrep -f qemu-system`(进程还在吗) → `/tmp/avd-*.log` 尾部 → 再怀疑用例。
+> **`adb devices` 看不到机子**: 先 `lsusb -t` 看接口是不是被别的 adb server 占了
+> (`Driver=usbfs` 且本机 5037 server 列不出来 ⇒ 换 `ANDROID_ADB_SERVER_PORT=5038 adb devices -l` 试;
+> 见 `.pi/memory/notes-wip.md` 2026-12-07 条)。仍有问题再 `adb kill-server && adb start-server`。
 
 装包:
 
 ```bash
 adb -s "$DEV" shell pm grant com.minincm.minincm android.permission.POST_NOTIFICATIONS
-# debug APK 现在 111 MB(arm64 单 ABI 拆分产物, 2026-11-28 实测): 必须 --no-streaming, 否则报
+# 装官方包用 Release 资产(arm64): app-arm64-v8a-release.apk(~35 MB)
+# 装本地 debug 包(111 MB, arm64 单 ABI 拆分产物)时才需要 --no-streaming, 否则报
 # INSTALL_PARSE_FAILED_NO_CERTIFICATES (SHA-256 digest did not verify)
 adb -s "$DEV" install --no-streaming -r -t ui/build/app/outputs/flutter-apk/app-debug.apk
 adb -s "$DEV" shell monkey -p com.minincm.minincm -c android.intent.category.LAUNCHER 1
 ```
 
-### 1.1 无窗口模拟器上怎么"看"和"点"(agent 自测用)
+> 真机上装**官方 Release 包**多半是覆盖安装(签名不同会报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`,
+> 需要用户先卸载, 数据会丢 —— 属设备侧操作, 由用户决定)。
+
+### 1.1 真机(或连接态设备)上怎么"看"和"点"(agent 自测用)
 
 Flutter 的语义树能被 uiautomator 读到,前提是打开无障碍开关:
 
 ```bash
-export DEV=$(adb devices | awk '/emulator-/{print $1; exit}')   # 所有 devui 脚本都认 $DEV
+export DEV=MDX5T20730009849    # 所有 devui 脚本都认 $DEV; 显式写序列号, 别按 emulator- 过滤
 adb -s "$DEV" shell settings put secure accessibility_enabled 1  # Flutter 才上报语义树
 
 tools/devui/uix                 # 列所有 content-desc + bounds(失败退出码 3)
@@ -139,12 +143,13 @@ ffmpeg -y -f x11grab -video_size 1280x720 -i "$DISPLAY.0" -frames:v 1 /tmp/linux
 ~/bin/vscreen stop ncm-ui
 ```
 
-## 2. 用模拟器登录态验证 Linux(不碰真实数据目录)
+## 2. 用设备登录态验证 Linux(不碰真实数据目录)
 
-debug 包的凭据可以直接从模拟器拉出来,放到独立目录给 Linux/CLI 用:
+debug 包的凭据可以从手机拉出来,放到独立目录给 Linux/CLI 用:
 
 ```bash
-adb -s emulator-5554 shell run-as com.minincm.minincm cat files/ncm/identity.json > /tmp/identity.json
+# run-as 只对 debuggable 包有效: 官方 Release APK 上会直接报错, 需本地 debug 包才能拉凭据
+adb -s MDX5T20730009849 shell run-as com.minincm.minincm cat files/ncm/identity.json > /tmp/identity.json
 mkdir -p /tmp/ncm-a36 && cp /tmp/identity.json /tmp/ncm-a36/identity.json
 NCM_DATA_DIR=/tmp/ncm-a36 ./core/target/debug/ncm whoami
 ```
@@ -161,10 +166,11 @@ NCM_DATA_DIR=/tmp/ncm-a36 ./core/target/debug/ncm whoami
   `curl --noproxy '*' ` 对照。
 - **虚拟屏尺寸**:`ffmpeg -video_size` 必须和 profile 启动分辨率一致(`ncm-ui` = 1280x720),否则报
   `Capture area ... outside the screen size`。
-- **模拟器截图坐标换算**:截图显示 900x2000、实际 1080x2400 时,点击坐标 ×1.2。
-- **封面在模拟器上显示音符占位**是模拟器 TLS 问题,不是代码:
-  同一 guest 里 Rust 接口正常,Flutter `Image.network` 拉封面域名被重置;真机/Linux 正常。
-- **虚拟屏 + Impeller 下 modal bottom sheet 可能停在屏幕外**(合成器没有 DRI3),弹层类交互要上模拟器验证。
+- **截图坐标换算**:`tools/devui/shot` 的图与 `uix` 报的 bounds 同一坐标系(设备像素);
+  自己缩放过的截图才需要换算(例:显示 900x2000、实际 1080x2400 ⇒ 点击坐标 ×1.2)。
+- **真机 logcat 判据**:`adb -s $DEV logcat -d | grep -iE "flutter|ncm|fatal|exception" | tail -100`。
+- 常量内存/磁盘紧张时不跑 `--no-streaming` 以外的安装参数;不要在真机上 `pm clear`(会清掉登录态与本地缓存)。
+- **虚拟屏 + Impeller 下 modal bottom sheet 可能停在屏幕外**(合成器没有 DRI3),弹层类交互要上真机验证。
 - **窗口几何回归必须走 `geom-ci`(无 WM 裸 X)** 而不是 `ncm-ui`(sway): sway 作为真 WM 会接管
   ConfigureRequest, 那时量到的就不是客户端的 PMinSize 行为了(见 tools/verify-window-geometry.sh 头注释)。
 - **杀进程不要用 `pkill -f bundle/minincm`**(会匹配到发起命令的 shell);用具体 PID 或
@@ -175,11 +181,12 @@ NCM_DATA_DIR=/tmp/ncm-a36 ./core/target/debug/ncm whoami
 测试结束后:
 
 ```bash
-~/bin/avd stop a34          # 或 stopall(a36 若是别人的项目在用, 别 stopall)
+adb -s MDX5T20730009849 shell am force-stop com.minincm.minincm   # 真机只关 App, 不卸载/不清数据
 kill <linux-app-pid>
 ```
 
 并确认工作区没有把 `/tmp/ncm-a36`、截图、日志等测试产物写进仓库。
+(路径里的 `ncm-a36` 是历史命名, 与已退役的 AVD 无关, 不必改。)
 
 ---
 

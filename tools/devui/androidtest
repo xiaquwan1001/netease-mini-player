@@ -1,25 +1,26 @@
 #!/usr/bin/env bash
-# 在**模拟器**上跑 instrumented 测试(ui/android/app/src/androidTest)。
+# 在**本项目设备**上跑 instrumented 测试(ui/android/app/src/androidTest)。
 #
 # 用法:
-#   DEV=emulator-5554 tools/devui/androidtest                       # 跑全部 case
-#   DEV=emulator-5554 tools/devui/androidtest -Pandroid.testInstrumentationRunnerArguments.class=com.minincm.minincm.NotificationSlotsTest
+#   DEV=MDX5T20730009849 tools/devui/androidtest                   # 真机 P40 Pro(模拟器已于 2026-12-09 退役)
+#   DEV=emulator-5554 tools/devui/androidtest                       # 例外情况: 真另起过模拟器
+#   DEV=MDX5T20730009849 tools/devui/androidtest -Pandroid.testInstrumentationRunnerArguments.class=com.minincm.minincm.NotificationSlotsTest
 #
 # 为什么必须走这个脚本而不是直接 ./gradlew connectedDebugAndroidTest:
-#   connectedDebugAndroidTest 会往**所有**在线设备装 APK 并跑测试。本机 adb 上平时连着用户的
-#   日常手机, 直接跑等于往物理机上装包/覆盖数据。这里先硬性校验 DEV 是 emulator-*, 再显式把
-#   ANDROID_SERIAL 传给 Gradle, 保证只碰那一台模拟器。
+#   connectedDebugAndroidTest 会往**所有**在线设备装 APK 并跑测试。本机 adb 上连着多台真机
+#   (含别的项目的), 直接跑等于往无关设备上装包/覆盖数据。这里硬性校验 DEV 是本项目设备
+#   (真机 P40 Pro 序列号或 emulator-*), 再显式把 ANDROID_SERIAL 传给 Gradle, 保证只碰那一台。
 set -uo pipefail
 export PATH="${ANDROID_HOME:-$HOME/android-dev/sdk}/platform-tools:$PATH"
 
-DEV=${DEV:-emulator-5554}
+DEV=${DEV:-MDX5T20730009849}
 case "$DEV" in
-  emulator-*) ;;
-  *) echo "拒绝: 只允许 emulator-*, 当前 DEV=$DEV(物理机上不装包/不清数据)" >&2; exit 2 ;;
+  emulator-* | MDX5T20730009849) ;;
+  *) echo "拒绝: 只允许本项目设备(MDX5T20730009849)或 emulator-*, 当前 DEV=$DEV" >&2; exit 2 ;;
 esac
 
 if ! adb devices | tr -d '\r' | grep -q "^$DEV[[:space:]]*device$"; then
-  echo "没有在线模拟器 $DEV(编排者先起 a34 headless)" >&2
+  echo "设备 $DEV 不在线(真机 P40 Pro 插 USB; 模拟器已于 2026-12-09 退役)" >&2
   exit 3
 fi
 

@@ -17,7 +17,7 @@
 
 | 文件 | 用途 | 最后更新 |
 |---|---|---|
-| [testing.md](testing.md) | **多端测试指南(唯一入口)**: 上篇=日常自测流程(Android 模拟器 a34 · Linux Xvfb · 语义树驱动 uix/uitap/shot + 踩坑速查) · 下篇=桌面端(Linux/Windows)发布前 31 条人工冒烟清单(每条带通过判据, 配套 `tools/smoke-desktop.sh`)。旧验证表见 `archive/testing-2026-11-08-snapshot.md`。**活跃** | 2026-12-02 |
+| [testing.md](testing.md) | **多端测试指南(唯一入口)**: 上篇=日常自测流程(Android 真机 P40 Pro `MDX5T20730009849`(SDK 31)· Linux 虚拟屏 `ncm-ui` · 语义树驱动 uix/uitap/shot + 踩坑速查; 模拟器已于 2026-12-09 退役) · 下篇=桌面端(Linux/Windows)发布前 31 条人工冒烟清单(每条带通过判据, 配套 `tools/smoke-desktop.sh`)。旧验证表见 `archive/testing-2026-11-08-snapshot.md`。**活跃** | 2026-12-09 |
 | [android-signing.md](android-signing.md) | Android 签名与 versionCode 纪律, 发版必读(`release.yml` 引用)。**活跃** | 2026-11-09 |
 | [android-keystore-wiring-design.md](android-keystore-wiring-design.md) | 凭据后端接线设计(Keystore / secret-service / DPAPI 三端)+ 候选对比与失败回退表。**活跃** | 2026-11-12 |
 

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # 列出当前屏幕的 Flutter 语义节点(content-desc + 点击坐标),用于无窗口驱动自测。
-# 用法: DEV=emulator-5554 tools/devui/uix [关键词]
+# 用法: DEV=MDX5T20730009849 tools/devui/uix [关键词]
 # 前置: adb shell settings put secure accessibility_enabled 1
 # 退出码 3 = dump 失败(通常是 App 一直在出帧, 见 README 的说明)
 set -uo pipefail
 export PATH="${ANDROID_HOME:-$HOME/android-dev/sdk}/platform-tools:$PATH"
-DEV=${DEV:-emulator-5554}
+DEV=${DEV:-MDX5T20730009849}
 rm -f /tmp/ui.xml
 ok=0
 for _ in 1 2 3 4 5 6; do

@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# 多分辨率 UI 目视矩阵(安卓, 只用模拟器; 真机 serial 会被拒绝)。
+# 多分辨率 UI 目视矩阵(安卓; 会改 wm size/density ⇒ **只用模拟器**, 真机 serial 一律拒绝)。
+#
+# **2026-12-09 起本机已无模拟器**(AVD/system-image/emulator 包全删, `~/bin/avd` 只打退役提示)
+# ⇒ 本脚本在本机暂时**跑不了**(需要任一台 `emulator-*`)。真机 P40 Pro 上不改 wm 参数:
+# 分辨率覆盖改用 widget test(tester.view.physicalSize)或 Release 上目视。
 #
 # 为什么需要它: 版面回归(面板高度 / 拖拽条安全区 / 分享卡排版 / 上下黑边)在
 # 362x797 上看不出来, 换一组分辨率就现形 —— 2026-12-02 实测同一份 0.6 屏高面板在

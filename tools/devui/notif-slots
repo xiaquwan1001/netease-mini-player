@@ -3,8 +3,8 @@
 #   上一首 -> 播放/暂停 -> 下一首 -> 喜欢/取消喜欢 -> 播放顺序   (见 .pi/memory/media-notification-custom-buttons.md)
 #
 # 用法:
-#   DEV=emulator-5554 tools/devui/notif-slots                  # 从模拟器读 dumpsys notification
-#   DEV=emulator-5554 tools/devui/notif-slots --pkg com.minincm.minincm
+#   DEV=MDX5T20730009849 tools/devui/notif-slots              # 从真机 P40 Pro 读 dumpsys notification
+#   DEV=MDX5T20730009849 tools/devui/notif-slots --pkg com.minincm.minincm
 #   tools/devui/notif-slots --dump saved.txt                   # 解析已保存的 dump(离线)
 #   tools/devui/notif-slots --selftest                         # 用内置离线样例自测解析器
 #
@@ -15,14 +15,15 @@
 #   而 notification 里 actions=[N] 就是 SystemUI 真拿去画的那一份。
 #
 # 限制(务必先读):
-#   - 只允许 emulator-*: 用户物理机上的 App 不装/不点/不读通知, 脚本对此硬拒。
+#   - 只允许本项目设备(真机 P40 Pro `MDX5T20730009849` 或 emulator-*): 别的真机(含用户
+#     日常机)不装/不点/不读通知, 脚本对此硬拒。模拟器已于 2026-12-09 退役。
 #   - 必须先有**正在播放**的媒体会话(通知只在播放/暂停态存在; 停了就没有 NotificationRecord)。
 #   - Android 13+ 需要 App 已授予 POST_NOTIFICATIONS, 否则通知被丢弃, 脚本会报「没找到记录」。
 #   - 部分 ROM 的 dumpsys 排版不同(少了 actions 段); 那时用 --dump 存原文人工核对。
 set -uo pipefail
 export PATH="${ANDROID_HOME:-$HOME/android-dev/sdk}/platform-tools:$PATH"
 
-DEV=${DEV:-emulator-5554}
+DEV=${DEV:-MDX5T20730009849}
 PKG=""
 DUMP=""
 MODE=device
@@ -71,11 +72,11 @@ fi
 
 if [ -z "$DUMP" ]; then
   case "$DEV" in
-    emulator-*) ;;
-    *) echo "拒绝: 只允许 emulator-*, 当前 DEV=$DEV(物理机上不读通知/不装包)" >&2; exit 2 ;;
+    emulator-* | MDX5T20730009849) ;;
+    *) echo "拒绝: 只允许本项目设备(MDX5T20730009849)或 emulator-*, 当前 DEV=$DEV" >&2; exit 2 ;;
   esac
   if ! adb devices | tr -d '\r' | grep -q "^$DEV[[:space:]]*device$"; then
-    echo "没有在线模拟器 $DEV(adb devices 里没有)" >&2
+    echo "设备 $DEV 不在线(adb devices 里没有)" >&2
     exit 3
   fi
   DUMP=$(mktemp /tmp/notif-slots-dump.XXXXXX.txt)

@@ -26,9 +26,11 @@
 #   tools/ci-gates.sh docs                 # tools/check-docs.sh(docs/** 与根 *.md 的相对链接死链 + docs 根索引覆盖)
 #   tools/ci-gates.sh flutter-test         # flutter test --exclude-tags network(**含 golden**)
 #   tools/ci-gates.sh android-unit         # :app:testDebugUnitTest(Android JVM 单测, 不用设备/NDK)
-#   tools/ci-gates.sh android-instrumented # 设备级 androidTest(需在线**模拟器**; 没设备就 SKIP 退 0)
-#   tools/ci-gates.sh android-test-emu     # 【可选】同上但**钉本项目的 emulator-5554**(a34); 不在线就 SKIP 退 0,
-#                                          # 不进 verify, 必须显式调用(2026-11-19 实测 6 例/0 失败/1 assume-skip/15.9s)
+#   tools/ci-gates.sh android-instrumented # 设备级 androidTest(自动只挑 emulator-*; 没设备就 SKIP 退 0)。
+#                                          # 模拟器已退役(2026-12-09) ⇒ 在真机上跑用 DEV=<serial> 显式指定:
+#                                          #   DEV=MDX5T20730009849 bash tools/ci-gates.sh android-instrumented
+#   tools/ci-gates.sh android-test-emu     # 【可选】同上但钉**本项目真机** `MDX5T20730009849`(P40 Pro);
+#                                          # 不在线就 SKIP 退 0(名带 emu 是历史, 模拟器 2026-12-09 已退役)
 #   tools/ci-gates.sh android-lint         # :app:lintDebug(AGP 自带 lint; 已 0 error, 在 verify 里)
 #   tools/ci-gates.sh desktop-smoke        # 桌面无头冒烟(headless sway = vscreen profile `ncm-ui` + dbus;
 #                                          # 没 bundle / 缺 vscreen 或工具就 SKIP 退 0)
@@ -37,7 +39,7 @@
 #                                          # (vs 只有启动/单实例/信号时的 45s; 交互段 +15s)
 #   tools/ci-gates.sh verify               # 全部离线门(rust-lint/rust-test + dart 四道 + 六道 checker
 #                                          # + flutter-test + android-unit + android-lint);
-#                                          # 带 NCM_INSTRUMENTED=1 时额外跑 android-instrumented(有模拟器才真跑)
+#                                          # 带 NCM_INSTRUMENTED=1 时额外跑 android-instrumented(DEV 指定设备才真跑)
 #
 # 口径约定(改之前先读 .pi/memory/notes-build.md):
 #   · 测试标签: 只排除 network(需要真实凭据)。golden **必须跑** —— 它靠 CI 的
@@ -206,7 +208,8 @@ cmd_android_lint() {
 # ---- Android(设备侧: instrumented test) ----
 # P-11 完整版第 ① 步: 设备级案例接进**唯一门禁实现**(之前只能在会话里手跑)。
 #
-# 为什么默认不进 verify: 要一台在线模拟器(本机 AVD `a34`), 一轮 5~10 分钟,
+# 为什么默认不进 verify: 要一台在线设备(本机既有口径是 AVD `a34`, 已于 2026-12-09 退役 ⇒ 现在
+# 走 `DEV=<真机 serial>`), 一轮 5~10 分钟,
 # 会重建 debug APK + 编 ndk —— 本机硬件不稳的时段不该带在常跑门禁上。
 # 约定:
 #   ① 没有 emulator 在线 => SKIP(退 0), 接线方不需要写分支;
@@ -223,24 +226,24 @@ cmd_android_instrumented() {
     dev=$(adb devices | tr -d '\r' | awk '$2 == "device" && $1 ~ /^emulator-/ {print $1; exit}')
   fi
   if [ -z "$dev" ]; then
-    echo "SKIP android-instrumented: 没有在线模拟器(起法: nohup ~/bin/avd headless a34 &)"
+    echo "SKIP android-instrumented: 没有在线 emulator, 也没用 DEV 指定设备(真机: DEV=MDX5T20730009849)"
     return 0
   fi
   cmd_android_prepare
   run env DEV="$dev" bash tools/devui/androidtest "$@"
 }
 
-# 【可选】钉死本项目独占实例 emulator-5554(a34)。与 android-instrumented 的区别:
-# 那边按 adb devices 顺序挑第一台模拟器, 本机若另起了 a36 会挑错台; 这条只认 5554, 不在线就 SKIP 退 0。
-# 不进 verify(要模拟器活着, 一轮 ~30s 构建 + ~16s 用例), 必须显式调用。
+# 旧口径钉死 emulator-5554(a34)。模拟器 2026-12-09 全部删除 ⇒ 现在改为钉**本项目真机**
+# `MDX5T20730009849`(P40 Pro), 名字保留以免改调用方; 设备不在线就 SKIP 退 0。
+# 不进 verify(一轮 ~30s 构建 + ~16s 用例), 必须显式调用。
 cmd_android_test_emu() {
-  local dev=${DEV:-emulator-5554}
+  local dev=${DEV:-MDX5T20730009849}
   command -v adb >/dev/null || {
     echo "SKIP android-test-emu: PATH 里没有 adb(先 source tools/env.sh)"
     return 0
   }
   if ! adb devices | tr -d '\r' | awk -v d="$dev" '$1 == d && $2 == "device" {found=1} END {exit !found}'; then
-    echo "SKIP android-test-emu: $dev 不在线(起法: nohup ~/bin/avd headless a34 -gpu swiftshader_indirect -no-snapshot &)"
+    echo "SKIP android-test-emu: $dev 不在线(真机 P40 Pro 插 USB; 模拟器已于 2026-12-09 退役)"
     return 0
   fi
   cmd_android_prepare
@@ -290,7 +293,7 @@ cmd_verify() {
   cmd_flutter_test
   cmd_android_unit
   cmd_android_lint
-  # 设备级案例默认不跑(要模拟器 + 5~10 分钟); 显式 NCM_INSTRUMENTED=1 才带上。
+  # 设备级案例默认不跑(要在线设备 + 5~10 分钟); 显式 NCM_INSTRUMENTED=1 才带上。
   if [ "${NCM_INSTRUMENTED:-0}" = "1" ]; then
     cmd_android_instrumented
   fi

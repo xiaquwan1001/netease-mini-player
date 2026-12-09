@@ -4,9 +4,10 @@
 #         bash tools/build-android.sh release    # 正式签名 release(需要 ui/android/key.properties)
 #
 # debug 用 --split-per-abi 产两个小包(不再出 170MB 的 universal 包):
-#   app-x86_64-debug.apk    模拟器(a34)用, ≈88MB
-#   app-arm64-v8a-debug.apk 真机用, ≈99MB
-# 装到模拟器: adb -s emulator-5554 install -r ui/build/app/outputs/flutter-apk/app-x86_64-debug.apk
+#   app-arm64-v8a-debug.apk 真机(默认: P40 Pro `MDX5T20730009849`), ≈99MB
+#   app-x86_64-debug.apk    模拟器用, ≈88MB —— **模拟器已于 2026-12-09 退役**, 这包只作历史能力
+# 装到真机: adb -s MDX5T20730009849 install --no-streaming -r \
+#   ui/build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
 #
 # release 签名来自 ui/android/key.properties(git 忽略, 600):
 #   storeFile / storePassword / keyAlias / keyPassword
@@ -40,7 +41,7 @@ cd ui
 #   ① armeabi-v7a(32 位)在当前 rustc + NDK lld 下链接会失败:
 #      "ld: error: ...(.debug_aranges): unsupported compression type (44)"
 #      —— 是 32 位链接器不认 rustc 生成的 zstd 压缩调试信息, 与我们的代码无关;
-#   ② 本项目的目标设备都是 64 位(arm64 手机 / x86_64 模拟器), 32 位机型不在支持范围。
+#   ② 本项目的目标设备都是 64 位(arm64 真机 / x86_64 模拟器), 32 位机型不在支持范围。
 # 需要恢复 32 位: 去掉下面的 --target-platform, 并给 RUSTFLAGS 加 -C debuginfo-compression=none
 # (注意 cargokit 不转发 RUSTFLAGS 时需要改 ui/rust_builder 的构建参数)。
 # release 也走 --split-per-abi: 不加时产的是**双 ABI 合体包**(实测 57.5MB),
