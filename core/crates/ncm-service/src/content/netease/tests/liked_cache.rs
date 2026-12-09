@@ -375,13 +375,10 @@ async fn liked_page_page_entry_hits_song_cache() {
     let p = NeteaseProvider::with_domain_for_test(session_for(7), http.base());
 
     for round in 0..2 {
-        let page = tokio::time::timeout(
-            Duration::from_secs(10),
-            p.liked_songs_page(0, 100, false),
-        )
-        .await
-        .expect("假服务应在超时内回包")
-        .unwrap_or_else(|e| panic!("liked_songs_page 应成功: {e:?}"));
+        let page = tokio::time::timeout(Duration::from_secs(10), p.liked_songs_page(0, 100, false))
+            .await
+            .expect("假服务应在超时内回包")
+            .unwrap_or_else(|e| panic!("liked_songs_page 应成功: {e:?}"));
         assert_eq!(page.songs.len(), 2, "第 {round} 轮");
         assert_eq!(
             http.song_detail_hits(),
