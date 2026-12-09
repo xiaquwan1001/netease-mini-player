@@ -1,19 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
+import 'package:minincm/src/all_charts_page.dart';
 import 'package:minincm/src/search_landing.dart';
 
 rust.HotSearchTerm hot(int rank, String keyword) =>
     rust.HotSearchTerm(rank: rank, keyword: keyword);
-
-rust.ChartSummary chart(int id, String name) => rust.ChartSummary(
-  id: BigInt.from(id),
-  name: name,
-  coverUrl: null,
-  updateFrequency: '刚刚更新',
-  trackCount: BigInt.from(100),
-  playCount: BigInt.from(1000),
-);
 
 Widget host(Widget child) => MaterialApp(home: Scaffold(body: child));
 
@@ -113,33 +105,47 @@ void main() {
     expect(retried, 1);
   });
 
-  testWidgets('排行榜区块: 从推荐页搬来, 点榜单打开歌单', (tester) async {
-    rust.Playlist? opened;
+  // 审计 P9: 排行榜整块(标题 + 封面条 + 「全部」)收成「热门搜索」下的一个入口行,
+  // 封面列表交给榜单页自己展示 —— 落地页少一块, 榜单页一个不缺。
+  testWidgets('排行榜入口: 「查看排行榜」一行进榜单页', (tester) async {
     await tester.pumpWidget(
       host(
         SearchLanding(
-          history: const [],
-          hot: const [],
+          history: const ['七里香'],
+          hot: [hot(1, '晴天')],
           recommended: const [],
           onSelected: (_) {},
           onClearHistory: () {},
-          loadCharts: () async => [
-            chart(19723756, '飙升榜'),
-            chart(3779629, '新歌榜'),
-          ],
-          onOpenChartPlaylist: (p) => opened = p,
+          onOpenChartPlaylist: (_) {},
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('排行榜'), findsOneWidget);
-    expect(find.text('飙升榜'), findsOneWidget);
-    expect(find.text('新歌榜'), findsOneWidget);
-    expect(find.text('全部'), findsOneWidget);
+    expect(find.text('查看排行榜'), findsOneWidget);
+    // 封面条不再铺在落地页(整块已收进榜单页)
+    expect(find.text('排行榜'), findsNothing);
+    expect(find.text('全部'), findsNothing);
 
-    await tester.tap(find.text('飙升榜'));
-    expect(opened?.id, BigInt.from(19723756));
+    await tester.tap(find.text('查看排行榜'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AllChartsPage), findsOneWidget);
+    expect(find.text('全部榜单'), findsOneWidget);
+  });
+
+  testWidgets('未接排行榜(嵌入场景)时不渲染入口行', (tester) async {
+    await tester.pumpWidget(
+      host(
+        SearchLanding(
+          history: const ['七里香'],
+          hot: [hot(1, '晴天')],
+          recommended: const [],
+          onSelected: (_) {},
+          onClearHistory: () {},
+        ),
+      ),
+    );
+    expect(find.text('查看排行榜'), findsNothing);
   });
 
   testWidgets('无热词且不在加载时显示空态', (tester) async {

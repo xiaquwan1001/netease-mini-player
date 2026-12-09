@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../adaptive_text.dart';
 import '../app_settings.dart';
 import '../app_sheet.dart';
 import '../async_view.dart';
@@ -255,6 +256,59 @@ class _MineViewState extends State<MineView> {
         ),
       );
     }
+    // 账号资产(黑胶会员/音乐云盘/数字专辑/等级勋章): 只保留原有入口与原文案,
+    // 位置统一收进下面的「我的资产」格子(审计 P7)。
+    final assetTiles = <Widget>[
+      if (widget.onOpenVip != null)
+        _AssetTile(
+          icon: Icons.workspace_premium_outlined,
+          title: tr('黑胶会员'),
+          subtitle: tr('每日签到 / 任务 / 成长值'),
+          onTap: widget.onOpenVip!,
+        ),
+      if (widget.loggedIn)
+        _AssetTile(
+          icon: Icons.cloud_outlined,
+          title: tr('音乐云盘'),
+          subtitle: tr('已上传的歌曲 · 播放 / 删除'),
+          onTap: () => showCloudPage(
+            context,
+            onPlay: (song) => PlaybackBridge.instance.playSongs([
+              rust.SongDto(
+                id: song.songId,
+                name: song.name,
+                artist: song.artist,
+                artistId: BigInt.zero,
+                album: song.album,
+                albumId: BigInt.zero,
+                coverUrl: song.coverUrl,
+                durationMs: BigInt.zero,
+                fee: 0,
+                vip: false,
+                paid: false,
+                playable: true,
+              ),
+            ], 0),
+          ),
+        ),
+      if (widget.loggedIn)
+        _AssetTile(
+          icon: Icons.album_outlined,
+          title: tr('数字专辑(只读)'),
+          subtitle: tr('已购专辑 / 已购单曲 / 详情销量'),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => const DigitalAlbumPage()),
+          ),
+        ),
+      if (widget.loggedIn && widget.onOpenMedals != null)
+        _AssetTile(
+          icon: Icons.military_tech_outlined,
+          title: tr('等级与勋章'),
+          subtitle: tr('等级进度 / 勋章墙(只读)'),
+          onTap: widget.onOpenMedals!,
+        ),
+    ];
     return RefreshIndicator(
       onRefresh: () async {
         setState(() => _dataGeneration += 1);
@@ -307,80 +361,7 @@ class _MineViewState extends State<MineView> {
                 load: widget.loadMessageCounts,
               ),
             ],
-            if (widget.onOpenVip != null) ...[
-              const SizedBox(height: kCardGap),
-              Card(
-                margin: EdgeInsets.zero,
-                child: ListTile(
-                  leading: const Icon(Icons.workspace_premium_outlined),
-                  title: Text(tr('黑胶会员')),
-                  subtitle: Text(tr('每日签到 / 任务 / 成长值')),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: widget.onOpenVip,
-                ),
-              ),
-            ],
-            if (widget.loggedIn) ...[
-              const SizedBox(height: kCardGap),
-              Card(
-                margin: EdgeInsets.zero,
-                child: ListTile(
-                  leading: const Icon(Icons.cloud_outlined),
-                  title: Text(tr('音乐云盘')),
-                  subtitle: Text(tr('已上传的歌曲 · 播放 / 删除')),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => showCloudPage(
-                    context,
-                    onPlay: (song) => PlaybackBridge.instance.playSongs([
-                      rust.SongDto(
-                        id: song.songId,
-                        name: song.name,
-                        artist: song.artist,
-                        artistId: BigInt.zero,
-                        album: song.album,
-                        albumId: BigInt.zero,
-                        coverUrl: song.coverUrl,
-                        durationMs: BigInt.zero,
-                        fee: 0,
-                        vip: false,
-                        paid: false,
-                        playable: true,
-                      ),
-                    ], 0),
-                  ),
-                ),
-              ),
-              const SizedBox(height: kCardGap),
-              Card(
-                margin: EdgeInsets.zero,
-                child: ListTile(
-                  leading: const Icon(Icons.album_outlined),
-                  title: Text(tr('数字专辑(只读)')),
-                  subtitle: Text(tr('已购专辑 / 已购单曲 / 详情销量')),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => const DigitalAlbumPage(),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-            if (widget.loggedIn && widget.onOpenMedals != null) ...[
-              const SizedBox(height: kCardGap),
-              Card(
-                margin: EdgeInsets.zero,
-                child: ListTile(
-                  leading: const Icon(Icons.military_tech_outlined),
-                  title: Text(tr('等级与勋章')),
-                  subtitle: Text(tr('等级进度 / 勋章墙(只读)')),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: widget.onOpenMedals,
-                ),
-              ),
-            ],
-            const SizedBox(height: kCardGap),
+            const SizedBox(height: kSectionGap),
             _LikedSection(
               key: ValueKey('mine-liked-$_dataGeneration'),
               load: _liked,
@@ -429,6 +410,14 @@ class _MineViewState extends State<MineView> {
               onOpenAll: () =>
                   showPlayRanking(context, load: widget.loadRanking),
             ),
+            if (assetTiles.isNotEmpty) ...[
+              const SizedBox(height: kSectionGap),
+              // 审计 P7: 四张账号资产卡原先与内容区块平级堆叠, 首屏被资产吃掉。
+              // 现在压成 2×2 图标格并降到页面末尾 —— 入口/文案/回调都不变,
+              // 只是不再与「我喜欢/收藏」抢首屏。
+              SectionTitle(tr('我的资产'), icon: Icons.inventory_2_outlined),
+              _AssetGrid(tiles: assetTiles),
+            ],
           ],
         ),
       ),
@@ -527,6 +516,94 @@ class _SelfPageEntry extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               tr('动态 / 公开歌单 / 资料都在这里(动态已并入主页的「动态」tab)'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------- 账号资产(我的资产) ----------------
+
+/// 「我的资产」格子: 两列图标行, 行间用 [Divider] 分隔(审计 P7)。
+///
+/// 原来四张资产卡(黑胶会员/音乐云盘/数字专辑/等级勋章)与内容区块平级堆叠,
+/// 首屏被资产吃掉; 压成 2×2 后同样的入口与文案仍在一屏可见, 但只占两张卡的高度。
+/// 单数项时右列留空(不把最后一项拉满整行, 否则与上一行错位)。
+class _AssetGrid extends StatelessWidget {
+  const _AssetGrid({required this.tiles});
+
+  final List<Widget> tiles;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: kCardMargin,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          for (var i = 0; i < tiles.length; i += 2) ...[
+            if (i > 0) const Divider(height: 1),
+            Row(
+              children: [
+                Expanded(child: tiles[i]),
+                Expanded(
+                  child: i + 1 < tiles.length ? tiles[i + 1] : const SizedBox(),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 资产格子里的一格: 图标 + 名称 + 一句说明(与原来资产卡的副标题同文)。
+///
+/// 文字不写死行数: 名称走 [AdaptiveText] 的单行 ellipsis 形态, 说明同口径,
+/// 300dp + 大字号下只截断不溢出。
+class _AssetTile extends StatelessWidget {
+  const _AssetTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: kPagePadding,
+          vertical: kSectionHeaderGap,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: theme.colorScheme.primary),
+            const SizedBox(height: kSectionTitleGap),
+            AdaptiveText(
+              title,
+              mode: AdaptiveTextMode.ellipsis,
+              style: theme.textTheme.titleSmall,
+            ),
+            const SizedBox(height: kCardGap),
+            AdaptiveText(
+              subtitle,
+              mode: AdaptiveTextMode.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),

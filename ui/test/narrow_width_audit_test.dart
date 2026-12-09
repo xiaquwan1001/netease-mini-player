@@ -14,6 +14,7 @@ import 'package:minincm/src/settings_appearance_page.dart';
 import 'package:minincm/src/settings_audio_page.dart';
 import 'package:minincm/src/settings_diagnostics_page.dart';
 import 'package:minincm/src/settings_system_page.dart';
+import 'package:minincm/src/settings_view.dart';
 import 'package:minincm/src/artist_page.dart';
 import 'package:minincm/src/artist_sections.dart';
 import 'package:minincm/src/cover_quality_sheet.dart';
@@ -266,11 +267,33 @@ void main() {
             ],
             onSelected: (_) {},
             onClearHistory: () {},
+            // 审计 P9: 排行榜收成一行入口(300dp 大字号下同样要过)
+            onOpenChartPlaylist: (_) {},
           ),
           width: width,
           scale: scale,
         );
         expectNoOverflow(errors, tag);
+        expect(find.text('查看排行榜'), findsOneWidget, reason: tag);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    }
+  });
+
+  testWidgets('设置首页(两组卡片 + 7 个入口): 12 组合无溢出', (tester) async {
+    for (final width in _widths) {
+      for (final scale in _scales) {
+        final tag = _tag('Settings', width, scale);
+        final errors = await pumpAudited(
+          tester,
+          SettingsView(info: null, onOpenAccounts: () {}),
+          width: width,
+          scale: scale,
+        );
+        expectNoOverflow(errors, tag);
+        expect(find.text('账号与内容'), findsOneWidget, reason: tag);
+        expect(find.text('系统'), findsOneWidget, reason: tag);
+        expect(find.byType(Card), findsNWidgets(2), reason: tag);
         await tester.pumpWidget(const SizedBox.shrink());
       }
     }
@@ -1086,6 +1109,10 @@ Widget _mineView(List<rust.SongDto> liked) => MineView(
   loggedIn: true,
   onLogin: () {},
   onOpenAccounts: () {},
+  // 审计 P7: 四个资产入口都在时是 2×2 格子, 窄屏必须一起过
+  onOpenVip: () {},
+  onOpenMedals: () {},
+  onOpenMessages: () {},
   onOpenPlaylist: (_) {},
   onOpenPodcast: (_) {},
   onOpenAlbum: (_) {},

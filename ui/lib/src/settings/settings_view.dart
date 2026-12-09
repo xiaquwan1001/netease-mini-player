@@ -1,12 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../layout.dart';
 import '../rust/api_all.dart' as rust;
+import '../section_header.dart';
 import 'settings_about_page.dart';
 import 'settings_appearance_page.dart';
 import 'settings_audio_page.dart';
 import 'settings_diagnostics_page.dart';
 import 'settings_plugins_page.dart';
 import 'settings_system_page.dart';
+import 'settings_tiles.dart' show kSettingsTileTheme;
 import '../i18n/i18n.dart';
 
 // 旧调用点与既有测试是从本文件拿这些符号的(主题三档 / 纯黑口径 / 关闭行为谓词)。
@@ -46,6 +49,10 @@ export 'settings_system_page.dart'
 /// - 关于 → settings_about_page.dart(版本与许可/开源仓库/检查更新/凭据存储)。
 ///
 /// 「清空搜索历史」仍然只在动作发生处(搜索落地页, 审查 P1-7.11), 不进设置。
+///
+/// 两个分组是审计 P8 的结论: 7 个入口原先平铺在同一张 Card 里, 账号/内容类
+/// 与系统/诊断类没有语义分界; 现在拆成「账号与内容」「系统」两张 Card,
+/// 行形态、入口文案、二级页均不变。
 class SettingsView extends StatelessWidget {
   const SettingsView({super.key, required this.info, this.onOpenAccounts});
 
@@ -58,7 +65,7 @@ class SettingsView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final loggedIn = info?.loggedIn == true;
-    final entries = <Widget>[
+    final accountEntries = <Widget>[
       if (onOpenAccounts != null)
         _SettingsEntry(
           icon: Icons.manage_accounts_outlined,
@@ -81,16 +88,18 @@ class SettingsView extends StatelessWidget {
         onTap: () => showAppearancePage(context),
       ),
       _SettingsEntry(
-        icon: Icons.desktop_windows_outlined,
-        title: tr('通知与系统'),
-        subtitle: tr('关闭主窗口行为 · 切到搜索时清空 · 自动检查更新'),
-        onTap: () => showSystemPage(context),
-      ),
-      _SettingsEntry(
         icon: Icons.extension_outlined,
         title: tr('插件与音源'),
         subtitle: tr('总开关 / 已装载插件 / 音源路由 / 导入与日志'),
         onTap: () => showPluginsPage(context),
+      ),
+    ];
+    final systemEntries = <Widget>[
+      _SettingsEntry(
+        icon: Icons.desktop_windows_outlined,
+        title: tr('通知与系统'),
+        subtitle: tr('关闭主窗口行为 · 切到搜索时清空 · 自动检查更新'),
+        onTap: () => showSystemPage(context),
       ),
       _SettingsEntry(
         icon: Icons.monitor_heart_outlined,
@@ -108,28 +117,37 @@ class SettingsView extends StatelessWidget {
     return ListTileTheme(
       // 页面本身已有 12dp 横向留白; ListTile 默认再吃 16dp → 文字距屏 28dp。
       // 统一收紧到 12(叠后 24), 与列表类内容的基线一致(2026-11 布局审计 #1)。
-      data: const ListTileThemeData(
-        contentPadding: EdgeInsets.symmetric(horizontal: 12),
-      ),
+      data: kSettingsTileTheme,
       child: ListView(
-        padding: EdgeInsets.fromLTRB(
-          12,
-          8,
-          12,
-          24 + MediaQuery.viewPaddingOf(context).bottom,
-        ),
+        padding: kPageInsets.copyWith(bottom: listBottomPadding(context)),
         children: [
-          Card(
-            margin: EdgeInsets.zero,
-            child: Column(
-              children: [
-                for (var i = 0; i < entries.length; i++) ...[
-                  if (i > 0) const Divider(height: 1),
-                  entries[i],
-                ],
-              ],
-            ),
-          ),
+          SectionTitle(tr('账号与内容'), icon: Icons.person_outline),
+          _SettingsGroupCard(entries: accountEntries),
+          const SizedBox(height: kSectionGap),
+          SectionTitle(tr('系统'), icon: Icons.settings_outlined),
+          _SettingsGroupCard(entries: systemEntries),
+        ],
+      ),
+    );
+  }
+}
+
+/// 一个设置分组: 一张 Card, 行间用 [Divider] 分隔(与拆组前的行形态完全一致)。
+class _SettingsGroupCard extends StatelessWidget {
+  const _SettingsGroupCard({required this.entries});
+
+  final List<Widget> entries;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: kCardMargin,
+      child: Column(
+        children: [
+          for (var i = 0; i < entries.length; i++) ...[
+            if (i > 0) const Divider(height: 1),
+            entries[i],
+          ],
         ],
       ),
     );

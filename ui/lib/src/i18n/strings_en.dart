@@ -558,6 +558,7 @@ const Map<String, String> kEnStrings = <String, String>{
   '我喜欢的音乐': 'My Favorite Music',
   '我的': 'My',
   '我的主页': 'My profile',
+  '我的资产': 'My assets',
   '我的勋章': 'My badges',
   '我的账号': 'My accounts',
   '所有时间': 'All time',
@@ -773,6 +774,7 @@ const Map<String, String> kEnStrings = <String, String>{
   '查看评论': 'View comments',
   '查看评论({0})': 'View comments ({0})',
   '查看详情': 'View details',
+  '查看排行榜': 'View charts',
   '查看这一天的每日推荐': 'View this day\'s daily recommendations',
   '查看这一天的每日推荐(含缓存曲目)':
       'View this day\'s daily recommendations (including cached tracks)',
@@ -1055,6 +1057,7 @@ const Map<String, String> kEnStrings = <String, String>{
       'Call the Rust FFI ping to verify the Dart⇄Rust channel',
   '账号 {0}': 'Account {0}',
   '账号与同步': 'Account and sync',
+  '账号与内容': 'Account & content',
   '账号与登录凭据保存在本机, 可随时切换': 'Account and sign-in credentials are stored on this device and can be switched at any time',
   '账号仍留在账号簿, 下次可一键切回': 'The account stays in your account book, one tap to switch back next time',
   '账号管理': 'Account management',
@@ -1233,6 +1236,7 @@ const Map<String, String> kEnStrings = <String, String>{
       'Ignores audio focus; keeps playing while other apps play',
   '被抢占就暂停, 焦点回来也不自动续播(需手动再播)':
       'Pauses when focus is lost and does not resume automatically',
+  '系统': 'System',
   '网易云红': 'NetEase Red',
   '森林绿': 'Forest Green',
   '天空蓝': 'Sky Blue',

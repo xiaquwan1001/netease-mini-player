@@ -28,6 +28,8 @@ SearchLanding landing() => SearchLanding(
   recommended: const [RecommendedKeyword(keyword: '周杰伦')],
   onSelected: (_) {},
   onClearHistory: () {},
+  // 审计 P9: 排行榜收成「热门搜索」下的一行; 它与热搜开关无关, 隐藏热词后仍在。
+  onOpenChartPlaylist: (_) {},
 );
 
 void main() {
@@ -55,6 +57,7 @@ void main() {
     expect(find.text('七里香'), findsOneWidget);
     expect(find.text('猜你想搜'), findsOneWidget);
     expect(find.text('周杰伦'), findsOneWidget);
+    expect(find.text('查看排行榜'), findsOneWidget, reason: '排行榜是独立入口, 不该跟着热词一起被隐藏');
   });
 
   testWidgets('只有一个开关按钮: 「显示」/「隐藏」直接改设置, 不再有重复的 ❌', (tester) async {

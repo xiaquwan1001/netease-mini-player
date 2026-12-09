@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'all_charts_page.dart';
 import 'app_settings.dart';
 import 'app_sheet.dart';
-import 'chart_section.dart';
 import 'layout.dart';
 import 'rust/api_all.dart' as rust;
 import 'section_header.dart';
@@ -47,7 +47,6 @@ class SearchLanding extends StatelessWidget {
     this.hotLoading = false,
     this.hotError,
     this.onRetryHot,
-    this.loadCharts,
     this.onOpenChartPlaylist,
   });
 
@@ -70,8 +69,9 @@ class SearchLanding extends StatelessWidget {
   final VoidCallback? onRetryHot;
 
   /// 排行榜(2026-11 从「推荐」页搬到这里)。
-  /// [onOpenChartPlaylist] 为 null 时不渲染该区块(纯搜索落地页测试/嵌入场景)。
-  final ChartListLoader? loadCharts;
+  /// [onOpenChartPlaylist] 为 null 时不渲染入口(纯搜索落地页测试/嵌入场景)。
+  /// 2026-12 审计 P9: 整块榜单封面收成「热门搜索」下的一个「查看排行榜」行,
+  /// 封面列表由榜单页([showAllChartsPage]) 自己展示。
   final void Function(rust.Playlist playlist)? onOpenChartPlaylist;
 
   /// 一个候选格子。样式与「搜索历史」chip 完全一致(字号 12 / padded 命中区),
@@ -196,10 +196,21 @@ class SearchLanding extends StatelessWidget {
           onRetry: onRetryHot,
           onSelected: onSelected,
         ),
-        // 排行榜: 2026-11 用户要求从「推荐」搬来。放最后, 不抢搜索历史/热词的首屏位置。
+        // 排行榜: 2026-11 用户要求从「推荐」搬来。2026-12 审计 P9 收成一个入口行 ——
+        // 它是本页最低频的块，封面条让位给搜索历史/热词；榜单页里一个不缺。
         if (chartOpen != null) ...[
           const SizedBox(height: 12),
-          ChartSection(load: loadCharts, onOpen: chartOpen),
+          Card(
+            margin: kCardMargin,
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              leading: const Icon(Icons.leaderboard_outlined),
+              title: Text(tr('查看排行榜')),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () =>
+                  showAllChartsPage(context, onOpenPlaylist: chartOpen),
+            ),
+          ),
         ],
       ],
     );

@@ -75,6 +75,32 @@ void main() {
     }
   });
 
+  // 审计 P8: 7 个入口原先平铺在一张 Card 里; 现在按语义拆两张卡(行形态不变)。
+  testWidgets('设置首页: 两张分组 Card + 7 个入口全在', (tester) async {
+    big(tester);
+    await pumpHome(tester, onAccounts: () {});
+
+    expect(find.text('账号与内容'), findsOneWidget);
+    expect(find.text('系统'), findsOneWidget);
+
+    final cards = find.byType(Card);
+    expect(cards, findsNWidgets(2));
+    for (final title in const ['账号与同步', '播放与音质', '外观与布局', '插件与音源']) {
+      expect(
+        find.descendant(of: cards.at(0), matching: find.text(title)),
+        findsOneWidget,
+        reason: '「账号与内容」组缺入口: $title',
+      );
+    }
+    for (final title in const ['通知与系统', '数据与诊断', '关于']) {
+      expect(
+        find.descendant(of: cards.at(1), matching: find.text(title)),
+        findsOneWidget,
+        reason: '「系统」组缺入口: $title',
+      );
+    }
+  });
+
   group('关键开关写回原键名(搬动不改语义)', () {
     final settings = AppSettings.instance;
     late ThemeMode themeMode;

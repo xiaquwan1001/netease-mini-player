@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_settings.dart';
+import 'package:minincm/src/messages/message_types.dart';
 import 'package:minincm/src/mine_view.dart';
 import 'package:minincm/src/user_page.dart' show UserPage;
 import 'package:minincm/src/rust/api_all.dart' as rust;
@@ -59,6 +60,12 @@ Widget host(Widget child) => MaterialApp(home: Scaffold(body: child));
 MineView buildMine({
   required bool loggedIn,
   VoidCallback? onLogin,
+
+  /// 账号资产入口(黑胶会员 / 等级与勋章)与消息中心入口
+  VoidCallback? onOpenVip,
+  VoidCallback? onOpenMedals,
+  VoidCallback? onOpenMessages,
+  MessageCountsLoader? loadMessageCounts,
 
   /// 覆盖收藏歌单/专辑/播客的返回数据(排序用例用)
   List<rust.Playlist>? playlists,
@@ -121,6 +128,10 @@ MineView buildMine({
           trackCount: BigInt.from(10),
         ),
       ],
+  onOpenVip: onOpenVip,
+  onOpenMedals: onOpenMedals,
+  onOpenMessages: onOpenMessages,
+  loadMessageCounts: loadMessageCounts,
   loadProfile: () async => profile ?? profileDetail(),
   saveSignature: saveSignature,
   loadRecent: () async => [fakeSong(id: 7, name: '最近听的歌')],
@@ -396,6 +407,104 @@ void main() {
 
     expect(find.text('我的动态'), findsNothing);
     expect(find.text('我的主页'), findsOneWidget);
+  });
+
+  // ── 审计 P7: 四张资产卡收进「我的资产」2×2 格子 ──────────────────
+  testWidgets('我的资产: 4 个资产入口仍在且可点, 消息未读数仍在', (tester) async {
+    setTallView(tester);
+    var vip = 0;
+    var medals = 0;
+    var messages = 0;
+    await tester.pumpWidget(
+      host(
+        buildMine(
+          loggedIn: true,
+          onOpenVip: () => vip++,
+          onOpenMedals: () => medals++,
+          onOpenMessages: () => messages++,
+          loadMessageCounts: () async => rust.MessageCountsDto(
+            private: 3,
+            notices: 1,
+            comments: 0,
+            forwards: 0,
+            total: 4,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 消息中心的未读数仍按分项写在副标题里(首屏就能看到), 入口仍可点
+    expect(find.text('消息中心'), findsOneWidget);
+    expect(find.textContaining('私信 3'), findsOneWidget);
+    await tester.tap(find.text('消息中心'));
+    expect(messages, 1);
+
+    // 资产格子已降级到页面末尾, 滚到底才构建
+    final scrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('我的资产'),
+      300,
+      scrollable: scrollable,
+    );
+    expect(find.text('我的资产'), findsOneWidget);
+    for (final label in const ['黑胶会员', '音乐云盘', '数字专辑(只读)', '等级与勋章']) {
+      expect(find.text(label), findsOneWidget, reason: label);
+      final ink = find
+          .ancestor(of: find.text(label), matching: find.byType(InkWell))
+          .first;
+      expect(
+        tester.widget<InkWell>(ink).onTap,
+        isNotNull,
+        reason: '$label 仍可点',
+      );
+    }
+
+    await tester.ensureVisible(find.text('黑胶会员'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('黑胶会员'));
+    expect(vip, 1);
+    await tester.ensureVisible(find.text('等级与勋章'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('等级与勋章'));
+    expect(medals, 1);
+  });
+
+  testWidgets('360x800 首屏: 资产格子之后露出「我喜欢」内容区块', (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          appBar: AppBar(title: const Text('我的')),
+          body: buildMine(
+            loggedIn: true,
+            onOpenVip: () {},
+            onOpenMedals: () {},
+            onOpenMessages: () {},
+            loadMessageCounts: () async => rust.MessageCountsDto(
+              private: 0,
+              notices: 0,
+              comments: 0,
+              forwards: 0,
+              total: 0,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 结构断言(不写像素): 首屏不滚动就能看到「我喜欢」区块的标题与第一行。
+    final header = find.text('我喜欢的音乐');
+    expect(header, findsOneWidget);
+    expect(
+      tester.getRect(header).top,
+      lessThan(800),
+      reason: '首屏应露出至少一个内容区块(审计 P7)',
+    );
+    expect(find.text('喜欢的歌'), findsOneWidget);
   });
 
   // 需求 2: 能跳到自己对外的主页形态(复用 user_page, 不另写资料卡)
