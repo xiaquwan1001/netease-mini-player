@@ -311,18 +311,44 @@ class _GoldenRustApi implements RustLibApi {
     required BigInt playlistId,
   }) async => _playlistDetail;
 
+  /// 歌单曲目分页(P1b): 12 首一页装得下, hasMore = false
   @override
-  Future<List<rust.SongDto>> crateApiLibraryPlaylistSongs({
+  Future<rust.PlaylistSongPageDto> crateApiLibraryPlaylistSongsPage({
     required BigInt playlistId,
-  }) async => _playlistSongs();
+    required int offset,
+    required int limit,
+    required bool descending,
+  }) async {
+    final ordered = _playlistSongs();
+    if (descending) ordered.setAll(0, ordered.reversed.toList());
+    final end = (offset + limit).clamp(0, ordered.length);
+    return rust.PlaylistSongPageDto(
+      songs: offset >= ordered.length
+          ? const <rust.SongDto>[]
+          : ordered.sublist(offset, end),
+      offset: offset,
+      total: ordered.length,
+      hasMore: end < ordered.length,
+      missing: 0,
+    );
+  }
 
-  /// 播客详情的节目列表(S2 宽档双列基准用)
+  /// 播客详情的节目列表(S2 宽档双列基准用; P1b 起走有序分页入口)
   @override
-  Future<List<rust.PodcastProgramDto>> crateApiPodcastPodcastPrograms({
+  Future<List<rust.PodcastProgramDto>> crateApiPodcastPodcastProgramsOrdered({
     required BigInt radioId,
     required int limit,
     required int offset,
-  }) async => _podcastPrograms(radioId);
+    required bool ascending,
+  }) async {
+    // `ascending = false` = 服务端默认顺序(最新在前, 即入参顺序); true = 最早在前
+    final all = _podcastPrograms(radioId);
+    final ordered = ascending ? all.reversed.toList() : all;
+    final end = (offset + limit).clamp(0, ordered.length);
+    return offset >= ordered.length
+        ? const <rust.PodcastProgramDto>[]
+        : ordered.sublist(offset, end);
+  }
 
   @override
   Future<rust.CommentPage> crateApiDetailComments({

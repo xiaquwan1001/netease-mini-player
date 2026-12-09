@@ -41,25 +41,35 @@ class _FakeRustApi implements RustLibApi {
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('双列测试未覆盖 ${invocation.memberName}');
 
+  /// 有序分页(P1b): 一页装得下, `ascending` 决定正/倒序
   @override
-  Future<List<rust.PodcastProgramDto>> crateApiPodcastPodcastPrograms({
+  Future<List<rust.PodcastProgramDto>> crateApiPodcastPodcastProgramsOrdered({
     required BigInt radioId,
     required int limit,
     required int offset,
-  }) async => <rust.PodcastProgramDto>[
-    for (var i = 1; i <= 8; i++)
-      rust.PodcastProgramDto(
-        id: BigInt.from(900 + i),
-        name: '第 $i 期 · 独立音乐现场',
-        coverUrl: null,
-        durationMs: BigInt.from(1800000),
-        djName: '主播小林',
-        radioId: radioId,
-        radioName: '硬地电台',
-        description: '本期聊独立音乐。',
-        song: fakeSong(id: 700 + i, name: '第 $i 期 · 独立音乐现场'),
-      ),
-  ];
+    required bool ascending,
+  }) async {
+    final all = <rust.PodcastProgramDto>[
+      for (var i = 1; i <= 8; i++)
+        rust.PodcastProgramDto(
+          id: BigInt.from(900 + i),
+          name: '第 $i 期 · 独立音乐现场',
+          coverUrl: null,
+          durationMs: BigInt.from(1800000),
+          djName: '主播小林',
+          radioId: radioId,
+          radioName: '硬地电台',
+          description: '本期聊独立音乐。',
+          song: fakeSong(id: 700 + i, name: '第 $i 期 · 独立音乐现场'),
+        ),
+    ];
+    // 入参顺序 = 服务端默认顺序(最新在前); ascending = true ⇒ 最早在前
+    final ordered = ascending ? all.reversed.toList() : all;
+    final end = (offset + limit).clamp(0, ordered.length);
+    return offset >= ordered.length
+        ? const <rust.PodcastProgramDto>[]
+        : ordered.sublist(offset, end);
+  }
 
   @override
   Future<rust.CommentPage> crateApiDetailComments({

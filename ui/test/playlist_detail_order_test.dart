@@ -1,8 +1,8 @@
 // S1 歌单详情页「正序 ⇄ 倒序」(audit/a-order.md §7 的 A2/A3/A5/A6)。
 //
-// 口径: 排序是视图层状态(PLAN §2) —— `_display` 在**过滤之后**应用同一个
-// `applyListOrder`, 起播灌队列的 list 与 index 同源; "定位正在播放" 不另写翻转,
-// 跟着 `_display` 走。
+// 口径(P1b 之后): 排序仍是视图层状态(PLAN §2), 但倒序**不再本地翻转已加载列表** ——
+// 切序 = 清空 + 从第 0 页按新 `descending` 重取(PLAN §2.1-1), 起播灌队列的 list 与
+// index 同源; "定位正在播放" 跟着同一份 `_display` 走。
 //
 // 数据面与 test/playlist_detail_test.dart 同一套 fake Rust 注入范式(20 首, 奇偶分艺人),
 // 额外的唯一起播入口是 `PlaybackBridge.debugOverride`。
@@ -59,10 +59,26 @@ class _FakeRustApi implements RustLibApi {
     tags: const <String>['华语', '流行'],
   );
 
+  /// 分页通道(P1b): `descending` 由服务端解释, offset/limit 都是展示序下标。
   @override
-  Future<List<rust.SongDto>> crateApiLibraryPlaylistSongs({
+  Future<rust.PlaylistSongPageDto> crateApiLibraryPlaylistSongsPage({
     required BigInt playlistId,
-  }) async => _songs();
+    required int offset,
+    required int limit,
+    required bool descending,
+  }) async {
+    final ordered = descending ? _songs().reversed.toList() : _songs();
+    final end = (offset + limit).clamp(0, ordered.length);
+    return rust.PlaylistSongPageDto(
+      songs: offset >= ordered.length
+          ? const <rust.SongDto>[]
+          : ordered.sublist(offset, end),
+      offset: offset,
+      total: ordered.length,
+      hasMore: end < ordered.length,
+      missing: 0,
+    );
+  }
 
   @override
   Future<rust.CommentPage> crateApiDetailComments({
@@ -174,6 +190,7 @@ void main() {
             int index, {
             BigInt? playlistId,
             SongActionSource source = SongActionSource.other,
+            LoadMoreSongs? loadMore,
           }) async {
             _played
               ..songs = songs
@@ -280,14 +297,14 @@ void main() {
         .controller!;
 
     await _toggleOrder(tester);
+    // P1b: 评论区是懒挂载的(滚到底附近才挂), 所以"上限"要在点定位**之前**量 ——
+    // 定位到底会顺手把评论区挂上, 之后的 maxScrollExtent 已经变大。
+    final capBefore = scroll.position.maxScrollExtent;
     await tester.tap(find.byTooltip('定位正在播放'));
     await tester.pumpAndSettle();
 
     // 正在播放的是第 1 首(i=0), 倒序后落在展示下标 19
-    final expected = (base + (_songCount - 1) * extent).clamp(
-      0.0,
-      scroll.position.maxScrollExtent,
-    );
+    final expected = (base + (_songCount - 1) * extent).clamp(0.0, capBefore);
     expect(scroll.offset, closeTo(expected, 1.0));
   });
 }

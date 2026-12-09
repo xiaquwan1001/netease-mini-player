@@ -1,15 +1,24 @@
 import 'rust/api_all.dart' as rust;
 import 'song_actions.dart' show SongActionSource;
 
+/// 续页闭包: 取分页列表的下一页(可能为空 = 到底)。
+///
+/// 供「队列续页」用: 顺序播放走到队尾时, 播放协调器先 `await` 它拿一批追加进队列,
+/// 再按 PlayMode 续播 —— 否则分页列表的队列只会播完已加载的那一页(PLAN §2.1-7)。
+/// 实现方必须**幂等且只补一页**(并发保护在页面侧)。
+typedef LoadMoreSongs = Future<List<rust.SongDto>> Function();
+
 /// 起播一批曲目: 用 [songs] 重置播放队列并从 [index] 开始播。
 ///
 /// [playlistId] 是队列来源歌单(歌单详情页「定位正在播放」用), 不传即非歌单队列;
-/// [source] 是队列来源标记(每日推荐 / 私人FM 等, 歌曲菜单据此决定「不感兴趣」走哪条接口)。
+/// [source] 是队列来源标记(每日推荐 / 私人FM 等, 歌曲菜单据此决定「不感兴趣」走哪条接口);
+/// [loadMore] 是分页列表的续页闭包(非分页列表不传, 行为与改造前完全一致)。
 typedef PlaySongsHandler = Future<void> Function(
   List<rust.SongDto> songs,
   int index, {
   BigInt? playlistId,
   SongActionSource source,
+  LoadMoreSongs? loadMore,
 });
 
 /// 歌单内搜索「只添加当前歌」: 保留现有队列把 [song] 追加到末尾。
@@ -93,11 +102,18 @@ class PlaybackBridge {
     int index, {
     BigInt? playlistId,
     SongActionSource source = SongActionSource.other,
+    LoadMoreSongs? loadMore,
   }) async {
     if (songs.isEmpty) return;
     final handler = _debugPlaySongs ?? _playSongs;
     if (handler == null) return;
-    await handler(songs, index, playlistId: playlistId, source: source);
+    await handler(
+      songs,
+      index,
+      playlistId: playlistId,
+      source: source,
+      loadMore: loadMore,
+    );
   }
 
   /// 把 [song] 追加到当前队列末尾。没有可用实现时退化为「用这一首起播」

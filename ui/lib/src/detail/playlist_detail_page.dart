@@ -1,26 +1,31 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 
 import '../app_settings.dart';
-import '../detail_pane.dart' show openDetail;
 import '../async_view.dart';
 import '../comment_thread.dart';
 import '../cover_palette.dart';
+import '../detail_pane.dart' show openDetail;
+import '../error_views.dart' show InlineError;
 import '../library_view.dart';
 import '../layout.dart'
     show
         AppMetrics,
         kCardRowPadding,
+        kPagePadding,
         kTwoColumnGap,
         kTwoColumnListWidth,
         rowExtentFor,
         twoColumnFor;
-import '../list_order.dart' show ListOrder, applyListOrder;
+import '../list_order.dart' show ListOrder;
 import '../net_retry.dart';
 import '../playback_bridge.dart';
 import '../rust/api_all.dart' as rust;
 import '../song_actions.dart' show AppActions;
+import '../state_views.dart' show LoadingView;
 import '../toast.dart' show showToast, showUndoToast;
 import '../user/user_page.dart' show showUserPage;
 import 'detail_shared.dart' show showResourceShareSheet;
@@ -153,8 +158,43 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   /// "移出曲目"模式: 开着的时候点曲目行 = 从歌单移除
   bool _editingTracks = false;
 
-  List<rust.SongDto>? _songs;
   String? _songsError;
+
+  /// 分页: 已加载的曲目(展示序) + 页边界状态。
+  ///
+  /// 排序**不再本地翻转**(那样只能翻到已加载的那几页, 且与 offset 打架):
+  /// 切序 = 清空 + 从第 0 页按新 `descending` 重取(PLAN §2.1-1)。
+  static const int _pageSize = 100;
+
+  /// 与 PagedListView 同口径的触底预取距离
+  static const double _prefetchDistance = 300;
+
+  /// 「定位正在播放」最多顺序补拉的页数(不无限拉)
+  static const int _locateMaxPages = 10;
+
+  /// 已加载的曲目(展示序: 服务端已按 `_order` 排好)
+  List<rust.SongDto> _songs = <rust.SongDto>[];
+
+  /// 第一页是否已落地(false = 曲目区画骨架)
+  bool _songsReady = false;
+
+  /// 可枚举总数(回包 `total` = trackIds.length); null = 还没拿到。
+  /// 回包 total 与它不同 ⇒ 整表 reset 一次(不做局部拼接)。
+  int? _total;
+  bool _hasMore = false;
+
+  /// 下一页的**请求 offset**: 前进量恒为请求的 limit(上游丢条目也不变)
+  int _nextOffset = 0;
+  bool _loadingMore = false;
+
+  /// 分页代际: 换序 / total 漂移 / 移出成功都会 ++, 让仍在飞的旧页作废
+  int _pageGen = 0;
+
+  /// 正在飞的翻页(并发 1): 滚动触底与队列续页共用同一份结果
+  Future<List<rust.SongDto>>? _moreFuture;
+
+  /// 内联评论区是否已挂载(点评论入口 / 滚到底附近才挂, 挂上后保留)
+  bool _commentsMounted = false;
 
   /// 红心状态的页面内副本(渲染用)。
   ///
@@ -176,7 +216,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   void _syncLikedFromHost() {
     final live = widget.likedOf;
     if (live == null) return;
-    final ids = <BigInt>{...?_songs?.map((s) => s.id), ..._liked};
+    final ids = <BigInt>{..._songs.map((s) => s.id), ..._liked};
     for (final id in ids) {
       final liked =
           live(id) || (widget.special && _likedFromSongs.contains(id));
@@ -193,7 +233,8 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     super.initState();
     _liked = Set<BigInt>.of(widget.likedIds);
     _detailFuture = _loadDetail();
-    _loadSongs();
+    // 头部详情与第一页并行(互不 await): 头部先出, 曲目区先骨架再分段填充
+    unawaited(_loadFirstPage());
   }
 
   @override
@@ -278,60 +319,180 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   }
 
   /// "我喜欢的音乐"加载回来的曲目 id(含义见 `_liked` 的补齐注释)
-  Set<BigInt> get _likedFromSongs => {
-    for (final s in _songs ?? const <rust.SongDto>[]) s.id,
-  };
+  Set<BigInt> get _likedFromSongs => {for (final s in _songs) s.id};
 
-  Future<void> _loadSongs() async {
-    setState(() => _songsError = null);
+  /// 取一页曲目: `offset` 是**当前展示序**里的下标, `descending` = 倒序。
+  /// 「我喜欢的音乐」走 `likedSongsPage`(正序 = 最新在前), 其余逻辑相同。
+  Future<rust.PlaylistSongPageDto> _fetchPage(int offset) {
+    final descending = _order == ListOrder.desc;
+    return retryNetwork(
+      () => widget.special
+          ? rust.likedSongsPage(
+              offset: offset,
+              limit: _pageSize,
+              descending: descending,
+            )
+          : rust.playlistSongsPage(
+              playlistId: widget.playlistId,
+              offset: offset,
+              limit: _pageSize,
+              descending: descending,
+            ),
+    );
+  }
+
+  /// 本页没凑满一屏(上游丢了条目 / 末页刚好整除)且还有下一页 ⇒ 自动补拉一页。
+  bool _shouldTopUp(int received, bool hasMore) =>
+      hasMore && received < _pageSize;
+
+  /// 回到列表顶部(切序 / total 漂移后的整表 reset)
+  void _jumpToTop() {
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  /// 取第 0 页(首屏 / 换序 / total 漂移 / 移出成功后的整表 reset 共用)。
+  ///
+  /// [silent] = 保留当前已渲染的列表直到新页落地(不闪骨架);
+  /// [scrollToTop] = 重置后回到列表顶部。
+  Future<void> _loadFirstPage({
+    bool silent = false,
+    bool scrollToTop = false,
+  }) async {
+    final gen = ++_pageGen;
+    _moreFuture = null;
+    setState(() {
+      _songsError = null;
+      _hasMore = false;
+      _nextOffset = 0;
+      _loadingMore = false;
+      if (!silent) {
+        _songs = <rust.SongDto>[];
+        _songsReady = false;
+        _total = null;
+      }
+    });
+    if (scrollToTop) _jumpToTop();
     try {
-      final songs = await retryNetwork(
-        () => widget.special
-            ? rust.likedSongs()
-            : rust.playlistSongs(playlistId: widget.playlistId),
-      );
-      if (!mounted) return;
+      final page = await _fetchPage(0);
+      if (!mounted || gen != _pageGen) return;
       setState(() {
-        _songs = songs;
+        _songs = List<rust.SongDto>.of(page.songs);
+        _songsReady = true;
+        _total = page.total;
+        _hasMore = page.hasMore;
+        _nextOffset = _pageSize;
         // "我喜欢的音乐"里的曲目天然都在我喜欢列表, 并进红心集合
         // (主页的 likedIds 可能还没拉完, 以加载结果补齐)
         if (widget.special) _liked.addAll(_likedFromSongs);
       });
+      if (_shouldTopUp(page.songs.length, page.hasMore)) {
+        await _loadMorePage();
+      }
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _songsError = friendlyError(e));
+      if (!mounted || gen != _pageGen) return;
+      setState(() {
+        _songsError = friendlyError(e);
+        // 已加载的页不动; 首屏失败则直接展示错误行(骨架退场)
+        _songsReady = true;
+      });
     }
   }
+
+  /// 触底加载下一页(并发 1)。返回本次**新增**到列表里的曲目 —— 队列续页也用它。
+  Future<List<rust.SongDto>> _loadMorePage() {
+    final inflight = _moreFuture;
+    if (inflight != null) return inflight;
+    if (!_hasMore) {
+      return Future<List<rust.SongDto>>.value(const <rust.SongDto>[]);
+    }
+    final future = _doLoadMore(topUp: true);
+    _moreFuture = future;
+    // 成功/失败都要释放闸门, 否则一次失败会把这个页面的翻页永久卡住
+    future.then(
+      (_) => _releaseMoreFuture(future),
+      onError: (_) => _releaseMoreFuture(future),
+    );
+    return future;
+  }
+
+  void _releaseMoreFuture(Future<List<rust.SongDto>> f) {
+    if (identical(_moreFuture, f)) _moreFuture = null;
+  }
+
+  /// 真翻页:
+  /// - offset 前进量 = **请求的 limit**(不是返回条数);
+  /// - 回包 total 与本地记录不同 ⇒ 整表 reset 一次(不做局部拼接);
+  /// - [topUp] 只允许自动补一页, 不递归成“一直拉到满屏”。
+  Future<List<rust.SongDto>> _doLoadMore({required bool topUp}) async {
+    // 队列续页可能在页面已经关掉之后才回调: 已卸载就什么都不做
+    if (!mounted) return const <rust.SongDto>[];
+    final gen = _pageGen;
+    final offset = _nextOffset;
+    setState(() {
+      _songsError = null;
+      _loadingMore = true;
+    });
+    try {
+      final page = await _fetchPage(offset);
+      if (!mounted || gen != _pageGen) return const <rust.SongDto>[];
+      final total = _total;
+      if (total != null && page.total != total) {
+        // total 漂移: 页边界全变了, 局部拼接会重复/漏条 ⇒ 整表从第 0 页重取
+        // (先释放闸门, 否则 reset 里的补页会被自己这份 future 挡住)
+        _moreFuture = null;
+        await _loadFirstPage(silent: true);
+        return const <rust.SongDto>[];
+      }
+      setState(() {
+        _songs = <rust.SongDto>[..._songs, ...page.songs];
+        _total = page.total;
+        _hasMore = page.hasMore;
+        // 前进量 = 请求 limit: 上游丢了条目(missing>0)时页边界也不变
+        _nextOffset = offset + _pageSize;
+        if (widget.special) _liked.addAll(_likedFromSongs);
+      });
+      if (topUp && _shouldTopUp(page.songs.length, page.hasMore)) {
+        final extra = await _doLoadMore(topUp: false);
+        return <rust.SongDto>[...page.songs, ...extra];
+      }
+      return page.songs;
+    } catch (e) {
+      if (!mounted || gen != _pageGen) return const <rust.SongDto>[];
+      // 页级错误: 保留已加载页, 只把错误挂到列表尾部(可重试)
+      setState(() => _songsError = friendlyError(e));
+      return const <rust.SongDto>[];
+    } finally {
+      if (mounted && gen == _pageGen) {
+        setState(() => _loadingMore = false);
+      }
+    }
+  }
+
+  /// 队列续页闭包(分页队列): 播到队尾时由 PlaybackCoordinator 调, 只补一页。
+  /// 与滚动触底共用 [_loadMorePage] 的并发闸, 因此天然幂等。
+  Future<List<rust.SongDto>> _loadMoreForQueue() => _loadMorePage();
 
   // ---------- 派生数据 ----------
 
   /// 统一的无版权可见性规则(与搜索/歌单列表一致)
-  List<rust.SongDto> get _visible {
-    final songs = _songs;
-    if (songs == null) return const [];
-    return visibleSongs(songs, _liked);
-  }
+  List<rust.SongDto> get _visible => visibleSongs(_songs, _liked);
 
   /// 搜索框本地过滤: 歌名或艺人 contains, 大小写不敏感。
-  /// **先过滤再排序**: 序号按展示下标连续(i+1), 倒序不能把过滤结果拆散。
+  ///
+  /// **顺序完全来自服务端**(`_order` 已随分页请求下发), 本层不再翻转:
+  /// 否则只能翻已加载的那页, 且倒序下序号/定位/队列三者口径不一。
   List<rust.SongDto> get _display {
     final q = _filter.trim().toLowerCase();
-    final visible = _visible;
-    if (q.isEmpty) return applyListOrder(visible, _order);
-    final matched = [
-      for (final s in visible)
+    if (q.isEmpty) return _visible;
+    return [
+      for (final s in _visible)
         if (s.name.toLowerCase().contains(q) ||
             s.artist.toLowerCase().contains(q))
           s,
     ];
-    return applyListOrder(matched, _order);
   }
 
-  int get _hiddenCount {
-    final songs = _songs;
-    if (songs == null) return 0;
-    return hiddenUnplayableCount(songs, _liked);
-  }
+  int get _hiddenCount => hiddenUnplayableCount(_songs, _liked);
 
   /// 页内点播过的曲目(点完立刻能"定位"，不必等父层把状态传回来)
   BigInt? _localTrackId;
@@ -398,29 +559,36 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   Future<void> _toggleSubscribe() async {
     if (_subBusy || _detail == null) return;
     final target = !_subscribed;
-    setState(() => _subBusy = true);
+    final wasSubscribed = _subscribed;
+    // 乐观: 先翻本地态再发请求(按钮不等网络); 失败回滚
+    setState(() {
+      _subscribed = target;
+      _subBusy = true;
+    });
     try {
       final ok = await rust.setPlaylistSubscribed(
         playlistId: widget.playlistId,
         subscribed: target,
       );
       if (!mounted) return;
-      if (ok) {
-        setState(() => _subscribed = target);
-        if (target) {
-          _toast(tr('已收藏歌单'));
-        } else {
-          // 取消收藏歌单给 5 秒撤销(公众号召力最大的一次误触)
-          showUndoToast(
-            context,
-            message: tr('已取消收藏歌单'),
-            onUndo: () => _toggleSubscribe(),
-          );
-        }
-      } else {
+      if (!ok) {
+        setState(() => _subscribed = wasSubscribed);
         _toast(tr('操作未生效, 请稍后重试'));
+        return;
+      }
+      if (target) {
+        _toast(tr('已收藏歌单'));
+      } else {
+        // 取消收藏歌单给 5 秒撤销(公众号召力最大的一次误触)
+        showUndoToast(
+          context,
+          message: tr('已取消收藏歌单'),
+          onUndo: () => _toggleSubscribe(),
+        );
       }
     } catch (e) {
+      if (!mounted) return;
+      setState(() => _subscribed = wasSubscribed);
       _toast(friendlyError(e));
     } finally {
       if (mounted) setState(() => _subBusy = false);
@@ -468,19 +636,45 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     }
   }
 
-  /// 把一首歌移出歌单
+  /// 把一首歌移出歌单(乐观: 先删行 + total--, 失败回滚并 toast)。
+  ///
+  /// 成功后分页状态 reset 一次: 服务端的页边界与 offset 都因少了一首而漂移,
+  /// 不 reset 下一次“加载更多”会跳过/重复一首。
   Future<void> _removeTrack(rust.SongDto song) async {
     final ok = await confirmRemoveTrack(context, song.name);
     if (!ok || !mounted) return;
+    final index = _songs.indexWhere((s) => s.id == song.id);
+    if (index < 0) return;
+    final wasTotal = _total;
+    setState(() {
+      _songs = <rust.SongDto>[..._songs]..removeAt(index);
+      if (_total != null) _total = _total! - 1;
+    });
     try {
-      await rust.removeFromPlaylist(
+      final removed = await rust.removeFromPlaylist(
         playlistId: widget.playlistId,
         trackId: song.id,
       );
       if (!mounted) return;
-      setState(() => _songs?.removeWhere((s) => s.id == song.id));
+      if (!removed) {
+        setState(() {
+          _songs = <rust.SongDto>[..._songs]
+            ..insert(index.clamp(0, _songs.length), song);
+          _total = wasTotal;
+        });
+        _toast(tr('操作未生效, 请稍后重试'));
+        return;
+      }
       _toast(trArgs('已移出《{0}》', <Object?>[song.name]));
+      // offset 漂移: 静默重取第 0 页(不闪骨架, 不滚回顶部)
+      await _loadFirstPage(silent: true);
     } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _songs = <rust.SongDto>[..._songs]
+          ..insert(index.clamp(0, _songs.length), song);
+        _total = wasTotal;
+      });
       _toast(trArgs('移出失败: {0}', <Object?>[friendlyError(e)]));
     }
   }
@@ -514,25 +708,37 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
         bridge.canAppendNext) {
       bridge.appendNext(song);
     } else if (filtering && action == LibrarySearchPlayAction.fullList) {
-      // 起播收到 list 与 index 必须同源: `_visible` 是未排序的, 这里也得过同一个
-      // order, 否则倒序下点第 N 行播的是另一首。
-      final all = applyListOrder(_visible, _order);
+      // 起播收到 list 与 index 必须同源: 都是同一份展示序的 `_visible`
+      final all = _visible;
       final idx = all.indexWhere((s) => s.id == song.id);
-      bridge.playSongs(all, idx < 0 ? 0 : idx, playlistId: widget.playlistId);
+      bridge.playSongs(
+        all,
+        idx < 0 ? 0 : idx,
+        playlistId: widget.playlistId,
+        loadMore: _loadMoreForQueue,
+      );
     } else {
-      bridge.playSongs(_display, index, playlistId: widget.playlistId);
+      bridge.playSongs(
+        _display,
+        index,
+        playlistId: widget.playlistId,
+        // 筛选态下队列只是子集: 续页会把未匹配的曲目混进来, 所以不注册
+        loadMore: filtering ? null : _loadMoreForQueue,
+      );
     }
     setState(() => _localTrackId = song.id);
   }
 
-  /// 切正序/倒序。
+  /// 切正序/倒序: **清空已加载并从第 0 页按新 `descending` 重取**。
   ///
-  /// 只改视图: 正在播的队列不重排(PLAN §2), 所以队列正是本歌单且正在播时给一次
-  /// 提示 —— 否则用户会以为"我切了倒序但下一首还是原来那首"是 bug。
+  /// 不能只翻本地已加载的那几页 —— 那样页边界会与 offset 打架 (PLAN §2.1-1)。
+  /// 正在播的队列不重排(PLAN §2), 所以队列正是本歌单且正在播时给一次提示;
+  /// toast 语义与 S1 一致。
   void _toggleOrder() {
     setState(() {
       _order = _order == ListOrder.asc ? ListOrder.desc : ListOrder.asc;
     });
+    unawaited(_loadFirstPage(scrollToTop: true));
     if (widget.currentPlaylistId == widget.playlistId &&
         widget.currentTrackId != null) {
       _toast(tr('顺序已切换，下次起播生效'));
@@ -540,13 +746,23 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   }
 
   /// "定位正在播放": 把正在播放的曲目滚进可视区。
-  /// 行高恒定(= 列表的 itemExtent, 即 [rowExtentFor]), 实际偏移 = 曲目列表起点 +
-  /// 行数 × 行高 (起点用 getOffsetToReveal 现场量, 因为头部/搜索框高度是动态的);
-  /// 量不到就只保留行内高亮。
-  void _locateCurrent() {
+  ///
+  /// 当前曲目还没加载到时, 按顺序补拉(最多 [_locateMaxPages] 页)再找;
+  /// 找不到给 toast, 不无限拉。行高恒定(= 列表的 itemExtent, 即 [rowExtentFor]),
+  /// 实际偏移 = 曲目列表起点 + 行数 × 行高 (起点用 getOffsetToReveal 现场量,
+  /// 因为头部/搜索框高度是动态的); 量不到就只保留行内高亮。
+  Future<void> _locateCurrent() async {
     final trackId = _playingId;
     if (trackId == null) return;
-    final index = _display.indexWhere((s) => s.id == trackId);
+    var index = _display.indexWhere((s) => s.id == trackId);
+    var pulled = 0;
+    while (index < 0 && _hasMore && pulled < _locateMaxPages) {
+      final added = await _loadMorePage();
+      if (!mounted) return;
+      pulled += 1;
+      if (added.isEmpty && !_hasMore) break;
+      index = _display.indexWhere((s) => s.id == trackId);
+    }
     if (index < 0) {
       _toast(tr('正在播放的曲目不在当前列表里'));
       return;
@@ -560,15 +776,24 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
         base = viewport.getOffsetToReveal(listRo, 0).offset;
       }
     }
-    final target = (base + index * rowExtentFor(context)).clamp(
-      0.0,
-      _scroll.position.maxScrollExtent,
-    );
-    _scroll.animateTo(
-      target,
+    // 行高恒定 ⇒ 目标是确定的; 但刚补进来的页可能晚一帧才进布局, 此刻的
+    // maxScrollExtent 还是旧的 —— 第一次会被夹住, 之后再补一次到真实位置。
+    final target = base + index * rowExtentFor(context);
+    await _scroll.animateTo(
+      target.clamp(0.0, _scroll.position.maxScrollExtent),
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeInOut,
     );
+    if (pulled > 0 && mounted && _scroll.hasClients) {
+      final corrected = target.clamp(0.0, _scroll.position.maxScrollExtent);
+      if ((corrected - _scroll.offset).abs() > 1) {
+        await _scroll.animateTo(
+          corrected,
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeInOut,
+        );
+      }
+    }
   }
 
   // ---------- UI ----------
@@ -629,12 +854,16 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
 
   /// AppBar(内嵌形态里是顶部动作行)的评论入口: 把末尾的内联评论区滚进视野。
   ///
-  /// 评论区在曲目列表之后, 可能整块都在视口外 —— [Scrollable.ensureVisible]
-  /// 会沿着外层所有滚动位置走(单列/内嵌是 [_scroll], 双列是右栏 [_scroll]),
-  /// 与 [_focusFilter] 同一套模式。
+  /// 评论区是**懒挂载**的(与曲目列表解耦): 先挂上, 等一帧布局完再把锚点滚进视野;
+  /// 挂上后保留。
   Future<void> _scrollToComments() async {
+    if (!_commentsMounted) {
+      setState(() => _commentsMounted = true);
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    if (!mounted) return;
     final anchor = _commentsKey.currentContext;
-    if (anchor == null) return;
+    if (anchor == null || !anchor.mounted) return;
     await Scrollable.ensureVisible(
       anchor,
       duration: const Duration(milliseconds: 300),
@@ -711,24 +940,27 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
 
   /// 单列 body(窄/中档): 与双列改造前**逐像素一致** —— 同一棵 sliver 树、同一顺序,
   /// 双列分支只是把它一分为二, 这里一行几何都没有动。
-  Widget _buildSingleColumnBody(List<rust.SongDto> display) => CustomScrollView(
-    controller: _scroll,
-    slivers: [
-      _buildHeaderCard(),
-      if (_editingTracks) SliverToBoxAdapter(child: _editingBanner()),
-      SliverToBoxAdapter(child: _buildToolbar()),
-      if (_hiddenCount > 0) SliverToBoxAdapter(child: _buildHiddenNote()),
-      _buildSongs(display),
-      _buildComments(),
-      // 尾部呼吸量跟屏高走: 800dp 锚点上 listBottomBreathing 恰好是旧常量 24 ⇒
-      // 这一页几何逐像素不变, 1280 高的屏才涨到 30(高屏下单栏不再显得尾巴被裁)。
-      // **不叠 `viewPaddingOf().bottom`**: 屏幕底边的系统手势区由壳层底部条吃
-      // (app_shell 已 removePadding), 叠上去就是双算 —— 口径见 layout.dart 的
-      // listBottomPadding 注释。横向/顶部留白本页由头部卡片自理, 不动。
-      SliverToBoxAdapter(
-        child: SizedBox(height: AppMetrics.of(context).listBottomBreathing),
-      ),
-    ],
+  Widget _buildSingleColumnBody(List<rust.SongDto> display) => _withPaging(
+    CustomScrollView(
+      controller: _scroll,
+      slivers: [
+        _buildHeaderCard(),
+        if (_editingTracks) SliverToBoxAdapter(child: _editingBanner()),
+        SliverToBoxAdapter(child: _buildToolbar()),
+        if (_hiddenCount > 0) SliverToBoxAdapter(child: _buildHiddenNote()),
+        _buildSongs(display),
+        _buildSongsFooter(),
+        if (_commentsMounted) _buildComments(),
+        // 尾部呼吸量跟屏高走: 800dp 锚点上 listBottomBreathing 恰好是旧常量 24 ⇒
+        // 这一页几何逐像素不变, 1280 高的屏才涨到 30(高屏下单栏不再显得尾巴被裁)。
+        // **不叠 `viewPaddingOf().bottom`**: 屏幕底边的系统手势区由壳层底部条吃
+        // (app_shell 已 removePadding), 叠上去就是双算 —— 口径见 layout.dart 的
+        // listBottomPadding 注释。横向/顶部留白本页由头部卡片自理, 不动。
+        SliverToBoxAdapter(
+          child: SizedBox(height: AppMetrics.of(context).listBottomBreathing),
+        ),
+      ],
+    ),
   );
 
   /// 双列 body(窗口 >= [kTwoColumnMinWidth] 且 >= [kTwoColumnMinHeight])。
@@ -749,20 +981,23 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
       padding: EdgeInsets.zero,
       children: [_buildHeaderContent()],
     );
-    final songs = CustomScrollView(
-      key: const Key('playlist-detail-songs-column'),
-      controller: _scroll,
-      slivers: [
-        if (_editingTracks) SliverToBoxAdapter(child: _editingBanner()),
-        SliverToBoxAdapter(child: _buildToolbar()),
-        if (_hiddenCount > 0) SliverToBoxAdapter(child: _buildHiddenNote()),
-        _buildSongs(display),
-        _buildComments(),
-        // 与单列分支同一口径(理由见 _buildSingleColumnBody 的注释)
-        SliverToBoxAdapter(
-          child: SizedBox(height: AppMetrics.of(context).listBottomBreathing),
-        ),
-      ],
+    final songs = _withPaging(
+      CustomScrollView(
+        key: const Key('playlist-detail-songs-column'),
+        controller: _scroll,
+        slivers: [
+          if (_editingTracks) SliverToBoxAdapter(child: _editingBanner()),
+          SliverToBoxAdapter(child: _buildToolbar()),
+          if (_hiddenCount > 0) SliverToBoxAdapter(child: _buildHiddenNote()),
+          _buildSongs(display),
+          _buildSongsFooter(),
+          if (_commentsMounted) _buildComments(),
+          // 与单列分支同一口径(理由见 _buildSingleColumnBody 的注释)
+          SliverToBoxAdapter(
+            child: SizedBox(height: AppMetrics.of(context).listBottomBreathing),
+          ),
+        ],
+      ),
     );
     return Row(
       // stretch: 两列同高, 顶部/底部严格对齐(顶部对齐是双列的第一条几何断言)
@@ -778,6 +1013,63 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   Widget _editingBanner() => PlaylistEditingBanner(
     onDone: () => setState(() => _editingTracks = false),
   );
+
+  /// 滚动监听: 触底前 [_prefetchDistance] 预取下一页(与 [PagedListView] 同口径),
+  /// 并在这里把懒挂载的内联评论区挂上(滚到底附近 = 用户要看评论了)。
+  Widget _withPaging(Widget scrollView) =>
+      NotificationListener<ScrollNotification>(
+        onNotification: _onScrollNotification,
+        child: scrollView,
+      );
+
+  bool _onScrollNotification(ScrollNotification n) {
+    if (n.metrics.axis != Axis.vertical) return false;
+    if (n.metrics.pixels >= n.metrics.maxScrollExtent - _prefetchDistance) {
+      unawaited(_loadMorePage());
+      if (!_commentsMounted) setState(() => _commentsMounted = true);
+    }
+    return false;
+  }
+
+  /// 曲目列表尾部: 加载中 / 加载更多失败(可重试) / 到底文案。
+  ///
+  /// 页级错误只挂在尾部(**不清已加载页**); 首屏错误/空态仍由
+  /// [PlaylistSongsSliver] 负责。
+  Widget _buildSongsFooter() {
+    if (_songs.isEmpty) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
+    final theme = Theme.of(context);
+    Widget box(Widget child) => SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: kPagePadding,
+          vertical: 16,
+        ),
+        child: child,
+      ),
+    );
+    final error = _songsError;
+    if (error != null) {
+      return box(
+        InlineError(message: error, onRetry: () => unawaited(_loadMorePage())),
+      );
+    }
+    if (_loadingMore) {
+      return box(const Center(child: LoadingView.inline(size: 20)));
+    }
+    if (!_hasMore) {
+      return box(
+        Center(
+          child: Text(
+            trArgs('已加载全部 {0} 首', <Object?>[_songs.length]),
+            style: theme.textTheme.labelSmall,
+          ),
+        ),
+      );
+    }
+    return const SliverToBoxAdapter(child: SizedBox.shrink());
+  }
 
   Widget _buildComments() => SliverToBoxAdapter(
     child: CommentThread(
@@ -851,7 +1143,8 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   Widget _buildHiddenNote() => PlaylistHiddenNote(count: _hiddenCount);
 
   Widget _buildSongs(List<rust.SongDto> display) => PlaylistSongsSliver(
-    songs: _songs,
+    // null = 骨架(第一页还没落地)
+    songs: _songsReady ? _songs : null,
     error: _songsError,
     display: display,
     filter: _filter,
@@ -860,7 +1153,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     playingId: _playingId,
     liked: _liked,
     listKey: _listKey,
-    onRetry: _loadSongs,
+    onRetry: () => unawaited(_loadFirstPage()),
     onToggleLike: _toggleLike,
     onTapSong: _handleSongTap,
   );

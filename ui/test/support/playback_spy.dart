@@ -28,7 +28,13 @@ void installPlaybackSpy(
 }) {
   PlaybackBridge.instance.debugOverride(
     playSongs:
-        (songs, index, {playlistId, source = SongActionSource.other}) async {
+        (
+          songs,
+          index, {
+          playlistId,
+          source = SongActionSource.other,
+          loadMore,
+        }) async {
           onPlaySongsWithPlaylist?.call(songs, index, playlistId);
           onPlaySongs(songs, index);
         },

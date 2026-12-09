@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../app_sheet.dart';
@@ -13,11 +15,14 @@ import '../layout.dart'
         kTwoColumnListWidth,
         rowExtentFor,
         twoColumnFor;
+import '../list_order.dart' show ListOrder;
 import '../net_retry.dart';
+import '../order_toggle.dart' show OrderToggle;
 import '../playback_bridge.dart';
 import '../podcast.dart' show ProgramDetailSheet, ProgramDetailLoader;
 import '../radio_subscribers_page.dart';
 import '../rust/api_all.dart' as rust;
+import '../state_views.dart' show LoadingView;
 import '../toast.dart' show showToast, showUndoToast;
 import '../user/user_page.dart' show showUserPage;
 import '../detail_pane.dart' show openDetail;
@@ -106,8 +111,35 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
   final ScrollController _scroll = ScrollController();
   String _filter = '';
 
-  List<rust.PodcastProgramDto>? _programs;
   String? _programsError;
+
+  /// 分页: 已加载的节目 + 页边界状态。
+  ///
+  /// 倒序**走服务端 `asc`**(不是把本地 100 条翻转 —— 那样只能翻到已加载的那页):
+  /// 切序 = 清空 + 从第 0 页按新 `ascending` 重取(PLAN §2.1-5)。
+  static const int _pageSize = 100;
+  static const double _prefetchDistance = 300;
+
+  /// 已加载的节目(展示序: 服务端已按 `_order` 排好)
+  List<rust.PodcastProgramDto> _programs = <rust.PodcastProgramDto>[];
+
+  /// 第一页是否已落地(false = 节目区画骨架)
+  bool _programsReady = false;
+  bool _hasMore = false;
+
+  /// 下一页的**请求 offset**(前进量恒为请求的 limit)
+  int _nextOffset = 0;
+  bool _loadingMore = false;
+
+  /// 分页代际: 换序会让仍在飞的旧页作废
+  int _pageGen = 0;
+  Future<List<rust.PodcastProgramDto>>? _moreFuture;
+
+  /// 节目列表的展示顺序(视图层状态, 不持久化: 每次进页从正序开始)
+  ListOrder _order = ListOrder.asc;
+
+  /// 内联评论区是否已挂载(点评论入口 / 滚到底附近才挂, 挂上后保留)
+  bool _commentsMounted = false;
 
   /// 列表通道不带收藏态/主播 uid/收藏数 ⇒ 进页时用 podcast_radio 补一次。
   /// 失败不影响页面(就用在列表里拿到的那份), 所以不报错。
@@ -124,7 +156,7 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
   void initState() {
     super.initState();
     _subed = widget.radio.subed;
-    _loadPrograms();
+    unawaited(_loadFirstPage());
     _loadRadioDetail();
   }
 
@@ -197,37 +229,143 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
     super.dispose();
   }
 
-  Future<void> _loadPrograms() async {
-    setState(() => _programsError = null);
+  /// 取一页节目: `ascending = false` = 服务端默认顺序(最新在前), `true` = 最早在前。
+  /// 倒序是 `ListOrder.desc` ⇒ `ascending: true`(服务端 `asc`, 不是本地翻转)。
+  Future<List<rust.PodcastProgramDto>> _fetchPage(int offset) => retryNetwork(
+    () => rust.podcastProgramsOrdered(
+      radioId: widget.radio.id,
+      limit: _pageSize,
+      offset: offset,
+      ascending: _order == ListOrder.desc,
+    ),
+  );
+
+  /// 本页没凑满一屏且还有下一页 ⇒ 自动补拉一页
+  bool _shouldTopUp(int received, bool hasMore) =>
+      hasMore && received < _pageSize;
+
+  /// 取第 0 页(首屏 / 换序后的整表 reset)
+  Future<void> _loadFirstPage({bool scrollToTop = false}) async {
+    final gen = ++_pageGen;
+    _moreFuture = null;
+    setState(() {
+      _programsError = null;
+      _programs = <rust.PodcastProgramDto>[];
+      _programsReady = false;
+      _hasMore = false;
+      _nextOffset = 0;
+      _loadingMore = false;
+    });
+    if (scrollToTop && _scroll.hasClients) _scroll.jumpTo(0);
     try {
-      final programs = await retryNetwork(
-        () => rust.podcastPrograms(
-          radioId: widget.radio.id,
-          limit: 100,
-          offset: 0,
-        ),
-      );
-      if (!mounted) return;
-      // song 为空的节目没有音频本体, 不进列表(点了也没法播)
+      final programs = await _fetchPage(0);
+      if (!mounted || gen != _pageGen) return;
       setState(() {
-        _programs = [
-          for (final p in programs)
-            if (p.song != null) p,
-        ];
+        _programs = _playable(programs);
+        _programsReady = true;
+        // hasMore 只看**回包条数**(过滤掉的无音频节目不算进去)
+        _hasMore = programs.length >= _pageSize;
+        _nextOffset = _pageSize;
       });
+      if (_shouldTopUp(programs.length, _hasMore)) {
+        await _loadMorePage();
+      }
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _programsError = friendlyError(e));
+      if (!mounted || gen != _pageGen) return;
+      setState(() {
+        _programsError = friendlyError(e);
+        _programsReady = true;
+      });
     }
   }
 
-  /// 搜索框本地过滤: 节目名 contains, 大小写不敏感
-  List<rust.PodcastProgramDto> get _display {
-    final programs = _programs ?? const <rust.PodcastProgramDto>[];
-    final q = _filter.trim().toLowerCase();
-    if (q.isEmpty) return programs;
+  /// 触底加载下一页(并发 1)。返回本次**新增**到列表里的节目 —— 队列续页也用它。
+  Future<List<rust.PodcastProgramDto>> _loadMorePage() {
+    final inflight = _moreFuture;
+    if (inflight != null) return inflight;
+    if (!_hasMore) {
+      return Future<List<rust.PodcastProgramDto>>.value(
+        const <rust.PodcastProgramDto>[],
+      );
+    }
+    final future = _doLoadMore(topUp: true);
+    _moreFuture = future;
+    future.then(
+      (_) => _releaseMoreFuture(future),
+      onError: (_) => _releaseMoreFuture(future),
+    );
+    return future;
+  }
+
+  void _releaseMoreFuture(Future<List<rust.PodcastProgramDto>> f) {
+    if (identical(_moreFuture, f)) _moreFuture = null;
+  }
+
+  Future<List<rust.PodcastProgramDto>> _doLoadMore({
+    required bool topUp,
+  }) async {
+    // 队列续页可能在页面已经关掉之后才回调: 已卸载就什么都不做
+    if (!mounted) return const <rust.PodcastProgramDto>[];
+    final gen = _pageGen;
+    final offset = _nextOffset;
+    setState(() {
+      _programsError = null;
+      _loadingMore = true;
+    });
+    try {
+      final programs = await _fetchPage(offset);
+      if (!mounted || gen != _pageGen) {
+        return const <rust.PodcastProgramDto>[];
+      }
+      setState(() {
+        _programs = <rust.PodcastProgramDto>[
+          ..._programs,
+          ..._playable(programs),
+        ];
+        _hasMore = programs.length >= _pageSize;
+        // 前进量 = 请求 limit(不是回包条数): 上游丢条目时页边界也不变
+        _nextOffset = offset + _pageSize;
+      });
+      if (topUp && _shouldTopUp(programs.length, _hasMore)) {
+        final extra = await _doLoadMore(topUp: false);
+        return <rust.PodcastProgramDto>[...programs, ...extra];
+      }
+      return programs;
+    } catch (e) {
+      if (!mounted || gen != _pageGen) {
+        return const <rust.PodcastProgramDto>[];
+      }
+      setState(() => _programsError = friendlyError(e));
+      return const <rust.PodcastProgramDto>[];
+    } finally {
+      if (mounted && gen == _pageGen) {
+        setState(() => _loadingMore = false);
+      }
+    }
+  }
+
+  /// song 为空的节目没有音频本体, 不进列表(点了也没法播)
+  List<rust.PodcastProgramDto> _playable(List<rust.PodcastProgramDto> list) => [
+    for (final p in list)
+      if (p.song != null) p,
+  ];
+
+  /// 队列续页闭包: 播到队尾时补齐页节目(与滚动触底共用同一个并发闸)
+  Future<List<rust.SongDto>> _loadMoreQueueSongs() async {
+    final page = await _loadMorePage();
     return [
-      for (final p in programs)
+      for (final p in page)
+        if (p.song != null) p.song!,
+    ];
+  }
+
+  /// 搜索框本地过滤: 节目名 contains, 大小写不敏感。
+  /// 顺序完全来自服务端(`_order` 已随分页请求下发), 本层不再翻转。
+  List<rust.PodcastProgramDto> get _display {
+    final q = _filter.trim().toLowerCase();
+    if (q.isEmpty) return _programs;
+    return [
+      for (final p in _programs)
         if (p.name.toLowerCase().contains(q)) p,
     ];
   }
@@ -258,11 +396,15 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
   }
 
   /// AppBar 的评论入口: 把末尾的内联评论区滚进视野(与歌单详情同一套模式)。
-  /// 评论在节目列表之后, 可能整块在视口外 —— ensureVisible 会沿外层滚动位置走
-  /// (单列/双列右栏都是 [_scroll])。
+  /// 评论区是懒挂载的: 先挂上, 等一帧布局完再滚。
   Future<void> _scrollToComments() async {
+    if (!_commentsMounted) {
+      setState(() => _commentsMounted = true);
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    if (!mounted) return;
     final anchor = _commentsKey.currentContext;
-    if (anchor == null) return;
+    if (anchor == null || !anchor.mounted) return;
     await Scrollable.ensureVisible(
       anchor,
       duration: const Duration(milliseconds: 300),
@@ -270,13 +412,23 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
     );
   }
 
-  /// display 已经过滤掉 song 为空的节目, 行序即可播队列序
+  /// display 已经过滤掉 song 为空的节目, 行序即可播队列序; index 与 list 同源。
   void _playProgram(int index) {
+    final display = _display;
+    if (index < 0 || index >= display.length) return;
+    final p = display[index];
     final songs = [
-      for (final p in _display)
-        if (p.song != null) p.song!,
+      for (final item in display)
+        if (item.song != null) item.song!,
     ];
-    PlaybackBridge.instance.playSongs(songs, index);
+    if (songs.isEmpty || p.song == null) return;
+    final songIndex = songs.indexWhere((s) => s.id == p.song!.id);
+    PlaybackBridge.instance.playSongs(
+      songs,
+      songIndex < 0 ? 0 : songIndex,
+      // 筛选态下队列只是子集: 续页会把未匹配的节目混进来, 所以不注册
+      loadMore: _filter.trim().isEmpty ? _loadMoreQueueSongs : null,
+    );
   }
 
   @override
@@ -348,15 +500,18 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
   ];
 
   /// 单列 body(窄/中档): 与双列改造前**逐像素一致** —— 同一棵 sliver 树、同一顺序。
-  Widget _buildSingleColumnBody(rust.PodcastRadio radio) => CustomScrollView(
-    controller: _scroll,
-    slivers: [
-      SliverToBoxAdapter(child: _buildHeaderCard(radio)),
-      SliverToBoxAdapter(child: _buildToolbar()),
-      _buildPrograms(_display),
-      _buildComments(radio),
-      const SliverToBoxAdapter(child: SizedBox(height: 24)),
-    ],
+  Widget _buildSingleColumnBody(rust.PodcastRadio radio) => _withPaging(
+    CustomScrollView(
+      controller: _scroll,
+      slivers: [
+        SliverToBoxAdapter(child: _buildHeaderCard(radio)),
+        SliverToBoxAdapter(child: _buildToolbar()),
+        _buildPrograms(_display),
+        _buildProgramsFooter(),
+        if (_commentsMounted) _buildComments(radio),
+        const SliverToBoxAdapter(child: SizedBox(height: 24)),
+      ],
+    ),
   );
 
   /// 双列 body(窗口 >= [kTwoColumnMinWidth] 且 >= [kTwoColumnMinHeight])。
@@ -374,15 +529,18 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
       padding: EdgeInsets.zero,
       children: [_buildHeaderCard(radio)],
     );
-    final programs = CustomScrollView(
-      key: const Key('podcast-detail-programs-column'),
-      controller: _scroll,
-      slivers: [
-        SliverToBoxAdapter(child: _buildToolbar()),
-        _buildPrograms(_display),
-        _buildComments(radio),
-        const SliverToBoxAdapter(child: SizedBox(height: 24)),
-      ],
+    final programs = _withPaging(
+      CustomScrollView(
+        key: const Key('podcast-detail-programs-column'),
+        controller: _scroll,
+        slivers: [
+          SliverToBoxAdapter(child: _buildToolbar()),
+          _buildPrograms(_display),
+          _buildProgramsFooter(),
+          if (_commentsMounted) _buildComments(radio),
+          const SliverToBoxAdapter(child: SizedBox(height: 24)),
+        ],
+      ),
     );
     return Row(
       // stretch: 两列同高, 顶部/底部严格对齐(顶部对齐是双列的第一条几何断言)
@@ -393,6 +551,61 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
         Expanded(child: programs),
       ],
     );
+  }
+
+  /// 滚动监听: 触底前 [_prefetchDistance] 预取下一页; 并在滚到底附近时
+  /// 把懒挂载的内联评论区挂上。
+  Widget _withPaging(Widget scrollView) =>
+      NotificationListener<ScrollNotification>(
+        onNotification: _onScrollNotification,
+        child: scrollView,
+      );
+
+  bool _onScrollNotification(ScrollNotification n) {
+    if (n.metrics.axis != Axis.vertical) return false;
+    if (n.metrics.pixels >= n.metrics.maxScrollExtent - _prefetchDistance) {
+      unawaited(_loadMorePage());
+      if (!_commentsMounted) setState(() => _commentsMounted = true);
+    }
+    return false;
+  }
+
+  /// 节目列表尾部: 加载中 / 加载更多失败(可重试) / 到底文案。
+  /// 页级错误只挂在尾部(**不清已加载页**)。
+  Widget _buildProgramsFooter() {
+    if (_programs.isEmpty) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
+    final theme = Theme.of(context);
+    Widget box(Widget child) => SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: kPagePadding,
+          vertical: 16,
+        ),
+        child: child,
+      ),
+    );
+    final error = _programsError;
+    if (error != null) {
+      return box(
+        InlineError(message: error, onRetry: () => unawaited(_loadMorePage())),
+      );
+    }
+    if (_loadingMore) {
+      return box(const Center(child: LoadingView.inline(size: 20)));
+    }
+    if (!_hasMore) {
+      return box(
+        Center(
+          child: Text(
+            trArgs('已加载全部 {0} 期', <Object?>[_programs.length]),
+            style: theme.textTheme.labelSmall,
+          ),
+        ),
+      );
+    }
+    return const SliverToBoxAdapter(child: SizedBox.shrink());
   }
 
   Widget _buildComments(rust.PodcastRadio radio) => SliverToBoxAdapter(
@@ -490,31 +703,49 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
     );
   }
 
+  /// 筛选框 + 正序/倒序开关(与歌单详情的筛选条同构: 筛选框占满, 排序键 40dp)
   Widget _buildToolbar() {
     return Padding(
       key: _toolbarKey,
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-      child: TextField(
-        controller: _filterController,
-        focusNode: _filterFocus,
-        onChanged: (value) => setState(() => _filter = value),
-        decoration: InputDecoration(
-          isDense: true,
-          hintText: tr('筛选节目'),
-          border: const OutlineInputBorder(),
-          prefixIcon: const Icon(Icons.search),
-          suffixIcon: _filter.isEmpty
-              ? null
-              : IconButton(
-                  icon: const Icon(Icons.clear, size: 18),
-                  onPressed: () {
-                    _filterController.clear();
-                    setState(() => _filter = '');
-                  },
-                ),
-        ),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _filterController,
+              focusNode: _filterFocus,
+              onChanged: (value) => setState(() => _filter = value),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: tr('筛选节目'),
+                border: const OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _filter.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.clear, size: 18),
+                        onPressed: () {
+                          _filterController.clear();
+                          setState(() => _filter = '');
+                        },
+                      ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          OrderToggle(order: _order, onPressed: _toggleOrder),
+        ],
       ),
     );
+  }
+
+  /// 切正序/倒序: **清空已加载并从第 0 页按新 `ascending` 重取**(服务端翻页)。
+  /// 正在播的队列不重排(PLAN §2), 行为与歌单详情同一口径。
+  void _toggleOrder() {
+    setState(() {
+      _order = _order == ListOrder.asc ? ListOrder.desc : ListOrder.asc;
+    });
+    unawaited(_loadFirstPage(scrollToTop: true));
   }
 
   /// 单集详情: 列表数据先占位, 弹层自己再拉一次完整简介(podcast_program)
@@ -539,10 +770,12 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
   }
 
   Widget _buildPrograms(List<rust.PodcastProgramDto> display) {
-    if (_programs == null && _programsError == null) {
+    if (!_programsReady && _programsError == null) {
       return const SliverToBoxAdapter(child: DetailSkeletonList());
     }
-    if (_programsError != null) {
+    // 首屏错误(骨架退场后还没有任何节目)整段给错误行; 已加载页之后的翻页错误
+    // 由尾部 [_buildProgramsFooter] 负责(与歌单详情同口径)
+    if (_programsError != null && _programs.isEmpty) {
       // 错误行统一走 InlineError(与歌单曲目列表同一份实现)
       return SliverToBoxAdapter(
         child: Padding(
@@ -550,7 +783,10 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
             horizontal: kPagePadding,
             vertical: 20,
           ),
-          child: InlineError(message: _programsError!, onRetry: _loadPrograms),
+          child: InlineError(
+            message: _programsError!,
+            onRetry: () => unawaited(_loadFirstPage()),
+          ),
         ),
       );
     }

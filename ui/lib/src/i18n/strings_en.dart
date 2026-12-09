@@ -436,6 +436,8 @@ const Map<String, String> kEnStrings = <String, String>{
   '已保存到 {0}': 'Saved to {0}',
   '已停用 {0}': 'Disabled {0}',
   '已全部加载': 'All loaded',
+  '已加载全部 {0} 期': 'All {0} episode loaded|All {0} episodes loaded',
+  '已加载全部 {0} 首': 'All {0} song loaded|All {0} songs loaded',
   '已关注': 'Following',
   '已关注 · 本页暂无动态': 'Following · no feed posts on this page',
   '已减少《{0}》这类推荐': 'Will recommend fewer songs like "{0}"',

@@ -8,6 +8,7 @@ import '../cover_art.dart' show fetchImageBytes, httpsImageUrl, neteaseThumbUrl;
 import '../local_audio.dart';
 import '../net_retry.dart' show friendlyError, retryNetwork;
 import '../playback.dart';
+import '../playback_bridge.dart' show LoadMoreSongs;
 import '../playback_policy.dart' show shouldSkipVipSong;
 import '../playback_state.dart';
 import '../queue.dart';
@@ -327,9 +328,15 @@ class PlaybackCoordinator extends ChangeNotifier {
       // 引导态(心动模式/私人FM): 下一首由 provider 续播, 不受 PlayMode 约束。
       // 以前这里一律走 queue.onEnded() ⇒ 随机播放会打乱 FM 的顺序、单曲循环
       // 会把它钉成一首歌循环(用户反馈 4/5)。
-      final next = guideOf() == QueueGuide.none
+      var next = guideOf() == QueueGuide.none
           ? queue.onEnded()
           : await guideNext();
+      // 分页列表起的队列只含已加载的那几页: 顺序播放走到队尾且还有下一页时,
+      // 先补一页再续播(否则连续播放会停在「第 100 首」)。repeatAll/shuffle 在
+      // onEnded 里永远不会返回 null, 所以它们的行为一字不变。
+      if (next == null && guideOf() == QueueGuide.none) {
+        if (await _appendQueuePage()) next = queue.onEnded();
+      }
       if (next == null) {
         // 顺序播放到队尾 / 引导态续不到新歌: 停在最后一首
         queueChanged();
@@ -350,18 +357,81 @@ class PlaybackCoordinator extends ChangeNotifier {
   /// [playlistId]: 来源歌单(歌单详情页"定位正在播放"用), 不传即非歌单队列。
   ///
   /// 这是 `PlaybackBridge.playSongs` 的绑定目标(main.dart 里接线一次)。
+  /// [loadMore]: 分页列表的续页闭包(定义见 playback_bridge.dart 的 [LoadMoreSongs])。
+  /// 注册点就在 `setAll` 这一处: 换一批队列即覆盖; 不传即清空(非分页队列)。
   Future<void> playSongsList(
     List<rust.SongDto> songs,
     int index, {
     BigInt? playlistId,
     SongActionSource source = SongActionSource.other,
+    LoadMoreSongs? loadMore,
   }) async {
     if (songs.isEmpty) return;
     final start = index.clamp(0, songs.length - 1);
     queue.setAll(songs, startAt: start);
+    _queueLoadMore = loadMore;
+    _queueLoadMoreSeed = loadMore == null
+        ? null
+        : <BigInt>[for (final s in songs) s.id];
     userStopped = false;
     onPlaybackStarted(playlistId, source);
     await playSong(songs[start], explicit: true);
+  }
+
+  /// 分页队列的续页闭包 + 注册时的队列前缀(判「队列被换过/重排过」)。
+  ///
+  /// 队列本身是页面持有的普通对象, 队列面板的拖拽/倒序/删歌不经过本类 ⇒
+  /// 续页前对一遍前缀: 前缀对不上就当作「这已经不是那一份分页列表」,
+  /// 宁可停在队尾, 也不要把下一页拼到别的顺序后面。
+  LoadMoreSongs? _queueLoadMore;
+  List<BigInt>? _queueLoadMoreSeed;
+
+  /// 续页并发保护(只在协调器侧; 页面侧另有一份)
+  bool _queueLoadMoreBusy = false;
+
+  /// 换了一份队列: 续页闭包不再适用于新队列。
+  void _clearQueueLoadMore() {
+    _queueLoadMore = null;
+    _queueLoadMoreSeed = null;
+  }
+
+  bool get _queueLoadMoreApplies {
+    final seed = _queueLoadMoreSeed;
+    if (seed == null) return false;
+    final items = queue.items;
+    if (items.length < seed.length) return false;
+    for (var i = 0; i < seed.length; i++) {
+      if (items[i].id != seed[i]) return false;
+    }
+    return true;
+  }
+
+  /// 顺序播放到队尾: 补一页进队列(只补一页)。返回是否真的追加到了新曲目。
+  ///
+  /// 失败/空页/闭包缺失一律返回 false —— 调用方按原行为停在最后一首。
+  Future<bool> _appendQueuePage() async {
+    if (_queueLoadMoreBusy) return false;
+    final loadMore = _queueLoadMore;
+    if (loadMore == null || !_queueLoadMoreApplies) return false;
+    _queueLoadMoreBusy = true;
+    try {
+      final page = await loadMore();
+      if (_disposed) return false;
+      final known = <BigInt>{for (final s in queue.items) s.id};
+      var appended = false;
+      for (final song in page) {
+        if (!known.add(song.id)) continue;
+        queue.append(song);
+        appended = true;
+      }
+      // 补页期间队列被动过(面板重排/删歌/换队列): 这一份闭包到此为止。
+      if (!_queueLoadMoreApplies) _clearQueueLoadMore();
+      return appended;
+    } catch (_) {
+      return false;
+    } finally {
+      _queueLoadMoreBusy = false;
+    }
   }
 
   /// 当前设置下这首歌要不要跳过(口径见 playback_policy.dart, 已单测)。
@@ -466,6 +536,8 @@ class PlaybackCoordinator extends ChangeNotifier {
     _playGen++;
     userStopped = false;
     _restoredFromDisk = false;
+    // 本地音频不是分页列表: 上一份队列的续页闭包到此失效
+    _clearQueueLoadMore();
     queue.setAll(<rust.SongDto>[_localSongDto(intent)], startAt: 0);
     onPlaybackStarted(null, SongActionSource.other);
     queueChanged();
@@ -774,6 +846,8 @@ class PlaybackCoordinator extends ChangeNotifier {
     final saved = await PlaybackStateStore(dataDir).load();
     if (saved == null || saved.songs.isEmpty || _disposed) return;
     if (queue.items.isNotEmpty) return; // 期间用户已经点歌了, 不覆盖
+    // 恢复出来的队列没有分页上下文(续页闭包不可序列化)
+    _clearQueueLoadMore();
     queue.setAll(saved.songs, startAt: saved.index);
     queue.mode = saved.mode;
     final song = saved.current;

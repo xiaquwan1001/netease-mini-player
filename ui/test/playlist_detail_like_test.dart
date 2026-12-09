@@ -64,13 +64,30 @@ class _FakeRustApi implements RustLibApi {
     tags: const <String>['华语', '流行'],
   );
 
+  /// 歌单曲目分页(P1b): 6 首一页装得下, hasMore = false
   @override
-  Future<List<rust.SongDto>> crateApiLibraryPlaylistSongs({
+  Future<rust.PlaylistSongPageDto> crateApiLibraryPlaylistSongsPage({
     required BigInt playlistId,
-  }) async => <rust.SongDto>[
-    for (var i = 1; i <= 6; i++)
-      fakeSong(id: 500 + i, name: '华语热歌$i', artist: '周杰伦'),
-  ];
+    required int offset,
+    required int limit,
+    required bool descending,
+  }) async {
+    final ordered = <rust.SongDto>[
+      for (var i = 1; i <= 6; i++)
+        fakeSong(id: 500 + i, name: '华语热歌$i', artist: '周杰伦'),
+    ];
+    if (descending) ordered.setAll(0, ordered.reversed.toList());
+    final end = (offset + limit).clamp(0, ordered.length);
+    return rust.PlaylistSongPageDto(
+      songs: offset >= ordered.length
+          ? const <rust.SongDto>[]
+          : ordered.sublist(offset, end),
+      offset: offset,
+      total: ordered.length,
+      hasMore: end < ordered.length,
+      missing: 0,
+    );
+  }
 
   @override
   Future<rust.CommentPage> crateApiDetailComments({

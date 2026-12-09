@@ -446,6 +446,109 @@ void main() {
       expect(h.notifies, greaterThan(rebuilds));
     });
 
+    test('分页队列: 队尾先补一页再续播(顺序播放不停在第 100 首)', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      h.queue.mode = PlayMode.sequence;
+      var loads = 0;
+      await h.coordinator.playSongsList(
+        [fakeSong(id: 1), fakeSong(id: 2)],
+        1,
+        loadMore: () async {
+          loads += 1;
+          return [fakeSong(id: 3)];
+        },
+      );
+      await pumpEventQueue();
+      expect(h.playback.plays.map((p) => p.trackId), [BigInt.two]);
+
+      h.playback.current = _view(
+        trackId: BigInt.two,
+        playing: true,
+        positionMs: 200,
+      );
+      await h.coordinator.poll();
+      h.playback.current = _view(
+        trackId: BigInt.two,
+        playing: false,
+        positionMs: 1000,
+      );
+      await h.coordinator.poll();
+      await pumpEventQueue();
+
+      expect(loads, 1, reason: '队尾先补一页');
+      expect(h.queue.items.length, 3);
+      expect(h.queue.index, 2);
+      expect(
+        h.playback.plays.last.trackId,
+        BigInt.from(3),
+        reason: '补页后续播新补进来的那一首',
+      );
+    });
+
+    test('分页队列: 续页为空/失败时仍停在队尾(不改变原有行为)', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      h.queue.mode = PlayMode.sequence;
+
+      await h.coordinator.playSongsList(
+        [fakeSong(id: 1)],
+        0,
+        loadMore: () async => throw StateError('offline'),
+      );
+      await pumpEventQueue();
+      h.playback.current = _view(
+        trackId: BigInt.one,
+        playing: true,
+        positionMs: 200,
+      );
+      await h.coordinator.poll();
+      h.playback.current = _view(
+        trackId: BigInt.one,
+        playing: false,
+        positionMs: 1000,
+      );
+      await h.coordinator.poll();
+      await pumpEventQueue();
+
+      expect(h.queue.items.length, 1);
+      expect(h.queue.index, 0);
+      expect(h.errors, isEmpty, reason: '续页失败静默停在队尾, 不弹错');
+    });
+
+    test('换队列即清空续页闭包: 非分页列表播到队尾仍停住', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      h.queue.mode = PlayMode.sequence;
+
+      await h.coordinator.playSongsList(
+        [fakeSong(id: 1)],
+        0,
+        loadMore: () async => [fakeSong(id: 2)],
+      );
+      // 换一份队列(页面里从别的入口起播): 不传 loadMore ⇒ 上一份闭包作废
+      await h.coordinator.playSongsList([fakeSong(id: 9)], 0);
+      await pumpEventQueue();
+
+      final playsBefore = h.playback.plays.length;
+      h.playback.current = _view(
+        trackId: BigInt.from(9),
+        playing: true,
+        positionMs: 200,
+      );
+      await h.coordinator.poll();
+      h.playback.current = _view(
+        trackId: BigInt.from(9),
+        playing: false,
+        positionMs: 1000,
+      );
+      await h.coordinator.poll();
+      await pumpEventQueue();
+
+      expect(h.queue.items.length, 1, reason: '旧队列的续页闭包不许再生效');
+      expect(h.playback.plays.length, playsBefore);
+    });
+
     test('用户正在拖进度条时不做"播完"判定', () async {
       final h = _Harness(songs: [fakeSong(id: 1), fakeSong(id: 2)]);
       addTearDown(h.dispose);
