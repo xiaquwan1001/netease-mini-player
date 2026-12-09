@@ -7,7 +7,7 @@ library;
 import 'i18n/i18n.dart';
 
 /// 应用版本号, 与 `ui/pubspec.yaml` 的 `version` 保持一致。
-const String kAppVersion = '0.48.2';
+const String kAppVersion = '0.49.0';
 
 /// 匿名诊断「一键提交」的上传端点(Cloudflare Worker 代理建 GitHub issue)。
 ///
