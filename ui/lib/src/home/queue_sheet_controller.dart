@@ -18,9 +18,10 @@ import '../i18n/i18n.dart';
 /// 搬的是什么(逐行等价搬运, 不改时序/不改阈值/不改面板尺寸):
 /// - **面板开关状态** [isOpen](原 `_queueSheetOpen`)与 [open](原 `_openQueueSheet`:
 ///   已展开时再点 = 收起, 空队列给提示, `isScrollControlled` + `showDragHandle`)。
-/// - **面板内的三项交互**: 拖拽重排 [move](原 `_moveInQueue`)、滑删
+/// - **面板内的四项交互**: 拖拽重排 [move](原 `_moveInQueue`)、滑删
 ///   [remove](原 `_removeFromQueue`: 删当前项时换到顶上来的下一首, 删空则停播)、
 ///   清空 [clear](原 `_clearQueue`: 二次确认在面板里, 这里只清队列 + [stopAfterEmpty])、
+///   倒序 [reverse](真实重排队列, 当前曲目不变)、
 ///   点项跳播 [jumpTo](原 `_jumpToQueueSong`: 重新查下标再 `playSong(explicit)`)。
 /// - **播放模式轮转** [cycleMode](原 `_cycleMode`): 只剩 4 档
 ///   (列表循环 → 单曲 → 顺序 → 随机 → 列表循环)与顶部短浮层 [toastTop](原 `_toastTop`)。
@@ -245,6 +246,7 @@ class QueueSheetController extends ChangeNotifier {
           onRestore: restore,
           onMove: move,
           onClear: clear,
+          onReverse: reverse,
           // 面板跟着真实队列走: 心动模式切换/自动续播/别处删歌立刻重排(用户反馈)
           queue: queue,
           changes: this,
@@ -317,6 +319,25 @@ class QueueSheetController extends ChangeNotifier {
   void move(int from, int to) {
     if (!isMounted()) return;
     queue.moveTo(from, to);
+    notifyListeners();
+  }
+
+  /// 队列面板「倒序」: **真实重排**队列(不是视图翻转).
+  ///
+  /// 视图翻转会让拖拽/左滑删除/高亮行的下标全部错位(面板把行下标直接当
+  /// `PlayQueue` 下标用); 重排则一律安全。
+  ///
+  /// 当前播放曲目不变: `setAll` 的 `startAt` 回填它在新区列里的位置 —— 不重播
+  /// (不碰 playSong)、不停播; 引导态([guide])也不动, 下一首从新顺序继续。
+  void reverse() {
+    if (!isMounted()) return;
+    final items = queue.items;
+    if (items.length < 2) return;
+    final old = queue.index;
+    queue.setAll(
+      items.reversed.toList(growable: false),
+      startAt: items.length - 1 - old,
+    );
     notifyListeners();
   }
 

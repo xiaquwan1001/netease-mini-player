@@ -1190,6 +1190,10 @@ const Map<String, String> kEnStrings = <String, String>{
   '音量': 'Volume',
   '音量 {0}': 'Volume {0}',
   '顺序播放': 'Play in order',
+  '顺序已切换，下次起播生效':
+      'Order switched — it takes effect the next time you start playback',
+  '倒序排列': 'Reverse order',
+  '正序排列': 'Original order',
   '预览: 歌单 · 播客 · 动态都会按这个字号显示':
       'Preview: playlists · podcasts · feed posts all use this font size',
   '风格推荐': 'Genre recommendations',

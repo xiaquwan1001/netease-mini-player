@@ -56,6 +56,7 @@ class PlayQueueSheet extends StatefulWidget {
     this.onRestore,
     this.onMove,
     this.onClear,
+    this.onReverse,
     this.queue,
     this.changes,
   });
@@ -84,6 +85,10 @@ class PlayQueueSheet extends StatefulWidget {
 
   /// 「清空队列」(面板头部): 宿主负责清 PlayQueue 并在需要时停播。
   final void Function()? onClear;
+
+  /// 「倒序」(面板头部): 宿主把**真实队列**反过来(当前播放曲目不变), 面板跟着
+  /// [changes] 重排 —— 不做视图翻转, 否则拖拽/滑删/高亮的行下标全错位。
+  final VoidCallback? onReverse;
 
   /// 真实队列(只读): 非 null 时面板跟着它刷新(见类头注释)。
   final PlayQueue<rust.SongDto>? queue;
@@ -362,22 +367,21 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
                       // 双行标题会顶出 2px 纵向溢出(见 narrow_width_audit_test)
                       title: tr('当前播放队列'),
                       // 标题区曾被行尾挤成"当前播…"(用户 2026-11-15 截图)。
-                      // 三处一起收: 计数降字号 + 动作按钮收到 40dp(见 [_SheetIconButton])
-                      // + 标题栏横向留白 12→8。只改其中一处仍会截断, 所以三条都在这里。
+                      // 口径: 动作按钮收到 40dp(见 [_SheetIconButton]) + 标题栏横向留白 12→8。
+                      // 2026-12-09 排序键进来时把「{N} 首」计数整块删掉(与列表内容重复,
+                      // 且第 4 个元素会把 300dp/1.5 字号下的标题挤成省略)。
+                      // 只改其中一处仍会截断, 所以三条都在这里。
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            // '共 N 首' → 'N 首': 大字号下「共」和一个空格要吃掉 ~33dp,
-                            // 正好是 6 字标题是否被截断的那一段(1.5× / 360dp 实测)。
-                            trArgs('{0} 首', <Object?>[_items.length]),
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
+                          if (_items.isNotEmpty && widget.onReverse != null)
+                            _SheetIconButton(
+                              icon: Icons.swap_vert,
+                              tooltip: tr('倒序排列'),
+                              onPressed: _items.length < 2
+                                  ? null
+                                  : () => widget.onReverse?.call(),
                             ),
-                          ),
                           if (_items.isNotEmpty && widget.onClear != null)
                             _SheetIconButton(
                               icon: Icons.delete_sweep_outlined,

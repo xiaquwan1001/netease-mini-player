@@ -199,7 +199,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('当前播放队列'), findsOneWidget);
-    expect(find.text('3 首'), findsOneWidget);
+    // 标题行不再有「N 首」计数(2026-12-09 S1: 与列表内容重复, 加第 4 个动作会挤标题),
+    // 条目数直接数列表行。
+    expect(find.text('3 首'), findsNothing);
+    expect(find.byType(ListTile), findsNWidgets(3));
     expect(find.text('第一首'), findsOneWidget);
     expect(find.text('第二首'), findsOneWidget);
     expect(find.text('第三首'), findsOneWidget);
@@ -244,7 +247,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('第一首'), findsNothing);
-    expect(find.text('2 首'), findsOneWidget);
+    expect(find.byType(ListTile), findsNWidgets(2));
     expect(harness(tester).played, isEmpty, reason: '删的不是当前项, 不换歌');
     expect(harness(tester).queue.index, 0, reason: '当前下标左移一位');
     expect(harness(tester).queue.current!.name, '第二首');
@@ -283,7 +286,7 @@ void main() {
     expect(harness(tester).queue.isEmpty, isTrue);
     expect(harness(tester).queue.current, isNull);
     expect(find.textContaining('播放队列是空的'), findsOneWidget);
-    expect(find.text('0 首'), findsOneWidget);
+    expect(find.byType(ListTile), findsNothing);
   });
 
   testWidgets('拖拽手柄排序: 顺序改变, 当前曲目不变且不换歌', (tester) async {
@@ -343,7 +346,7 @@ void main() {
     expect(harness(tester).cleared, 1);
     expect(harness(tester).queue.isEmpty, isTrue);
     expect(harness(tester).stopped, ['stop']);
-    expect(find.text('0 首'), findsOneWidget);
+    expect(find.byType(ListTile), findsNothing);
     expect(find.textContaining('播放队列是空的'), findsOneWidget);
   });
 
@@ -360,7 +363,7 @@ void main() {
 
     expect(harness(tester).cleared, 0);
     expect(harness(tester).queue.items.length, 2);
-    expect(find.text('2 首'), findsOneWidget);
+    expect(find.byType(ListTile), findsNWidgets(2));
   });
 
   testWidgets('空队列: 直接显示空态文案, 不渲染列表', (tester) async {
@@ -370,7 +373,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('播放队列是空的'), findsOneWidget);
-    expect(find.text('0 首'), findsOneWidget);
+    expect(find.text('0 首'), findsNothing);
     expect(find.byType(ListTile), findsNothing);
   });
 
@@ -463,9 +466,9 @@ void main() {
     expect(
       paragraph.didExceedMaxLines,
       isFalse,
-      reason: '标题不允许 ellipsis: 行尾只能留计数 + 两个 40dp 动作按钮',
+      reason: '标题不允许 ellipsis: 行尾只能留 40dp 动作按钮(计数已移除)',
     );
-    expect(find.text('5 首'), findsOneWidget, reason: '计数仍在标题行右侧');
+    expect(find.text('5 首'), findsNothing, reason: '计数已从标题行移除, 不再占宽');
   });
 
   testWidgets('360dp: 序号贴左 / 删除与拖拽贴右 / 中间给歌名', (tester) async {
@@ -561,7 +564,7 @@ Future<void> pumpNarrow(WidgetTester tester, Widget home) async {
     expect(find.text('推荐X'), findsOneWidget);
     expect(find.text('推荐Y'), findsOneWidget);
     expect(currentTitle(tester), '推荐Y', reason: '高亮要跟真实队列的 index=1 走');
-    expect(find.text('2 首'), findsOneWidget);
+    expect(find.byType(ListTile), findsNWidgets(2));
   });
 
   testWidgets('私人FM 引导态: 播完一段续一批, 面板立刻出现新条目并跟着高亮', (tester) async {
@@ -570,20 +573,20 @@ Future<void> pumpNarrow(WidgetTester tester, Widget home) async {
     await tester.pumpAndSettle();
     expect(find.text('FM 第一批1'), findsOneWidget);
     expect(find.text('FM 第一批2'), findsOneWidget);
-    expect(find.text('2 首'), findsOneWidget);
+    expect(find.byType(ListTile), findsNWidgets(2));
     expect(currentTitle(tester), 'FM 第一批1');
 
     final fm = tester.state<FmHarnessState>(find.byType(FmHarness));
     // 第一首播完 → 顺序到第二首(不重排、不看 PlayMode)
     await fm.playNext();
     await tester.pumpAndSettle();
-    expect(find.text('2 首'), findsOneWidget);
+    expect(find.byType(ListTile), findsNWidgets(2));
     expect(currentTitle(tester), 'FM 第一批2');
 
     // 第二首播完(段尾) → 续一批追加到队尾, 面板必须立刻显示新条目
     await fm.playNext();
     await tester.pumpAndSettle();
-    expect(find.text('4 首'), findsOneWidget, reason: '续播要追加进队列, 不是替换');
+    expect(find.byType(ListTile), findsNWidgets(4), reason: '续播要追加进队列, 不是替换');
     expect(find.text('FM 第二批3'), findsOneWidget, reason: '新条目要在面板里可见');
     expect(find.text('FM 第二批4'), findsOneWidget);
     expect(currentTitle(tester), 'FM 第二批3', reason: '高亮跟着真实队列走');

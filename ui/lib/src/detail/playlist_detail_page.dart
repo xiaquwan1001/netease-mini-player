@@ -16,6 +16,7 @@ import '../layout.dart'
         kTwoColumnListWidth,
         rowExtentFor,
         twoColumnFor;
+import '../list_order.dart' show ListOrder, applyListOrder;
 import '../net_retry.dart';
 import '../playback_bridge.dart';
 import '../rust/api_all.dart' as rust;
@@ -130,6 +131,10 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   /// 内联评论区锚点: AppBar 的评论入口经它把评论区滚进视野
   final GlobalKey _commentsKey = GlobalKey();
   String _filter = '';
+
+  /// 曲目列表的展示顺序(视图层状态, 不持久化: 每进一次页面从正序开始).
+  /// 倒序只改展示与"从本页起播"的灌队顺序, 不重排已在播的队列(PLAN §2).
+  ListOrder _order = ListOrder.asc;
 
   rust.PlaylistDetail? _detail;
 
@@ -307,17 +312,19 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     return visibleSongs(songs, _liked);
   }
 
-  /// 搜索框本地过滤: 歌名或艺人 contains, 大小写不敏感
+  /// 搜索框本地过滤: 歌名或艺人 contains, 大小写不敏感。
+  /// **先过滤再排序**: 序号按展示下标连续(i+1), 倒序不能把过滤结果拆散。
   List<rust.SongDto> get _display {
     final q = _filter.trim().toLowerCase();
     final visible = _visible;
-    if (q.isEmpty) return visible;
-    return [
+    if (q.isEmpty) return applyListOrder(visible, _order);
+    final matched = [
       for (final s in visible)
         if (s.name.toLowerCase().contains(q) ||
             s.artist.toLowerCase().contains(q))
           s,
     ];
+    return applyListOrder(matched, _order);
   }
 
   int get _hiddenCount {
@@ -507,13 +514,29 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
         bridge.canAppendNext) {
       bridge.appendNext(song);
     } else if (filtering && action == LibrarySearchPlayAction.fullList) {
-      final all = _visible;
+      // 起播收到 list 与 index 必须同源: `_visible` 是未排序的, 这里也得过同一个
+      // order, 否则倒序下点第 N 行播的是另一首。
+      final all = applyListOrder(_visible, _order);
       final idx = all.indexWhere((s) => s.id == song.id);
       bridge.playSongs(all, idx < 0 ? 0 : idx, playlistId: widget.playlistId);
     } else {
       bridge.playSongs(_display, index, playlistId: widget.playlistId);
     }
     setState(() => _localTrackId = song.id);
+  }
+
+  /// 切正序/倒序。
+  ///
+  /// 只改视图: 正在播的队列不重排(PLAN §2), 所以队列正是本歌单且正在播时给一次
+  /// 提示 —— 否则用户会以为"我切了倒序但下一首还是原来那首"是 bug。
+  void _toggleOrder() {
+    setState(() {
+      _order = _order == ListOrder.asc ? ListOrder.desc : ListOrder.asc;
+    });
+    if (widget.currentPlaylistId == widget.playlistId &&
+        widget.currentTrackId != null) {
+      _toast(tr('顺序已切换，下次起播生效'));
+    }
   }
 
   /// "定位正在播放": 把正在播放的曲目滚进可视区。
@@ -819,6 +842,8 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
       _filterController.clear();
       setState(() => _filter = '');
     },
+    order: _order,
+    onToggleOrder: _toggleOrder,
     canLocate: _canLocate,
     onLocate: _locateCurrent,
   );

@@ -6,7 +6,9 @@ import '../cover_palette.dart';
 import '../expandable_text.dart';
 import '../format.dart' show formatCountMagnitude;
 import '../layout.dart' show kPagePadding;
+import '../list_order.dart' show ListOrder;
 import '../marquee_text.dart';
+import '../order_toggle.dart' show OrderToggle;
 import '../rust/api_all.dart' as rust;
 import '../i18n/i18n.dart';
 
@@ -133,7 +135,7 @@ class PlaylistHeaderCard extends StatelessWidget {
   }
 }
 
-/// 页面级筛选条: 本地过滤 + "定位正在播放"
+/// 页面级筛选条: 本地过滤 + 正序/倒序切换 + "定位正在播放"
 class PlaylistFilterBar extends StatelessWidget {
   const PlaylistFilterBar({
     super.key,
@@ -142,6 +144,8 @@ class PlaylistFilterBar extends StatelessWidget {
     required this.filter,
     required this.onChanged,
     required this.onClear,
+    required this.order,
+    required this.onToggleOrder,
     required this.canLocate,
     required this.onLocate,
   });
@@ -153,6 +157,12 @@ class PlaylistFilterBar extends StatelessWidget {
   final String filter;
   final ValueChanged<String> onChanged;
   final VoidCallback onClear;
+
+  /// 曲目列表当前的展示顺序(只影响本页视图, 不重排已在播的队列)
+  final ListOrder order;
+
+  /// 切到另一档顺序
+  final VoidCallback onToggleOrder;
 
   /// 当前队列正是这个歌单(或本页刚点播过)时才显示"定位正在播放"
   final bool canLocate;
@@ -183,12 +193,23 @@ class PlaylistFilterBar extends StatelessWidget {
               ),
             ),
           ),
+          const SizedBox(width: 8),
+          OrderToggle(order: order, onPressed: onToggleOrder),
           if (canLocate) ...[
             const SizedBox(width: 8),
-            FilledButton.tonalIcon(
-              onPressed: onLocate,
+            // icon-only(2026-12-09): 排序键进来后 300dp 窄屏放不下带文字的按钮
+            // (`FilledButton.tonalIcon` 的 6 个字标签会被挤成两行); tooltip 承载文案。
+            IconButton.filledTonal(
+              tooltip: tr('定位正在播放'),
               icon: const Icon(Icons.my_location, size: 18),
-              label: Text(tr('定位正在播放')),
+              iconSize: 18,
+              padding: EdgeInsets.zero,
+              // 不设 visualDensity(compact 会把 40dp 约束减成 32dp, 见 OrderToggle 注释)
+              style: const ButtonStyle(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+              onPressed: onLocate,
             ),
           ],
         ],

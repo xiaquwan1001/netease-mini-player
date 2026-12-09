@@ -4,6 +4,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:minincm/src/album_preview.dart';
@@ -17,8 +18,11 @@ import 'package:minincm/src/artist_page.dart';
 import 'package:minincm/src/artist_sections.dart';
 import 'package:minincm/src/cover_quality_sheet.dart';
 import 'package:minincm/src/cover_art.dart';
+import 'package:minincm/src/detail/playlist_detail_parts.dart'
+    show PlaylistFilterBar;
 import 'package:minincm/src/digital_album_page.dart';
 import 'package:minincm/src/discover.dart';
+import 'package:minincm/src/list_order.dart' show ListOrder;
 import 'package:minincm/src/marquee_text.dart';
 import 'package:minincm/src/messages/inbox_tab.dart';
 import 'package:minincm/src/messages/sessions_tab.dart';
@@ -982,6 +986,97 @@ void main() {
           await tester.pumpWidget(const SizedBox.shrink());
         }
       }
+    }
+  });
+
+  // 2026-12-09 S1: 筛选条多了 icon-only 的「正序/倒序」键, 「定位正在播放」同时降级成
+  // icon-only。最窄档(300dp)只保 300/1.25 与 300/1.625 两个最紧组合。
+  testWidgets('A10 筛选条(排序 + 定位两个图标): 300dp 下无溢出且按钮不被挤压', (tester) async {
+    for (final scale in const [1.25, 1.625]) {
+      final tag = _tag('PlaylistFilterBar', 300, scale);
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      final errors = await pumpAudited(
+        tester,
+        PlaylistFilterBar(
+          controller: controller,
+          filter: '',
+          onChanged: (_) {},
+          onClear: () {},
+          order: ListOrder.asc,
+          onToggleOrder: () {},
+          canLocate: true,
+          onLocate: () {},
+        ),
+        width: 300,
+        scale: scale,
+      );
+      expectNoOverflow(errors, tag);
+
+      // 两个 40dp 图标都在, 且筛选框还有可用宽度(没被挤成 0)
+      final order = tester.getRect(find.byKey(const ValueKey('order-toggle')));
+      final locate = tester.getRect(find.byTooltip('定位正在播放'));
+      expect(order.width, 40, reason: tag);
+      expect(locate.width, 40, reason: tag);
+      expect(locate.right, lessThanOrEqualTo(300), reason: '$tag 定位键不许出屏');
+      final field = tester.getRect(find.byType(TextField));
+      expect(field.width, greaterThan(100), reason: '$tag 筛选框仍要有可输入宽度');
+      expect(order.left, greaterThan(field.right), reason: '$tag 排序键在筛选框右侧');
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  // 队列面板标题行: 倒序 / 清空 / 定位**三个** 40dp 图标(「{N} 首」计数已移除)。
+  //
+  // 1.25 号字(真机 300dp 最紧的常态档)下标题「当前播放队列」必须完整显示。
+  // **1.625 号字放不下是算术问题、且 S1 之前就有**: 6 个汉字 × 26dp(16×1.625)
+  // = 156dp, 加 3×40 图标 + SheetHeader 的 24dp 固定留白 + 8dp 间距 = 308 > 300;
+  // 旧版是「1 个计数文字 + 2 个图标」, 标题可用宽只有 ~141dp, 同样 ellipsis。
+  // 要根治得改 `sheet_header.dart` 的标题字号/留白, 不在 S1 文件边界内(见回报待裁定),
+  // 所以这里对 1.625 只锁「不溢出 + 三个图标都在 + 标题在场」。
+  testWidgets('A10 队列面板(倒序+清空+定位三图标): 300dp 下无溢出, 标题 1.25 号字完整', (
+    tester,
+  ) async {
+    for (final scale in const [1.25, 1.625]) {
+      final tag = _tag('QueueSheet/hdr', 300, scale);
+      final errors = await pumpAudited(
+        tester,
+        PlayQueueSheet(
+          items: [song(), song(id: 2), song(id: 3)],
+          index: 0,
+          onSelect: (_) {},
+          onRemove: (_, _) {},
+          onClear: () {},
+          onReverse: () {},
+        ),
+        width: 300,
+        scale: scale,
+      );
+      expectNoOverflow(errors, tag);
+
+      final title = find.text('当前播放队列');
+      expect(title, findsOneWidget, reason: tag);
+      final paragraph = tester.renderObject<RenderParagraph>(title);
+      if (scale <= 1.25) {
+        expect(
+          paragraph.didExceedMaxLines,
+          isFalse,
+          reason: '$tag 标题不允许 ellipsis(行尾只剩 3 个 40dp 图标)',
+        );
+      }
+      final reverse = tester.getRect(find.byTooltip('倒序排列'));
+      final clear = tester.getRect(find.byTooltip('清空队列'));
+      final locate = tester.getRect(find.byTooltip('定位当前播放歌曲'));
+      for (final rect in [reverse, clear, locate]) {
+        expect(rect.width, 40, reason: '$tag 动作按钮固定 40dp');
+      }
+      expect(locate.right, lessThanOrEqualTo(300), reason: '$tag 定位键不许出屏');
+      expect(
+        [reverse.left, clear.left, locate.left],
+        [reverse.left, clear.left, clear.left + 40],
+        reason: '$tag 顺序 = 倒序 → 清空 → 定位, 无重叠',
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
     }
   });
 }
