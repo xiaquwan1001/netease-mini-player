@@ -958,12 +958,12 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
         },
         itemBuilder: (_) => [
           PopupMenuItem(value: 'search', child: Text(tr('搜索本页'))),
-          // 自己的歌单才能改名/删除(移出曲目在主行动区, 不在这里)
+          PopupMenuItem(value: 'share', child: Text(tr('分享'))),
+          // 自己的歌单才能改名/删除; 破坏性项排最后(移出曲目在主行动区, 不在这里)
           if (_canEdit) ...[
             PopupMenuItem(value: 'edit', child: Text(tr('编辑歌单信息'))),
             PopupMenuItem(value: 'delete', child: Text(tr('删除歌单'))),
           ],
-          PopupMenuItem(value: 'share', child: Text(tr('分享'))),
         ],
       ),
     ];

@@ -256,14 +256,17 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
                     ),
               onPressed: _subBusy ? null : _toggleSubscribe,
             ),
-          PopupMenuButton<String>(
-            tooltip: tr('更多'),
-            icon: const Icon(Icons.more_vert),
-            onSelected: (_) => _showShareSheet(),
-            itemBuilder: (_) => [
-              PopupMenuItem(value: 'share', child: Text(tr('分享'))),
-            ],
-          ),
+          // 与收藏同一门槛: 没有专辑 id 的预览态不提供分享(否则会复制出
+          // `#/album?id=0` 这类失效链接), 菜单里也没有第二项可留。
+          if (widget.albumId > BigInt.zero)
+            PopupMenuButton<String>(
+              tooltip: tr('更多'),
+              icon: const Icon(Icons.more_vert),
+              onSelected: (_) => _showShareSheet(),
+              itemBuilder: (_) => [
+                PopupMenuItem(value: 'share', child: Text(tr('分享'))),
+              ],
+            ),
         ],
       ),
       body: _buildBody(context),

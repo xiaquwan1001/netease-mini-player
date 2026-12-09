@@ -9,11 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:minincm/src/album_preview.dart';
 import 'package:minincm/src/app_settings.dart';
-import 'package:minincm/src/settings_about_page.dart';
-import 'package:minincm/src/settings_appearance_page.dart';
 import 'package:minincm/src/settings_audio_page.dart';
 import 'package:minincm/src/settings_diagnostics_page.dart';
-import 'package:minincm/src/settings_system_page.dart';
 import 'package:minincm/src/settings_view.dart';
 import 'package:minincm/src/artist_page.dart';
 import 'package:minincm/src/artist_sections.dart';
