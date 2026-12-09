@@ -8,6 +8,17 @@
 // 见 `.pi/plans/order-lazy-ia-20261209/PLAN.md` §5 的 R1 / `audit/d-backend.md` §3.
 #![deny(unreachable_pub)]
 
+// 按域切分的真实实现(PLAN R2 的目录分域, 见 `audit/d-backend.md` §3)。
+pub(crate) mod content;
+pub(crate) mod fs;
+pub mod identity;
+pub(crate) mod media;
+pub(crate) mod plugin;
+pub(crate) mod social;
+pub(crate) mod store;
+
+// 旧顶层模块路径: 每个都是指向新域的一层 `pub use` 兼容层(等价单行文件),
+// 保证 `ncm-ffi`/`ncm-cli` 的 `use ncm_service::...` 一行不改; R3 再收。
 pub mod cache;
 pub mod cloud_chunk;
 pub mod credential_channel;
@@ -16,9 +27,6 @@ pub mod credential_keyring;
 pub mod credential_store;
 pub mod fsutil;
 pub mod history;
-
-pub use credential_store::{CredentialStatus, CredentialStore};
-pub mod identity;
 pub mod liked_cache;
 pub mod loudness_store;
 pub mod netease;
@@ -28,6 +36,7 @@ pub mod plugins;
 pub mod read_cache;
 pub mod ttml_source;
 
+pub use credential_store::{CredentialStatus, CredentialStore};
 pub use history::HistoryStore;
 pub use identity::{AccountBook, IdentityStore, StoredAccount};
 pub use loudness_store::LoudnessStore;
@@ -374,7 +383,7 @@ mod lock_scope_tests {
     //! 无界阻塞缩短成可测的 1s, 断言只读路径的**锁等待**不被它带走.
 
     use super::*;
-    use crate::credential_store::{
+    use crate::identity::credential_store::{
         CredentialError, CredentialKey, CredentialStatus, CredentialStore,
     };
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
