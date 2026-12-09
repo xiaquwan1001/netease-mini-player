@@ -362,3 +362,31 @@ async fn liked_page_refetches_after_account_switch() {
         "切号后必须重新取曲目详情(否则会把上一个账号的 privileges 端给新账号)"
     );
 }
+
+/// 分页入口(2026-12-09 起的详情页主路径): 同账号**顺序**重进页 ⇒ `song/detail` 只打 1 次.
+///
+/// 这条用例锁的是用户真机反馈(「我喜欢」第一次加载 100 首后退出重进仍转几秒):
+/// 分页 API 曾直接走 `songs_detail`(不缓存), 绕过了这里的 uid 键曲目缓存.
+#[tokio::test]
+async fn liked_page_page_entry_hits_song_cache() {
+    use ncm_provider::Provider;
+
+    let http = LikedPageHttp::start();
+    let p = NeteaseProvider::with_domain_for_test(session_for(7), http.base());
+
+    for round in 0..2 {
+        let page = tokio::time::timeout(
+            Duration::from_secs(10),
+            p.liked_songs_page(0, 100, false),
+        )
+        .await
+        .expect("假服务应在超时内回包")
+        .unwrap_or_else(|e| panic!("liked_songs_page 应成功: {e:?}"));
+        assert_eq!(page.songs.len(), 2, "第 {round} 轮");
+        assert_eq!(
+            http.song_detail_hits(),
+            1,
+            "分页入口顺序重进页不能再打 song/detail(第 {round} 轮)"
+        );
+    }
+}

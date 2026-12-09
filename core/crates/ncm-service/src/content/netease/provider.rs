@@ -47,6 +47,22 @@ impl ReadProvider for NeteaseProvider {
         NeteaseProvider::songs_detail(self, ids)
     }
 
+    /// 分页路径的曲目详情: 与 [`NeteaseProvider::songs_detail`] 同一份解析, 但按
+    /// **uid 键**命中曲目层缓存(10min TTL / `set_like` 显式作废) —— 详情 body 带按账号
+    /// 算的 `privileges`, 所以只能缓存解析后的 `Song`, 见 [`crate::cache::liked_cache`].
+    ///
+    /// 没有它时每次进页(退出重进也算)都要重打 `song/detail`: 1000 首的「我喜欢的音乐」
+    /// 首屏 1 页 ≈ 140KB, 弱网下就是"点进去先转几秒"(用户 2026-12-09 真机反馈).
+    /// 未登录/资料未同步(`session_uid() == None`)时不启用缓存 —— 不同账号的
+    /// `privileges` 不同, 用错号的数据比不用缓存更糟.
+    fn song_page_details<'a>(&'a self, ids: &'a str) -> BoxFuture<'a, ProviderResult<Vec<Song>>> {
+        Box::pin(async move {
+            let uid = self.session_uid();
+            let songs = self.liked_chunk(uid, ids).await?;
+            Ok(songs.as_ref().clone())
+        })
+    }
+
     /// 搜索建议(输入联想). 匿名可用.
     fn search_suggest<'a>(
         &'a self,

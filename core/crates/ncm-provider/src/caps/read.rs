@@ -35,6 +35,17 @@ pub trait ReadProvider: Send + Sync {
         Box::pin(async { Err(ProviderError::unsupported("no song detail")) })
     }
 
+    /// 分页路径的曲目详情取数(默认 = [`Self::songs_detail`]).
+    ///
+    /// 只有"按账号缓存解析后 Song"的实现才需要覆盖它(例:`NeteaseProvider` 用
+    /// uid 键的进程内曲目缓存), 这样 [`crate::trait::Provider::song_page_from_ids`]
+    /// 既能保序/计 missing, 又能命中缓存 —— 否则每次进页都要重打 `song/detail`.
+    ///
+    /// 语义必须与 `songs_detail` 一致(同一批 id 返回同一批 Song, 可乱序/可缺曲).
+    fn song_page_details<'a>(&'a self, ids: &'a str) -> BoxFuture<'a, ProviderResult<Vec<Song>>> {
+        self.songs_detail(ids)
+    }
+
     /// 单曲的官方 MV id. **没有 MV 是空态(`Ok(None)`), 不是错误** ——
     /// 只有网络/风控/无权限才上抛, 调用方据此决定要不要显示 MV 入口.
     fn song_mv_id(&self, _song_id: u64) -> BoxFuture<'_, ProviderResult<Option<u64>>> {

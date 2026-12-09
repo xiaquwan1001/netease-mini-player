@@ -102,7 +102,7 @@ pub trait Provider:
                 .map(u64::to_string)
                 .collect::<Vec<_>>()
                 .join(",");
-            let details = self.songs_detail(&joined).await?;
+            let details = self.song_page_details(&joined).await?;
             // 详情接口不保证按请求顺序返回(还可能缺曲): 按 wanted 的顺序还原,
             // 对不上的条数就是本页的 `missing`.
             //
