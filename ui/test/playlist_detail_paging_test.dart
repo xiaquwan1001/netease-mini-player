@@ -411,10 +411,9 @@ void main() {
   });
 }
 
-/// 开「移出曲目」模式(自己的歌单才有管理菜单)
+/// 开「移出曲目」模式(自己的歌单才有这个显式入口: 审计 c-ia P3 起它在主行动区,
+/// 不再藏在更多菜单的第二项)
 Future<void> _enterRemoveMode(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('歌单管理'));
-  await tester.pumpAndSettle();
   await tester.tap(find.text('移出曲目'));
   await tester.pumpAndSettle();
 }

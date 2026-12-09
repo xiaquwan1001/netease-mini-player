@@ -1,9 +1,10 @@
-// 歌单详情页的「常驻搜索」入口(2026-11-22 用户反馈第 2 条)。
+// 歌单详情页的动作布局(2026-11-22 常驻搜索 → 2026-12-09 审计 c-ia P1/P3 收敛)。
 //
-// 口径见 lib/src/detail/playlist_detail_page.dart 的 _buildActions / _focusFilter:
-//   · AppBar(内嵌形态是顶部动作行)第一个动作是 Icons.search(tooltip「搜索本页」);
-//   · 曲目列表滚到中部后按钮仍在 AppBar 里;
-//   · 点它把筛选条滚进视野并让筛选框拿到焦点(不必手动滑回顶部)。
+// 口径见 lib/src/detail/playlist_detail_page.dart 的 _buildActions / _buildActionRow:
+//   · AppBar(内嵌形态是顶部动作行)**只留 2 个**: 评论 + 更多▾;
+//   · 更多▾ = 搜索本页 / 编辑歌单信息(本人)/ 删除歌单(本人)/ 分享;
+//   · 头部卡片下沿的主行动区 = 播放全部 / 随机播放 / 收藏(本人歌单再加移出曲目);
+//   · 点「搜索本页」仍把筛选条滚进视野并让筛选框拿到焦点(与改前同行为)。
 //
 // 2026-11-22 第四批反馈(F2/F3/F4)在这里补的用例:
 //   · AppBar 不再显示歌单名(名称只在头部卡片里);
@@ -16,8 +17,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/comment/comment_thread.dart' show CommentThread;
 import 'package:minincm/src/detail/playlist_detail_page.dart';
 import 'package:minincm/src/layout.dart' show ContentWidthLimit;
+import 'package:minincm/src/playback_bridge.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/rust/frb_generated.dart' show RustLib, RustLibApi;
+import 'package:minincm/src/song_actions.dart' show SongActionSource;
+import 'package:minincm/src/song_tile.dart' show SongRow;
 import 'package:minincm/src/user/user_page.dart' show UserPage;
 
 import 'support/fakes.dart';
@@ -76,6 +80,30 @@ class _FakeRustApi implements RustLibApi {
       hasMore: end < ordered.length,
       missing: 0,
     );
+  }
+
+  /// 收藏歌单(A11 起收藏在主行动区)
+  List<bool> subCalls = <bool>[];
+
+  @override
+  Future<bool> crateApiDetailSetPlaylistSubscribed({
+    required BigInt playlistId,
+    required bool subscribed,
+  }) async {
+    subCalls.add(subscribed);
+    return true;
+  }
+
+  /// 移出曲目(管理态入口的断言用)
+  List<BigInt> removedCalls = <BigInt>[];
+
+  @override
+  Future<bool> crateApiLibraryRemoveFromPlaylist({
+    required BigInt playlistId,
+    required BigInt trackId,
+  }) async {
+    removedCalls.add(trackId);
+    return true;
   }
 
   @override
@@ -188,43 +216,100 @@ bool _filterFocused(WidgetTester tester) {
   return field.focusNode?.hasFocus ?? false;
 }
 
+/// 有界推进若干帧(头部 MarqueeText 在文字溢出时是常驻动画, 不能用 pumpAndSettle)
+Future<void> _pumpFrames(WidgetTester tester) async {
+  for (var i = 0; i < 8; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+/// 搜索按钮的 tooltip 现在在「更多▾」菜单里(不再常驻 AppBar)
+Future<void> _openMore(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('更多'));
+  await tester.pumpAndSettle();
+}
+
 void main() {
-  setUpAll(() => RustLib.initMock(api: _FakeRustApi()));
+  final api = _FakeRustApi();
+  setUpAll(() => RustLib.initMock(api: api));
 
-  setUp(() => _creatorId = BigInt.from(999999999));
+  setUp(() {
+    _creatorId = BigInt.from(999999999);
+    api.subCalls = <bool>[];
+    api.removedCalls = <BigInt>[];
+    PlaybackBridge.instance.resetDebugOverride();
+  });
 
-  testWidgets('单列: AppBar 有常驻搜索按钮, 滚到曲目中段后仍在', (tester) async {
+  // 审计 c-ia P1: AppBar 从 5 个图标收敛到 2 个(评论 + 更多▾), 300dp 才不再顶到
+  // 只剩 4dp; 收藏/搜索本页/分享 全部有等价入口(前者在主行动区, 后两者在更多里)。
+  testWidgets('AppBar 只有 评论 + 更多 两个图标, 滚到曲目中段后仍在', (tester) async {
     await _pumpPage(tester, const Size(360, 800));
 
     expect(
       find.descendant(
         of: find.byType(AppBar),
-        matching: find.byTooltip('搜索本页'),
+        matching: find.byType(IconButton),
       ),
+      findsNWidgets(3),
+      reason: 'AppBar 只有 返回键 + 评论 + 更多(改前是 返回键 + 5 个动作)',
+    );
+    expect(
+      find.descendant(of: find.byType(AppBar), matching: find.byTooltip('更多')),
       findsOneWidget,
     );
-
-    // 往下滚过筛选条(曲目很长), 按钮仍在 AppBar 里
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
-    await tester.pumpAndSettle();
+    // 被收走的动作不在 AppBar 上留第二份入口
     expect(
       find.descendant(
         of: find.byType(AppBar),
-        matching: find.byTooltip('搜索本页'),
+        matching: find.byIcon(Icons.favorite_border),
       ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byIcon(Icons.search),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byIcon(Icons.share_outlined),
+      ),
+      findsNothing,
+    );
+
+    // 往下滚过筛选条(曲目很长), 两个动作仍在 AppBar 里
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: find.byType(AppBar), matching: find.byTooltip('更多')),
       findsOneWidget,
     );
   });
 
-  testWidgets('单列: 点搜索按钮把筛选条滚回来并让筛选框获得焦点', (tester) async {
+  testWidgets('更多▾ 里有 搜索本页 / 分享(非本人歌单没有编辑与删除)', (tester) async {
+    await _pumpPage(tester, const Size(360, 800));
+    await _openMore(tester);
+
+    expect(find.text('搜索本页'), findsOneWidget);
+    expect(find.text('分享'), findsOneWidget);
+    expect(find.text('编辑歌单信息'), findsNothing);
+    expect(find.text('删除歌单'), findsNothing);
+    expect(find.text('移出曲目'), findsNothing, reason: '移出曲目在主行动区, 不在菜单里');
+  });
+
+  testWidgets('单列: 更多▾ → 搜索本页 把筛选条滚回来并让筛选框获得焦点', (tester) async {
     await _pumpPage(tester, const Size(360, 800));
 
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
     await tester.pumpAndSettle();
-    // 筛选条已经滚出视野(sliver 不再构建它) —— 这正是需要常驻搜索按钮的场景
+    // 筛选条已经滚出视野(sliver 不再构建它) —— 这正是需要菜单入口的场景
     expect(find.byType(TextField), findsNothing);
 
-    await tester.tap(find.byTooltip('搜索本页'));
+    await _openMore(tester);
+    await tester.tap(find.text('搜索本页'));
     await tester.pumpAndSettle();
 
     expect(find.byType(TextField), findsOneWidget);
@@ -235,7 +320,7 @@ void main() {
     expect(fieldRect.bottom, lessThanOrEqualTo(800));
   });
 
-  testWidgets('双列: 右栏筛选框同样由 AppBar 搜索按钮聚焦', (tester) async {
+  testWidgets('双列: 右栏筛选框同样由 更多▾ → 搜索本页 聚焦', (tester) async {
     await _pumpPage(tester, const Size(1280, 720));
 
     await tester.drag(
@@ -245,7 +330,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsNothing, reason: '右栏筛选条已滚出视野');
 
-    await tester.tap(find.byTooltip('搜索本页'));
+    await _openMore(tester);
+    await tester.tap(find.text('搜索本页'));
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsOneWidget);
     expect(_filterFocused(tester), isTrue);
@@ -330,7 +416,10 @@ void main() {
   // 2026-12-03 用户口径: 歌单/专辑的评论数**不再**用右上角红色数字徽标(红色角标
   // 只用于与用户直接相关的沟通信息); 计数改由 tooltip 承载, 信息不丢。
   // 量的是按钮右边界与右邻居左边界的关系(徽标是否越界这一族问题一并失效)。
-  testWidgets('评论入口不挂计数徽标, 计数只在 tooltip, 不压右边的搜索按钮', (tester) async {
+  testWidgets('评论入口不挂计数徽标, 计数只在 tooltip, 不压右边的更多按钮', (tester) async {
+    // 字号放大值必须自己清: view.reset() 不覆盖 platformDispatcher 的 textScale,
+    // 漏清会让后续用例都跑在 1.625(头部标题溢出 ⇒ MarqueeText 常驻动画)。
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     for (final scale in const [1.0, 1.3, 1.625]) {
       tester.view.platformDispatcher.textScaleFactorTestValue = scale;
       await _pumpPage(tester, const Size(360, 800));
@@ -344,10 +433,201 @@ void main() {
       expect(find.byTooltip('查看评论(88)'), findsOneWidget, reason: '$tag 计数不丢');
       expect(
         tester.getRect(find.byTooltip('查看评论(88)')).right,
-        lessThanOrEqualTo(tester.getRect(find.byTooltip('搜索本页')).left),
+        lessThanOrEqualTo(tester.getRect(find.byTooltip('更多')).left),
         reason: '$tag 评论按钮整块不压邻居',
       );
 
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+  // ── 主行动区(审计 c-ia P1: 三个核心动作必须外露)────────────────────────────
+  testWidgets('主行动区: 播放全部 / 随机播放 / 收藏 三键都在第一屏', (tester) async {
+    await _pumpPage(tester, const Size(360, 800));
+
+    // 假数据的歌单已收藏(subscribed: true) ⇒ 收藏键文案是「取消收藏」
+    for (final label in const ['播放全部', '随机播放', '取消收藏']) {
+      expect(find.text(label), findsOneWidget, reason: '主行动区缺「$label」');
+      expect(
+        tester.getRect(find.text(label)).bottom,
+        lessThanOrEqualTo(800),
+        reason: '「$label」要在第一屏(不必滚动就能点)',
+      );
+    }
+  });
+
+  testWidgets('播放全部: 队列 = 当前展示列表, startAt = 0, 带续页闭包', (tester) async {
+    List<rust.SongDto>? played;
+    int? playedIndex;
+    BigInt? playedPlaylistId;
+    LoadMoreSongs? playedLoadMore;
+    PlaybackBridge.instance.debugOverride(
+      playSongs:
+          (
+            songs,
+            index, {
+            playlistId,
+            source = SongActionSource.other,
+            loadMore,
+          }) async {
+            played = songs;
+            playedIndex = index;
+            playedPlaylistId = playlistId;
+            playedLoadMore = loadMore;
+          },
+    );
+    await _pumpPage(tester, const Size(360, 800));
+
+    await tester.tap(find.text('播放全部'));
+    await tester.pump();
+
+    expect(played?.length, 20);
+    expect(playedIndex, 0);
+    expect(playedPlaylistId, BigInt.from(24381616), reason: '队列来源标记 = 本歌单');
+    expect(playedLoadMore, isNotNull, reason: '未筛选时续页闭包必须在(与点行同源)');
+    expect(played!.first.name, '华语热歌1', reason: '从展示列表第一首开始');
+  });
+
+  testWidgets('播放全部: 倒序后从倒序的第一首开始(顺序来自 _display)', (tester) async {
+    List<rust.SongDto>? played;
+    PlaybackBridge.instance.debugOverride(
+      playSongs: (
+        songs,
+        index, {
+        playlistId,
+        source = SongActionSource.other,
+        loadMore,
+      }) async => played = songs,
+    );
+    await _pumpPage(tester, const Size(360, 800));
+
+    await tester.tap(find.byTooltip('倒序排列'));
+    await _pumpFrames(tester);
+    await tester.tap(find.text('播放全部'));
+    await _pumpFrames(tester);
+
+    expect(played?.first.name, '华语热歌20', reason: '倒序的第一首');
+  });
+
+  testWidgets('随机播放: 同一批曲目的排列(多重集相等), startAt = 0, 不注册续页', (tester) async {
+    List<rust.SongDto>? played;
+    int? playedIndex;
+    LoadMoreSongs? playedLoadMore;
+    PlaybackBridge.instance.debugOverride(
+      playSongs:
+          (
+            songs,
+            index, {
+            playlistId,
+            source = SongActionSource.other,
+            loadMore,
+          }) async {
+            played = songs;
+            playedIndex = index;
+            playedLoadMore = loadMore;
+          },
+    );
+    await _pumpPage(tester, const Size(360, 800));
+
+    await tester.tap(find.text('随机播放'));
+    await _pumpFrames(tester);
+
+    expect(playedIndex, 0);
+    expect(playedLoadMore, isNull, reason: '续页按原序追加, 与随机矛盾');
+    expect(played?.length, 20, reason: '只随机已加载的那 20 首');
+    expect(played!.map((s) => s.id).toSet(), {
+      for (var i = 1; i <= 20; i++) BigInt.from(500 + i),
+    }, reason: '多重集不变: 随机是同一批曲目的排列, 不增不减');
+    // 口径提示: "仅已加载"要讲清楚, 否则会被当成整个歌单都打乱了
+    expect(find.text('仅随机已加载的 20 首'), findsOneWidget);
+  });
+
+  testWidgets('收藏在主行动区(调 FFI 并按结果切换文案)', (tester) async {
+    await _pumpPage(tester, const Size(360, 800));
+
+    // 假数据是已收藏 ⇒ 主行动区显示「取消收藏」, 点它走同一个 _toggleSubscribe
+    await tester.tap(find.text('取消收藏'));
+    await _pumpFrames(tester);
+
+    expect(api.subCalls, <bool>[false]);
+    expect(find.text('收藏歌单'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byType(IconButton),
+      ),
+      findsNWidgets(3),
+      reason: '收藏不在 AppBar(不留两份入口): 还是 返回键 + 评论 + 更多',
+    );
+  });
+
+  // 审计 c-ia P3: 「移出曲目」从更多菜单第 2 项改成主行动区的显式入口,
+  // 进入之后的语义(横幅 + 点行 = 移出 + 「完成」退出)与改前一致。
+  testWidgets('本人歌单: 管理态入口在主行动区, 进入后点行 = 移出, 完成后恢复起播', (tester) async {
+    _creatorId = BigInt.from(1822714196);
+    List<rust.SongDto>? played;
+    PlaybackBridge.instance.debugOverride(
+      playSongs: (
+        songs,
+        index, {
+        playlistId,
+        source = SongActionSource.other,
+        loadMore,
+      }) async => played = songs,
+    );
+    await _pumpPage(tester, const Size(360, 800));
+
+    expect(find.text('移出曲目'), findsOneWidget, reason: '显式入口在主行动区');
+    expect(find.text('移出曲目模式: 点击曲目即可移出歌单'), findsNothing);
+
+    await tester.tap(find.text('移出曲目'));
+    await _pumpFrames(tester);
+    expect(find.text('移出曲目模式: 点击曲目即可移出歌单'), findsOneWidget);
+    expect(find.text('结束移出曲目'), findsOneWidget);
+
+    // 点行 = 移出歌单(不进播放队列)
+    await tester.tap(find.byType(SongRow).first);
+    await _pumpFrames(tester);
+    await tester.tap(find.text('移出'));
+    await _pumpFrames(tester);
+    expect(api.removedCalls, <BigInt>[BigInt.from(501)]);
+    expect(played, isNull, reason: '移出模式点行不许起播');
+
+    // 「完成」退出后点行恢复起播语义
+    await tester.tap(find.text('完成'));
+    await _pumpFrames(tester);
+    expect(find.text('移出曲目模式: 点击曲目即可移出歌单'), findsNothing);
+    await tester.tap(find.byType(SongRow).first);
+    await _pumpFrames(tester);
+    expect(played, isNotNull, reason: '退出管理态后点行恢复起播');
+  });
+  // 审计 c-ia P1 的硬约束: 300dp 下 AppBar 只有 2 个动作 + 主行动区换行 ⇒ 不溢出。
+  // 1.25 与 1.625 两档都量(本文件其它用例在 360 上跑, 这里专打最窄档)。
+  testWidgets('300dp @1.25 / @1.625: 不溢出(AppBar 2 个动作 + 主行动区换行)', (
+    tester,
+  ) async {
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final scale in const [1.25, 1.625]) {
+      tester.view.platformDispatcher.textScaleFactorTestValue = scale;
+      await _pumpPage(tester, const Size(300, 640));
+      final tag = 'playlist_detail 300dp s=$scale';
+
+      expect(tester.takeException(), isNull, reason: tag);
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byType(IconButton),
+        ),
+        findsNWidgets(3),
+        reason: '$tag AppBar = 返回键 + 评论 + 更多',
+      );
+      for (final label in const ['播放全部', '随机播放']) {
+        expect(find.text(label), findsOneWidget, reason: '$tag 缺「$label」');
+        expect(
+          tester.getRect(find.text(label)).right,
+          lessThanOrEqualTo(300),
+          reason: '$tag 主行动区不出屏(换行而不是溢出)',
+        );
+      }
       await tester.pumpWidget(const SizedBox.shrink());
     }
   });

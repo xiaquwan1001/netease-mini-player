@@ -6,6 +6,13 @@ import '../rust/api_all.dart' as rust;
 import '../song_actions.dart';
 import '../i18n/i18n.dart';
 
+/// 行尾 "..." 菜单里的两个动作。
+///
+/// 歌曲菜单本体在 song_actions.dart(12~14 项, 与其它列表行共用); 单集详情是
+/// 播客专属动作, 所以由本行垫成菜单的**首项** —— 不再用一枚常驻 info 图标
+/// 占掉行宽(审计 c-ia P5: 每行原本常驻 info + "..." 两枚图标)。
+enum _ProgramRowAction { info, songActions }
+
 /// 固定行高(基准 56, 随字号放大)的节目行: 节目名 + DJ · 时长
 class PodcastProgramRow extends StatelessWidget {
   const PodcastProgramRow({
@@ -96,20 +103,42 @@ class PodcastProgramRow extends StatelessWidget {
                 ],
               ),
             ),
-            if (onInfo != null)
-              IconButton(
-                icon: const Icon(Icons.info_outline, size: 20),
-                tooltip: tr('节目详情'),
-                visualDensity: VisualDensity.compact,
+            // 行尾只留一个 "..."(工具提示沿用歌曲菜单的「更多操作」):
+            // 首项 = 节目详情(打开 ProgramDetailSheet, 内容不变), 之后进歌曲菜单。
+            if (onInfo != null || (song != null && host != null))
+              PopupMenuButton<_ProgramRowAction>(
+                tooltip: tr('更多操作'),
+                icon: const Icon(Icons.more_vert, size: 20),
+                iconSize: 20,
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                onPressed: onInfo,
-              ),
-            if (song != null)
-              SongOverflowButton(
-                song: song,
-                size: 20,
-                source: SongActionSource.radio,
+                onSelected: (action) {
+                  switch (action) {
+                    case _ProgramRowAction.info:
+                      onInfo?.call();
+                    case _ProgramRowAction.songActions:
+                      if (song != null && host != null) {
+                        showSongActionsSheet(
+                          context,
+                          song,
+                          host,
+                          source: SongActionSource.radio,
+                        );
+                      }
+                  }
+                },
+                itemBuilder: (_) => [
+                  if (onInfo != null)
+                    PopupMenuItem(
+                      value: _ProgramRowAction.info,
+                      child: Text(tr('节目详情')),
+                    ),
+                  if (song != null && host != null)
+                    PopupMenuItem(
+                      value: _ProgramRowAction.songActions,
+                      child: Text(tr('歌曲操作')),
+                    ),
+                ],
               ),
           ],
         ),

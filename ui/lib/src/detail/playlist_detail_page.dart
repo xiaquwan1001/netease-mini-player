@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show Random;
 
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:material_ui/material_ui.dart';
@@ -33,6 +34,7 @@ import 'playlist_dialogs.dart'
     show confirmDeletePlaylist, confirmRemoveTrack, showEditPlaylistInfoSheet;
 import 'playlist_detail_parts.dart'
     show
+        PlaylistActionRow,
         PlaylistEditingBanner,
         PlaylistFilterBar,
         PlaylistHeaderCard,
@@ -127,7 +129,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   final GlobalKey _listKey = GlobalKey();
   final TextEditingController _filterController = TextEditingController();
 
-  /// 筛选框焦点: AppBar 常驻搜索按钮请求它(筛选条已滚出视野时先滚回来)
+  /// 筛选框焦点: 更多▾ 里的「搜索本页」请求它(筛选条已滚出视野时先滚回来)
   final FocusNode _filterFocus = FocusNode();
 
   /// 筛选条位置: 用它把筛选条滚进视野(单列/双列右栏都挂在同一个 sliver 里)
@@ -689,6 +691,45 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     );
   }
 
+  /// 播放全部: 队列与「点行起播」同源 —— 都是当前展示列表(`_display`, 含排序/
+  /// 筛选之后的顺序), 从第一首开始。续页闭包只在未筛选时注册(筛选态队列只是
+  /// 子集, 续页会把未匹配的曲目混进来, 与 [_handleSongTap] 同口径)。
+  void _playAll() {
+    final display = _display;
+    if (display.isEmpty) return;
+    final filtering = _filter.trim().isNotEmpty;
+    PlaybackBridge.instance.playSongs(
+      display,
+      0,
+      playlistId: widget.playlistId,
+      loadMore: filtering ? null : _loadMoreForQueue,
+    );
+    setState(() => _localTrackId = display.first.id);
+  }
+
+  /// 随机播放: 只随机**已加载**的展示列表(未加载的页不在本地, 无从随机), 结果是
+  /// 同一批曲目的一个排列(多重集不变)。不注册续页闭包 —— 续页按原序追加, 与
+  /// "随机"矛盾。toast 把口径说清, 免得被当成"整个歌单都打乱了"。
+  void _shufflePlay() {
+    final display = _display;
+    if (display.isEmpty) return;
+    final shuffled = List<rust.SongDto>.of(display);
+    final rnd = Random();
+    for (var i = shuffled.length - 1; i > 0; i--) {
+      final j = rnd.nextInt(i + 1);
+      final tmp = shuffled[i];
+      shuffled[i] = shuffled[j];
+      shuffled[j] = tmp;
+    }
+    PlaybackBridge.instance.playSongs(
+      shuffled,
+      0,
+      playlistId: widget.playlistId,
+    );
+    setState(() => _localTrackId = shuffled.first.id);
+    _toast(trArgs('仅随机已加载的 {0} 首', <Object?>[shuffled.length]));
+  }
+
   /// 点曲目行: 移出模式下 = 移出歌单; 否则按设置决定起播范围并记下页内播放态
   void _handleSongTap(rust.SongDto song, int index) {
     // 移出模式下点行 = 移出歌单(不动播放队列)
@@ -804,7 +845,8 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     _syncLikedFromHost();
     final display = _display;
     // 内嵌形态(主从分栏右栏): 没有 AppBar/返回箭头 —— 否则右栏里会出现一条
-    // "返回箭头退整页"的错语义。动作(收藏/管理/分享)一个不少, 挪到顶部一行;
+    // "返回箭头退整页"的错语义。AppBar 的那 2 个动作(评论/更多▾)挪到顶部一行;
+    // 播放全部/随机/收藏/移出曲目 在内容里的主行动区, 两种形态完全一致;
     // 双列判据必须让位: 右栏 420 宽按窗口尺寸(1280)判会切出 300+12+528 ⇒ 溢出。
     if (widget.embedded) {
       final actions = _buildActions();
@@ -826,7 +868,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     }
     return Scaffold(
       // 标题只在头部卡片里(用户反馈: 固定栏里的长歌名挤到只剩两个字);
-      // 固定栏只放动作 —— 评论 / 搜索 / 收藏 / 管理 / 分享。
+      // 固定栏只放 2 个动作 —— 评论 + 更多▾(搜索本页/编辑/删除/分享)。
       appBar: AppBar(actions: _buildActions()),
       // 双列判据用**窗口逻辑尺寸**(MediaQuery.sizeOf), 不是 body 的实测宽:
       // 壳层 ContentWidthLimit 把 body 限到 840, 拿它比 900 永远为假。
@@ -837,8 +879,8 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     );
   }
 
-  /// AppBar(内嵌形态里是顶部动作行)的常驻搜索按钮: 筛选条滚出视野后也能一步回到
-  /// 筛选框 —— 先把筛选条滚进视野, 再聚焦弹键盘。
+  /// 更多▾ 里的「搜索本页」: 筛选条滚出视野后也能一步回到筛选框 —— 先把筛选条
+  /// 滚进视野, 再聚焦弹键盘。
   Future<void> _focusFilter() async {
     final toolbarContext = _toolbarKey.currentContext;
     if (toolbarContext != null) {
@@ -885,7 +927,12 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     return (icon: icon, tooltip: trArgs('查看评论({0})', <Object?>[count]));
   }
 
-  /// AppBar 动作(内嵌形态里挪到顶部一行): 评论 / 搜索 / 收藏 / 管理 / 分享。
+  /// AppBar 动作(内嵌形态里挪到顶部一行): **只留 2 个** —— 评论 + 更多▾。
+  ///
+  /// 2026-12-09 收敛(审计 c-ia P1): 之前是 5 个图标平铺(评论/搜索/收藏/管理/分享),
+  /// 300dp 屏只剩 4dp 余量、且把"播放全部"这个核心动作完全挤没了。现在:
+  ///   · 收藏、移出曲目 = 主行动区([_buildActionRow])的按钮, 语义更直白;
+  ///   · 搜索本页 / 编辑歌单信息 / 删除歌单 / 分享 = 更多▾ 里的具名项(≤2 次点击)。
   List<Widget> _buildActions() {
     final comments = _commentsEntry();
     return [
@@ -894,48 +941,56 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
         icon: comments.icon,
         onPressed: _scrollToComments,
       ),
-      IconButton(
-        tooltip: tr('搜索本页'),
-        icon: const Icon(Icons.search),
-        onPressed: _focusFilter,
-      ),
-      // "我喜欢的音乐"不提供收藏按钮; 详情没拉到时也不知道收藏状态
-      if (!widget.special && widget.loggedIn && _detail != null)
-        IconButton(
-          tooltip: _subscribed ? tr('取消收藏') : tr('收藏歌单'),
-          icon: Icon(_subscribed ? Icons.favorite : Icons.favorite_border),
-          onPressed: _subBusy ? null : _toggleSubscribe,
-        ),
-      // 自己的歌单才能管理(改名/移出曲目/删除)
-      if (_canEdit)
-        PopupMenuButton<String>(
-          tooltip: tr('歌单管理'),
-          icon: const Icon(Icons.more_vert),
-          onSelected: (value) {
-            switch (value) {
-              case 'edit':
-                _showEditSheet();
-              case 'remove':
-                setState(() => _editingTracks = !_editingTracks);
-              case 'delete':
-                _confirmDelete();
-            }
-          },
-          itemBuilder: (_) => [
+      PopupMenuButton<String>(
+        tooltip: tr('更多'),
+        icon: const Icon(Icons.more_vert),
+        onSelected: (value) {
+          switch (value) {
+            case 'search':
+              _focusFilter();
+            case 'edit':
+              _showEditSheet();
+            case 'delete':
+              _confirmDelete();
+            case 'share':
+              _showShareSheet();
+          }
+        },
+        itemBuilder: (_) => [
+          PopupMenuItem(value: 'search', child: Text(tr('搜索本页'))),
+          // 自己的歌单才能改名/删除(移出曲目在主行动区, 不在这里)
+          if (_canEdit) ...[
             PopupMenuItem(value: 'edit', child: Text(tr('编辑歌单信息'))),
-            PopupMenuItem(
-              value: 'remove',
-              child: Text(_editingTracks ? tr('结束移出曲目') : tr('移出曲目')),
-            ),
             PopupMenuItem(value: 'delete', child: Text(tr('删除歌单'))),
           ],
-        ),
-      IconButton(
-        tooltip: tr('分享'),
-        icon: const Icon(Icons.share_outlined),
-        onPressed: _showShareSheet,
+          PopupMenuItem(value: 'share', child: Text(tr('分享'))),
+        ],
       ),
     ];
+  }
+
+  /// 主行动区(头部卡片下沿): 播放全部 / 随机播放 / 收藏 / 移出曲目。
+  ///
+  /// 收藏在这里而不是 AppBar: 同一语义只留一份入口(审计 c-ia §2 的"订阅统一形态"
+  /// 在专辑页是 AppBar 图标, 本页由头部下沿承担; 不再两份)。
+  Widget _buildActionRow() {
+    final canPlay = _display.isNotEmpty;
+    return PlaylistActionRow(
+      onPlayAll: canPlay ? _playAll : null,
+      onShuffle: canPlay ? _shufflePlay : null,
+      onToggleSubscribe: _toggleSubscribe,
+      // "我喜欢的音乐"不提供收藏; 未登录/详情没拉到时也不知道收藏状态
+      subscribeLabel: (!widget.special && widget.loggedIn && _detail != null)
+          ? tr('收藏歌单')
+          : null,
+      subscribed: _subscribed,
+      subscribeBusy: _subBusy,
+      // 自己的歌单才能进入"点行 = 移出"的模式(入口显式化, 不再藏在菜单第二项)
+      onManage: _canEdit
+          ? () => setState(() => _editingTracks = !_editingTracks)
+          : null,
+      managing: _editingTracks,
+    );
   }
 
   /// 单列 body(窄/中档): 与双列改造前**逐像素一致** —— 同一棵 sliver 树、同一顺序,
@@ -945,6 +1000,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
       controller: _scroll,
       slivers: [
         _buildHeaderCard(),
+        SliverToBoxAdapter(child: _buildActionRow()),
         if (_editingTracks) SliverToBoxAdapter(child: _editingBanner()),
         SliverToBoxAdapter(child: _buildToolbar()),
         if (_hiddenCount > 0) SliverToBoxAdapter(child: _buildHiddenNote()),
@@ -979,7 +1035,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     final info = ListView(
       key: const Key('playlist-detail-info-column'),
       padding: EdgeInsets.zero,
-      children: [_buildHeaderContent()],
+      children: [_buildHeaderContent(), _buildActionRow()],
     );
     final songs = _withPaging(
       CustomScrollView(

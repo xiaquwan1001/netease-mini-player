@@ -20,7 +20,7 @@ import 'package:minincm/src/artist_sections.dart';
 import 'package:minincm/src/cover_quality_sheet.dart';
 import 'package:minincm/src/cover_art.dart';
 import 'package:minincm/src/detail/playlist_detail_parts.dart'
-    show PlaylistFilterBar;
+    show PlaylistActionRow, PlaylistFilterBar;
 import 'package:minincm/src/digital_album_page.dart';
 import 'package:minincm/src/discover.dart';
 import 'package:minincm/src/list_order.dart' show ListOrder;
@@ -920,10 +920,11 @@ void main() {
   // ─────────────────────────────────────────────────────────────────────
   // ──────────────────────────────────────────────────────────────────────
   // 审查 P1-5(2026-11-28): 专辑详情头卡。固定 120 封面在 300dp 上只给正文留 152dp,
-  // 收藏行(图标+「收藏专辑」+行内 spinner)是定宽 Row ⇒ 大字号必横向溢出。现在封面
-  // 边长 = (宽×0.32).clamp(96,120), 收藏行换 Wrap、spinner 叠图标位不额外占宽。
+  // 再挂一个定宽收藏行 ⇒ 大字号必横向溢出。封面边长 = (宽×0.32).clamp(96,120)。
+  // 2026-12-09(审计 c-ia P4): 收藏从头部文字按钮挪到 AppBar 图标位(spinner 叠在
+  // 图标上, 不额外占宽), 头部只剩封面/艺人/计数/简介。
   // ──────────────────────────────────────────────────────────────────────
-  testWidgets('专辑头卡(封面/收藏行): 9 组合无溢出, 收藏在飞也算', (tester) async {
+  testWidgets('专辑头卡(封面/AppBar 收藏): 9 组合无溢出, 收藏在飞也算', (tester) async {
     final album = rust.AlbumDetailDto(
       id: BigInt.from(9),
       name: _longAlbum,
@@ -951,7 +952,7 @@ void main() {
           scale: scale,
           height: 800,
           after: () async {
-            await tester.tap(find.text('收藏专辑'));
+            await tester.tap(find.byTooltip('收藏专辑'));
             // 不 pumpAndSettle: 让 spinner 留在树里
             await tester.pump();
             await tester.pump(const Duration(milliseconds: 80));
@@ -964,6 +965,16 @@ void main() {
         );
         expectNoOverflow(errors, tag);
 
+        // AppBar 只有 收藏 + 更多▾(审计 c-ia P4: 动作图标 ≤2; 本用例是根路由, 无返回键)
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.byType(IconButton),
+          ),
+          findsNWidgets(2),
+          reason: tag,
+        );
+
         // 封面边长跟着宽走(审查 P1-5): 300→96、420→120
         final cover = tester.getRect(find.byType(CoverArt).first);
         expect(
@@ -971,9 +982,6 @@ void main() {
           closeTo((width * 0.32).clamp(96.0, 120.0), 0.5),
           reason: tag,
         );
-        // 收藏行不出列宽(不压封面、不出屏)
-        final button = tester.getRect(find.text('收藏专辑'));
-        expect(button.right, lessThanOrEqualTo(width - 16), reason: tag);
 
         gate.complete(true);
         // 不 pumpAndSettle: 曲目行的 MarqueeText 是常驻动画(本文件其它用例同理),
@@ -1045,6 +1053,41 @@ void main() {
       final field = tester.getRect(find.byType(TextField));
       expect(field.width, greaterThan(100), reason: '$tag 筛选框仍要有可输入宽度');
       expect(order.left, greaterThan(field.right), reason: '$tag 排序键在筛选框右侧');
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  // 2026-12-09 审计 c-ia P1/P3: 主行动区 = 播放全部 / 随机播放 / 收藏 / 移出曲目
+  // 四个带文字的按钮。算术: 300dp 减左右 kPagePadding 12×2 = 276dp, 1.625 号字下
+  // 「播放全部」≈ 4×14×1.625 + 图标 18 + 内边距 ≈ 127dp, 两个就已经 262 + 8 间距 >
+  // 276 ⇒ **必须挂行**, 所以这里锁的是"换行而不是横向溢出"。
+  testWidgets('A11 主行动区(四键): 300dp 两档字号换行不溢出', (tester) async {
+    for (final scale in const [1.25, 1.625]) {
+      final tag = _tag('PlaylistActionRow', 300, scale);
+      final errors = await pumpAudited(
+        tester,
+        Align(
+          alignment: Alignment.topLeft,
+          child: PlaylistActionRow(
+            onPlayAll: () {},
+            onShuffle: () {},
+            onToggleSubscribe: () {},
+            subscribeLabel: '收藏歌单',
+            onManage: () {},
+          ),
+        ),
+        width: 300,
+        scale: scale,
+      );
+      expectNoOverflow(errors, tag);
+
+      // 四个动作都在, 且一个都不出屏(换行是把整颗按钮挪到下一行)
+      for (final label in const ['播放全部', '随机播放', '收藏歌单', '移出曲目']) {
+        expect(find.text(label), findsOneWidget, reason: '$tag 缺「$label」');
+        final rect = tester.getRect(find.text(label));
+        expect(rect.left, greaterThanOrEqualTo(0), reason: '$tag「$label」左出屏');
+        expect(rect.right, lessThanOrEqualTo(300), reason: '$tag「$label」右出屏');
+      }
       await tester.pumpWidget(const SizedBox.shrink());
     }
   });

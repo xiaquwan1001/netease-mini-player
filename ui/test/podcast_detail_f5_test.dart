@@ -2,7 +2,8 @@
 //   · F5-F3: AppBar 不再显示电台名(名称只在头部卡片里);
 //   · F5-F2: AppBar 评论入口把末尾的内联评论区滚进视野;
 //   · F5-F4: 头部「主播」有 uid 时可点进他人主页, djId=0 时不可点;
-//   · F5-收藏: 顶部 icon 从「听众」换成「收藏」, 调 setPodcastSubscribed 后按返回值切换。
+//   · F5-收藏: 收藏入口从 AppBar icon 挪到主行动区的按钮(2026-12-09 审计 c-ia P1),
+//     调 setPodcastSubscribed 后按返回值切换文案(收藏播客 ⇄ 取消收藏)。
 //
 // 口径见 lib/src/detail/podcast_detail_page.dart 的 _toggleSubscribe / _DjLine /
 // _scrollToComments; 「听众」入口挪到头部卡片的「N 人收藏」。
@@ -261,30 +262,38 @@ void main() {
     expect(rect.bottom, lessThanOrEqualTo(800));
   });
 
-  testWidgets('顶部收藏按钮: 调 FFI 后按返回值切换, 收藏数 +1', (tester) async {
+  testWidgets('主行动区收藏按钮: 调 FFI 后按返回值切换, 收藏数 +1', (tester) async {
     await _pumpPage(tester, const Size(360, 800));
 
     // 初始未收藏(详情通道说 subed=false)
-    expect(find.byTooltip('收藏播客'), findsOneWidget);
-    expect(find.byTooltip('取消收藏'), findsNothing);
+    expect(find.text('收藏播客'), findsOneWidget);
+    expect(find.text('取消收藏'), findsNothing);
     expect(find.text('1234 人收藏'), findsOneWidget);
+    // AppBar 上不再留第二份收藏入口
+    expect(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byIcon(Icons.favorite_border),
+      ),
+      findsNothing,
+    );
 
-    await tester.tap(find.byTooltip('收藏播客'));
+    await tester.tap(find.text('收藏播客'));
     await tester.pumpAndSettle();
 
     expect(_subCalls, <(BigInt, bool)>[(BigInt.from(42666), true)]);
-    expect(find.byTooltip('取消收藏'), findsOneWidget);
+    expect(find.text('取消收藏'), findsOneWidget);
     expect(find.text('1235 人收藏'), findsOneWidget);
   });
 
   testWidgets('未登录: 点收藏只提示, 不发请求也不改状态', (tester) async {
     await _pumpPage(tester, const Size(360, 800), loggedIn: false);
 
-    await tester.tap(find.byTooltip('收藏播客'));
+    await tester.tap(find.text('收藏播客'));
     await tester.pumpAndSettle();
 
     expect(_subCalls, isEmpty, reason: '未登录不该打远端');
-    expect(find.byTooltip('收藏播客'), findsOneWidget);
+    expect(find.text('收藏播客'), findsOneWidget);
   });
 
   testWidgets('头部「主播」可点进他人主页', (tester) async {

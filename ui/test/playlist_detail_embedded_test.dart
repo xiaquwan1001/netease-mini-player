@@ -3,7 +3,8 @@
 // 口径(见 lib/src/detail/playlist_detail_page.dart 的 build):
 //   · 右栏只有 420 宽 ⇒ 没有 AppBar、没有返回箭头(否则是"返回箭头退整页"的错语义),
 //     双列判据让位(按窗口 1280 会切出 300+12+528 ⇒ 竖溢), 永远单列;
-//   · 内容/滚动/四态/动作(收藏·管理·分享)一个不少 —— 只是位置从 AppBar 挪到顶部一行;
+//   · 内容/滚动/四态/动作一个不少: AppBar 的 2 个动作(评论/更多▾)挪到顶部一行,
+//     播放全部/随机/收藏/移出曲目在主行动区(与整页形态完全一致);
 //   · push 出来的整页形态(窄/中档, 以及"从压上来的页里点详情")**零变化**。
 import 'dart:async';
 
@@ -189,9 +190,13 @@ void main() {
     expect(find.text('创建者: 云音乐编辑部'), findsOneWidget);
     expect(find.text('华语热歌1'), findsOneWidget);
     expect(find.text('筛选本页曲目'), findsOneWidget);
-    // 动作一个不少(从 AppBar 挪到顶部一行)
-    expect(find.byTooltip('分享'), findsOneWidget);
-    expect(find.byTooltip('取消收藏'), findsOneWidget);
+    // 动作一个不少: 顶部一行 = 评论 + 更多▾(整页形态的 AppBar 内容)
+    expect(find.byTooltip('查看评论(88)'), findsOneWidget);
+    expect(find.byTooltip('更多'), findsOneWidget);
+    // 主行动区(头部卡片下沿): 播放全部 / 随机 / 收藏(假数据已收藏 ⇒ 取消收藏)
+    expect(find.text('播放全部'), findsOneWidget);
+    expect(find.text('随机播放'), findsOneWidget);
+    expect(find.text('取消收藏'), findsOneWidget);
     // 滚动容器仍只有曲目那一个 CustomScrollView; 双列分支让位(右栏 420 宽)
     expect(find.byType(CustomScrollView), findsOneWidget);
     expect(find.byKey(_infoColumn), findsNothing, reason: '内嵌形态永远单列');

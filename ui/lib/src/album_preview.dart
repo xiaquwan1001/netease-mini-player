@@ -13,6 +13,7 @@ import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
 import 'song_actions.dart';
 import 'song_tile.dart' show SongRow, SongRowLayout, SongRowSubtitle;
+import 'detail/detail_shared.dart' show showResourceShareSheet;
 import 'state_views.dart';
 import 'toast.dart' show showToast;
 import 'i18n/i18n.dart';
@@ -141,6 +142,17 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
     }
   }
 
+  /// 分享专辑: 与歌单/播客同一个资源分享面板(分享到动态 / 复制链接)
+  void _showShareSheet() {
+    showResourceShareSheet(
+      context,
+      kind: 'album',
+      resourceId: widget.albumId,
+      message: _album?.name ?? widget.albumName ?? tr('专辑'),
+      link: 'https://music.163.com/#/album?id=${widget.albumId}',
+    );
+  }
+
   /// 多艺人分隔符: "A / B"、"A、B"、"A & B" 都拆开
   List<String> _artistNames(rust.AlbumDetailDto album) => album.artist
       .split(RegExp(r'\s*(?:/|、|,|，|&|＆)\s*'))
@@ -219,9 +231,40 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
   Widget build(BuildContext context) {
     final name = _album?.name ?? widget.albumName ?? tr('专辑');
     return Scaffold(
-      // 全页骨架对齐歌单详情: AppBar 自带返回键, 破坏性/长内容不再挤在 Dialog 圈里
+      // 全页骨架对齐歌单详情: AppBar 自带返回键, 破坏性/长内容不再挤在 Dialog 圈里。
+      // 动作(2026-12-09 审计 c-ia P4): [收藏] [更多▾(分享)] —— 与歌单/播客详情
+      // 的"订阅在图标位"统一形态; 头部卡片里那枚文字收藏按钮同时下线(不留两份)。
       appBar: AppBar(
         title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          if (widget.albumId > BigInt.zero)
+            IconButton(
+              tooltip: _subscribed ? tr('取消收藏') : tr('收藏专辑'),
+              // 收藏在飞: spinner 叠在图标位, 不额外占宽(与 cloud_page 上传按钮同做法)
+              icon: _subBusy
+                  ? const SizedBox(
+                      // token-ok: 行内 spinner 的方形尺寸, 与图标同档 18
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(
+                      _subscribed ? Icons.favorite : Icons.favorite_border,
+                      color: _subscribed
+                          ? Theme.of(context).colorScheme.primary
+                          : null,
+                    ),
+              onPressed: _subBusy ? null : _toggleSubscribe,
+            ),
+          PopupMenuButton<String>(
+            tooltip: tr('更多'),
+            icon: const Icon(Icons.more_vert),
+            onSelected: (_) => _showShareSheet(),
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'share', child: Text(tr('分享'))),
+            ],
+          ),
+        ],
       ),
       body: _buildBody(context),
     );
@@ -310,43 +353,6 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
-                    if (widget.albumId > BigInt.zero)
-                      // 收藏行: 窄屏 + 大字号下「图标+收藏专辑」本身就接近列宽,
-                      // 同行再挂一个行内 spinner 必把 Row 顶溢出(审查 P1-5)。
-                      // 两条一起收: 行换成 Wrap(将来加按钮也不会挤成溢出),
-                      // spinner 叠在图标位不额外占宽(照 cloud_page 上传按钮的做法)。
-                      Wrap(
-                        spacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          TextButton.icon(
-                            onPressed: _subBusy ? null : _toggleSubscribe,
-                            icon: _subBusy
-                                ? const SizedBox(
-                                    // token-ok: 行内 spinner 的方形尺寸, 与图标同档 18
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : Icon(
-                                    _subscribed
-                                        ? Icons.favorite
-                                        : Icons.favorite_border,
-                                    size: 18,
-                                    color: _subscribed
-                                        ? Theme.of(context).colorScheme.primary
-                                        : null,
-                                  ),
-                            label: Text(
-                              _subscribed ? tr('已收藏') : tr('收藏专辑'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
                   ],
                 ),
               ),

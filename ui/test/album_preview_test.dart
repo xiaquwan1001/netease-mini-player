@@ -60,7 +60,7 @@ void main() {
     expect(playedIndex, 1);
   });
 
-  testWidgets('专辑预览: 收藏按钮切换收藏/取消', (tester) async {
+  testWidgets('专辑预览: AppBar 收藏图标切换收藏/取消', (tester) async {
     final calls = <String>[];
     await tester.pumpWidget(
       host(() {
@@ -79,16 +79,18 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
-    expect(find.text('收藏专辑'), findsOneWidget);
-    await tester.tap(find.text('收藏专辑'));
+    // 收藏在 AppBar 图标位(审计 c-ia P4: 与歌单/播客同一形态), 头部文字按钮已下线
+    expect(find.text('收藏专辑'), findsNothing, reason: '头部不再有文字收藏按钮');
+    expect(find.byTooltip('收藏专辑'), findsOneWidget);
+    await tester.tap(find.byTooltip('收藏专辑'));
     await tester.pumpAndSettle();
     expect(calls, ['9:true']);
-    expect(find.text('已收藏'), findsOneWidget);
+    expect(find.byTooltip('取消收藏'), findsOneWidget);
 
-    await tester.tap(find.text('已收藏'));
+    await tester.tap(find.byTooltip('取消收藏'));
     await tester.pumpAndSettle();
     expect(calls, ['9:true', '9:false']);
-    expect(find.text('收藏专辑'), findsOneWidget);
+    expect(find.byTooltip('收藏专辑'), findsOneWidget);
   });
 
   testWidgets('专辑预览: albumId 为 0 时只显示封面标题(无网络请求)', (tester) async {

@@ -274,8 +274,11 @@ void main() {
     expect(find.text('硬地电台'), findsOneWidget);
     expect(find.text('第 1 期 · 独立音乐现场'), findsOneWidget);
     expect(find.text('筛选节目'), findsOneWidget);
-    expect(find.byTooltip('分享'), findsOneWidget);
-    expect(find.byTooltip('收藏播客'), findsOneWidget);
+    // 顶部一行 = 评论 + 更多▾; 主行动区 = 播放全部 / 随机播放 / 收藏播客
+    expect(find.byTooltip('查看评论'), findsOneWidget);
+    expect(find.byTooltip('更多'), findsOneWidget);
+    expect(find.text('播放全部'), findsOneWidget);
+    expect(find.text('收藏播客'), findsOneWidget);
     // 单列滚动区落在右栏之内
     final pane = tester.getRect(find.byType(DetailPaneSurface));
     expect(pane.width, kDetailPaneWidth);

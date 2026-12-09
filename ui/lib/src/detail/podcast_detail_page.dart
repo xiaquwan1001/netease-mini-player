@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show Random;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -27,6 +28,7 @@ import '../toast.dart' show showToast, showUndoToast;
 import '../user/user_page.dart' show showUserPage;
 import '../detail_pane.dart' show openDetail;
 import 'detail_shared.dart' show DetailSkeletonList, showResourceShareSheet;
+import 'playlist_detail_parts.dart' show PlaylistActionRow;
 import 'podcast_program_row.dart' show PodcastProgramRow;
 import '../i18n/i18n.dart';
 
@@ -97,7 +99,7 @@ class _PodcastDetailPage extends StatefulWidget {
 class _PodcastDetailPageState extends State<_PodcastDetailPage> {
   final TextEditingController _filterController = TextEditingController();
 
-  /// 筛选框焦点: AppBar 常驻搜索按钮请求它(筛选条已滚出视野时先滚回来)
+  /// 筛选框焦点: 更多▾ 里的「搜索本页」请求它(筛选条已滚出视野时先滚回来)
   final FocusNode _filterFocus = FocusNode();
 
   /// 筛选条位置(AppBar 搜索按钮用 ensureVisible 把它滚进视野)
@@ -380,8 +382,8 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
     );
   }
 
-  /// AppBar 常驻搜索按钮: 把筛选条滚进视野后聚焦弹键盘(节目列表滚下去时也能一步
-  /// 回到筛选框)。
+  /// 更多▾ 里的「搜索本页」: 把筛选条滚进视野后聚焦弹键盘(节目列表滚下去时也能
+  /// 一步回到筛选框)。
   Future<void> _focusFilter() async {
     final toolbarContext = _toolbarKey.currentContext;
     if (toolbarContext != null) {
@@ -412,15 +414,47 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
     );
   }
 
+  /// 展示列表里的可播曲目(节目播放的就是它对应的曲目, 没有音频本体的节目
+  /// 已经在 [_playable] 里被过滤掉)。行序 = 队列序, 三种起播入口同源。
+  List<rust.SongDto> _songsOf(List<rust.PodcastProgramDto> display) => [
+    for (final p in display)
+      if (p.song != null) p.song!,
+  ];
+
+  /// 播放全部: 从第一期的曲目起播整份展示列表; 续页闭包只在未筛选时注册
+  /// (筛选态队列只是子集, 与 [_playProgram] 同口径)。
+  void _playAll() {
+    final songs = _songsOf(_display);
+    if (songs.isEmpty) return;
+    PlaybackBridge.instance.playSongs(
+      songs,
+      0,
+      loadMore: _filter.trim().isEmpty ? _loadMoreQueueSongs : null,
+    );
+  }
+
+  /// 随机播放: 只随机**已加载**的展示列表, 结果是同一批曲目的一个排列。
+  /// 不注册续页闭包(续页按原序追加, 与"随机"矛盾); toast 说明口径。
+  void _shufflePlay() {
+    final songs = List<rust.SongDto>.of(_songsOf(_display));
+    if (songs.isEmpty) return;
+    final rnd = Random();
+    for (var i = songs.length - 1; i > 0; i--) {
+      final j = rnd.nextInt(i + 1);
+      final tmp = songs[i];
+      songs[i] = songs[j];
+      songs[j] = tmp;
+    }
+    PlaybackBridge.instance.playSongs(songs, 0);
+    _toast(trArgs('仅随机已加载的 {0} 首', <Object?>[songs.length]));
+  }
+
   /// display 已经过滤掉 song 为空的节目, 行序即可播队列序; index 与 list 同源。
   void _playProgram(int index) {
     final display = _display;
     if (index < 0 || index >= display.length) return;
     final p = display[index];
-    final songs = [
-      for (final item in display)
-        if (item.song != null) item.song!,
-    ];
+    final songs = _songsOf(display);
     if (songs.isEmpty || p.song == null) return;
     final songIndex = songs.indexWhere((s) => s.id == p.song!.id);
     PlaybackBridge.instance.playSongs(
@@ -468,36 +502,46 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
     );
   }
 
-  /// AppBar(内嵌形态里是顶部动作行)的动作: 评论 / 搜索本页 / 收藏 / 分享。
+  /// AppBar(内嵌形态里是顶部动作行)的动作: **只留 2 个** —— 评论 + 更多▾。
   ///
-  /// 电台名只在头部卡片里(用户反馈 F5-F3: 固定栏里的长名挤成两个字); 固定栏只放动作。
+  /// 2026-12-09 收敛(审计 c-ia P1): 之前是 4 个图标平铺(评论/搜索/收藏/分享)且
+  /// 完全没有"播放全部"。现在收藏进主行动区, 搜索本页/分享进更多▾ 的具名项。
+  /// 电台名只在头部卡片里(用户反馈 F5-F3: 固定栏里的长名挤成两个字)。
   List<Widget> _buildActions() => [
     IconButton(
       tooltip: tr('查看评论'),
       icon: const Icon(Icons.mode_comment_outlined),
       onPressed: _scrollToComments,
     ),
-    IconButton(
-      tooltip: tr('搜索本页'),
-      icon: const Icon(Icons.search),
-      onPressed: _focusFilter,
-    ),
-    // 用户反馈 F5: 顶部那个「听众」icon 换成「收藏」; 听众入口挪进头部卡片的
-    // 「N 人收藏」(同一个集合, 可点看列表)。
-    IconButton(
-      tooltip: (_subed ?? false) ? tr('取消收藏') : tr('收藏播客'),
-      icon: Icon(
-        (_subed ?? false) ? Icons.favorite : Icons.favorite_border,
-        color: (_subed ?? false) ? Theme.of(context).colorScheme.primary : null,
-      ),
-      onPressed: _subBusy ? null : _toggleSubscribe,
-    ),
-    IconButton(
-      tooltip: tr('分享'),
-      icon: const Icon(Icons.share_outlined),
-      onPressed: _showShareSheet,
+    PopupMenuButton<String>(
+      tooltip: tr('更多'),
+      icon: const Icon(Icons.more_vert),
+      onSelected: (value) {
+        switch (value) {
+          case 'search':
+            _focusFilter();
+          case 'share':
+            _showShareSheet();
+        }
+      },
+      itemBuilder: (_) => [
+        PopupMenuItem(value: 'search', child: Text(tr('搜索本页'))),
+        PopupMenuItem(value: 'share', child: Text(tr('分享'))),
+      ],
     ),
   ];
+
+  /// 主行动区(头部卡片下沿): 播放全部 / 随机播放 / 收藏。
+  ///
+  /// 听众入口仍在头部卡片的「N 人收藏」(用户反馈 F5: 不要两个 icon 堆在 AppBar 上)。
+  Widget _buildActionRow() => PlaylistActionRow(
+    onPlayAll: _songsOf(_display).isEmpty ? null : _playAll,
+    onShuffle: _songsOf(_display).isEmpty ? null : _shufflePlay,
+    onToggleSubscribe: _toggleSubscribe,
+    subscribeLabel: tr('收藏播客'),
+    subscribed: _subed ?? false,
+    subscribeBusy: _subBusy,
+  );
 
   /// 单列 body(窄/中档): 与双列改造前**逐像素一致** —— 同一棵 sliver 树、同一顺序。
   Widget _buildSingleColumnBody(rust.PodcastRadio radio) => _withPaging(
@@ -505,6 +549,7 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
       controller: _scroll,
       slivers: [
         SliverToBoxAdapter(child: _buildHeaderCard(radio)),
+        SliverToBoxAdapter(child: _buildActionRow()),
         SliverToBoxAdapter(child: _buildToolbar()),
         _buildPrograms(_display),
         _buildProgramsFooter(),
@@ -527,7 +572,7 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
     final info = ListView(
       key: const Key('podcast-detail-info-column'),
       padding: EdgeInsets.zero,
-      children: [_buildHeaderCard(radio)],
+      children: [_buildHeaderCard(radio), _buildActionRow()],
     );
     final programs = _withPaging(
       CustomScrollView(

@@ -135,6 +135,83 @@ class PlaylistHeaderCard extends StatelessWidget {
   }
 }
 
+/// 页面主行动区(歌单/播客详情头部卡片的下沿): 播放全部 / 随机播放 / 收藏
+/// (本人歌单再加「移出曲目」)。
+///
+/// 用 [Wrap] 而不是 Row: 300dp + 1.625 号字下, 两个带文字的按钮就已经放不进
+/// 一行(算术见 narrow_width_audit_test 的 A11 用例), 换行比横向溢出好;
+/// 按钮顺序不变, 宽度够时仍是一行。
+///
+/// 语义口径:
+///   · 播放全部 = 当前**展示**列表(`_display`:排序/筛选之后)从第一首起播, 与行点击同源;
+///   · 随机播放 = 同一批已加载曲目的一个排列(未加载的页不在本地, 无从随机);
+///   · 收藏 = 歌单/播客的订阅(与行内红心不是一件事), reused 各页既有实现。
+class PlaylistActionRow extends StatelessWidget {
+  const PlaylistActionRow({
+    super.key,
+    required this.onPlayAll,
+    required this.onShuffle,
+    this.onToggleSubscribe,
+    this.subscribeLabel,
+    this.subscribed = false,
+    this.subscribeBusy = false,
+    this.onManage,
+    this.managing = false,
+  });
+
+  /// null = 不可播(列表还没落地/为空), 按钮禁用而不是消失(位置稳定)
+  final VoidCallback? onPlayAll;
+  final VoidCallback? onShuffle;
+
+  /// 收藏/取消收藏; null = 这一页不提供收藏(未登录 / 我喜欢的音乐 / 详情未落地)
+  final VoidCallback? onToggleSubscribe;
+
+  /// 未收藏时的收藏文案(「收藏歌单」/「收藏播客」); null = 不显示收藏按钮
+  final String? subscribeLabel;
+  final bool subscribed;
+  final bool subscribeBusy;
+
+  /// 「移出曲目」模式的入口(本人歌单才有); null = 不显示
+  final VoidCallback? onManage;
+  final bool managing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(kPagePadding, 8, kPagePadding, 0),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          FilledButton.tonalIcon(
+            onPressed: onPlayAll,
+            icon: const Icon(Icons.play_arrow),
+            label: Text(tr('播放全部')),
+          ),
+          OutlinedButton.icon(
+            onPressed: onShuffle,
+            icon: const Icon(Icons.shuffle),
+            label: Text(tr('随机播放')),
+          ),
+          if (subscribeLabel != null)
+            OutlinedButton.icon(
+              onPressed: subscribeBusy ? null : onToggleSubscribe,
+              icon: Icon(subscribed ? Icons.favorite : Icons.favorite_border),
+              label: Text(subscribed ? tr('取消收藏') : subscribeLabel!),
+            ),
+          if (onManage != null)
+            TextButton.icon(
+              onPressed: onManage,
+              icon: const Icon(Icons.remove_circle_outline),
+              label: Text(managing ? tr('结束移出曲目') : tr('移出曲目')),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// 页面级筛选条: 本地过滤 + 正序/倒序切换 + "定位正在播放"
 class PlaylistFilterBar extends StatelessWidget {
   const PlaylistFilterBar({

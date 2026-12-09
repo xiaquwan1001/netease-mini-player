@@ -1,15 +1,18 @@
-// 播客(电台)详情页的「常驻搜索」入口(2026-11-22 用户反馈第 2 条)。
+// 播客(电台)详情页的动作布局(2026-11-22 常驻搜索 → 2026-12-09 审计 c-ia P1 收敛)。
 //
-// 口径见 lib/src/detail/podcast_detail_page.dart 的 AppBar actions / _focusFilter:
-//   · AppBar 首个动作是 Icons.search(tooltip「搜索本页」);
-//   · 节目列表滚到中段后按钮仍在;
-//   · 点它把筛选条滚进视野并让筛选框获得焦点(单列与双列右栏都生效)。
+// 口径见 lib/src/detail/podcast_detail_page.dart 的 _buildActions / _buildActionRow:
+//   · AppBar 只留 2 个: 评论 + 更多▾(搜索本页 / 分享);
+//   · 主行动区(头部卡片下沿): 播放全部 / 随机播放 / 收藏播客;
+//   · 「搜索本页」仍把筛选条滚进视野并让筛选框获得焦点(单列与双列右栏都生效)。
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/detail/podcast_detail_page.dart';
 import 'package:minincm/src/layout.dart' show ContentWidthLimit;
+import 'package:minincm/src/playback_bridge.dart';
+import 'package:minincm/src/podcast.dart' show ProgramDetailSheet;
+import 'package:minincm/src/song_actions.dart' show SongActionSource;
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/rust/frb_generated.dart' show RustLib, RustLibApi;
 
@@ -62,6 +65,22 @@ class _FakeRustApi implements RustLibApi {
         ? const <rust.PodcastProgramDto>[]
         : ordered.sublist(offset, end);
   }
+
+  /// 单集详情弹层会自己再拉一次(ProgramDetailSheet → podcast_program)
+  @override
+  Future<rust.PodcastProgramDto> crateApiPodcastPodcastProgram({
+    required BigInt programId,
+  }) async => rust.PodcastProgramDto(
+    id: programId,
+    name: '第 1 期 · 独立音乐现场',
+    coverUrl: null,
+    durationMs: BigInt.from(1800000),
+    djName: '主播小林',
+    radioId: BigInt.from(42666),
+    radioName: '硬地电台',
+    description: '本期聊独立音乐。',
+    song: fakeSong(id: 701, name: '第 1 期 · 独立音乐现场'),
+  );
 
   @override
   Future<rust.CommentPage> crateApiDetailComments({
@@ -132,35 +151,56 @@ Future<void> _pumpPage(WidgetTester tester, Size size) async {
   }
 }
 
+/// 打开 AppBar 的更多▾(搜索本页 / 分享 都在里面)
+Future<void> _openMore(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('更多'));
+  await tester.pumpAndSettle();
+}
+
 /// 筛选框当前是否拿到了焦点(焦点在 TextField 自己的 FocusNode 上)
 bool _filterFocused(WidgetTester tester) {
   final field = tester.widget<TextField>(find.byType(TextField));
   return field.focusNode?.hasFocus ?? false;
 }
 
+/// 起播探针: 截获页面内的 PlaybackBridge.playSongs
+class _Played {
+  List<rust.SongDto>? songs;
+  int? index;
+  LoadMoreSongs? loadMore;
+}
+
 void main() {
   setUpAll(() => RustLib.initMock(api: _FakeRustApi()));
 
-  testWidgets('单列: AppBar 有常驻搜索按钮, 滚到节目中段后仍在', (tester) async {
+  setUp(PlaybackBridge.instance.resetDebugOverride);
+
+  testWidgets('AppBar 只有 评论 + 更多 两个图标, 滚到节目中段后仍在', (tester) async {
     await _pumpPage(tester, const Size(360, 800));
 
     expect(
       find.descendant(
         of: find.byType(AppBar),
-        matching: find.byTooltip('搜索本页'),
+        matching: find.byType(IconButton),
       ),
-      findsOneWidget,
+      findsNWidgets(3),
+      reason: 'AppBar 只有 返回键 + 评论 + 更多(改前是 返回键 + 4 个动作)',
     );
 
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
     await tester.pumpAndSettle();
     expect(
-      find.descendant(
-        of: find.byType(AppBar),
-        matching: find.byTooltip('搜索本页'),
-      ),
+      find.descendant(of: find.byType(AppBar), matching: find.byTooltip('更多')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('更多▾ 里有 搜索本页 与 分享', (tester) async {
+    await _pumpPage(tester, const Size(360, 800));
+    await _openMore(tester);
+
+    expect(find.text('搜索本页'), findsOneWidget);
+    expect(find.text('分享'), findsOneWidget);
   });
 
   testWidgets('单列: 点搜索按钮把筛选条滚回来并让筛选框获得焦点', (tester) async {
@@ -171,7 +211,8 @@ void main() {
     // 筛选条已经滚出视野(sliver 不再构建它) —— 这正是需要常驻搜索按钮的场景
     expect(find.byType(TextField), findsNothing);
 
-    await tester.tap(find.byTooltip('搜索本页'));
+    await _openMore(tester);
+    await tester.tap(find.text('搜索本页'));
     await tester.pumpAndSettle();
 
     expect(find.byType(TextField), findsOneWidget);
@@ -191,9 +232,128 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsNothing, reason: '右栏筛选条已滚出视野');
 
-    await tester.tap(find.byTooltip('搜索本页'));
+    await _openMore(tester);
+    await tester.tap(find.text('搜索本页'));
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsOneWidget);
     expect(_filterFocused(tester), isTrue);
+  });
+  // 审计 c-ia P1: 300dp @1.25/@1.625 下 AppBar 只 2 个动作、主行动区换行 ⇒ 不溢出。
+  testWidgets('300dp @1.25 / @1.625: 不溢出(AppBar 2 个动作 + 主行动区换行)', (
+    tester,
+  ) async {
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final scale in const [1.25, 1.625]) {
+      tester.view.platformDispatcher.textScaleFactorTestValue = scale;
+      await _pumpPage(tester, const Size(300, 640));
+      final tag = 'podcast_detail 300dp s=$scale';
+
+      expect(tester.takeException(), isNull, reason: tag);
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byType(IconButton),
+        ),
+        findsNWidgets(3),
+        reason: '$tag AppBar = 返回键 + 评论 + 更多',
+      );
+      for (final label in const ['播放全部', '随机播放', '收藏播客']) {
+        expect(find.text(label), findsOneWidget, reason: '$tag 缺「$label」');
+        expect(
+          tester.getRect(find.text(label)).right,
+          lessThanOrEqualTo(300),
+          reason: '$tag 主行动区不出屏(换行而不是溢出)',
+        );
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+  // ── 主行动区(审计 c-ia P1/P5: 播客页也必须能"播放全部")─────────────────────
+  testWidgets('主行动区: 播放全部 / 随机播放 / 收藏播客 三键都在第一屏', (tester) async {
+    await _pumpPage(tester, const Size(360, 800));
+
+    for (final label in const ['播放全部', '随机播放', '收藏播客']) {
+      expect(find.text(label), findsOneWidget, reason: '主行动区缺「$label」');
+      expect(
+        tester.getRect(find.text(label)).bottom,
+        lessThanOrEqualTo(800),
+        reason: '「$label」要在第一屏',
+      );
+    }
+  });
+
+  testWidgets('播放全部: 队列 = 展示列表里的曲目, startAt = 0, 带续页闭包', (tester) async {
+    final played = _Played();
+    PlaybackBridge.instance.debugOverride(
+      playSongs:
+          (
+            songs,
+            index, {
+            playlistId,
+            source = SongActionSource.other,
+            loadMore,
+          }) async {
+            played
+              ..songs = songs
+              ..index = index
+              ..loadMore = loadMore;
+          },
+    );
+    await _pumpPage(tester, const Size(360, 800));
+
+    await tester.tap(find.text('播放全部'));
+    await tester.pump();
+
+    expect(played.index, 0);
+    expect(played.songs?.length, 20);
+    expect(played.songs?.first.name, '第 1 期 · 独立音乐现场');
+    expect(played.loadMore, isNotNull, reason: '未筛选时续页闭包必须在');
+  });
+
+  testWidgets('随机播放: 同一批曲目的排列(多重集相等), 不注册续页', (tester) async {
+    final played = _Played();
+    PlaybackBridge.instance.debugOverride(
+      playSongs:
+          (
+            songs,
+            index, {
+            playlistId,
+            source = SongActionSource.other,
+            loadMore,
+          }) async {
+            played
+              ..songs = songs
+              ..index = index
+              ..loadMore = loadMore;
+          },
+    );
+    await _pumpPage(tester, const Size(360, 800));
+
+    await tester.tap(find.text('随机播放'));
+    await tester.pump();
+
+    expect(played.index, 0);
+    expect(played.loadMore, isNull);
+    expect(played.songs!.map((s) => s.id).toSet(), {
+      for (var i = 1; i <= 20; i++) BigInt.from(700 + i),
+    }, reason: '随机是同一批曲目的排列, 不增不减');
+    expect(find.text('仅随机已加载的 20 首'), findsOneWidget);
+  });
+
+  // 审计 c-ia P5: 行尾只留 "..." —— 行内不再常驻 info 图标, 单集详情进 "..." 首项。
+  testWidgets('节目行: 行尾只有 "...", 首项打开单集详情弹层', (tester) async {
+    await _pumpPage(tester, const Size(360, 800));
+
+    expect(find.byIcon(Icons.info_outline), findsNothing, reason: 'info 不常驻行尾');
+    final rowMenu = find.byTooltip('更多操作');
+    expect(rowMenu, findsWidgets);
+
+    await tester.tap(rowMenu.first);
+    await tester.pumpAndSettle();
+    expect(find.text('节目详情'), findsOneWidget);
+    await tester.tap(find.text('节目详情'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ProgramDetailSheet), findsOneWidget);
   });
 }
