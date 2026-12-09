@@ -23,13 +23,13 @@ import org.junit.runner.RunWith
  *   代码里的 buildCustomLayout() + Media3 的 slot 拼装(getMediaButtons -> CommandButton
  *   .getCustomLayoutFromMediaButtonPreferences)。改一行槽位就会红。
  * - 不走 "播放一首然后读 getActiveNotifications()": 那需要网络 + 账号 + 前台服务启动,
- *   在 CI 模拟器上是不稳定源。「真机/模拟器上实际 post 出来的通知」由
+ *   在 CI 上是不可控源。「真机/模拟器上实际 post 出来的通知」由
  *   tools/devui/notif-slots(读 dumpsys notification --noredact)负责, 两者互补。
  * - 不需要登录、不需要联网、不需要解码音频: 只创建 Service(ExoPlayer 空转)+ 拼一条通知对象。
  *
- * 运行(需模拟器, 别在用户物理机上跑):
- *   cd ui/android && ./gradlew :app:connectedDebugAndroidTest
- * 或: DEV=emulator-5554 tools/devui/androidtest  (见该脚本)
+ * 运行(本机唯一设备 = 真机 P40 Pro; 模拟器已于 2026-12-09 退役):
+ *   DEV=MDX5T20730009849 tools/devui/androidtest  (见该脚本)
+ *   或 CI 上由 runner 自建 AVD 跑 (见 .github/workflows)
  */
 @RunWith(AndroidJUnit4::class)
 class NotificationSlotsTest {

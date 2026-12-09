@@ -3,13 +3,13 @@
 #
 # 用法:
 #   DEV=MDX5T20730009849 tools/devui/androidtest                   # 真机 P40 Pro(模拟器已于 2026-12-09 退役)
-#   DEV=emulator-5554 tools/devui/androidtest                       # 例外情况: 真另起过模拟器
+#   （模拟器已于 2026-12-09 全部退役；DEV 只接受本项目真机 MDX5T20730009849，emulator-* 仅作兜底）
 #   DEV=MDX5T20730009849 tools/devui/androidtest -Pandroid.testInstrumentationRunnerArguments.class=com.minincm.minincm.NotificationSlotsTest
 #
 # 为什么必须走这个脚本而不是直接 ./gradlew connectedDebugAndroidTest:
 #   connectedDebugAndroidTest 会往**所有**在线设备装 APK 并跑测试。本机 adb 上连着多台真机
 #   (含别的项目的), 直接跑等于往无关设备上装包/覆盖数据。这里硬性校验 DEV 是本项目设备
-#   (真机 P40 Pro 序列号或 emulator-*), 再显式把 ANDROID_SERIAL 传给 Gradle, 保证只碰那一台。
+#   (真机 P40 Pro 序列号), 再显式把 ANDROID_SERIAL 传给 Gradle, 保证只碰那一台。
 set -uo pipefail
 export PATH="${ANDROID_HOME:-$HOME/android-dev/sdk}/platform-tools:$PATH"
 

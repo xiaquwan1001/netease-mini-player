@@ -208,25 +208,22 @@ cmd_android_lint() {
 # ---- Android(设备侧: instrumented test) ----
 # P-11 完整版第 ① 步: 设备级案例接进**唯一门禁实现**(之前只能在会话里手跑)。
 #
-# 为什么默认不进 verify: 要一台在线设备(本机既有口径是 AVD `a34`, 已于 2026-12-09 退役 ⇒ 现在
-# 走 `DEV=<真机 serial>`), 一轮 5~10 分钟,
+# 为什么默认不进 verify: 要一台在线设备(本机口径 = 真机 P40 Pro `MDX5T20730009849`;
+# 模拟器/AVD 已于 2026-12-09 全部退役), 一轮 5~10 分钟,
 # 会重建 debug APK + 编 ndk —— 本机硬件不稳的时段不该带在常跑门禁上。
 # 约定:
-#   ① 没有 emulator 在线 => SKIP(退 0), 接线方不需要写分支;
+#   ① 本项目真机不在线 => SKIP(退 0), 接线方不需要写分支;
 #   ② `verify` 里只有显式 `NCM_INSTRUMENTED=1` 才跑;
-#   ③ 设备纪律复用 `tools/devui/androidtest`(非 emulator 一律拒绝 —— connected* 任务
-#      会枚举所有在线设备, 绝不因为插着用户的日常手机就往它上面装测试包)。
+#   ③ 设备纪律复用 `tools/devui/androidtest`(默认钉本项目真机, 别的 serial 一律拒绝 ——
+#      connected* 任务会枚举所有在线设备, 绝不因为插着用户的日常手机就往它上面装测试包)。
 cmd_android_instrumented() {
-  local dev=${DEV:-}
+  local dev=${DEV:-MDX5T20730009849}
   command -v adb >/dev/null || {
     echo "SKIP android-instrumented: PATH 里没有 adb(先 source tools/env.sh)"
     return 0
   }
-  if [ -z "$dev" ]; then
-    dev=$(adb devices | tr -d '\r' | awk '$2 == "device" && $1 ~ /^emulator-/ {print $1; exit}')
-  fi
-  if [ -z "$dev" ]; then
-    echo "SKIP android-instrumented: 没有在线 emulator, 也没用 DEV 指定设备(真机: DEV=MDX5T20730009849)"
+  if ! adb devices | tr -d '\r' | awk -v d="$dev" '$1 == d && $2 == "device" {found=1} END {exit !found}'; then
+    echo "SKIP android-instrumented: $dev 不在线(真机 P40 Pro 插 USB; 模拟器已于 2026-12-09 退役)"
     return 0
   fi
   cmd_android_prepare
