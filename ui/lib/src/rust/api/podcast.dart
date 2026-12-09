@@ -28,6 +28,20 @@ Future<List<PodcastProgramDto>> podcastPrograms({
   offset: offset,
 );
 
+/// 某个播客的节目列表, 顺序可选: `ascending = false` = 服务端默认顺序(最新在前),
+/// `true` = 最早在前。倒序走服务端 `asc`(不是本地翻转已取到的一页)。
+Future<List<PodcastProgramDto>> podcastProgramsOrdered({
+  required BigInt radioId,
+  required int limit,
+  required int offset,
+  required bool ascending,
+}) => RustLib.instance.api.crateApiPodcastPodcastProgramsOrdered(
+  radioId: radioId,
+  limit: limit,
+  offset: offset,
+  ascending: ascending,
+);
+
 /// 单个节目详情
 Future<PodcastProgramDto> podcastProgram({required BigInt programId}) =>
     RustLib.instance.api.crateApiPodcastPodcastProgram(programId: programId);

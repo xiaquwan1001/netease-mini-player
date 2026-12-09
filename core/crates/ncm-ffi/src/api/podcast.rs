@@ -62,6 +62,22 @@ pub async fn podcast_programs(
     Ok(list.into_iter().map(program_dto).collect())
 }
 
+/// 某个播客的节目列表, 顺序可选: `ascending = false` = 服务端默认顺序(最新在前),
+/// `true` = 最早在前。倒序走服务端 `asc`(不是本地翻转已取到的一页)。
+pub async fn podcast_programs_ordered(
+    radio_id: u64,
+    limit: u32,
+    offset: u32,
+    ascending: bool,
+) -> Result<Vec<PodcastProgramDto>, FfiError> {
+    let provider = with_provider(Capability::Podcast)?;
+    let list = provider
+        .podcast_programs_ordered(radio_id, limit, offset, ascending)
+        .await
+        .map_err(FfiError::from)?;
+    Ok(list.into_iter().map(program_dto).collect())
+}
+
 /// 单个节目详情
 pub async fn podcast_program(program_id: u64) -> Result<PodcastProgramDto, FfiError> {
     let provider = with_provider(Capability::Podcast)?;

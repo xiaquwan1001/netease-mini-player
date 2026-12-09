@@ -608,55 +608,26 @@ impl NeteaseProvider {
         })
     }
 
-    /// "我喜欢的音乐"曲目, 按收藏时间从新到旧.
+    /// "我喜欢的音乐"曲目 **id**, 按收藏时间从新到旧(最新在前).
     /// likelist 的 id 顺序不可靠(实测体感随机); 歌单详情的 trackIds[].at 才是加入时间(ms).
-    pub(super) fn liked_songs_ordered(&self) -> BoxFuture<'_, ProviderResult<Vec<Song>>> {
+    pub(super) fn liked_song_ids_ordered(&self) -> BoxFuture<'_, ProviderResult<Vec<u64>>> {
         Box::pin(async move {
             let playlist_id = self.liked_playlist_id().await?;
-            // 这条 playlist_detail 也走只读缓存(2026-11-28 缓存审计 P1-3):
-            // 「我的」页与「我喜欢的音乐」详情页各取一次 trackIds, 1000 首时是两次
-            // 同一个请求。key 带上 `s=8`(与普通歌单详情区分), 会话变更整体清空。
-            let key = crate::read_cache::cache_key(
-                crate::read_cache::endpoint::PLAYLIST_DETAIL,
-                &[("id", playlist_id.to_string()), ("s", "8".to_string())],
-            );
-            let body = self
-                .read_cache()
-                .get_or_load(
-                    crate::read_cache::endpoint::PLAYLIST_DETAIL,
-                    &key,
-                    || async {
-                        let (client, domain, ua, cookie) = self.snapshot();
-                        let q = make_query(&cookie, &domain, &ua)
-                            .param("id", &playlist_id.to_string())
-                            .param("s", "8");
-                        let resp = client.playlist_detail(&q).await.map_err(map_error)?;
-                        check_body(&resp.body)?;
-                        Ok(resp.body)
-                    },
-                )
-                .await?;
-            let mut entries: Vec<(u64, i64)> = body
-                .get("playlist")
-                .and_then(|p| p.get("trackIds"))
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|t| {
-                            Some((
-                                u64_of(t, "id")?,
-                                t.get("at").and_then(Value::as_i64).unwrap_or(0),
-                            ))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            if entries.is_empty() {
+            let body = self.liked_playlist_body(playlist_id).await?;
+            Ok(liked_ordered_ids(&body))
+        })
+    }
+
+    /// "我喜欢的音乐"曲目, 按收藏时间从新到旧.
+    ///
+    /// = [`Self::liked_song_ids_ordered`] 定序 + 按 id 批量拉详情(不可合并成一步:
+    /// 分页 API 只要前半段).
+    pub(super) fn liked_songs_ordered(&self) -> BoxFuture<'_, ProviderResult<Vec<Song>>> {
+        Box::pin(async move {
+            let ids = self.liked_song_ids_ordered().await?;
+            if ids.is_empty() {
                 return Ok(Vec::new());
             }
-            // at 大 = 更晚收藏; at 缺失(0) 保持服务端顺序
-            entries.sort_by_key(|e| std::cmp::Reverse(e.1));
-            let ids: Vec<u64> = entries.into_iter().map(|(id, _)| id).collect();
             // 曲目详情(body 带按账号算的 privileges)按 **uid 键**在进程内缓存(方案 B):
             // `song_detail` 是进页成本的 96%(1000 首 = 2 请求 / 1.4MB), 顺序重进页
             // (「我的」→ 返回 →「我喜欢的音乐」)靠它整段省掉. 拿不到 uid 就不启用缓存.
@@ -675,6 +646,33 @@ impl NeteaseProvider {
             }
             Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
         })
+    }
+
+    /// "我喜欢的音乐"歌单详情的 body(只读缓存).
+    ///
+    /// 这条 playlist_detail 也走只读缓存(2026-11-28 缓存审计 P1-3):
+    /// 「我的」页与「我喜欢的音乐」详情页各取一次 trackIds, 1000 首时是两次
+    /// 同一个请求。key 带上 `s=8`(与普通歌单详情区分), 会话变更整体清空。
+    async fn liked_playlist_body(&self, playlist_id: u64) -> ProviderResult<Arc<Value>> {
+        let key = crate::read_cache::cache_key(
+            crate::read_cache::endpoint::PLAYLIST_DETAIL,
+            &[("id", playlist_id.to_string()), ("s", "8".to_string())],
+        );
+        self.read_cache()
+            .get_or_load(
+                crate::read_cache::endpoint::PLAYLIST_DETAIL,
+                &key,
+                || async {
+                    let (client, domain, ua, cookie) = self.snapshot();
+                    let q = make_query(&cookie, &domain, &ua)
+                        .param("id", &playlist_id.to_string())
+                        .param("s", "8");
+                    let resp = client.playlist_detail(&q).await.map_err(map_error)?;
+                    check_body(&resp.body)?;
+                    Ok(resp.body)
+                },
+            )
+            .await
     }
 
     /// 私人 FM: 登录后按口味连续推歌(/api/v1/radio/get), 匿名会返回 301.
@@ -758,6 +756,28 @@ pub(crate) fn parse_stream(body: &Value, level: &str) -> ProviderResult<StreamUr
         trial_end_ms: trial.map(|(_, e)| e),
         is_trial: trial.is_some(),
     })
+}
+
+/// "我喜欢的音乐"歌单详情里的有序 id: `playlist.trackIds[].at` 大 = 更晚收藏(最新在前),
+/// `at` 缺失(0) 保持服务端顺序。
+pub(crate) fn liked_ordered_ids(body: &Value) -> Vec<u64> {
+    let mut entries: Vec<(u64, i64)> = body
+        .get("playlist")
+        .and_then(|p| p.get("trackIds"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|t| {
+                    Some((
+                        u64_of(t, "id")?,
+                        t.get("at").and_then(Value::as_i64).unwrap_or(0),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    entries.sort_by_key(|e| std::cmp::Reverse(e.1));
+    entries.into_iter().map(|(id, _)| id).collect()
 }
 
 /// 取一个"非空字符串"字段(空串 / 非字符串 / 缺失都归成 None).

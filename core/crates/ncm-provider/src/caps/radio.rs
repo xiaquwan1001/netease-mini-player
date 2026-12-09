@@ -24,6 +24,20 @@ pub trait RadioProvider: Send + Sync {
         Box::pin(async { Err(ProviderError::unsupported("no podcast programs")) })
     }
 
+    /// 某个播客的节目列表, **顺序可选**: `ascending = false` 为服务端默认顺序(最新在前)。
+    ///
+    /// 与 [`Self::podcast_programs`] 的区别只有顺序一个参数 —— 倒序必须由服务端 `asc` 决定
+    /// (本地翻转一页等于把"第 100 条之后"全丢了)。
+    fn podcast_programs_ordered<'a>(
+        &'a self,
+        _radio_id: u64,
+        _limit: u32,
+        _offset: u32,
+        _ascending: bool,
+    ) -> BoxFuture<'a, ProviderResult<Vec<PodcastProgram>>> {
+        Box::pin(async { Err(ProviderError::unsupported("no podcast programs")) })
+    }
+
     /// 单个节目详情
     fn podcast_program(&self, _program_id: u64) -> BoxFuture<'_, ProviderResult<PodcastProgram>> {
         Box::pin(async { Err(ProviderError::unsupported("no podcast program")) })

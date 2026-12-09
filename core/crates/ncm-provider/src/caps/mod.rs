@@ -12,12 +12,12 @@
 //! | `read` | `ReadProvider` | 读取核心: 搜索/取链/歌曲详情/热搜/搜索建议/百科/喜欢状态 | 12 |
 //! | `lyric` | `LyricProvider` | 歌词(逐行 LRC / 逐字 YRC) | 2 |
 //! | `recommend` | `RecommendProvider` | 推荐与发现: 日推/私人FM/新歌新碟/相似/曲风/榜单/历史推荐 | 26 |
-//! | `playlist_read` | `PlaylistReadProvider` | 歌单/喜欢列表/听歌排行 只读 | 11 |
+//! | `playlist_read` | `PlaylistReadProvider` | 歌单/喜欢列表/听歌排行 只读 | 13 |
 //! | `playlist_write` | `PlaylistWriteProvider` | 歌单/喜欢 写操作 | 9 |
 //! | `comment` | `CommentProvider` | 评论与分享 | 8 |
 //! | `account` | `AccountProvider` | 登录/账号资料/关注关系 | 12 |
 //! | `artist_album` | `ArtistAlbumProvider` | 歌手/专辑/MV/收藏 | 11 |
-//! | `radio` | `RadioProvider` | 播客/电台 | 9 |
+//! | `radio` | `RadioProvider` | 播客/电台 | 10 |
 //! | `community` | `CommunityProvider` | 动态/社区 | 6 |
 //! | `vip` | `VipProvider` | 黑胶会员/云贝签到/数字专辑 | 9 |
 //! | `cloud` | `CloudProvider` | 音乐云盘 | 4 |
@@ -44,7 +44,9 @@ pub use comment::CommentProvider;
 pub use community::CommunityProvider;
 pub use lyric::LyricProvider;
 pub use message::MessageProvider;
-pub use playlist_read::PlaylistReadProvider;
+pub use playlist_read::{PlaylistReadProvider, SongPage};
+// 分页窗口的纯函数: 只在 `crate::r#trait::Provider` 的默认实现里用(pub(crate) 够用).
+pub(crate) use playlist_read::{page_has_more, page_window};
 pub use playlist_write::PlaylistWriteProvider;
 pub use radio::RadioProvider;
 pub use read::ReadProvider;

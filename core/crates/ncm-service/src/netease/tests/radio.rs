@@ -222,3 +222,92 @@ fn subscribed_podcasts_and_artists() {
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].name, "周杰伦");
 }
+
+// ---------------------------------------------------------------------------
+// P1a: 播客节目的正序/倒序 —— `asc` 必须进缓存 key, 否则倒序请求会被喂成正序
+// ---------------------------------------------------------------------------
+
+use crate::netease::tests::cloud::CountingHttp;
+
+/// dj_program 的真实形状: 顶层 programs[], 元素带 mainSong.
+const PROGRAMS_BODY: &str = r#"{"code":200,"more":false,"programs":[
+    {"id":6,"name":"单集","coverUrl":"http://p/c.jpg","duration":22125,
+     "dj":{"nickname":"主播"},"radio":{"id":5,"name":"电台"},"description":"dd",
+     "mainSong":{"id":1442398087,"name":"单集","artists":[{"name":"主播"}],
+                 "album":{"id":0,"name":""},"duration":22125,"fee":0}}]}"#;
+
+async fn programs_ordered(p: &NeteaseProvider, ascending: bool) -> Vec<ncm_domain::PodcastProgram> {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        p.podcast_programs_ordered(5, 30, 0, ascending),
+    )
+    .await
+    .expect("假服务应在超时内回包")
+    .unwrap_or_else(|e| panic!("podcast_programs_ordered(asc={ascending}) 应成功: {e:?}"))
+}
+
+/// 同一 rid 的正/倒序**不能互相命中**: `asc` 没进 key 时"第二次 0 次上游"会变成
+/// "第二次拿到的是另一个顺序的结果". 同时验证同参重取命中缓存(不重复请求).
+#[tokio::test]
+async fn podcast_programs_asc_is_part_of_the_cache_key() {
+    let http = CountingHttp::start(200, PROGRAMS_BODY);
+    let p = NeteaseProvider::with_domain_for_test(Session::default(), http.base());
+
+    let desc = programs_ordered(&p, false).await;
+    assert_eq!(http.hits(), 1, "正序首次必须打上游");
+    let asc = programs_ordered(&p, true).await;
+    assert_eq!(
+        http.hits(),
+        2,
+        "换 asc 必须是一次新的上游请求(同一 key 会把倒序喂成正序)"
+    );
+    assert_eq!(desc.len(), asc.len());
+    assert_eq!(desc[0].id, asc[0].id, "假服务两边回同一份 body");
+
+    programs_ordered(&p, false).await;
+    programs_ordered(&p, true).await;
+    assert_eq!(http.hits(), 2, "同参重取必须命中各自那条缓存");
+    assert_eq!(http.finish(), 2);
+}
+
+/// 老入口 `podcast_programs`(不带 asc)行为逐字不变: 解析结果与 `ascending=false` 相同,
+/// 且它自己的缓存 key 没被改动(仍是 rid/limit/offset 三项).
+#[tokio::test]
+async fn podcast_programs_legacy_entry_unchanged() {
+    let http = CountingHttp::start(200, PROGRAMS_BODY);
+    let p = NeteaseProvider::with_domain_for_test(Session::default(), http.base());
+
+    let legacy = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        p.podcast_programs(5, 30, 0),
+    )
+    .await
+    .expect("假服务应在超时内回包")
+    .expect("老入口应成功");
+    assert_eq!(http.hits(), 1);
+    assert_eq!(legacy.len(), 1);
+    assert_eq!(legacy[0].radio_id, 5);
+
+    // 老入口自己再取一次: 命中缓存(不是借道新入口的 key)
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        p.podcast_programs(5, 30, 0),
+    )
+    .await
+    .expect("假服务应在超时内回包")
+    .expect("老入口第二次应成功");
+    assert_eq!(http.hits(), 1, "老入口的 key 口径不变(同参命中缓存)");
+
+    let ordered = programs_ordered(&p, false).await;
+    assert_eq!(
+        http.hits(),
+        2,
+        "新入口的 key 多了 asc 一项(与老入口不共用条目)"
+    );
+    assert_eq!(
+        ordered.iter().map(|p| p.id).collect::<Vec<_>>(),
+        legacy.iter().map(|p| p.id).collect::<Vec<_>>(),
+        "asc=false 的解析结果必须与老入口逐字一致"
+    );
+    assert_eq!(http.finish(), 2);
+}

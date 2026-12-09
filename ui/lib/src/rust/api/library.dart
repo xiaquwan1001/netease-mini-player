@@ -8,6 +8,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+// These functions are ignored because they are not marked as `pub`: `playlist_song_page_dto`
+
 /// "我喜欢的音乐"里的曲目 id(红心状态的唯一真相)
 Future<Uint64List> likedIds() => RustLib.instance.api.crateApiLibraryLikedIds();
 
@@ -24,6 +26,34 @@ Future<List<Playlist>> myPlaylists() =>
 /// 某个歌单的曲目
 Future<List<SongDto>> playlistSongs({required BigInt playlistId}) =>
     RustLib.instance.api.crateApiLibraryPlaylistSongs(playlistId: playlistId);
+
+/// 歌单曲目一页(展示序)。
+///
+/// `offset` 是**当前展示顺序**里的下标: `descending = true` 时 `offset = 0` 是最后一页,
+/// 页内仍按展示序排。`limit` 夹在 1..=[`MAX_SONG_PAGE`]; `offset` 越界返回空页
+/// (`has_more = false`), 不报错。
+Future<PlaylistSongPageDto> playlistSongsPage({
+  required BigInt playlistId,
+  required int offset,
+  required int limit,
+  required bool descending,
+}) => RustLib.instance.api.crateApiLibraryPlaylistSongsPage(
+  playlistId: playlistId,
+  offset: offset,
+  limit: limit,
+  descending: descending,
+);
+
+/// "我喜欢的音乐"一页(展示序): 正序 = 最新收藏在前(现状), 倒序 = 最早在前。
+Future<PlaylistSongPageDto> likedSongsPage({
+  required int offset,
+  required int limit,
+  required bool descending,
+}) => RustLib.instance.api.crateApiLibraryLikedSongsPage(
+  offset: offset,
+  limit: limit,
+  descending: descending,
+);
 
 /// "我喜欢的音乐"曲目详情(按收藏时间从新到旧)
 Future<List<SongDto>> likedSongs() =>
@@ -113,4 +143,49 @@ class Playlist {
           trackCount == other.trackCount &&
           special == other.special &&
           subscribed == other.subscribed;
+}
+
+/// 一页曲目(展示序): `offset`/`limit`/`descending` 都由分页 API 解释,
+/// 返回的 `songs` 已是当前展示顺序(调用方不需要再反转)。
+class PlaylistSongPageDto {
+  final List<SongDto> songs;
+
+  /// 回显请求 offset(展示序下标)
+  final int offset;
+
+  /// 可枚举曲目总数 = `trackIds.length`(不是 `trackCount`, 后者含已下架曲目)
+  final int total;
+
+  /// 本页之后还有没有条目(只按 trackIds 算, 与 `missing` 无关)
+  final bool hasMore;
+
+  /// 本页被上游丢掉的曲目数(>0 时调用方可续拉一页补满)
+  final int missing;
+
+  const PlaylistSongPageDto({
+    required this.songs,
+    required this.offset,
+    required this.total,
+    required this.hasMore,
+    required this.missing,
+  });
+
+  @override
+  int get hashCode =>
+      songs.hashCode ^
+      offset.hashCode ^
+      total.hashCode ^
+      hasMore.hashCode ^
+      missing.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlaylistSongPageDto &&
+          runtimeType == other.runtimeType &&
+          songs == other.songs &&
+          offset == other.offset &&
+          total == other.total &&
+          hasMore == other.hasMore &&
+          missing == other.missing;
 }

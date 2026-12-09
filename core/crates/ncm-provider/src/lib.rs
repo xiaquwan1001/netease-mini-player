@@ -29,7 +29,7 @@ pub use capability::{AudioLevel, Capability};
 pub use caps::{
     AccountProvider, ArtistAlbumProvider, CloudProvider, CommentProvider, CommunityProvider,
     LyricProvider, MessageProvider, PlaylistReadProvider, PlaylistWriteProvider, RadioProvider,
-    ReadProvider, RecommendProvider, VipProvider,
+    ReadProvider, RecommendProvider, SongPage, VipProvider,
 };
 pub use error::{ProviderError, ProviderErrorKind, ProviderResult};
 pub use params::{BoxFuture, RankingPeriod, SearchQuery, SongUrlMeta, SongUrlRequest};

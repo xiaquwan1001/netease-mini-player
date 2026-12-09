@@ -306,6 +306,14 @@ impl PlaylistReadProvider for NeteaseProvider {
         NeteaseProvider::playlist_songs(self, playlist_id)
     }
 
+    /// 歌单曲目的 id 序列(分页 API 的定序依据; 与 playlist_detail 共用 PLAYLIST_DETAIL 缓存)
+    fn playlist_track_ids<'a>(
+        &'a self,
+        playlist_id: u64,
+    ) -> BoxFuture<'a, ProviderResult<Vec<u64>>> {
+        NeteaseProvider::playlist_track_ids(self, playlist_id)
+    }
+
     /// 歌单详情(歌单页头部信息)
     fn playlist_detail(&self, playlist_id: u64) -> BoxFuture<'_, ProviderResult<PlaylistDetail>> {
         NeteaseProvider::playlist_detail(self, playlist_id)
@@ -344,6 +352,11 @@ impl PlaylistReadProvider for NeteaseProvider {
     /// likelist 的 id 顺序不可靠(实测体感随机); 歌单详情的 trackIds[].at 才是加入时间(ms).
     fn liked_songs_ordered(&self) -> BoxFuture<'_, ProviderResult<Vec<Song>>> {
         NeteaseProvider::liked_songs_ordered(self)
+    }
+
+    /// "我喜欢的音乐"曲目 id, 最新收藏在前(与 liked_songs_ordered 同一套排序, 不取详情)
+    fn liked_song_ids_ordered(&self) -> BoxFuture<'_, ProviderResult<Vec<u64>>> {
+        NeteaseProvider::liked_song_ids_ordered(self)
     }
 
     /// 听歌排行(需要登录): type=0 全部时间 / type=1 最近一周.
@@ -716,6 +729,17 @@ impl RadioProvider for NeteaseProvider {
         offset: u32,
     ) -> BoxFuture<'_, ProviderResult<Vec<PodcastProgram>>> {
         NeteaseProvider::podcast_programs(self, radio_id, limit, offset)
+    }
+
+    /// 某个播客的节目列表(顺序可选; `asc` 进缓存 key)
+    fn podcast_programs_ordered<'a>(
+        &'a self,
+        radio_id: u64,
+        limit: u32,
+        offset: u32,
+        ascending: bool,
+    ) -> BoxFuture<'a, ProviderResult<Vec<PodcastProgram>>> {
+        NeteaseProvider::podcast_programs_ordered(self, radio_id, limit, offset, ascending)
     }
 
     /// 单个节目详情

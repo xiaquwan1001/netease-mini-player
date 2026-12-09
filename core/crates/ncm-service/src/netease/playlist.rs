@@ -314,31 +314,49 @@ impl NeteaseProvider {
         playlist_id: u64,
     ) -> BoxFuture<'_, ProviderResult<PlaylistDetail>> {
         Box::pin(async move {
-            let (client, domain, ua, cookie) = self.snapshot();
-            if playlist_id == 0 {
-                return Err(ProviderError::not_found("playlist id 为空"));
-            }
-            // 公开歌单数据(封面/曲目/播放量), 点开再返回会反复打: 走只读缓存.
-            let key = crate::read_cache::cache_key(
-                crate::read_cache::endpoint::PLAYLIST_DETAIL,
-                &[("id", playlist_id.to_string())],
-            );
-            let body = self
-                .read_cache()
-                .get_or_load(
-                    crate::read_cache::endpoint::PLAYLIST_DETAIL,
-                    &key,
-                    || async {
-                        let q =
-                            make_query(&cookie, &domain, &ua).param("id", &playlist_id.to_string());
-                        let resp = client.playlist_detail(&q).await.map_err(map_error)?;
-                        check_body(&resp.body)?;
-                        Ok(resp.body)
-                    },
-                )
-                .await?;
+            let body = self.playlist_detail_body(playlist_id).await?;
             parse_playlist_detail(&body)
         })
+    }
+
+    /// 歌单曲目的 **id 序列**(服务端顺序), 分页 API 的定序依据.
+    ///
+    /// 与 `playlist_detail` 共用 `PLAYLIST_DETAIL` 那条缓存(同端点同 key, body 不重复取):
+    /// v6 detail 自带 `n=100000` 的 `trackIds`, 所以 >1000 首的歌单也能拿到全部 id
+    /// (旧的全量路径 `playlist_track_all` 缺省只取前 1000 首).
+    pub(super) fn playlist_track_ids<'a>(
+        &'a self,
+        playlist_id: u64,
+    ) -> BoxFuture<'a, ProviderResult<Vec<u64>>> {
+        Box::pin(async move {
+            let body = self.playlist_detail_body(playlist_id).await?;
+            Ok(parse_track_ids(&body))
+        })
+    }
+
+    /// `PLAYLIST_DETAIL` 的**统一出口**(只读缓存, TTL 不变): 详情页头部与分页定序共用.
+    async fn playlist_detail_body(&self, playlist_id: u64) -> ProviderResult<Arc<Value>> {
+        if playlist_id == 0 {
+            return Err(ProviderError::not_found("playlist id 为空"));
+        }
+        let (client, domain, ua, cookie) = self.snapshot();
+        // 公开歌单数据(封面/曲目/播放量), 点开再返回会反复打: 走只读缓存.
+        let key = crate::read_cache::cache_key(
+            crate::read_cache::endpoint::PLAYLIST_DETAIL,
+            &[("id", playlist_id.to_string())],
+        );
+        self.read_cache()
+            .get_or_load(
+                crate::read_cache::endpoint::PLAYLIST_DETAIL,
+                &key,
+                || async {
+                    let q = make_query(&cookie, &domain, &ua).param("id", &playlist_id.to_string());
+                    let resp = client.playlist_detail(&q).await.map_err(map_error)?;
+                    check_body(&resp.body)?;
+                    Ok(resp.body)
+                },
+            )
+            .await
     }
 
     /// 收藏/取消收藏歌单(需登录; t=1 收藏, t=2 取消)
@@ -498,6 +516,16 @@ pub(crate) fn parse_recommend_playlists(body: &Value) -> Vec<Playlist> {
     body.get("recommend")
         .and_then(Value::as_array)
         .map(|arr| arr.iter().filter_map(parse_playlist).collect())
+        .unwrap_or_default()
+}
+
+/// 歌单详情里的 `playlist.trackIds[].id`, 保持服务端顺序(= 歌单顺序).
+/// 拿不到 `trackIds` 时返回空表(空歌单/隐私歌单不报错), 让调用方按 `total=0` 处理.
+pub(crate) fn parse_track_ids(body: &Value) -> Vec<u64> {
+    body.get("playlist")
+        .and_then(|p| p.get("trackIds"))
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(|t| u64_of(t, "id")).collect())
         .unwrap_or_default()
 }
 

@@ -63,6 +63,49 @@ impl NeteaseProvider {
         })
     }
 
+    /// 某个播客的节目列表, `ascending` 透传给服务端 `asc`.
+    ///
+    /// 倒序也必须是**服务端**翻页: 把本地一页翻转只能覆盖"已取到的 100 条",
+    /// 后面的节目全丢。`asc` 进缓存 key —— 同一 rid 的正/倒序是两份不同的结果,
+    /// 共用一个 key 会直接把倒序请求喂成正序。
+    pub(super) fn podcast_programs_ordered<'a>(
+        &'a self,
+        radio_id: u64,
+        limit: u32,
+        offset: u32,
+        ascending: bool,
+    ) -> BoxFuture<'a, ProviderResult<Vec<PodcastProgram>>> {
+        Box::pin(async move {
+            let (client, domain, ua, cookie) = self.snapshot();
+            if radio_id == 0 {
+                return Err(ProviderError::not_found("radio id 为空"));
+            }
+            let asc = if ascending { "true" } else { "false" };
+            let body = self
+                .cached_body(
+                    endpoint::RADIO_PROGRAMS,
+                    &[
+                        ("rid", radio_id.to_string()),
+                        ("limit", limit.to_string()),
+                        ("offset", offset.to_string()),
+                        ("asc", asc.to_string()),
+                    ],
+                    || async {
+                        let q = make_query(&cookie, &domain, &ua)
+                            .param("rid", &radio_id.to_string())
+                            .param("limit", &limit.to_string())
+                            .param("offset", &offset.to_string())
+                            .param("asc", asc);
+                        let resp = client.dj_program(&q).await.map_err(map_error)?;
+                        check_body(&resp.body)?;
+                        Ok(resp.body)
+                    },
+                )
+                .await?;
+            Ok(parse_podcast_programs(&body))
+        })
+    }
+
     /// 单个节目详情
     pub(super) fn podcast_program(
         &self,

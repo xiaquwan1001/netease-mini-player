@@ -16,10 +16,14 @@
 
 use crate::capability::Capability;
 use crate::caps::{
-    AccountProvider, ArtistAlbumProvider, CloudProvider, CommentProvider, CommunityProvider,
-    LyricProvider, MessageProvider, PlaylistReadProvider, PlaylistWriteProvider, RadioProvider,
-    ReadProvider, RecommendProvider, VipProvider,
+    page_has_more, page_window, AccountProvider, ArtistAlbumProvider, CloudProvider,
+    CommentProvider, CommunityProvider, LyricProvider, MessageProvider, PlaylistReadProvider,
+    PlaylistWriteProvider, RadioProvider, ReadProvider, RecommendProvider, SongPage, VipProvider,
 };
+use crate::error::ProviderResult;
+use crate::params::BoxFuture;
+use ncm_domain::Song;
+use std::collections::HashMap;
 
 /// 音源 provider: 身份 + 能力声明 + 13 个能力域(`caps`)的超 trait 组合。
 pub trait Provider:
@@ -61,5 +65,89 @@ pub trait Provider:
     /// **取走语义**: 同一批日志不会交付两次 —— 调用方是「按需拉取」而不是后台轮询。
     fn take_logs(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    /// 把一串**有序 id** 切成"展示序的一页"并补本页详情 ——
+    /// [`Self::playlist_songs_page`] / [`Self::liked_songs_page`] 的共同实现。
+    ///
+    /// 顺序真相(正序/倒序的原始序列)在外面: 这里只管窗口、批量取详情、缺曲计数。
+    /// `offset` 是当前展示顺序里的下标, 页内顺序也是展示顺序。
+    fn song_page_from_ids<'a>(
+        &'a self,
+        ids: Vec<u64>,
+        offset: u32,
+        limit: u32,
+        descending: bool,
+    ) -> BoxFuture<'a, ProviderResult<SongPage>> {
+        Box::pin(async move {
+            let total = ids.len();
+            let total32 = u32::try_from(total).unwrap_or(u32::MAX);
+            let (start, end, reversed) = page_window(total, offset, limit, descending);
+            let has_more = page_has_more(total, offset, limit);
+            let mut wanted = ids[start..end].to_vec();
+            if reversed {
+                wanted.reverse();
+            }
+            if wanted.is_empty() {
+                return Ok(SongPage {
+                    songs: Vec::new(),
+                    offset,
+                    total: total32,
+                    has_more,
+                    missing: 0,
+                });
+            }
+            let joined = wanted
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            let details = self.songs_detail(&joined).await?;
+            // 详情接口不保证按请求顺序返回(还可能缺曲): 按 wanted 的顺序还原,
+            // 对不上的条数就是本页的 `missing`.
+            let mut by_id: HashMap<u64, Song> = details.into_iter().map(|s| (s.id.0, s)).collect();
+            let songs: Vec<Song> = wanted.iter().filter_map(|id| by_id.remove(id)).collect();
+            let missing = u32::try_from(wanted.len() - songs.len()).unwrap_or(u32::MAX);
+            Ok(SongPage {
+                songs,
+                offset,
+                total: total32,
+                has_more,
+                missing,
+            })
+        })
+    }
+
+    /// 歌单曲目的一页(展示序二分页 API)。
+    ///
+    /// 默认实现 = [`PlaylistReadProvider::playlist_track_ids`] 定序 + [`ReadProvider::songs_detail`]
+    /// 取本页详情; 换实现若另有更省的取法可自己覆盖。
+    fn playlist_songs_page<'a>(
+        &'a self,
+        playlist_id: u64,
+        offset: u32,
+        limit: u32,
+        descending: bool,
+    ) -> BoxFuture<'a, ProviderResult<SongPage>> {
+        Box::pin(async move {
+            let ids = self.playlist_track_ids(playlist_id).await?;
+            self.song_page_from_ids(ids, offset, limit, descending)
+                .await
+        })
+    }
+
+    /// "我喜欢的音乐"的一页(展示序); 顺序真相来自
+    /// [`PlaylistReadProvider::liked_song_ids_ordered`](最新收藏在前)。
+    fn liked_songs_page(
+        &self,
+        offset: u32,
+        limit: u32,
+        descending: bool,
+    ) -> BoxFuture<'_, ProviderResult<SongPage>> {
+        Box::pin(async move {
+            let ids = self.liked_song_ids_ordered().await?;
+            self.song_page_from_ids(ids, offset, limit, descending)
+                .await
+        })
     }
 }

@@ -6,6 +6,50 @@
 use crate::error::{ProviderError, ProviderResult};
 use crate::params::{BoxFuture, RankingPeriod};
 use ncm_domain::{PlayRankEntry, Playlist, PlaylistCategory, PlaylistDetail, Song, TrackId};
+
+/// 歌单 / "我喜欢的音乐"的**一页曲目**, 顺序 = 当前展示顺序(调用方不需要再反转).
+pub struct SongPage {
+    pub songs: Vec<Song>,
+    /// 回显请求的 `offset`(展示序下标), 供调用方校验页码漂移
+    pub offset: u32,
+    /// 可枚举曲目总数 = `trackIds.length`(**不是** `trackCount`: 后者含已下架曲目)
+    pub total: u32,
+    /// 本页之后还有没有条目 —— 只按 `trackIds` 算, 与本页实际回来几首无关
+    pub has_more: bool,
+    /// 本页被上游丢掉的曲目数(`songs` 比本页消费的 id 少几条)
+    pub missing: u32,
+}
+
+/// 展示序窗口 → `trackIds` 上的半开区间 `[start, end)` + 页内要不要反转.
+///
+/// `offset` 是**当前展示顺序**里的下标: 倒序时 `offset = 0` 对应 `trackIds` 的最后一页,
+/// 页内仍按展示序排(最新的那条在前), 所以调用方翻页恒为 0, 1, 2… 且不用自己反转.
+pub(crate) fn page_window(
+    total: usize,
+    offset: u32,
+    limit: u32,
+    descending: bool,
+) -> (usize, usize, bool) {
+    let offset = offset as usize;
+    if offset >= total {
+        return (0, 0, descending);
+    }
+    // 尾页可能不足 limit: 先按"展示序还剩几条"截断, 再折算成 trackIds 上的起点
+    let take = (total - offset).min(limit as usize);
+    let start = if descending {
+        total - offset - take
+    } else {
+        offset
+    };
+    (start, start + take, descending)
+}
+
+/// `offset` 之后还有没有条目: 只按 `trackIds` 总数算 —— 本页少回几首(`missing`)不影响
+/// 下一页的 `offset` 前进量(前进量恒为请求的 `limit`).
+pub(crate) fn page_has_more(total: usize, offset: u32, limit: u32) -> bool {
+    (offset as usize).saturating_add(limit as usize) < total
+}
+
 pub trait PlaylistReadProvider: Send + Sync {
     /// 当前账号的歌单列表(含"我喜欢的音乐")
     fn user_playlists<'a>(&'a self) -> BoxFuture<'a, ProviderResult<Vec<Playlist>>> {
@@ -24,6 +68,16 @@ pub trait PlaylistReadProvider: Send + Sync {
     /// 某个歌单的曲目
     fn playlist_songs<'a>(&'a self, _playlist_id: u64) -> BoxFuture<'a, ProviderResult<Vec<Song>>> {
         Box::pin(async { Err(ProviderError::unsupported("no playlist songs")) })
+    }
+
+    /// 某个歌单的曲目 **id 序列**(服务端顺序, 即歌单顺序).
+    ///
+    /// 分页 API 的定序依据: 一次取全 id(`>1000` 首也不截断), 再按页取详情.
+    fn playlist_track_ids<'a>(
+        &'a self,
+        _playlist_id: u64,
+    ) -> BoxFuture<'a, ProviderResult<Vec<u64>>> {
+        Box::pin(async { Err(ProviderError::unsupported("no playlist track ids")) })
     }
 
     /// 歌单详情(歌单页头部信息)
@@ -63,6 +117,12 @@ pub trait PlaylistReadProvider: Send + Sync {
     /// "我喜欢的音乐"曲目, 按收藏时间从新到旧(服务端 addTime 排序).
     fn liked_songs_ordered(&self) -> BoxFuture<'_, ProviderResult<Vec<Song>>> {
         Box::pin(async { Err(ProviderError::unsupported("no liked songs")) })
+    }
+
+    /// "我喜欢的音乐"曲目 **id 序列**, 最新收藏在前 —— 与 [`Self::liked_songs_ordered`]
+    /// 同一套 `trackIds[].at` 排序, 只是不取详情.
+    fn liked_song_ids_ordered(&self) -> BoxFuture<'_, ProviderResult<Vec<u64>>> {
+        Box::pin(async { Err(ProviderError::unsupported("no liked song ids")) })
     }
 
     /// 听歌排行(需要登录): 全部时间 / 最近一周. 顺序即名次.

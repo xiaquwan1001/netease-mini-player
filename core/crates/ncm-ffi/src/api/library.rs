@@ -51,6 +51,79 @@ pub async fn playlist_songs(playlist_id: u64) -> Result<Vec<SongDto>, FfiError> 
     Ok(songs.into_iter().map(song_dto).collect())
 }
 
+/// 一页曲目(展示序): `offset`/`limit`/`descending` 都由分页 API 解释,
+/// 返回的 `songs` 已是当前展示顺序(调用方不需要再反转)。
+pub struct PlaylistSongPageDto {
+    pub songs: Vec<SongDto>,
+    /// 回显请求 offset(展示序下标)
+    pub offset: u32,
+    /// 可枚举曲目总数 = `trackIds.length`(不是 `trackCount`, 后者含已下架曲目)
+    pub total: u32,
+    /// 本页之后还有没有条目(只按 trackIds 算, 与 `missing` 无关)
+    pub has_more: bool,
+    /// 本页被上游丢掉的曲目数(>0 时调用方可续拉一页补满)
+    pub missing: u32,
+}
+
+/// 单页上限: vendor 的 `song/detail` 一次最多吃 500 个逗号分隔 id
+const MAX_SONG_PAGE: u32 = 500;
+
+fn playlist_song_page_dto(page: ncm_provider::SongPage) -> PlaylistSongPageDto {
+    PlaylistSongPageDto {
+        songs: page.songs.into_iter().map(song_dto).collect(),
+        offset: page.offset,
+        total: page.total,
+        has_more: page.has_more,
+        missing: page.missing,
+    }
+}
+
+/// 歌单曲目一页(展示序)。
+///
+/// `offset` 是**当前展示顺序**里的下标: `descending = true` 时 `offset = 0` 是最后一页,
+/// 页内仍按展示序排。`limit` 夹在 1..=[`MAX_SONG_PAGE`]; `offset` 越界返回空页
+/// (`has_more = false`), 不报错。
+pub async fn playlist_songs_page(
+    playlist_id: u64,
+    offset: u32,
+    limit: u32,
+    descending: bool,
+) -> Result<PlaylistSongPageDto, FfiError> {
+    let provider = with_provider(Capability::Playlist)?;
+    let limit = limit.clamp(1, MAX_SONG_PAGE);
+    let page = provider
+        .playlist_songs_page(playlist_id, offset, limit, descending)
+        .await
+        .map_err(FfiError::from)?;
+    Ok(playlist_song_page_dto(page))
+}
+
+/// "我喜欢的音乐"一页(展示序): 正序 = 最新收藏在前(现状), 倒序 = 最早在前。
+pub async fn liked_songs_page(
+    offset: u32,
+    limit: u32,
+    descending: bool,
+) -> Result<PlaylistSongPageDto, FfiError> {
+    let provider = with_provider(Capability::Playlist)?;
+    let limit = limit.clamp(1, MAX_SONG_PAGE);
+    // 与 liked_songs 同口径: 有序 id 取不到时回落到 likelist 顺序(老 provider / 匿名)
+    let ids = match provider.liked_song_ids_ordered().await {
+        Ok(ids) if !ids.is_empty() => ids,
+        _ => provider
+            .liked_ids()
+            .await
+            .map_err(FfiError::from)?
+            .into_iter()
+            .map(|t| t.0)
+            .collect(),
+    };
+    let page = provider
+        .song_page_from_ids(ids, offset, limit, descending)
+        .await
+        .map_err(FfiError::from)?;
+    Ok(playlist_song_page_dto(page))
+}
+
 /// "我喜欢的音乐"曲目详情(按收藏时间从新到旧)
 pub async fn liked_songs() -> Result<Vec<SongDto>, FfiError> {
     let provider = with_provider(Capability::Playlist)?;
