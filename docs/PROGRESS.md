@@ -33,6 +33,26 @@
 > **真机验收(P40 Pro `MDX5T20730009849`)**: 用户复测 2/3/4/5 通过,1 与 6 的修复随后合入 ⇒ v0.49.1 需**再复测 1 与 6**
 > (清单 `.pi/plans/order-lazy-ia-20261209/TEST-CHECKLIST.md`)。
 >
+> **2026-12-10 未发版批次（3 条用户反馈，已双推 `ca4a2b9`，CI 绿）** ——
+> 关注页三个症状，两个根因同源于 `c75a698`(v0.28.0)：
+> ① **艺人动态翻不出历史**：UI 用「返回条数 ≥ 30」猜满页，而 `/api/event/get/{uid}` 会把自己过滤掉的条目
+> 也算进 limit 窗口 ⇒ 页内常为 `limit−1`（实测 limit=30→29、limit=100→98）而 `more` 仍 true ⇒ 判据假阴性、
+> footer 永不渲染。新增 FFI `user_events_page`（复用 `parse_feed_page`）只认服务端 `more`+`lastTime`；
+> 探针 `tools/probe-feed-paging.sh`（`NCM_NET=1`）把「条数≠limit、more 才权威」变成可观测量。
+> ② **选艺人后整块空**：「已关注」区块把 artistId 当 userId（两套 id），改为懒查 `artistDetail.userId`，
+> 无绑定账号就提示并进艺人页。
+> ③ **全部艺人面板不能搜**：加内存过滤搜索框 + `isScrollControlled` 面板缺的键盘避让，高度按过滤后行数算。
+> 另含**搜索联想点单曲立刻起播**（`playSuggestSong` 四态 + 单曲队列，刻意不走 `PlaybackBridge`，否
+> 则会切进「正在播放」列表态）。
+> **门禁**：本计划门 `.pi/plans/feed-search-fix-20261210/gate.sh all` PASS（10 条静态判据自证 + 负控）；
+> 本机 `flutter test --exclude-tags network` **1984 全绿**（golden 零重出）· Rust workspace 全绿 ·
+> `dart analyze` 0 issue · `cargo fmt/clippy` 干净 · 六道 checker OK。
+> **CI `48548073938` success 8m27s**（`ca4a2b9`；Flutter 4m57s / Rust 1m14s / Android JVM 3m34s /
+> Debug APK 8m43s / Linux x64 3m27s · arm64 3m09s）。
+> **复核**：reviewer 五项反向控制查出门禁 3 条 P1 不诚实（dart-format 红 / 翻页判据无用例守 / 服务层 more 零覆盖），
+> 已返工：A5 用例（第二页 5 条 + more=true 仍要翻）、`user_events_page_from_body` 纯函数 + 单测、5 文件格式化。
+> **待办**：真机三步验收（翻历史 / 面板搜艺人 / 联想点歌出声）后再 `tools/bump-version.sh patch` 发 v0.49.2。
+
 > 上一版 **v0.48.2(2026-12-08 已发)**(patch: 两个安卓用户反馈) —— ① **0.47.1 老用户升级被判「更老」**:
 > 根因是**同一版本两条构建链的 versionCode 不一致** —— GitHub Release/GitLab 发布件用
 > `flutter build apk --release --target-platform android-arm64`（不带 `--split-per-abi`）⇒ versionCode = pubspec 的 build 号
