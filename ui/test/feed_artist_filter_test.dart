@@ -6,8 +6,13 @@ import 'package:minincm/src/rust/api_all.dart' as rust;
 /// 关注页选中艺人后的"贪婪加载历史"回归(用户反馈 2026-11-19, 发条月亮):
 ///
 /// 关注流只有最近一页, 某个艺人往往只出现 1 条; 选中艺人后必须把数据源切到
-/// 该艺人自己的 userEvents(uid, limit, lastTime), 按 lastTime 一直往前翻,
-/// 下拉刷新重取最新一页并与历史按 id 合并(不能把历史刷没)。
+/// 该艺人自己的 userEventsPage(uid, limit, lastTime), 按服务端 `more`/`lastTime`
+/// 一直往前翻, 下拉刷新重取最新一页并与历史按 id 合并(不能把历史刷没)。
+///
+/// 分页判据**只认服务端 `more`**: 上游会把自己过滤掉的条目也算进 limit 窗口,
+/// 页内条数常为 `limit-1`(实测 `ncm user-events 97137413 100 -1 -> 17`,
+/// `3375937 limit=30 -> 29 条 more=true`), 所以"本页够不够 30 条"说明不了
+/// 还有没有更早。旧判据 `events.length >= 30` 的回归由下面 A1 钉住。
 
 /// 时间从新到旧: id 越大越早(与真实接口一致)
 rust.FeedEventDto event(
@@ -28,12 +33,22 @@ rust.FeedEventDto event(
   images: const [],
   videoUrl: null,
   title: '',
-  timeMs: BigInt.from(1700000000000 - id * 1000),
+  timeMs: BigInt.from(timeMsOf(id)),
   liked: false,
   likedCount: BigInt.zero,
   shareCount: BigInt.zero,
   commentCount: BigInt.zero,
 );
+
+/// 第 [id] 条动态的 time_ms(也是它所在页的游标候选)
+int timeMsOf(int id) => 1700000000000 - id * 1000;
+
+/// 服务端一页: [more] 是权威终止信号, [lastTime] 是下一页游标(0 = 不能翻)
+rust.FeedPageDto page(
+  List<rust.FeedEventDto> events, {
+  required int lastTime,
+  bool more = false,
+}) => rust.FeedPageDto(events: events, lastTime: lastTime, more: more);
 
 Widget host(Widget child) => MaterialApp(home: Scaffold(body: child));
 
@@ -63,20 +78,34 @@ Future<void> dragToBottom(
   }
 }
 
+/// 关注流 + 只注入艺人流的最小宿主
+Widget feedWith({
+  required Future<List<rust.FeedEventDto>> Function() loadFeed,
+  required Future<rust.FeedPageDto> Function({
+    required BigInt uid,
+    required int limit,
+    required int lastTime,
+  })
+  loadArtistEvents,
+}) => FeedView(
+  loggedIn: true,
+  onLogin: () {},
+  onOpenUrl: (_) async {},
+  loadFeed: loadFeed,
+  loadSubscribedArtists: () async => const [],
+  loadArtistEvents: loadArtistEvents,
+);
+
 void main() {
   testWidgets('选中艺人后切到 ta 自己的动态流(uid 正确, 不再只靠关注页过滤)', (tester) async {
     final calls = <({BigInt uid, int lastTime})>[];
     await tester.pumpWidget(
       host(
-        FeedView(
-          loggedIn: true,
-          onLogin: () {},
-          onOpenUrl: (_) async {},
+        feedWith(
           loadFeed: () async => [
             event(1, userId: 10, name: '艺人甲'),
             event(2, userId: 20, name: '艺人乙'),
           ],
-          loadSubscribedArtists: () async => const [],
           loadArtistEvents:
               ({
                 required BigInt uid,
@@ -84,10 +113,10 @@ void main() {
                 required int lastTime,
               }) async {
                 calls.add((uid: uid, lastTime: lastTime));
-                return [
+                return page([
                   event(101, userId: 20, name: '艺人乙', text: '艺人乙的历史1'),
                   event(102, userId: 20, name: '艺人乙', text: '艺人乙的历史2'),
-                ];
+                ], lastTime: timeMsOf(102));
               },
         ),
       ),
@@ -119,15 +148,11 @@ void main() {
 
     await tester.pumpWidget(
       host(
-        FeedView(
-          loggedIn: true,
-          onLogin: () {},
-          onOpenUrl: (_) async {},
+        feedWith(
           loadFeed: () async => [
             event(0, userId: 20, name: '艺人乙'),
             event(1, userId: 10, name: '艺人甲'),
           ],
-          loadSubscribedArtists: () async => const [],
           loadArtistEvents:
               ({
                 required BigInt uid,
@@ -135,8 +160,10 @@ void main() {
                 required int lastTime,
               }) async {
                 calls.add(lastTime);
-                if (lastTime == -1) return first;
-                return older;
+                if (lastTime == -1) {
+                  return page(first, lastTime: timeMsOf(30), more: true);
+                }
+                return page(older, lastTime: timeMsOf(34));
               },
         ),
       ),
@@ -151,7 +178,7 @@ void main() {
     expect(
       calls[1],
       1700000000000 - 30 * 1000,
-      reason: '游标 = 已加载列表最后一条(id 30)的 time_ms',
+      reason: '游标 = 首屏服务端 lastTime(= 已加载列表最后一条 id 30 的 time_ms)',
     );
 
     await tester.pumpAndSettle();
@@ -162,7 +189,7 @@ void main() {
     expect(find.text('动态 34'), findsOneWidget);
     // 重复 id 30 只保留一条(合并去重)
     expect(find.text('动态 30'), findsOneWidget);
-    // 第二页不满 ⇒ 不再继续请求
+    // 服务端 more=false ⇒ 不再继续请求
     expect(calls.length, 2);
   });
 
@@ -175,15 +202,11 @@ void main() {
 
     await tester.pumpWidget(
       host(
-        FeedView(
-          loggedIn: true,
-          onLogin: () {},
-          onOpenUrl: (_) async {},
+        feedWith(
           loadFeed: () async => [
             event(0, userId: 20, name: '艺人乙'),
             event(1, userId: 10, name: '艺人甲'),
           ],
-          loadSubscribedArtists: () async => const [],
           loadArtistEvents:
               ({
                 required BigInt uid,
@@ -193,18 +216,24 @@ void main() {
                 calls.add(lastTime);
                 if (lastTime != -1) {
                   // 历史页: 31..34
-                  return [
+                  return page([
                     for (var i = 31; i <= 34; i++)
                       event(i, userId: 20, name: '艺人乙'),
-                  ];
+                  ], lastTime: timeMsOf(34));
                 }
                 round++;
-                if (round == 1) return first;
+                if (round == 1) {
+                  return page(first, lastTime: timeMsOf(30), more: true);
+                }
                 // 刷新后的最新页: 新动态 id 0 + 首屏第一条(id 1)的新副本
-                return [
-                  event(0, userId: 20, name: '艺人乙', text: '刷新出来的新动态'),
-                  event(1, userId: 20, name: '艺人乙'),
-                ];
+                return page(
+                  [
+                    event(0, userId: 20, name: '艺人乙', text: '刷新出来的新动态'),
+                    event(1, userId: 20, name: '艺人乙'),
+                  ],
+                  lastTime: timeMsOf(1),
+                  more: true,
+                );
               },
         ),
       ),
@@ -244,15 +273,11 @@ void main() {
     final calls = <({BigInt uid, int lastTime})>[];
     await tester.pumpWidget(
       host(
-        FeedView(
-          loggedIn: true,
-          onLogin: () {},
-          onOpenUrl: (_) async {},
+        feedWith(
           loadFeed: () async => [
             event(1, userId: 10, name: '艺人甲'),
             event(2, userId: 20, name: '艺人乙'),
           ],
-          loadSubscribedArtists: () async => const [],
           loadArtistEvents:
               ({
                 required BigInt uid,
@@ -260,7 +285,9 @@ void main() {
                 required int lastTime,
               }) async {
                 calls.add((uid: uid, lastTime: lastTime));
-                return [event(101, userId: 20, name: '艺人乙', text: '艺人乙的历史')];
+                return page([
+                  event(101, userId: 20, name: '艺人乙', text: '艺人乙的历史'),
+                ], lastTime: timeMsOf(101));
               },
         ),
       ),
@@ -284,17 +311,13 @@ void main() {
   testWidgets('艺人流为空时显示空态而不是错误', (tester) async {
     await tester.pumpWidget(
       host(
-        FeedView(
-          loggedIn: true,
-          onLogin: () {},
-          onOpenUrl: (_) async {},
+        feedWith(
           loadFeed: () async => [event(1, userId: 20, name: '艺人乙')],
-          loadSubscribedArtists: () async => const [],
           loadArtistEvents: ({
             required BigInt uid,
             required int limit,
             required int lastTime,
-          }) async => const [],
+          }) async => page(const [], lastTime: 0),
         ),
       ),
     );
@@ -302,5 +325,261 @@ void main() {
     await tapChip(tester, '艺人乙');
     expect(find.text('ta 最近没有动态'), findsOneWidget);
     expect(find.text('重试'), findsNothing);
+  });
+
+  // ── A1..A4: 判据只认服务端 more ─────────────────────────────────────────
+
+  testWidgets('A1 首屏 17 条 + 服务端 more=true ⇒ 必须继续翻(不再按满页猜)', (tester) async {
+    final calls = <int>[];
+    // 实测口径: limit=30 拿回 17 条, 上游 more 仍为 true
+    final first = [
+      for (var i = 1; i <= 17; i++) event(i, userId: 20, name: '艺人乙'),
+    ];
+    final older = [
+      for (var i = 18; i <= 25; i++) event(i, userId: 20, name: '艺人乙'),
+    ];
+
+    await tester.pumpWidget(
+      host(
+        feedWith(
+          loadFeed: () async => [event(0, userId: 20, name: '艺人乙')],
+          loadArtistEvents:
+              ({
+                required BigInt uid,
+                required int limit,
+                required int lastTime,
+              }) async {
+                calls.add(lastTime);
+                if (lastTime == -1) {
+                  return page(first, lastTime: timeMsOf(17), more: true);
+                }
+                return page(older, lastTime: timeMsOf(25));
+              },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tapChip(tester, '艺人乙');
+    expect(calls, [-1]);
+
+    // 17 条 < 30, 但服务端说还有 ⇒ footer 必须渲染并发出第二次请求
+    await dragToBottom(tester, stop: () => calls.length > 1);
+    expect(calls.length, 2, reason: '非满页 + more=true ⇒ 仍然要翻');
+    expect(calls[1], timeMsOf(17), reason: '翻页用首屏服务端 lastTime');
+
+    await dragToBottom(
+      tester,
+      stop: () => find.text('动态 20').evaluate().isNotEmpty,
+    );
+    expect(find.text('动态 20'), findsOneWidget, reason: '能滚到更早的那一页');
+    expect(calls.length, 2, reason: '第二页 more=false ⇒ 到此为止');
+  });
+
+  testWidgets('A2 首屏 17 条 + 服务端 more=false ⇒ 永不发第二次请求', (tester) async {
+    final calls = <int>[];
+    final first = [
+      for (var i = 1; i <= 17; i++) event(i, userId: 20, name: '艺人乙'),
+    ];
+
+    await tester.pumpWidget(
+      host(
+        feedWith(
+          loadFeed: () async => [event(0, userId: 20, name: '艺人乙')],
+          loadArtistEvents:
+              ({
+                required BigInt uid,
+                required int limit,
+                required int lastTime,
+              }) async {
+                calls.add(lastTime);
+                return page(first, lastTime: timeMsOf(17));
+              },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tapChip(tester, '艺人乙');
+    expect(calls, [-1]);
+    expect(find.text('加载更早的动态'), findsNothing, reason: 'more=false 时不建 footer');
+
+    await dragToBottom(tester, stop: () => false, rounds: 20);
+    await tester.pumpAndSettle();
+    expect(calls, [-1], reason: '到底了就不再请求');
+  });
+
+  testWidgets('A3 第二页全是重复 id ⇒ 停(more 还是 true 也不许死循环)', (tester) async {
+    final calls = <int>[];
+    final first = [
+      for (var i = 1; i <= 17; i++) event(i, userId: 20, name: '艺人乙'),
+    ];
+
+    await tester.pumpWidget(
+      host(
+        feedWith(
+          loadFeed: () async => [event(0, userId: 20, name: '艺人乙')],
+          loadArtistEvents:
+              ({
+                required BigInt uid,
+                required int limit,
+                required int lastTime,
+              }) async {
+                calls.add(lastTime);
+                if (lastTime == -1) {
+                  return page(first, lastTime: timeMsOf(17), more: true);
+                }
+                // 游标没前进 + 全是已加载条目 ⇒ 没有新增
+                return page(first, lastTime: timeMsOf(17), more: true);
+              },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tapChip(tester, '艺人乙');
+    await dragToBottom(tester, stop: () => calls.length > 2, rounds: 15);
+    await tester.pumpAndSettle();
+    expect(calls.length, 2, reason: '没有新增 ⇒ 第三次请求不许发生');
+    expect(
+      find.text('加载更早的动态'),
+      findsNothing,
+      reason: '_artistHasMore 变 false',
+    );
+    expect(find.text('动态 17'), findsOneWidget, reason: '已有条目仍在');
+  });
+
+  testWidgets('A4 下拉刷新不覆盖「最老已加载」游标', (tester) async {
+    // 刷新拿到的最新页 lastTime 是**最靠后**的游标: 若它盖掉 [_artistCursor],
+    // 翻页会回头重取最新页那一段(全是重复 ⇒ added=false ⇒ 提前封底)。
+    // 这里刻意给一个"最靠后" 的刷新页游标 timeMsOf(1), 让 bug 版本的下一
+    // 个请求变成那个值、并且拿回一堆重复条目。
+    final calls = <int>[];
+    var latestRound = 0;
+    final first = [
+      for (var i = 1; i <= 17; i++) event(i, userId: 20, name: '艺人乙'),
+    ];
+
+    await tester.pumpWidget(
+      host(
+        feedWith(
+          loadFeed: () async => [event(0, userId: 20, name: '艺人乙')],
+          loadArtistEvents:
+              ({
+                required BigInt uid,
+                required int limit,
+                required int lastTime,
+              }) async {
+                calls.add(lastTime);
+                if (lastTime == -1) {
+                  latestRound++;
+                  if (latestRound == 1) {
+                    // 首屏: 17 条, 还有更早
+                    return page(first, lastTime: timeMsOf(17), more: true);
+                  }
+                  // 刷新拿到的最新页: 新条目 + 首屏第一条的新副本
+                  return page(
+                    [
+                      event(0, userId: 20, name: '艺人乙', text: '刷新出来的新动态'),
+                      event(1, userId: 20, name: '艺人乙'),
+                    ],
+                    lastTime: timeMsOf(1),
+                    more: true,
+                  );
+                }
+                if (lastTime == timeMsOf(17)) {
+                  return page([
+                    for (var i = 18; i <= 25; i++)
+                      event(i, userId: 20, name: '艺人乙'),
+                  ], lastTime: timeMsOf(25));
+                }
+                // 走到了这里 = 用刷新页的游标回头重取(仅 bug 版本会)
+                return page(first, lastTime: timeMsOf(17), more: true);
+              },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tapChip(tester, '艺人乙');
+    expect(calls, [-1]);
+
+    // 刚选中艺人, 列表还在顶部: 直接下拉刷新(重取最新页)
+    final list = find.byType(ListView).last;
+    await tester.fling(list, const Offset(0, 400), 1000);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(latestRound, 2, reason: '刷新重取最新一页');
+    expect(find.text('刷新出来的新动态'), findsOneWidget);
+
+    // 再滚到底: 必须从首屏留下的 lastTime 往前, 而不是刷新页的 timeMsOf(1)
+    await dragToBottom(tester, stop: () => calls.length > 2);
+    await tester.pumpAndSettle();
+    expect(calls.contains(timeMsOf(1)), isFalse, reason: '刷新页游标不许落到翻页游标上');
+    expect(calls.last, timeMsOf(17), reason: '仍从最老已加载的那段往前');
+    await dragToBottom(
+      tester,
+      stop: () => find.text('动态 20').evaluate().isNotEmpty,
+    );
+    expect(find.text('动态 20'), findsOneWidget, reason: '更早的历史照常追加');
+  });
+
+  // A5 是翻页判据唯一的直网: 第二页**非满页 + more=true** ⇒ 必须继续翻。
+  // 旧写法 `added && page.events.length >= _pageSize` 在这里会封底(5 < 30),
+  // 也正是「有历史可翻」的账号复现不到的原因。
+  testWidgets('A5 第二页 5 条 + more=true ⇒ 必须发第三次请求(条数不是判据)', (tester) async {
+    final calls = <int>[];
+    final first = [
+      for (var i = 1; i <= 30; i++) event(i, userId: 20, name: '艺人乙'),
+    ];
+    final second = [
+      for (var i = 31; i <= 35; i++) event(i, userId: 20, name: '艺人乙'),
+    ];
+    final third = [
+      for (var i = 36; i <= 40; i++) event(i, userId: 20, name: '艺人乙'),
+    ];
+
+    await tester.pumpWidget(
+      host(
+        feedWith(
+          loadFeed: () async => [event(0, userId: 20, name: '艺人乙')],
+          loadArtistEvents:
+              ({
+                required BigInt uid,
+                required int limit,
+                required int lastTime,
+              }) async {
+                calls.add(lastTime);
+                if (lastTime == -1) {
+                  return page(first, lastTime: timeMsOf(30), more: true);
+                }
+                if (lastTime == timeMsOf(30)) {
+                  // 上游窗口里被自己过滤掉的条目占了名额: 只回 5 条, 但还有更早
+                  return page(second, lastTime: timeMsOf(35), more: true);
+                }
+                return page(third, lastTime: timeMsOf(40));
+              },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tapChip(tester, '艺人乙');
+    expect(calls, [-1]);
+
+    // 首屏 30 条(more=true) ⇒ 翻第二页; 第二页只有 5 条但 more 仍是 true
+    await dragToBottom(tester, stop: () => calls.length > 2);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(calls.length, 3, reason: '非满页 + more=true ⇒ 仍然要翻第三页');
+    expect(calls[2], timeMsOf(35), reason: '第三次请求用第二页的服务端 lastTime');
+
+    // 第三页 more=false ⇒ 到底了, footer 不再出现
+    await dragToBottom(tester, stop: () => false, rounds: 20);
+    await tester.pumpAndSettle();
+    expect(calls.length, 3, reason: '第三页 more=false ⇒ 到此为止');
+    expect(find.text('加载更早的动态'), findsNothing, reason: 'footer 消失');
+    expect(find.text('动态 40'), findsOneWidget, reason: '第三页的条目已追加');
   });
 }

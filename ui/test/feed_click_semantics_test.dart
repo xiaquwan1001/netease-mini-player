@@ -97,11 +97,16 @@ void main() {
           ],
           loadSubscribedArtists: () async => const [],
           // 选中艺人后数据源切到 ta 自己的动态流(不再是本页客户端过滤)
-          loadArtistEvents: ({
-            required BigInt uid,
-            required int limit,
-            required int lastTime,
-          }) async => [ev(1, userId: 10, name: '甲艺人')],
+          loadArtistEvents:
+              ({
+                required BigInt uid,
+                required int limit,
+                required int lastTime,
+              }) async => rust.FeedPageDto(
+                events: [ev(1, userId: 10, name: '甲艺人')],
+                lastTime: 1700000000000 - 1 * 1000,
+                more: false,
+              ),
         ),
         observers: [counter],
       ),

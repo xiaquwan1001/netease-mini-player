@@ -1,0 +1,370 @@
+// 「全部艺人」面板: 搜索框 + 内存过滤 + 已关注行的 artistId→userId 解析。
+//
+// 用户口径(2026-12-10): 面板里艺人一多只能滚, 得能按名字搜; 搜到就能直接选中;
+// 搜不到要有明确空态而不是一片空白。
+//
+// 另一半是「已关注 · 本页暂无动态」那块的**选中即空白**: 那些行只有 artistId,
+// 而动态流 `/api/event/get/{uid}` 要的是艺人**账号** uid(实测 artistId 5781 →
+// count=0, 其 uid 97137413 → 17 条)。所以选中后必须先解析绑定账号; 没有绑定账号
+// 的艺人不发注定空的请求, 提示 + 进艺人页。
+//
+// 用例编号与 BRIEF-B 一一对应(B1~B9), B10 在 sheet_content_height_test.dart。
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:minincm/src/artist_nav.dart';
+import 'package:minincm/src/feed_view.dart';
+import 'package:minincm/src/rust/api_all.dart' as rust;
+
+/// 手机竖屏基准视口(与 sheet_content_height_test 同口径)。
+const Size _phone = Size(362, 797);
+
+/// 键盘占位高(B8): 797 − 300 = 497 是可视区底边。
+const double _keyboardHeight = 300;
+
+rust.FeedEventDto _event(
+  int id, {
+  required int userId,
+  required String userName,
+  String text = '正文',
+}) => rust.FeedEventDto(
+  id: BigInt.from(id),
+  threadId: 'A_EV_2_${id}_$userId',
+  userId: BigInt.from(userId),
+  kind: 'text',
+  userName: userName,
+  text: text,
+  images: const [],
+  title: '',
+  timeMs: BigInt.from(1700000000000 - id * 1000),
+  liked: false,
+  likedCount: BigInt.zero,
+  shareCount: BigInt.zero,
+  commentCount: BigInt.zero,
+);
+
+/// 已关注列表: 20 位。第 1 位是英文名(大小写用例), 第 2 位含"艺人乙"(中文子串用例),
+/// 其余按序号命名 —— 面板高度会超过 0.75 屏高上限, 所以只有前几行会被构建。
+List<rust.Artist> _subscribed() => [
+  rust.Artist(id: BigInt.from(900), name: 'ABC'),
+  rust.Artist(id: BigInt.from(901), name: '艺人乙'),
+  for (var i = 2; i <= 19; i++)
+    rust.Artist(id: BigInt.from(900 + i), name: '已关注$i'),
+];
+
+Widget _feed({
+  required List<rust.FeedEventDto> events,
+  List<rust.Artist> subscribed = const [],
+  ArtistFeedLoader? loadArtistEvents,
+  Future<BigInt?> Function(BigInt artistId)? loadArtistUserId,
+}) => MaterialApp(
+  home: Scaffold(
+    body: FeedView(
+      loggedIn: true,
+      onLogin: () {},
+      onOpenUrl: (_) async {},
+      loadFeed: () async => events,
+      loadSubscribedArtists: () async => subscribed,
+      loadArtistEvents: loadArtistEvents,
+      loadArtistUserId: loadArtistUserId,
+    ),
+  ),
+);
+
+Future<void> _pumpAtPhone(WidgetTester tester, Widget view) async {
+  tester.view.physicalSize = _phone;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(view);
+  await tester.pumpAndSettle();
+}
+
+/// 面板是私有 widget, 用 runtimeType 名匹配(同 feed_artist_filter_test 的做法)。
+final Finder _panel = find.byWidgetPredicate(
+  (w) => '${w.runtimeType}' == '_AllArtistsSheet',
+);
+
+/// 只匹配**面板内**的文本: 关注流的卡片还在路由栈下面(模态面板不摘树),
+/// 同一个昵称在卡片头里也有一份, 不限定范围会误判。
+Finder _inSheet(Finder matching) =>
+    find.descendant(of: _panel, matching: matching);
+
+/// 面板里的**一行**(整行 ListTile): 输入框里的关键词也会被 `find.text` 命中,
+/// 所以判断"这个艺人在不在列表里"必须锚在 ListTile 上。
+Finder _row(String name) => _inSheet(find.widgetWithText(ListTile, name));
+
+Future<void> _openSheet(WidgetTester tester) async {
+  await tester.tap(find.text('进入全部'));
+  await tester.pumpAndSettle();
+}
+
+double _panelHeight(WidgetTester tester) => tester.getSize(_panel).height;
+
+void main() {
+  testWidgets('B1 面板顶部有搜索框(hint = 搜索艺人), 且不 autofocus', (tester) async {
+    await _pumpAtPhone(
+      tester,
+      _feed(
+        events: [_event(1, userId: 10, userName: '本页作者')],
+        subscribed: _subscribed(),
+      ),
+    );
+    await _openSheet(tester);
+
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.text('搜索艺人'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).autofocus,
+      isFalse,
+      reason: '面板一开就弹键盘会盖住列表(既有面板用例也靠 pumpAndSettle 后读文本)',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('B2 中文子串过滤: 只剩匹配行, 点清除按钮恢复全量', (tester) async {
+    await _pumpAtPhone(
+      tester,
+      _feed(
+        events: [_event(1, userId: 10, userName: '本页作者')],
+        subscribed: _subscribed(),
+      ),
+    );
+    await _openSheet(tester);
+    expect(_row('已关注2'), findsOneWidget);
+    expect(_row('本页作者'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '艺人乙');
+    await tester.pumpAndSettle();
+    expect(_row('艺人乙'), findsOneWidget);
+    expect(_row('已关注2'), findsNothing);
+    expect(_row('ABC'), findsNothing);
+    expect(_row('本页作者'), findsNothing);
+
+    // 清除按钮(suffixIcon) → 两份列表都回到全量
+    await tester.tap(_inSheet(find.byIcon(Icons.clear)));
+    await tester.pumpAndSettle();
+    expect(_row('已关注2'), findsOneWidget);
+    expect(_row('本页作者'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('B3 英文忽略大小写: ABC 命中 abc', (tester) async {
+    await _pumpAtPhone(
+      tester,
+      _feed(
+        events: [_event(1, userId: 10, userName: '本页作者')],
+        subscribed: _subscribed(),
+      ),
+    );
+    await _openSheet(tester);
+
+    await tester.enterText(find.byType(TextField), 'abc');
+    await tester.pumpAndSettle();
+    expect(_row('ABC'), findsOneWidget);
+    expect(_row('艺人乙'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('B4 无命中: 出现「没有匹配的艺人」, 不再渲染任何艺人行', (tester) async {
+    await _pumpAtPhone(
+      tester,
+      _feed(
+        events: [_event(1, userId: 10, userName: '本页作者')],
+        subscribed: _subscribed(),
+      ),
+    );
+    await _openSheet(tester);
+
+    await tester.enterText(find.byType(TextField), '这个名字不存在');
+    await tester.pumpAndSettle();
+    expect(_inSheet(find.text('没有匹配的艺人')), findsOneWidget);
+    // 面板里只剩「全部动态」那一行(艺人行、区块标题全部消失)
+    expect(_inSheet(find.byType(ListTile)), findsOneWidget);
+    expect(_inSheet(find.text('本页动态 · 按互动频率排序')), findsNothing);
+    expect(_inSheet(find.text('已关注 · 本页暂无动态')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('B5 过滤后选中本页作者: 用该 userId 起艺人模式', (tester) async {
+    final uids = <BigInt>[];
+    await _pumpAtPhone(
+      tester,
+      _feed(
+        events: [
+          _event(1, userId: 10, userName: '艺人甲'),
+          _event(2, userId: 20, userName: '艺人乙'),
+        ],
+        loadArtistEvents:
+            ({
+              required BigInt uid,
+              required int limit,
+              required int lastTime,
+            }) async {
+              uids.add(uid);
+              return rust.FeedPageDto(
+                events: [
+                  _event(
+                    9,
+                    userId: uid.toInt(),
+                    userName: '艺人乙',
+                    text: '艺人乙的动态',
+                  ),
+                ],
+                lastTime: 0,
+                more: false,
+              );
+            },
+      ),
+    );
+    await _openSheet(tester);
+
+    await tester.enterText(find.byType(TextField), '艺人乙');
+    await tester.pumpAndSettle();
+    expect(_row('艺人甲'), findsNothing);
+
+    await tester.tap(_row('艺人乙'));
+    await tester.pumpAndSettle();
+    expect(uids, [BigInt.from(20)], reason: '过滤后的选中仍要带上该行的 userId');
+    expect(find.text('艺人乙的动态'), findsOneWidget, reason: '切到该艺人自己的动态流');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('B6 已关注行有绑定账号: 请求的是绑定 uid, 不是 artistId', (tester) async {
+    final resolved = <BigInt>[];
+    final uids = <BigInt>[];
+    await _pumpAtPhone(
+      tester,
+      _feed(
+        events: [_event(1, userId: 10, userName: '本页作者')],
+        subscribed: [rust.Artist(id: BigInt.from(900), name: '已关注艺人')],
+        loadArtistUserId: (artistId) async {
+          resolved.add(artistId);
+          return BigInt.from(9999);
+        },
+        loadArtistEvents:
+            ({
+              required BigInt uid,
+              required int limit,
+              required int lastTime,
+            }) async {
+              uids.add(uid);
+              return rust.FeedPageDto(
+                events: [
+                  _event(
+                    9,
+                    userId: uid.toInt(),
+                    userName: '已关注艺人',
+                    text: '绑定账号的动态',
+                  ),
+                ],
+                lastTime: 0,
+                more: false,
+              );
+            },
+      ),
+    );
+    await _openSheet(tester);
+
+    await tester.tap(_row('已关注艺人'));
+    await tester.pumpAndSettle();
+    expect(resolved, [BigInt.from(900)], reason: '按 artistId 解析绑定账号');
+    expect(uids, [BigInt.from(9999)], reason: '动态请求用绑定 uid, 不能用 artistId');
+    expect(find.text('绑定账号的动态'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('B7 已关注行无绑定账号: 提示 + 进艺人页, 不发动态请求', (tester) async {
+    final opened = <BigInt>[];
+    final uids = <BigInt>[];
+    ArtistNav.opener = (context, artistId, {name}) async {
+      opened.add(artistId);
+    };
+    addTearDown(() => ArtistNav.opener = null);
+
+    await _pumpAtPhone(
+      tester,
+      _feed(
+        events: [_event(1, userId: 10, userName: '本页作者')],
+        subscribed: [rust.Artist(id: BigInt.from(900), name: '已关注艺人')],
+        loadArtistUserId: (_) async => null,
+        loadArtistEvents:
+            ({
+              required BigInt uid,
+              required int limit,
+              required int lastTime,
+            }) async {
+              uids.add(uid);
+              return const rust.FeedPageDto(
+                events: [],
+                lastTime: 0,
+                more: false,
+              );
+            },
+      ),
+    );
+    await _openSheet(tester);
+
+    await tester.tap(_row('已关注艺人'));
+    await tester.pumpAndSettle();
+    expect(find.text('这位艺人没有绑定的动态账号'), findsOneWidget);
+    expect(opened, [BigInt.from(900)], reason: '没有绑定账号就去艺人页(那里有作品/专辑)');
+    expect(uids, isEmpty, reason: '不许发注定为空的动态请求');
+    // 没有进入艺人过滤态: 关注流本身还在
+    expect(find.text('正文'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('B8 键盘弹出: 面板整体抬到键盘之上, 搜索框不被压住', (tester) async {
+    tester.view.physicalSize = _phone;
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.viewInsets = const FakeViewPadding(bottom: _keyboardHeight);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      _feed(
+        events: [_event(1, userId: 10, userName: '本页作者')],
+        subscribed: _subscribed(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _openSheet(tester);
+
+    const keyboardTop = 797.0 - _keyboardHeight;
+    expect(
+      tester.getRect(find.byType(TextField)).bottom,
+      lessThanOrEqualTo(keyboardTop),
+      reason: 'isScrollControlled 的面板框架不做键盘避让, 必须自己抬',
+    );
+    // 面板根节点(Padding)本身覆盖到屏底, 真正要抬起来的是它的内容:
+    // 列表视口的底边就是面板内容的底边。
+    expect(
+      tester.getRect(_inSheet(find.byType(ListView))).bottom,
+      lessThanOrEqualTo(keyboardTop),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('B9 面板高度跟着过滤结果收身(不低于下限)', (tester) async {
+    await _pumpAtPhone(
+      tester,
+      _feed(
+        events: [_event(1, userId: 10, userName: '本页作者')],
+        subscribed: _subscribed(),
+      ),
+    );
+    await _openSheet(tester);
+    final before = _panelHeight(tester);
+    expect(before, closeTo(797 * 0.75, 0.5), reason: '20 位已关注: 内容超过比例上限');
+
+    await tester.enterText(find.byType(TextField), 'ABC');
+    await tester.pumpAndSettle();
+    final after = _panelHeight(tester);
+    expect(after, lessThan(before), reason: '只剩 1 行时不许仍占满屏高(2026-12-02 的留白投诉)');
+    expect(after, greaterThanOrEqualTo(200), reason: '面板高度下限');
+    // 最后一行(此时唯一的艺人行)仍在面板内
+    expect(
+      tester.getRect(_row('ABC')).bottom,
+      lessThanOrEqualTo(tester.getRect(_panel).bottom),
+    );
+    expect(tester.takeException(), isNull);
+  });
+}

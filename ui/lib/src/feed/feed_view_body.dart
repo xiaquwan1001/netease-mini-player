@@ -35,10 +35,14 @@ typedef FeedPageLoader = Future<List<rust.FeedEventDto>> Function({
   required int lastTime,
 });
 
-/// 单个艺人的动态加载器: uid = 艺人账号 uid, lastTime = 上一页最后一条的
-/// time_ms(-1 = 最新一页)。与关注流共用 lasttime 语义, 但端点不同
+/// 单个艺人的动态加载器: uid = 艺人账号 uid, lastTime = 服务端游标
+/// (-1 = 最新一页)。与关注流共用 lasttime 语义, 但端点不同
 /// (/api/event/get/{uid}), 所以单独一个 typedef 便于测试注入。
-typedef ArtistFeedLoader = Future<List<rust.FeedEventDto>> Function({
+///
+/// 返回**一页**(事件 + 游标 + `more`)而不是裸列表: 上游会把被自己过滤掉的
+/// 条目也算进 limit 窗口, 页内条数经常是 `limit−1`, 所以"够不够满页"说明不了
+/// 还有没有更早的, 只有顶层的 `more` 是权威终止信号。
+typedef ArtistFeedLoader = Future<rust.FeedPageDto> Function({
   required BigInt uid,
   required int limit,
   required int lastTime,
@@ -60,7 +64,8 @@ class FeedView extends StatefulWidget {
     this.likeEvent, // 测试注入(列表行点赞, 默认 rust.likeEvent)
     this.forwardEvent, // 测试注入(列表行转发, 默认 rust.forwardEvent)
     this.loadOlder, // 测试注入(滚动到底加载更早一页, 默认 rust.feedPage)
-    this.loadArtistEvents, // 测试注入(选中艺人后的历史流, 默认 rust.userEvents)
+    this.loadArtistEvents, // 测试注入(选中艺人后的历史流, 默认 rust.userEventsPage)
+    this.loadArtistUserId, // 测试注入(artistId → 绑定账号 uid, 默认 rust.artistDetail)
   });
 
   final bool loggedIn;
@@ -86,9 +91,18 @@ class FeedView extends StatefulWidget {
   /// 后端提供专门的分页游标后只需替换这一处。
   final FeedPageLoader? loadOlder;
 
-  /// 选中某个艺人后的动态加载器: 默认 rust.userEvents(uid, limit, lastTime)。
+  /// 选中某个艺人后的动态加载器: 默认 rust.userEventsPage(uid, limit, lastTime)。
   /// 关注流的最近一页里某个艺人常常只有 1 条, 想看 ta 的历史必须换数据源。
+  /// 要求带游标的 `FeedPageDto` 而不是裸列表: 分页判据只能看服务端 `more`
+  /// (见 [ArtistFeedLoader] 的注释)。
   final ArtistFeedLoader? loadArtistEvents;
+
+  /// 已关注艺人(只有 artistId) → 它**绑定的用户账号** uid; null = 没有绑定账号。
+  ///
+  /// 「全部艺人」面板的已关注区块只有 artistId, 而动态流要的是账号 uid(两套 id
+  /// 不同, 见 [defaultArtistUserId]); 默认实现走 `rust.artistDetail`。
+  /// 注入口子只给测试用: 默认实现会真的打一次接口。
+  final Future<BigInt?> Function(BigInt artistId)? loadArtistUserId;
 
   @override
   State<FeedView> createState() => _FeedViewState();
@@ -143,7 +157,8 @@ class _FeedViewState extends State<FeedView> {
   /// 该艺人首屏错误的文案(只在列表为空时整块展示; 有数据时按下拉刷新口径只提示)
   String? _artistError;
 
-  /// 该艺人是否还有更早一页(上一页满页才算)
+  /// 该艺人是否还有更早一页: **只认服务端 `more`** 且本次确实有新条目。
+  /// 不能用"本页条数 ≥ [_pageSize]"推断 —— 见 [_loadArtistLatest] 的注释。
   bool _artistHasMore = false;
 
   /// 该艺人「更早一页」是否在途
@@ -152,8 +167,8 @@ class _FeedViewState extends State<FeedView> {
   /// 该艺人「更早一页」的错误(footer 重试口径与关注流一致)
   String? _artistOlderError;
 
-  /// 该艺人历史游标 = 已合并列表最后一条的 time_ms。
-  /// user_event 的 lasttime 是**排他**的(实测 2026-11-19:
+  /// 该艺人历史游标 = 服务端上一页给的 `lastTime`(0 时退化到已合并列表最后
+  /// 一条的 time_ms)。user_event 的 lasttime 是**排他**的(实测 2026-11-19:
   /// user-events 382104588 20 1707108250173 只回比它更早的 13 条)。
   int? _artistCursor;
 
@@ -164,8 +179,9 @@ class _FeedViewState extends State<FeedView> {
   /// 下拉刷新入口单独套一层, 免得同一次请求包两层退避)。
   Future<({List<rust.FeedEventDto> events, bool more})> _fetchLatest() async {
     if (widget.loadFeed != null) {
+      // 注入路径(测试)只给裸列表, 没有服务端游标, 只能用满页近似
       final events = await widget.loadFeed!();
-      return (events: events, more: events.length >= _pageSize);
+      return (events: events, more: _looksFullPage(events.length));
     }
     // 真实游标分页: lastTime/more 由服务端给, 不再按"满页"猜
     final page = await rust.feedPage(limit: _pageSize, lastTime: -1);
@@ -236,7 +252,8 @@ class _FeedViewState extends State<FeedView> {
         older = await retryNetwork(
           () => widget.loadOlder!(limit: _pageSize, lastTime: cursor),
         );
-        more = older.length >= _pageSize;
+        // 注入路径(测试)同上: 只有裸列表可用, 走满页近似
+        more = _looksFullPage(older.length);
       } else {
         final page = await retryNetwork(
           () => rust.feedPage(limit: _pageSize, lastTime: cursor),
@@ -267,17 +284,23 @@ class _FeedViewState extends State<FeedView> {
 
   // ── 选中艺人: 独立动态流(首屏 / 贪婪翻历史 / 刷新合并) ─────────────────
 
-  /// 该艺人动态的取数入口(注入优先, 默认 rust.userEvents)
-  Future<List<rust.FeedEventDto>> _fetchArtist(BigInt uid, int lastTime) {
+  /// 该艺人动态的取数入口(注入优先, 默认 rust.userEventsPage)
+  Future<rust.FeedPageDto> _fetchArtist(BigInt uid, int lastTime) {
     final load = widget.loadArtistEvents ?? _defaultArtistEvents;
     return load(uid: uid, limit: _pageSize, lastTime: lastTime);
   }
 
-  Future<List<rust.FeedEventDto>> _defaultArtistEvents({
+  Future<rust.FeedPageDto> _defaultArtistEvents({
     required BigInt uid,
     required int limit,
     required int lastTime,
-  }) => rust.userEvents(uid: uid, limit: limit, lastTime: lastTime);
+  }) => rust.userEventsPage(uid: uid, limit: limit, lastTime: lastTime);
+
+  /// 注入路径专用的"满页"近似(仅当调用方只给了裸 `List` 加载器, 见
+  /// [_fetchLatest] / [_loadOlder], 两条都只用于测试)。生产路径不得用这个判
+  /// 翻页: 上游回的条数常比 limit 少, 只有服务端 `more` 可信(实测见
+  /// [_loadArtistLatest] 的注释)。
+  bool _looksFullPage(int received) => received >= _pageSize;
 
   /// 选中/取消选中某个艺人: 切换时重置游标与列表(不串号), 选中就取最新一页。
   void _selectAuthor(_Author? author) {
@@ -306,18 +329,29 @@ class _FeedViewState extends State<FeedView> {
   /// 该艺人最新一页(选中后的首屏, 也是「重试」的入口)
   Future<void> _loadArtistLatest(BigInt uid, int epoch) async {
     try {
-      final events = await retryNetwork(() => _fetchArtist(uid, -1));
+      final page = await retryNetwork(() => _fetchArtist(uid, -1));
       if (!mounted || epoch != _artistEpoch) return;
       setState(() {
         final head = _artistEvents.isEmpty;
-        final merged = mergeFeedEvents(events, _artistEvents);
+        final merged = mergeFeedEvents(page.events, _artistEvents);
         _artistEvents
           ..clear()
           ..addAll(merged);
-        if (head) _artistHasMore = events.length >= _pageSize;
-        _artistCursor = _artistEvents.isEmpty
-            ? null
-            : _artistEvents.last.timeMs.toInt();
+        // 判据只认服务端 `more`(再加"有事件"兜底), 不看条数 —— 上游会把被
+        // 自己过滤掉的条目也算进 limit 窗口, 页内条数经常是 `limit−1` 而
+        // `more` 仍为 true。实测(2026-12-10, 匿名): uid=3375937 limit=29/30/31
+        // → 28/29/30 条(more 恒 true); uid=6228671 limit=100 → 80 条
+        // **more=false**(总量 82); `ncm user-events 97137413 100 -1 → 17`。
+        // 旧的"条数达到 _pageSize 即认为还有更早"在"有历史可翻"的账号上
+        // 约一半落空(回 29 就永不翻页), footer 不渲染 —— v0.28.0 起的回归。
+        if (head) _artistHasMore = page.more && page.events.isNotEmpty;
+        // 游标优先用服务端给的(它才是"本页窗口末尾", 不必假设 = 末条时间);
+        // 服务端没给(0 = 不能再翻)时退化到列表末条。
+        _artistCursor = page.lastTime != 0
+            ? page.lastTime
+            : (_artistEvents.isEmpty
+                  ? null
+                  : _artistEvents.last.timeMs.toInt());
         _artistLoading = false;
         _artistError = null;
       });
@@ -353,14 +387,18 @@ class _FeedViewState extends State<FeedView> {
     if (uid == null) return;
     final epoch = _artistEpoch;
     try {
-      final events = await retryNetwork(() => _fetchArtist(uid, -1));
+      final page = await retryNetwork(() => _fetchArtist(uid, -1));
       if (!mounted || epoch != _artistEpoch) return;
       setState(() {
-        final merged = mergeFeedEvents(events, _artistEvents);
+        final merged = mergeFeedEvents(page.events, _artistEvents);
         _artistEvents
           ..clear()
           ..addAll(merged);
-        _artistCursor = _artistEvents.isEmpty
+        // **刷新不动游标**: [_artistCursor] 记的是"已加载的最老一条", 而刷新
+        // 拿到的是最新页的游标(最靠后)。拿它覆盖会让翻页回头重取同一段
+        // (条目重复 + 游标不前进 ⇒ 误判"没有更早")。关注流的 `_cursor ??=`
+        // 注释已经踩过这个坑, 这里连 `??=` 都不做, 只在游标还没确立时兜底。
+        _artistCursor ??= _artistEvents.isEmpty
             ? null
             : _artistEvents.last.timeMs.toInt();
         _artistError = null;
@@ -372,8 +410,8 @@ class _FeedViewState extends State<FeedView> {
     }
   }
 
-  /// 滚到底: 用该艺人列表最后一条的 time_ms 往前取, 合并去重后继续追加,
-  /// 直到返回空/不满一页(贪婪加载历史)。
+  /// 滚到底: 用 [_artistCursor] 往前取一页, 合并去重后继续追加,
+  /// 直到服务端 `more=false` 或本页没有新增为止(贪婪加载历史)。
   Future<void> _loadArtistOlder() async {
     final uid = _authorFilter;
     if (uid == null || _artistLoadingMore || !_artistHasMore) return;
@@ -386,18 +424,20 @@ class _FeedViewState extends State<FeedView> {
       _artistOlderError = null;
     });
     try {
-      final older = await retryNetwork(() => _fetchArtist(uid, cursor));
+      final page = await retryNetwork(() => _fetchArtist(uid, cursor));
       if (!mounted || epoch != _artistEpoch) return;
       setState(() {
         final before = _artistEvents.length;
-        final merged = mergeFeedEvents(_artistEvents, older);
+        final merged = mergeFeedEvents(_artistEvents, page.events);
         _artistEvents
           ..clear()
           ..addAll(merged);
         // 没有新增(全是重复 id / 游标没前进)就停, 否则会无限请求同一页
         final added = merged.length > before;
-        _artistHasMore = added && older.length >= _pageSize;
-        _artistCursor = merged.isEmpty ? null : merged.last.timeMs.toInt();
+        _artistHasMore = added && page.more;
+        _artistCursor = page.lastTime != 0
+            ? page.lastTime
+            : (merged.isEmpty ? null : merged.last.timeMs.toInt());
         _artistLoadingMore = false;
       });
     } catch (e) {
@@ -447,6 +487,12 @@ class _FeedViewState extends State<FeedView> {
     return out;
   }
 
+  /// 已关注艺人选中后的绑定账号解析(注入优先, 默认 [defaultArtistUserId])
+  Future<BigInt?> _resolveArtistUserId(BigInt artistId) {
+    final load = widget.loadArtistUserId ?? defaultArtistUserId;
+    return load(artistId);
+  }
+
   /// 打开"全部艺人"面板: 本页发布者(按频率) + 关注但本页没发动态的艺人
   Future<void> _openAllArtists() async {
     final selected = await showAppSheet<_Author>(
@@ -456,13 +502,45 @@ class _FeedViewState extends State<FeedView> {
       builder: (_) => _AllArtistsSheet(
         authors: _authors,
         selected: _authorFilter,
+        // 已关注区块只带 artistId ⇒ 勾选态靠它比对(见 _AllArtistsSheet.selectedArtistId)
+        selectedArtistId: _pinnedAuthor?.artistId,
         loadSubscribed:
             widget.loadSubscribedArtists ??
             () => rust.subscribedArtists(limit: 100),
       ),
     );
-    // null = 用户取消(不动筛选); userId == 0 = 面板里的"全部动态"(清筛选)
     if (selected == null || !mounted) return;
+    final artistId = selected.artistId;
+    // 「已关注」区块的行只带 artistId(userId 填 0 当哨兵); 没有绑定账号的艺人不该
+    // 发一个注定为空)的动态请求, 直接提示并进艺人页(那里有作品/专辑)。
+    // 注意「全部动态」行也是 userId == 0, 两者只能靠 artistId != null 区分。
+    if (artistId != null && selected.userId == BigInt.zero) {
+      final BigInt? uid;
+      try {
+        uid = await _resolveArtistUserId(artistId);
+      } catch (e) {
+        if (!mounted) return;
+        _snack(friendlyError(e));
+        return;
+      }
+      // 解析期间可能已被取消/已切到别的艺人: 回包后先看还挂着没
+      if (!mounted) return;
+      if (uid == null) {
+        showToast(context, tr('这位艺人没有绑定的动态账号'));
+        await ArtistNav.open(context, artistId, name: selected.name);
+        return;
+      }
+      _selectAuthor(
+        _Author(
+          userId: uid,
+          artistId: artistId,
+          name: selected.name,
+          avatarUrl: selected.avatarUrl,
+        ),
+      );
+      return;
+    }
+    // null = 用户取消(不动筛选); userId == 0 = 面板里的"全部动态"(清筛选)
     _selectAuthor(selected.userId == BigInt.zero ? null : selected);
   }
 
@@ -732,6 +810,7 @@ class _Author {
     required this.userId,
     required this.name,
     this.avatarUrl,
+    this.artistId,
     this.firstSeen = 0,
     this.postCount = 0,
     this.likes = 0,
@@ -742,6 +821,10 @@ class _Author {
   final BigInt userId;
   final String name;
   final String? avatarUrl;
+
+  /// 已关注区块的行只带 artistId: 那份列表来自关注列表(rust.Artist), 没有绑定账号
+  /// 的 uid, 只能等选中后现查([defaultArtistUserId]); 本页作者为 null。
+  final BigInt? artistId;
 
   /// 在本页动态流里首次出现的位置(同分时的次序 + "全部艺人"里的展示顺序)
   final int firstSeen;
@@ -761,6 +844,7 @@ class _Author {
     userId: userId,
     name: name,
     avatarUrl: avatarUrl ?? e.avatarUrl,
+    artistId: artistId,
     firstSeen: firstSeen,
     postCount: postCount + 1,
     likes: likes + e.likedCount.toInt(),

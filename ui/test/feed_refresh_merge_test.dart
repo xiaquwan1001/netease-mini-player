@@ -43,7 +43,7 @@ Widget host(Widget child) => MaterialApp(home: Scaffold(body: child));
 
 FeedView feed({
   required Future<List<rust.FeedEventDto>> Function() loadFeed,
-  Future<List<rust.FeedEventDto>> Function({
+  Future<rust.FeedPageDto> Function({
     required BigInt uid,
     required int limit,
     required int lastTime,
@@ -135,12 +135,20 @@ void main() {
               }) async {
                 artistCalls++;
                 if (artistCalls == 1) {
-                  return [
-                    ev(2, userId: 20, name: '乙艺人'),
-                    ev(3, userId: 20, name: '乙艺人'),
-                  ];
+                  return rust.FeedPageDto(
+                    events: [
+                      ev(2, userId: 20, name: '乙艺人'),
+                      ev(3, userId: 20, name: '乙艺人'),
+                    ],
+                    lastTime: 1700000000000 - 3 * 1000,
+                    more: false,
+                  );
                 }
-                return [ev(9, userId: 20, name: '乙艺人')];
+                return rust.FeedPageDto(
+                  events: [ev(9, userId: 20, name: '乙艺人')],
+                  lastTime: 1700000000000 - 9 * 1000,
+                  more: false,
+                );
               },
         ),
       ),

@@ -87,12 +87,16 @@ void main() {
             rust.Artist(id: BigInt.from(10), name: '本页艺人'),
             rust.Artist(id: BigInt.from(99), name: '没发动态的艺人'),
           ],
+          // 已关注区块只带 artistId, 绑定账号由 FeedView 现查: 这里 99 号有绑定账号
+          loadArtistUserId: (_) async => BigInt.from(99),
           // 选中艺人后切到 ta 自己的动态流: 这里 99 号没有动态
-          loadArtistEvents: ({
-            required BigInt uid,
-            required int limit,
-            required int lastTime,
-          }) async => const [],
+          loadArtistEvents:
+              ({
+                required BigInt uid,
+                required int limit,
+                required int lastTime,
+              }) async =>
+                  const rust.FeedPageDto(events: [], lastTime: 0, more: false),
         ),
       ),
     );
@@ -152,8 +156,20 @@ void main() {
                 required int limit,
                 required int lastTime,
               }) async => uid == BigInt.from(10)
-              ? [event(id: 1, userId: 10, userName: '低互动艺人', text: '低互动正文')]
-              : [event(id: 2, userId: 20, userName: '高互动艺人', text: '高互动正文')],
+              ? rust.FeedPageDto(
+                  events: [
+                    event(id: 1, userId: 10, userName: '低互动艺人', text: '低互动正文'),
+                  ],
+                  lastTime: 1700000000000 - 1 * 1000,
+                  more: false,
+                )
+              : rust.FeedPageDto(
+                  events: [
+                    event(id: 2, userId: 20, userName: '高互动艺人', text: '高互动正文'),
+                  ],
+                  lastTime: 1700000000000 - 2 * 1000,
+                  more: false,
+                ),
         ),
       ),
     );
@@ -201,11 +217,15 @@ void main() {
             rust.Artist(id: BigInt.from(10), name: '本页艺人'),
             rust.Artist(id: BigInt.from(99), name: '没发动态的艺人'),
           ],
-          loadArtistEvents: ({
-            required BigInt uid,
-            required int limit,
-            required int lastTime,
-          }) async => const [],
+          // 已关注区块只有 artistId; 这位解析不到绑定账号(该端点只认账号 uid)
+          loadArtistUserId: (_) async => null,
+          loadArtistEvents:
+              ({
+                required BigInt uid,
+                required int limit,
+                required int lastTime,
+              }) async =>
+                  const rust.FeedPageDto(events: [], lastTime: 0, more: false),
         ),
       ),
     );
@@ -226,11 +246,13 @@ void main() {
     // 面板没关、筛选没生效(点头像只是打开主页)
     expect(find.text('全部艺人'), findsOneWidget);
 
-    // 整行仍是筛选: 选中后弹回, 切到 ta 的动态流(没有动态 ⇒ 空态)
+    // 整行仍是筛选: 选中后弹回并解析绑定账号; 没有绑定账号 ⇒ 提示 + 进艺人页,
+    // **不再**拿 artistId 当 uid 发一个注定为空的动态请求(旧夹具断言的正是这个 bug)
     await tester.tap(find.text('没发动态的艺人'));
     await tester.pumpAndSettle();
-    expect(calls, hasLength(1), reason: '点整行不该进主页');
-    expect(find.text('ta 最近没有动态'), findsOneWidget);
+    expect(find.text('这位艺人没有绑定的动态账号'), findsOneWidget);
+    expect(calls, hasLength(2), reason: '整行 = 解析不到账号, 转到艺人页(与点头像同一入口)');
+    expect(find.text('ta 最近没有动态'), findsNothing, reason: '不进艺人过滤态');
   });
 
   // A3 回归: 头行 = 头像 + 用户名(Expanded) + 相对时间(固定宽度尾部元素)。
