@@ -40,7 +40,50 @@ String suggestKindLabel(String kind) {
   }
 }
 
+/// 联想里点单曲的结果(调用方按它决定提示哪一种失败)。
+///
+/// 与 [playSuggestSong] 的返回值配套: 协调器对「无版权」是**静默** `return false`
+/// (`playback_coordinator.dart` 的 `_resolveAndPlay`), 提示责任在调用方,
+/// 所以这里把四种结局分开报出来, 而不是压成一个 bool。
+enum SuggestPlayResult { played, notFound, unplayable, failed }
+
+/// 点联想里的单曲: 取详情 → 入队(单曲队列) → 起播。
+///
+/// 三个依赖由调用方注入(队列/协调器在页面 State 里, 这里不持全局), 单测可喂假实现;
+/// [load] 不传就是生产默认 `rust.songDetail(songId: id)`。
+/// **已知代价**: 每点一次 = 1 次 `/api/v3/song/detail` + 取直链, 该端点风控敏感且不缓存;
+/// 只在**点击**时请求(不预取), 见 PLAN §10。
+Future<({SuggestPlayResult result, rust.SongDto? song})> playSuggestSong(
+  rust.SuggestItem item, {
+  Future<rust.SongDto?> Function(BigInt id)? load,
+  required void Function(rust.SongDto song) enqueue,
+  required Future<void> Function(rust.SongDto song) play,
+}) async {
+  if (item.kind != 'song') {
+    return (result: SuggestPlayResult.failed, song: null);
+  }
+  final loader = load ?? (BigInt id) => rust.songDetail(songId: id);
+  rust.SongDto? song;
+  try {
+    song = await loader(item.id);
+  } catch (_) {
+    return (result: SuggestPlayResult.failed, song: null);
+  }
+  if (song == null) return (result: SuggestPlayResult.notFound, song: null);
+  if (!song.playable) return (result: SuggestPlayResult.unplayable, song: song);
+  try {
+    enqueue(song);
+    await play(song);
+  } catch (_) {
+    return (result: SuggestPlayResult.failed, song: song);
+  }
+  return (result: SuggestPlayResult.played, song: song);
+}
+
 /// 输入联想面板: 点条目 → 用它做一次搜索(与原版一致: 先给建议, 再出结果).
+///
+/// **例外(2026-12-10 用户口径)**: 单曲条目在传了 [onPlaySong] 时直接起播那一首
+/// (见 [playSuggestSong]), 不再要求再点一次结果页; 其余 kind 仍是"用标题再搜一次"。
 ///
 /// 2026-11-14 用户反馈(需求 3): 联想以前是"分类标题 + 条目"从上到下堆着排,
 /// 想看后面的分类必须一直下滑, 而且和搜索结果页的分类 tab 完全两套交互。
@@ -50,6 +93,9 @@ String suggestKindLabel(String kind) {
 /// 默认打开的分类 = 后端个性化排序后的第一条所属分类(见 Rust 侧
 /// `rank_suggest`: 与我关注艺人相关的类会被提前), 所以"搜 Chinese 却先看到
 /// 冷门同名艺人"不会再把关注对象挤到后面。
+///
+/// 2026-12-10: **单曲**候选改成点了立刻起播(见 [onPlaySong]/[playSuggestSong]),
+/// 其它 kind 仍是"再搜一次"。
 class SuggestionPanel extends StatefulWidget {
   const SuggestionPanel({
     super.key,
@@ -57,10 +103,17 @@ class SuggestionPanel extends StatefulWidget {
     required this.onSelected,
     this.keyword = '',
     this.onSearchAll,
+    this.onPlaySong,
   });
 
   final List<rust.SuggestItem> items;
   final void Function(rust.SuggestItem) onSelected;
+
+  /// 点**单曲**候选: 直接起播这一首(不等第二次点击)。
+  ///
+  /// 不传 ⇒ 单曲也回落 [onSelected](旧调用点行为不变)。同一面板两种语义,
+  /// 单曲行用 [Icons.play_arrow] 暗示"点了就播"。
+  final Future<void> Function(rust.SuggestItem)? onPlaySong;
 
   /// 当前输入词(底部「搜索全部结果」按钮用)
   final String keyword;
@@ -146,7 +199,17 @@ class _SuggestionPanelState extends State<SuggestionPanel> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                    onTap: () => widget.onSelected(item),
+                    trailing: item.kind == 'song' && widget.onPlaySong != null
+                        ? const Icon(Icons.play_arrow, size: 22)
+                        : null,
+                    onTap: () {
+                      // 单曲 = 立刻起播; 其它 kind 保持"再做一次搜索"
+                      if (item.kind == 'song' && widget.onPlaySong != null) {
+                        widget.onPlaySong!(item);
+                        return;
+                      }
+                      widget.onSelected(item);
+                    },
                   ),
                 if (widget.onSearchAll != null)
                   Padding(

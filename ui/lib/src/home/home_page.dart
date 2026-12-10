@@ -817,6 +817,41 @@ class _HomePageState extends State<HomePage> {
     await _coordinator.playSong(song, explicit: true);
   }
 
+  /// 联想里点单曲: 立刻起播这一首(2026-12-10 用户口径, 不再要求二次点击)。
+  ///
+  /// **先收面板再 await**: `songDetail` 是真实往返(几百 ms), 面板是 Positioned.fill
+  /// + 不透明底, 盖着时看不到播放条, 用户会以为"点了没反应"而重复点。
+  /// `unfocus()` 经 `_onFocusChanged` 清空 suggestions ⇒ 面板可见条件立刻为 false;
+  /// 不用 `_search.clear()`, 那会连用户输入与上一轮结果一起清掉。
+  Future<void> _playSuggestSong(rust.SuggestItem item) async {
+    _searchFocus.unfocus();
+    final r = await playSuggestSong(
+      item,
+      load: (id) => rust.songDetail(songId: id),
+      // 单曲队列(同 _playFromSearch 的收尾口径): 不走 PlaybackBridge.playSongs,
+      // 那会经 applyPlaybackStarted 把页面切进"正在播放"列表态。
+      enqueue: (song) {
+        _queue.setAll(<rust.SongDto>[song], startAt: 0);
+        _account.setPlaySource(SongActionSource.other);
+        _coordinator.userStopped = false;
+        _account.clearQueuePlaylistId();
+      },
+      play: (song) => _coordinator.playSong(song, explicit: true),
+    );
+    if (!mounted) return;
+    switch (r.result) {
+      case SuggestPlayResult.played:
+        break;
+      // 协调器对无版权是静默 false ⇒ 提示责任在调用方(与列表点播同一句)
+      case SuggestPlayResult.unplayable:
+        _notifyUnplayable(r.song!);
+      case SuggestPlayResult.notFound:
+        _toast(tr('找不到这首歌'));
+      case SuggestPlayResult.failed:
+        _toast(tr('这首歌暂时取不到'));
+    }
+  }
+
   // ---------------- 详情页: 分享 ----------------
   // 歌词多选/翻译开关/自动跟随/定位都在 LyricController(拆壳 S2), 这里只留
   // 需要 BuildContext 的分享(sheet)。
@@ -1215,6 +1250,8 @@ class _HomePageState extends State<HomePage> {
               // 分类 tab 与底部「看全部结果」都要知道当前输入词
               keyword: _controller.text.trim(),
               onSelected: (item) => _search.searchKeyword(item.title),
+              // 单曲候选: 点了就播(见 [_playSuggestSong]); 其它 kind 仍走 onSelected
+              onPlaySong: _playSuggestSong,
               onSearchAll: _search.busy ? null : _search.search,
             ),
           ),
