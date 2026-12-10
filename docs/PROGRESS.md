@@ -33,7 +33,7 @@
 > **真机验收(P40 Pro `MDX5T20730009849`)**: 用户复测 2/3/4/5 通过,1 与 6 的修复随后合入 ⇒ v0.49.1 需**再复测 1 与 6**
 > (清单 `.pi/plans/order-lazy-ia-20261209/TEST-CHECKLIST.md`)。
 >
-> **2026-12-10 未发版批次（3 条用户反馈，已双推 `ca4a2b9`，CI 绿）** ——
+> **2026-12-10 已发 v0.49.2（3 条用户反馈，tag → `761345d`）** ——
 > 关注页三个症状，两个根因同源于 `c75a698`(v0.28.0)：
 > ① **艺人动态翻不出历史**：UI 用「返回条数 ≥ 30」猜满页，而 `/api/event/get/{uid}` 会把自己过滤掉的条目
 > 也算进 limit 窗口 ⇒ 页内常为 `limit−1`（实测 limit=30→29、limit=100→98）而 `more` 仍 true ⇒ 判据假阴性、
@@ -51,7 +51,17 @@
 > Debug APK 8m43s / Linux x64 3m27s · arm64 3m09s）。
 > **复核**：reviewer 五项反向控制查出门禁 3 条 P1 不诚实（dart-format 红 / 翻页判据无用例守 / 服务层 more 零覆盖），
 > 已返工：A5 用例（第二页 5 条 + more=true 仍要翻）、`user_events_page_from_body` 纯函数 + 单测、5 文件格式化。
-> **待办**：真机三步验收（翻历史 / 面板搜艺人 / 联想点歌出声）后再 `tools/bump-version.sh patch` 发 v0.49.2。
+> **发版结果**：main CI `48548073938` success 13m47s（`ca4a2b9`）；`chore(release): v0.49.2`（`761345d`，pubspec `0.49.2+127`）
+> 双推后 **tag Release `48551628789` success 22m40s**（tests gate → Android+Linux / Linux arm64 / Windows x64 → publish），
+> **9 项资产**：android-arm64.apk 34.89 MB · linux-arm64.tar.gz 18.93 MB · linux-x64.tar.gz 19.62 MB ·
+> linux-x86_64.AppImage 18.72 MB · windows-x64.zip 22.11 MB · windows-x64-setup.exe 17.15 MB ·
+> minincm_0.49.2_amd64.deb 14.41 MB · minincm_0.49.2_arm64.deb 13.19 MB · SHA256SUMS.txt；
+> 产物层 **`versionCode=2127`**（release 的 aapt2 校验步骤实测打印）。
+> **这次踩的是基础设施**：tag 的 main CI 首跑两个 Android job 红在
+> `Could not GET .../kotlin-stdlib:2.4.20.pom → 429 Too Many Requests`（Maven Central 对共享 runner IP 限流，
+> 第 5 次同族；日志里 `ci-gradle-mirror: 已安装` 但零命中镜像 URL）。判据：**同一 commit 的 Release tests gate 同一条腿绿**
+> ⇒ 基础设施 flake，`gh run rerun --failed` 后 CI `48551628322` success 9m3s。§ 不要因这类红回头改提交。
+> **待办**：真机三步验收（翻历史 / 面板搜艺人 / 联想点歌出声），清单 `.pi/plans/feed-search-fix-20261210/PLAN.md` §7。
 
 > 上一版 **v0.48.2(2026-12-08 已发)**(patch: 两个安卓用户反馈) —— ① **0.47.1 老用户升级被判「更老」**:
 > 根因是**同一版本两条构建链的 versionCode 不一致** —— GitHub Release/GitLab 发布件用
