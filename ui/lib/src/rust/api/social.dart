@@ -36,6 +36,21 @@ Future<List<FeedEventDto>> userEvents({
   lastTime: lastTime,
 );
 
+/// 指定用户的动态一页(带游标). 需要「加载更早」的界面用这个.
+///
+/// 与 [`user_events`] 同一个端点/同一份过滤, 区别只有把上游的 `lasttime` / `more`
+/// 一并交出去 —— 上游回的条数常比请求的 limit 少(limit=30 时 29/17 都见过),
+/// 所以「返回条数是否满页」不能当翻页判据, 只能认这里的 `more`.
+Future<FeedPageDto> userEventsPage({
+  required BigInt uid,
+  required int limit,
+  required PlatformInt64 lastTime,
+}) => RustLib.instance.api.crateApiSocialUserEventsPage(
+  uid: uid,
+  limit: limit,
+  lastTime: lastTime,
+);
+
 /// 动态评论区(threadId 来自 FeedEvent.thread_id)
 Future<CommentPage> eventComments({
   required String threadId,

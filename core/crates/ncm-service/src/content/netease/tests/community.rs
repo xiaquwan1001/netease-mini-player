@@ -321,3 +321,116 @@ fn feed_page_cursor_mapping() {
     let page = parse_feed_page(&json!({"code": 200, "lastTime": 1690000000123i64}));
     assert_eq!(page.last_time, 1690000000123);
 }
+
+/// 艺人/他人动态的分页游标: `/api/event/get/{uid}` 同样回 lasttime/more,
+/// 而上游会把自己过滤掉的条目也算进 limit 窗口 ⇒ 页内常为 `limit-1`(实测
+/// limit=30 回 29, limit=100 回 98), 没有"满页"可猜 ⇒ UI 只能认这里的 more.
+/// (旧注释写的"单页上限 ≤17"已被实测推翻, 别再引用.)
+#[test]
+fn user_event_page_cursor_mapping() {
+    // 形状一: 包装层给 `events` 复数键 + 显式 more
+    let page = parse_feed_page(&json!({
+        "code": 200,
+        "lasttime": 1658066149104i64,
+        "more": true,
+        "events": [
+            {"id": 101, "type": 18, "eventTime": 1658066149104i64,
+             "user": {"userId": 97137413, "nickname": "薛之谦"},
+             "json": {"msg": "hi"}}
+        ]
+    }));
+    assert_eq!(page.events.len(), 1);
+    assert_eq!(page.events[0].id, 101);
+    assert_eq!(page.last_time, 1658066149104);
+    assert!(page.more);
+
+    // 形状二: 线上实际形状是 `event` 单数键; more 缺失 ⇒ 有事件且游标非 0 就推断还能翻
+    let page = parse_feed_page(&json!({
+        "code": 200,
+        "lasttime": 1595406935043i64,
+        "event": [
+            {"id": 102, "type": 18, "eventTime": 1595406935043i64,
+             "user": {"userId": 97137413}}
+        ]
+    }));
+    assert_eq!(page.events.len(), 1);
+    assert!(page.more, "有事件且有 lasttime ⇒ 还能翻");
+
+    // more 缺失 + 游标 0 ⇒ 不能翻
+    let page = parse_feed_page(&json!({
+        "code": 200,
+        "event": [{"id": 103, "eventTime": 1, "user": {"userId": 97137413}}]
+    }));
+    assert!(!page.more, "没有游标就没有下一页");
+    assert_eq!(page.last_time, 0);
+}
+
+/// `user_events_page` 的 body→page 映射: 游标/more 原样透出, 他人条目被滤掉.
+///
+/// 这是整条链上唯一断言服务层 `more`/`last_time` 真的交出来的地方 ——
+/// Dart 侧全是注入的假 loader, 只测 widget 抓不到"provider 把 more 丢了".
+#[test]
+fn user_events_page_from_body_keeps_cursor_and_drops_foreign_events() {
+    // 页内只有 1 条自己的 + 1 条串号的他人条目: more 仍是 true
+    let body = json!({
+        "code": 200,
+        "lasttime": 1658066149104i64,
+        "more": true,
+        "event": [
+            {"id": 201, "type": 18, "eventTime": 1658066149104i64,
+             "user": {"userId": 3375937, "nickname": "自己"}, "json": {"msg": "hi"}},
+            {"id": 202, "type": 18, "eventTime": 1658066149000i64,
+             "user": {"userId": 97137413, "nickname": "串号的他人"}, "json": {"msg": "别人的"}}
+        ]
+    });
+    let page = user_events_page_from_body(&body, 3375937, 30);
+    assert_eq!(page.events.len(), 1, "他人条目被 retain 掉");
+    assert_eq!(page.events[0].id, 201);
+    assert!(page.more, "more 才是权威: 页内只有 1 条也要能继续翻");
+    assert_eq!(page.last_time, 1658066149104, "游标原样回传");
+
+    // 上游明明到底了: more 不许被映射层猜成 true
+    let page = user_events_page_from_body(
+        &json!({
+            "code": 200, "lasttime": 1658066148000i64, "more": false,
+            "event": [{"id": 203, "user": {"userId": 3375937}}]
+        }),
+        3375937,
+        30,
+    );
+    assert_eq!(page.events.len(), 1);
+    assert!(!page.more, "more=false 就停");
+
+    // 上游给的比 limit 多: 按 limit 截断(与 user_events 同口径)
+    let page = user_events_page_from_body(
+        &json!({
+            "code": 200, "lasttime": 1i64, "more": true,
+            "event": [
+                {"id": 211, "user": {"userId": 3375937}},
+                {"id": 212, "user": {"userId": 3375937}},
+                {"id": 213, "user": {"userId": 3375937}}
+            ]
+        }),
+        3375937,
+        2,
+    );
+    assert_eq!(page.events.len(), 2, "按 limit 截断");
+}
+
+/// 空 uid 是「空页」而不是错误/panic(UI 那边 artistId 误当 userId 时会打到这里).
+#[tokio::test]
+async fn user_event_page_empty_uid() {
+    // 域指向一个不听的端口: 空 uid 如果不提前返回就会真发请求 ⇒ 超时/连接失败, 用例必红
+    let p =
+        NeteaseProvider::with_domain_for_test(Session::default(), "http://127.0.0.1:9".to_string());
+    let page = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        p.user_events_page(0, 30, -1),
+    )
+    .await
+    .expect("空 uid 不该发起任何请求")
+    .expect("空 uid 必须是 Ok(空页)");
+    assert!(page.events.is_empty());
+    assert_eq!(page.last_time, 0);
+    assert!(!page.more);
+}

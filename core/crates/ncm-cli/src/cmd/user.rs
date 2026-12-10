@@ -57,12 +57,17 @@ pub(crate) async fn user_events(core: &mut Core, args: &Args) -> Result<(), BoxE
         .unwrap_or(-1);
     let p = provider(core, Capability::Feed)?;
     announce(core);
-    let list = p.user_events(uid, limit, last).await?;
+    // 用带游标的 page 版: 把「单页上限 ≠ limit」变成可观测量(count/more/oldest_time),
+    // 翻页只认 more 与 lasttime_out, 不再靠"条数是否满页"猜.
+    let page = p.user_events_page(uid, limit, last).await?;
+    let oldest = page.events.iter().map(|e| e.time_ms).min().unwrap_or(0);
     println!(
-        "uid={uid} limit={limit} lasttime={last} count={}",
-        list.len()
+        "uid={uid} limit={limit} lasttime_in={last} count={} more={} lasttime_out={} oldest_time={oldest}",
+        page.events.len(),
+        page.more,
+        page.last_time
     );
-    for e in list.iter().take(10) {
+    for e in page.events.iter().take(10) {
         println!(
             "  [{}] kind={} user={} time={} text={}",
             e.id,

@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `core`, `data_dir`, `inited_or_open`, `inited`, `plugin_host`, `program_dto`, `routed_call`, `song_dto`, `song_from_dto`, `with_provider`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Inited`
+// These functions are ignored because they are not marked as `pub`: `audio_cache`, `audio_dir`, `core`, `data_dir`, `dir`, `handles`, `history_store`, `inited_or_open`, `inited`, `loudness_store`, `new`, `plugin_host`, `program_dto`, `route_target_of`, `route_target`, `routed_call`, `song_dto`, `song_from_dto`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Handles`, `Inited`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `eq`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`
 // These functions have error during generation (see debug logs or enable `stop_on_error: true` for more details): `auth`, `internal`, `network`, `new`, `unsupported`
 

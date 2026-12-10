@@ -287,6 +287,37 @@ impl NeteaseProvider {
         })
     }
 
+    /// 指定用户的动态**一页**(带上游真游标 lasttime/more).
+    ///
+    /// 取数与过滤与 [`Self::user_events`] 完全一致(同端点 + 同 `user_id == uid` 兜底),
+    /// 只是把 `parse_feed_page` 的游标一起交出去: 上游会把自己过滤掉的条目也算进
+    /// limit 窗口 ⇒ 页内常为 `limit-1`(实测 limit=30 回 29), `more` 才是权威.
+    /// body → [`FeedPage`] 的映射在 [`user_events_page_from_body`].
+    /// 空 uid = 空页(`more: false`), 不是错误.
+    pub(crate) fn user_events_page(
+        &self,
+        uid: u64,
+        limit: u32,
+        last_time: i64,
+    ) -> BoxFuture<'_, ProviderResult<FeedPage>> {
+        Box::pin(async move {
+            if uid == 0 {
+                return Ok(FeedPage::default());
+            }
+            let (client, domain, ua, cookie) = self.snapshot();
+            let q = make_query(&cookie, &domain, &ua)
+                .param("uid", &uid.to_string())
+                .param("limit", &limit.clamp(1, 100).to_string())
+                .param("lasttime", &last_time.to_string());
+            let resp = client.user_event(&q).await.map_err(map_error)?;
+            // 隐私/风控/参数不认 ⇒ 当作"没数据"(与 user_events 同口径)
+            if check_body(&resp.body).is_err() {
+                return Ok(FeedPage::default());
+            }
+            Ok(user_events_page_from_body(&resp.body, uid, limit))
+        })
+    }
+
     /// 动态评论: vendor 走 /api/v1/resource/comments/<threadId>.
     pub(crate) fn event_comments<'a>(
         &'a self,
@@ -788,6 +819,22 @@ pub(crate) fn parse_feed_page(body: &Value) -> FeedPage {
         last_time,
         more,
     }
+}
+
+/// `/api/event/get/{uid}` 的一页 body → [`FeedPage`](纯映射, 便于单测).
+///
+/// 解析出 `events`/`lasttime`/`more` 后只留发布者就是 `uid` 的条目, 再按 `limit` 截断.
+///
+/// `retain` 是上游串号的兜底(实测是 no-op: 样本里所有条目都属于请求 uid).
+/// 副作用: 若整页都被滤掉, 即使上游 `more=true` 也会停在空页 —— 全仓唯一一处
+/// 会"丢掉服务端 more"的地方, 实测风险极低但值得记着.
+pub(crate) fn user_events_page_from_body(body: &Value, uid: u64, limit: u32) -> FeedPage {
+    let mut page = parse_feed_page(body);
+    page.events.retain(|e| e.user_id == uid);
+    if (limit as usize) < page.events.len() {
+        page.events.truncate(limit as usize);
+    }
+    page
 }
 
 pub(crate) fn parse_feed_events(body: &Value) -> Vec<FeedEvent> {

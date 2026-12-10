@@ -206,3 +206,72 @@ pub async fn dislike_recommend_song(song_id: u64) -> Result<bool, FfiError> {
         provider.dislike_recommend_song(song_id)
     )
 }
+
+// ---------------- 单曲详情(按 id) ----------------
+
+/// 按 id 取单曲详情. 取不到(没版权/已下架/上游缺曲) ⇒ `Ok(None)`, 不是错误.
+///
+/// 上游只有批量端点(`/api/v3/song/detail?ids=`), 而且**不保证按请求顺序返回**、也可能
+/// 整首缺失 ⇒ 必须自己按 id 捞那一条(不能取 `[0]`).
+///
+/// 走 `routed_call(Capability::Search, …)` 而不是 `route_target`:
+/// `ReadProvider::songs_detail` 的默认实现是 `unsupported`, 只实现 search 的插件 provider
+/// 会直接报错; `routed_call` 才是仓库的统一口径(插件先试、插件侧失败回落内置).
+///
+/// 成本提醒: `songs_detail` 的 body 带**按账号算的 `privileges`** ⇒ 不进缓存
+/// (见 `NeteaseProvider::songs_detail` 的注释), 每次点一首 = 1 次
+/// `/api/v3/song/detail` + 1 次取链, 属风控敏感路径; 不要在这里加预取/批量.
+pub async fn song_detail(song_id: u64) -> Result<Option<SongDto>, FfiError> {
+    if song_id == 0 {
+        return Ok(None);
+    }
+    let ids = song_id.to_string();
+    let songs = routed_call(Capability::Search, |p| {
+        let ids = ids.clone();
+        Box::pin(async move { p.songs_detail(&ids).await })
+    })
+    .await?;
+    Ok(pick_song_by_id(songs, song_id).map(song_dto))
+}
+
+/// 从"可乱序/可缺曲"的详情列表里按 id 取那一条(纯函数, 便于单测).
+fn pick_song_by_id(mut songs: Vec<ncm_domain::Song>, song_id: u64) -> Option<ncm_domain::Song> {
+    let at = songs.iter().position(|s| s.id.0 == song_id)?;
+    Some(songs.swap_remove(at))
+}
+
+#[cfg(test)]
+mod song_detail_tests {
+    use super::pick_song_by_id;
+    use ncm_domain::{Song, TrackId};
+
+    fn song(id: u64, name: &str) -> Song {
+        Song {
+            id: TrackId::new(id),
+            name: name.to_string(),
+            artists: Vec::new(),
+            album: None,
+            duration_ms: 0,
+            fee: None,
+            playable: true,
+        }
+    }
+
+    /// 上游批量端点不保证顺序: 按 id 捞, 不能取 `[0]`.
+    #[test]
+    fn picks_requested_song_regardless_of_order() {
+        let songs = vec![song(11, "别的"), song(22, "要的"), song(33, "另一个")];
+        let hit = pick_song_by_id(songs, 22).expect("22 在列表里");
+        assert_eq!(hit.id.0, 22);
+        assert_eq!(hit.name, "要的");
+    }
+
+    /// id 不存在(下架/无版权/上游缺曲) ⇒ None, 不是"回第一条".
+    #[test]
+    fn returns_none_when_id_absent() {
+        let songs = vec![song(11, "别的")];
+        assert!(pick_song_by_id(songs, 999).is_none());
+        // 空列表同样 None, 不 panic
+        assert!(pick_song_by_id(Vec::new(), 999).is_none());
+    }
+}

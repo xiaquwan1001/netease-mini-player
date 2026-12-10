@@ -829,6 +829,16 @@ impl CommunityProvider for NeteaseProvider {
         NeteaseProvider::user_events(self, uid, limit, last_time)
     }
 
+    /// 指定用户的动态一页(带 lasttime/more 真游标, 见 FeedPage)
+    fn user_events_page(
+        &self,
+        uid: u64,
+        limit: u32,
+        last_time: i64,
+    ) -> BoxFuture<'_, ProviderResult<FeedPage>> {
+        NeteaseProvider::user_events_page(self, uid, limit, last_time)
+    }
+
     /// 动态评论: vendor 走 /api/v1/resource/comments/<threadId>.
     fn event_comments<'a>(
         &'a self,

@@ -23,6 +23,19 @@ pub trait CommunityProvider: Send + Sync {
         Box::pin(async { Err(ProviderError::unsupported("no user events")) })
     }
 
+    /// 指定用户的动态**一页**(带真实游标, 同 [`Self::feed_page`]).
+    /// 与 [`Self::user_events`] 同一份取数, 区别只是把上游的 lasttime/more 一并交出去 ——
+    /// 上游实际回的条数常比请求的 limit 少(limit=30 时 29/17 都见过), 所以 UI 不能靠
+    /// "条数满没满"判断还能不能翻, 只能认这里的 `more`.
+    fn user_events_page(
+        &self,
+        _uid: u64,
+        _limit: u32,
+        _last_time: i64,
+    ) -> BoxFuture<'_, ProviderResult<FeedPage>> {
+        Box::pin(async { Err(ProviderError::unsupported("no user events page")) })
+    }
+
     /// 动态的评论列表(threadId 来自 FeedEvent.thread_id)
     fn event_comments<'a>(
         &'a self,

@@ -92,6 +92,28 @@ pub async fn user_events(
     Ok(list.into_iter().map(feed_event_dto).collect())
 }
 
+/// 指定用户的动态一页(带游标). 需要「加载更早」的界面用这个.
+///
+/// 与 [`user_events`] 同一个端点/同一份过滤, 区别只有把上游的 `lasttime` / `more`
+/// 一并交出去 —— 上游回的条数常比请求的 limit 少(limit=30 时 29/17 都见过),
+/// 所以「返回条数是否满页」不能当翻页判据, 只能认这里的 `more`.
+pub async fn user_events_page(
+    uid: u64,
+    limit: u32,
+    last_time: i64,
+) -> Result<FeedPageDto, FfiError> {
+    let provider = route_target(Capability::Feed)?;
+    let page = provider
+        .user_events_page(uid, limit, last_time)
+        .await
+        .map_err(FfiError::from)?;
+    Ok(FeedPageDto {
+        events: page.events.into_iter().map(feed_event_dto).collect(),
+        last_time: page.last_time,
+        more: page.more,
+    })
+}
+
 /// 动态评论区(threadId 来自 FeedEvent.thread_id)
 pub async fn event_comments(
     thread_id: String,

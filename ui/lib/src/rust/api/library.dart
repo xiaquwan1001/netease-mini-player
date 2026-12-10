@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `playlist_song_page_dto`
+// These functions are ignored because they are not marked as `pub`: `pick_song_by_id`, `playlist_song_page_dto`
 
 /// "我喜欢的音乐"里的曲目 id(红心状态的唯一真相)
 Future<Uint64List> likedIds() => RustLib.instance.api.crateApiLibraryLikedIds();
@@ -45,6 +45,11 @@ Future<PlaylistSongPageDto> playlistSongsPage({
 );
 
 /// "我喜欢的音乐"一页(展示序): 正序 = 最新收藏在前(现状), 倒序 = 最早在前。
+///
+/// 取 id 顺序与回落(有序 id 空集 ⇒ likelist 顺序)**只有一份实现**:
+/// `ncm_provider::Provider::liked_songs_page` 的默认实现。本层只夹 limit 与转 DTO,
+/// 所以换 provider 覆盖时这里的回落也跟着换(PLAN §8 F1); 有序 id 的**错误原样上抛**,
+/// 不再被静默当成空集(F3)。
 Future<PlaylistSongPageDto> likedSongsPage({
   required int offset,
   required int limit,
@@ -100,6 +105,21 @@ Future<bool> removeFromPlaylist({
 /// 每日推荐"不感兴趣"(需登录)
 Future<bool> dislikeRecommendSong({required BigInt songId}) =>
     RustLib.instance.api.crateApiLibraryDislikeRecommendSong(songId: songId);
+
+/// 按 id 取单曲详情. 取不到(没版权/已下架/上游缺曲) ⇒ `Ok(None)`, 不是错误.
+///
+/// 上游只有批量端点(`/api/v3/song/detail?ids=`), 而且**不保证按请求顺序返回**、也可能
+/// 整首缺失 ⇒ 必须自己按 id 捞那一条(不能取 `[0]`).
+///
+/// 走 `routed_call(Capability::Search, …)` 而不是 `route_target`:
+/// `ReadProvider::songs_detail` 的默认实现是 `unsupported`, 只实现 search 的插件 provider
+/// 会直接报错; `routed_call` 才是仓库的统一口径(插件先试、插件侧失败回落内置).
+///
+/// 成本提醒: `songs_detail` 的 body 带**按账号算的 `privileges`** ⇒ 不进缓存
+/// (见 `NeteaseProvider::songs_detail` 的注释), 每次点一首 = 1 次
+/// `/api/v3/song/detail` + 1 次取链, 属风控敏感路径; 不要在这里加预取/批量.
+Future<SongDto?> songDetail({required BigInt songId}) =>
+    RustLib.instance.api.crateApiLibrarySongDetail(songId: songId);
 
 /// 歌单(列表项): 直接镜像 domain 类型 `Playlist`.
 class Playlist {
