@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# 截图: tools/devui/shot /tmp/a.png   (DEV=MDX5T20730009849)
+# 截图（薄封装 → 全局 `dev`）：tools/devui/shot /tmp/a.png
+# 设备单一口径在 `dev`：-s > $PI_ADB_SERIAL > $DEV > adb-guard 默认（唯一测试设备 = 真机 P40 Pro）
 set -euo pipefail
-out=${1:?usage: shot <out.png>}
-export PATH="${ANDROID_HOME:-$HOME/android-dev/sdk}/platform-tools:$PATH"
-adb -s "${DEV:-MDX5T20730009849}" exec-out screencap -p > "$out"
-echo "$out"
+exec dev shot "${1:?usage: shot <out.png>}"

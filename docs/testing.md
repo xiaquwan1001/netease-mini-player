@@ -110,16 +110,21 @@ Flutter 的语义树能被 uiautomator 读到,前提是打开无障碍开关:
 export DEV=MDX5T20730009849    # 所有 devui 脚本都认 $DEV; 显式写序列号, 别按 emulator- 过滤
 adb -s "$DEV" shell settings put secure accessibility_enabled 1  # Flutter 才上报语义树
 
-tools/devui/uix                 # 列所有 content-desc + bounds(失败退出码 3)
+# 2026-12-09 收敛：动词实现在全局 `~/bin/dev`，下面这些 devui 脚本只是薄封装（换实现不必改调用方）。
+dev dump | dev find 分享 | dev tap "分享这首歌" | dev long "The club"
+dev shot /tmp/a.png | dev map /tmp/a.png 44 40
+dev --help                      # state/wait/dump/find/tap/long/swipe/key/text/install/launch/stop/logcat/map
+
+tools/devui/uix                 # = dev find（末行给首条 tap 坐标；设备不在位 exit 3，无命中 exit 1）
 tools/devui/uix 分享            # 只列含关键词的节点
-tools/devui/uitap "分享这首歌"   # 按文案点击
-tools/devui/uilong "The club"    # 按文案长按(900ms)
-tools/devui/shot /tmp/a.png      # 截图
-tools/devui/shotmap /tmp/a.png 44 40        # 灰度 ASCII 缩略图
-tools/devui/cropmap /tmp/a.png x y w h 8 8  # 区域 RGB 均值表(查背景色/红黄条)
+tools/devui/uitap "分享这首歌"   # = dev tap（按 text/content-desc/resource-id 匹配）
+tools/devui/uilong "The club"    # = dev long（默认 900ms）
+tools/devui/shot /tmp/a.png      # = dev shot
+tools/devui/shotmap /tmp/a.png 44 40        # = ~/bin/shotmap（灰度 ASCII 缩略图）
+tools/devui/cropmap /tmp/a.png x y w h 8 8  # = ~/bin/cropmap（区域 RGB 均值表）
 ```
 
-脚本都在 `tools/devui/`(见该目录 README); **`uiautomator dump` 报 `could not get idle state` 的唯一原因是 App 一直在出帧**:
+脚本都在 `tools/devui/`(见该目录 README)，实现同全局 `dev`（跨项目唯一一份）; **`uiautomator dump` 报 `could not get idle state` 的唯一原因是 App 一直在出帧**:
 播放中每 500ms 一次 `setState`、输入框光标闪烁都算。对策: 先点播放条的播放/暂停键暂停
 (`_pollPlayer` 值不变时已不再 setState),让输入框失焦后立刻能 dump;
 **不要**用 `input keyevent 4` 退出 App —— 那样 dump 拿到的是 launcher。

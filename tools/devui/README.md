@@ -5,21 +5,27 @@
 
 | 脚本 | 作用 |
 |---|---|
-| `uix [关键词]` | 列出当前屏的语义节点(content-desc + 中心坐标);失败退出码 3 |
-| `uitap <关键词>` | 按文案点击 |
-| `uilong <关键词>` | 按文案长按 900ms |
-| `shot <out.png>` | 截图 |
-| `shotmap <png> [cols] [rows]` | 截图 → 灰度 ASCII(文本里看布局/找红黄条) |
-| `cropmap <png> x y w h` | 截图某区域 → RGB 均值表(核对背景色/像素级 A/B) |
+| `uix [关键词]` | `= dev dump` / `= dev find <kw>`：列当前屏可操作节点(bounds + 文案); 带关键词时末行给首条 `tap x y` |
+| `uitap <关键词>` | `= dev tap`：按 text/content-desc/resource-id 点击(无命中 exit 4) |
+| `uilong <关键词>` | `= dev long`：按关键词长按(默认 900ms) |
+| `shot <out.png>` | `= dev shot`：截图 |
+| `shotmap <png> [cols] [rows]` | `= ~/bin/shotmap`：截图 → 灰度 ASCII(文本里看布局/找红黄条) |
+| `cropmap <png> x y w h` | `= ~/bin/cropmap`：截图某区域 → RGB 均值表(核对背景色/像素级 A/B) |
 | `notif-slots [--pkg P] [--dump F] [--selftest]` | 断言媒体通知的 action 槽位(读 `dumpsys notification --noredact`) |
 | `androidtest [gradle args...]` | 只在本项目设备上跑 `ui/android/app/src/androidTest` |
+
+**2026-12-09 后这 6 个脚本只剩薄封装**：动词实现在全局 `~/bin/dev`(`dev --help` 列全部动词)，
+截图小工具在 `~/bin/shotmap`、`~/bin/cropmap`，**跨项目唯一一份**。换实现不必改调用方。
+serial 单一口径在 `dev`：`-s` > `$PI_ADB_SERIAL` > `$DEV` > `~/.config/adb-guard/default-serial`，
+**绝不「取第一台」**；本仓 `tools/env.sh` 已把 `DEV`/`PI_ADB_SERIAL` 缺省钉到本项目真机。
 
 前置:
 
 ```bash
+source tools/env.sh        # 配好 PATH/dev（含 DEV 缺省 = 本项目真机）, 并保证 ~/bin 在 PATH 上
 adb -s MDX5T20730009849 shell settings put secure accessibility_enabled 1   # Flutter 才会上报语义树
-DEV=MDX5T20730009849 tools/devui/uix | head
-DEV=MDX5T20730009849 tools/devui/uitap "分享这首歌"
+tools/devui/uix | head
+tools/devui/uitap "分享这首歌"
 ```
 
 坑: `uiautomator dump` 报 `could not get idle state` 说明 App 一直在出帧(播放中每 500ms 刷新、

@@ -7,11 +7,11 @@ default:
   interruptible: true
 
 before_script:
-  - export PATH="$HOME/android-dev/flutter/bin:$HOME/android-dev/bin:$HOME/.cargo/bin:$HOME/bin:$PATH"
+  - export PATH="$HOME/flutter/sdks/3.50.1/bin:$HOME/android-dev/bin:$HOME/.cargo/bin:$HOME/bin:$PATH"
 
 variables:
   CARGO_TERM_COLOR: always
-  FLUTTER_ROOT: /home/xuqianhui/android-dev/flutter
+  FLUTTER_ROOT: /home/xuqianhui/flutter/sdks/3.50.1
 
 rust:
   stage: test
