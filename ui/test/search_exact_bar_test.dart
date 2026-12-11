@@ -290,6 +290,126 @@ void main() {
     }
   });
 
+  testWidgets('条高按本分区实际内容算: 无副标题单行 100 < 有副标题双行 116.5', (tester) async {
+    // 用户 2026-12-11 截图: 精确匹配里的艺人卡片(Mili)比内容高, 挤掉下方歌曲列表。
+    // 三条公式: 72 封面 + 4 间距 + 2 余量 + Σ(字号×1.5) + 2×2 条内 padding。
+    double stripHeight() => tester.getSize(find.byType(ListView).first).height;
+
+    // ① 全无副标题(艺人的 occupation 在 Rust Artist 里没保留, 实际就是这个形态)
+    await tester.pumpWidget(
+      host(
+        SearchExactBar(
+          view: view(
+            orders: const ['artist'],
+            artists: [SearchExactArtist(id: 6452, name: 'Mili')],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(stripHeight(), closeTo(100, 0.01), reason: '单行条: 78 + 12×1.5 + 4');
+
+    // ② 有副标题: 仍是旧的两行口径 116.5(改前逐 dp 相同)
+    await tester.pumpWidget(
+      host(
+        SearchExactBar(
+          view: view(
+            orders: const ['artist'],
+            artists: [
+              SearchExactArtist(id: 6452, name: 'Mili', subtitle: '艺人'),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(
+      stripHeight(),
+      closeTo(116.5, 0.01),
+      reason: '双行条: 78 + 18 + 16.5 + 4',
+    );
+
+    // ③ 分区里只要有一条副标题就按两行算(不能每张卡片各自不同高)
+    await tester.pumpWidget(
+      host(
+        SearchExactBar(
+          view: view(
+            orders: const ['artist'],
+            artists: [
+              SearchExactArtist(id: 1, name: 'Mili'),
+              SearchExactArtist(id: 2, name: 'Mili 乐团', subtitle: '艺人'),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(stripHeight(), closeTo(116.5, 0.01));
+
+    // ④ 歌单/播客同理: 无创建者无计数 ⇒ 单行
+    await tester.pumpWidget(
+      host(
+        SearchExactBar(
+          view: view(
+            orders: const ['playlist', 'voice'],
+            playlists: [SearchExactPlaylist(id: 2, name: '无信息歌单')],
+            podcasts: [SearchExactRadio(id: 3, name: '无信息播客')],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    for (final strip in find.byType(ListView).evaluate()) {
+      expect(
+        (strip.renderObject! as RenderBox).size.height,
+        closeTo(100, 0.01),
+        reason: '没有副标题的分区一律单行条',
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('2.0 字号 + 长名字 + 无副标题: 卡片不竖溢且不留一行死白', (tester) async {
+    const longName = '一个特别特别长的艺人名字用来测试省略号';
+    await tester.pumpWidget(
+      host(
+        SingleChildScrollView(
+          child: SearchExactBar(
+            view: view(
+              orders: const ['artist', 'playlist', 'voice'],
+              artists: [SearchExactArtist(id: 1, name: longName)],
+              playlists: [SearchExactPlaylist(id: 2, name: '无创建者无计数的歌单')],
+              podcasts: [SearchExactRadio(id: 3, name: '无主播无期数的播客')],
+            ),
+          ),
+        ),
+        width: 360,
+        scale: 2.0,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    for (final name in [longName, '无创建者无计数的歌单', '无主播无期数的播客']) {
+      final label = find.text(name);
+      expect(label, findsOneWidget);
+      final strip = find
+          .ancestor(of: label, matching: find.byType(ListView))
+          .first;
+      expect(
+        tester.getRect(label).bottom,
+        lessThanOrEqualTo(tester.getRect(strip).bottom + 0.5),
+        reason: '2.0 字号下「$name」出条了',
+      );
+      // 2.0 字号下单行条 = 78 + 24×1.5 + 4 = 118; 双行要 151 ⇒ 差一行就是 ~33dp
+      expect(
+        tester.getSize(strip).height,
+        closeTo(118, 0.01),
+        reason: '无副标题的分区不许再按两行预留(用户报的「甩掉歌曲列表空间」)',
+      );
+    }
+  });
+
   testWidgets('关键词兜底条: 空列表不渲染, 点击回传关键词', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(

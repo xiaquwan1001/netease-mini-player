@@ -287,17 +287,18 @@ void main() {
 
   group('全部艺人面板: 内容驱动, 比例上限仍是 0.75 屏高', () {
     // 搜索字段行 = `rowExtent(40) + 12` = 52(1.0 字号, 本次实测), 比原来的 434 多这一行:
-    // 53 = 标题区, 16 = 列表底部 padding, 52 = 搜索字段行, 72+1 = 「全部动态」行 + 分割线,
+    // 53 = 标题区, 16 = 列表底部 padding, 52 = 搜索字段行,
+    // 56+1 = 「全部动态」行(单行 ListTile, 2026-12-11 删了副标题)+ 分割线,
     // 32+2×72 = 本页艺人区块, 24+20+72 = 已关注区块。
     testWidgets(
-      '2 位本页 + 1 位已关注 = 53+52(搜索字段行)+16+72+1 + 32+2×72 + 24+20+72 = 486',
+      '2 位本页 + 1 位已关注 = 53+52(搜索字段行)+16+56+1 + 32+2×72 + 24+20+72 = 470',
       (tester) async {
         await _openAllArtistsSheet(tester, authors: 2, others: 1);
 
         expect(
           _panelHeight(tester, '_AllArtistsSheet'),
-          closeTo(486, 0.5),
-          reason: '固定区 + 搜索字段行 + 全部动态行 + 本页艺人区块 + 已关注区块',
+          closeTo(470, 0.5),
+          reason: '固定区 + 搜索字段行 + 全部动态行(单行) + 本页艺人区块 + 已关注区块',
         );
         expect(
           _panelHeight(tester, '_AllArtistsSheet'),

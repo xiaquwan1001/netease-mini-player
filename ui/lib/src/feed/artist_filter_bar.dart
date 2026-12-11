@@ -29,9 +29,17 @@ const double _kEmptyHintHeight = 16 + 16 + 16;
 /// 列表自己的底部 padding(`ListView(padding: EdgeInsets.only(bottom: 16))`)。
 const double _kListBottomPadding = 16;
 
-/// 一行艺人/「全部动态」的行高基准: 裸双行 `ListTile`(头像 40 + 名字 + 副标题)
+/// 一行艺人(双行)的行高基准: 裸双行 `ListTile`(头像 40 + 名字 + 副标题)
 /// 在 1.0 字号下是 72(见 layout.dart 列表行审计的行高表), 大字号下跟着涨。
 const double _kListTileRowExtent = 72;
+
+/// 「全部动态」那一行的行高基准: **单行**裸 `ListTile`(头像 40 + 名字)在
+/// 1.0 字号下实测 56。
+///
+/// 2026-12-11 起这一行不再带副标题(原来那句「不按艺人筛选」与标题同义),
+/// 所以不能继续按双行的 72 算 —— 面板高度是内容驱动的, 多算 16 就会在面板底部
+/// 留一片 16dp 的死白。
+const double _kAllPostsRowExtent = 56;
 
 /// 「本页动态 · 按互动频率排序」标题行: `Padding(16, 12, 16, 4)` + 11sp 单行(≈16)。
 const double _kAuthorsLabelHeight = 12 + 4 + 16;
@@ -397,12 +405,12 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
     final row = metrics.rowExtent(_kListTileRowExtent);
     final authors = _filteredAuthors;
     final others = _filteredOthers;
-    // 固定区 + 搜索字段行 + 「全部动态」行 + 它下面那条 `Divider(height: 1)`
+    // 固定区 + 搜索字段行 + 「全部动态」行(单行) + 它下面那条 `Divider(height: 1)`
     var height =
         _kSheetChromeHeight +
         _filterRowHeight(metrics) +
         _kListBottomPadding +
-        row +
+        metrics.rowExtent(_kAllPostsRowExtent) +
         1;
     if (authors.isNotEmpty) {
       height += _kAuthorsLabelHeight + authors.length * row;
@@ -510,8 +518,9 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
                     leading: const CircleAvatar(
                       child: Icon(Icons.all_inclusive, size: 18),
                     ),
+                    // 只有标题: 副标题曾经是「不按艺人筛选」, 与标题同义重复、
+                    // 用户读不出信息(2026-12-11 反馈), 已删。
                     title: Text(tr('全部动态')),
-                    subtitle: Text(tr('不按艺人筛选')),
                     trailing: widget.selected == null
                         ? Icon(Icons.check, color: scheme.primary)
                         : null,

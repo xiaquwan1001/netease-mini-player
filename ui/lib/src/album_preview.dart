@@ -3,12 +3,13 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_settings.dart';
-import 'app_sheet.dart';
 import 'async_view.dart';
+import 'artist_lookup.dart';
 import 'artist_page.dart';
 import 'cover_art.dart';
 import 'detail/playlist_detail_parts.dart' show PlaylistActionRow;
 import 'error_views.dart' show InlineError;
+import 'expandable_text.dart';
 import 'net_retry.dart';
 import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
@@ -20,6 +21,12 @@ import 'toast.dart' show showToast;
 import 'i18n/i18n.dart';
 
 typedef AlbumLoader = Future<rust.AlbumDetailDto> Function(BigInt albumId);
+
+/// 头部(封面/艺人/计数/简介)最多占屏高的比例。
+///
+/// 简介展开后头部高度无上限, 必须留出固定的余量给操作行 + 曲目表:
+/// 0.45 ⇒ 即使简介几千字, 曲目表仍至少有半屏可点(头部超出部分自己滚)。
+const double _kHeaderMaxHeightFraction = 0.45;
 
 /// 专辑详情: 大图 + 专辑信息 + 曲目列表.
 /// 点曲目 → 关闭本页, 用整张专辑重置播放队列并从这首开始.
@@ -41,7 +48,7 @@ Future<void> showAlbumPreview(
   /// 测试注入: 收藏/取消收藏
   Future<bool> Function(BigInt albumId, bool subscribed)? setSubscribed,
 
-  /// 测试注入: 按艺人名解析 id(默认走 searchExact)
+  /// 测试注入: 按艺人名解析 id(默认走 [resolveArtistIdByName])
   Future<BigInt> Function(String name)? resolveArtistId,
 
   /// 测试注入: 打开艺人主页(默认 showArtistDetail)
@@ -93,7 +100,7 @@ class AlbumPreviewPage extends StatefulWidget {
   final bool initiallySubscribed;
   final Future<bool> Function(BigInt albumId, bool subscribed) setSubscribed;
 
-  /// 按艺人名解析 id(测试注入; 默认 searchExact)
+  /// 按艺人名解析 id(测试注入; 默认 [resolveArtistIdByName])
   final Future<BigInt> Function(String name)? resolveArtistId;
 
   /// 打开艺人主页(测试注入; 默认 showArtistDetail)
@@ -154,34 +161,15 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
     );
   }
 
-  /// 多艺人分隔符: "A / B"、"A、B"、"A & B" 都拆开
-  List<String> _artistNames(rust.AlbumDetailDto album) => album.artist
-      .split(RegExp(r'\s*(?:/|、|,|，|&|＆)\s*'))
-      .map((s) => s.trim())
-      .where((s) => s.isNotEmpty)
-      .toList();
-
   Future<void> _openArtist(
     BuildContext context,
     rust.AlbumDetailDto album,
   ) async {
-    final names = _artistNames(album);
+    final names = splitArtistLine(album.artist);
     if (names.isEmpty) return;
     var name = names.first;
     if (names.length > 1) {
-      final picked = await showAppDialog<String>(
-        context,
-        builder: (ctx) => SimpleDialog(
-          title: Text(tr('选择艺人')),
-          children: [
-            for (final n in names)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(ctx, n),
-                child: Text(n),
-              ),
-          ],
-        ),
-      );
+      final picked = await pickArtistName(context, names);
       if (picked == null || !context.mounted) return;
       name = picked;
     }
@@ -201,7 +189,7 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
       try {
         id = resolve != null
             ? await resolve(name)
-            : await _searchArtistId(name);
+            : await resolveArtistIdByName(name);
       } catch (_) {
         id = BigInt.zero;
       }
@@ -217,15 +205,6 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
       return;
     }
     await showArtistDetail(context, artistId: id, name: name);
-  }
-
-  /// 按名字解析艺人 id(默认走精确搜索; 取同名或第一个命中)
-  Future<BigInt> _searchArtistId(String name) async {
-    final exact = await rust.searchExact(keywords: name);
-    for (final a in exact.artists) {
-      if (a.name == name) return a.id;
-    }
-    return exact.artists.isEmpty ? BigInt.zero : exact.artists.first.id;
   }
 
   @override
@@ -296,53 +275,64 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              CoverArt(url: cover, size: coverSide, radius: 10),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // 专辑名只在 AppBar 出现一次(全页后正文不再重复标题)
-                    // 艺人可点: 单艺人直接进主页, 多艺人先弹窗选择(用户要求)
-                    InkWell(
-                      onTap: album == null
-                          ? null
-                          : () => _openArtist(context, album),
-                      borderRadius: BorderRadius.circular(4),
-                      child: Text(
-                        album?.artist ?? tr('未知艺人'),
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: album == null
+        // 头部(封面/艺人/计数/简介)是**非滚动** Column 的固定子项: 简介展开后
+        // 高度无上限, 长简介会直接撞出 RenderFlex overflow 并把曲目表挤没。
+        // 限高 + 头部自己滚: 头部最多占屏高 45%, 余下的 55% 永远留给操作行+曲目表。
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight:
+                MediaQuery.sizeOf(context).height * _kHeaderMaxHeightFraction,
+          ),
+          child: SingleChildScrollView(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CoverArt(url: cover, size: coverSide, radius: 10),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // 专辑名只在 AppBar 出现一次(全页后正文不再重复标题)
+                        // 艺人可点: 单艺人直接进主页, 多艺人先弹窗选择(用户要求)
+                        InkWell(
+                          onTap: album == null
                               ? null
-                              : Theme.of(context).colorScheme.primary,
+                              : () => _openArtist(context, album),
+                          borderRadius: BorderRadius.circular(4),
+                          child: Text(
+                            album?.artist ?? tr('未知艺人'),
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(
+                                  color: album == null
+                                      ? null
+                                      : Theme.of(context).colorScheme.primary,
+                                ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                        if (songs.isNotEmpty)
+                          Text(
+                            trArgs('共 {0} 首', <Object?>[songs.length]),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        // 简介 3 行截断 + 「展开」(与歌单/播客/艺人页同一个组件);
+                        // 原来只截断不展开, 长简介永远看不全。与上文的 6dp 间距
+                        // 改成组件的 topPadding, 不再额外摆一行 SizedBox。
+                        if (album != null && album.description.isNotEmpty)
+                          ExpandableText(
+                            text: album.description,
+                            topPadding: 6,
+                          ),
+                      ],
                     ),
-                    if (songs.isNotEmpty)
-                      Text(
-                        trArgs('共 {0} 首', <Object?>[songs.length]),
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    if (album != null && album.description.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        album.description,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
         if (_subError != null)

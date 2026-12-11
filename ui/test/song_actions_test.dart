@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:minincm/src/home/song_action_wiring.dart';
+import 'package:minincm/src/queue.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/section_header.dart' show SectionTitle;
 import 'package:minincm/src/song_actions.dart';
@@ -42,10 +46,14 @@ class FakeHost {
 }
 
 // 本文件沿用 fakeSong 这个名字(调用点很多), 具体构造委托共享工厂(fakes.fakeSong)。
-rust.SongDto fakeSong({BigInt? artistId, BigInt? albumId}) => fakes.fakeSong(
+rust.SongDto fakeSong({
+  BigInt? artistId,
+  BigInt? albumId,
+  String artist = '测试艺人',
+}) => fakes.fakeSong(
   id: 42,
   name: '测试歌曲',
-  artist: '测试艺人',
+  artist: artist,
   artistId: (artistId ?? BigInt.one).toInt(),
   album: '测试专辑',
   albumId: (albumId ?? BigInt.one).toInt(),
@@ -95,9 +103,9 @@ void main() {
     expect(find.byType(BottomSheet), findsNothing);
   });
 
-  testWidgets('artistId/albumId 为 0 时艺人/专辑入口禁用', (tester) async {
+  testWidgets('artistId 为 0 且没有艺人名 ⇒ 艺人入口仍禁用', (tester) async {
     final host = FakeHost();
-    final song = fakeSong(artistId: BigInt.zero, albumId: BigInt.zero);
+    final song = fakeSong(artistId: BigInt.zero, artist: '  ');
     await tester.pumpWidget(app(host, song));
     await tester.tap(find.byType(SongOverflowButton));
     await tester.pumpAndSettle();
@@ -106,6 +114,63 @@ void main() {
       tester.widget<ListTile>(find.widgetWithText(ListTile, '艺人信息')).onTap,
       isNull,
     );
+
+    await tester.ensureVisible(find.text('艺人信息'));
+    await tester.tap(find.text('艺人信息'));
+    await tester.pumpAndSettle();
+    expect(host.openArtistCalls, 0);
+  });
+
+  // 判据与 wiring 同口径(splitArtistLine): 只有分隔符也算"没有艺人名",
+  // 不能让入口"可点 → 点开立即 toast"。
+  testWidgets('artist 只有分隔符(artistId 为 0) ⇒ 艺人入口禁用', (tester) async {
+    final host = FakeHost();
+    final song = fakeSong(artistId: BigInt.zero, artist: ' / 、& ');
+    await tester.pumpWidget(app(host, song));
+    await tester.tap(find.byType(SongOverflowButton));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<ListTile>(find.widgetWithText(ListTile, '艺人信息')).onTap,
+      isNull,
+    );
+  });
+
+  // 名字缺失但有 id: 改前靠 artistId 打开的行为不能因为名字重构而收窄。
+  testWidgets('artistId > 0 但 artist 为空 ⇒ 入口可点且仍调用 openArtist', (tester) async {
+    final host = FakeHost();
+    final song = fakeSong(artistId: BigInt.from(888), artist: '');
+    await tester.pumpWidget(app(host, song));
+    await tester.tap(find.byType(SongOverflowButton));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<ListTile>(find.widgetWithText(ListTile, '艺人信息')).onTap,
+      isNotNull,
+    );
+    await tester.ensureVisible(find.text('艺人信息'));
+    await tester.tap(find.text('艺人信息'));
+    await tester.pumpAndSettle();
+
+    expect(host.openArtistCalls, 1);
+    expect(find.text('这首歌没有关联艺人信息'), findsNothing);
+  });
+
+  // 2026-12-11 用户反馈(歌 Someday (feat. Kiri)): 上游 cloudsearch 对多艺人曲目
+  // 回 `ar:[{id:0,Lvndr},{id:0,Kiri}]`, 只看 artistId 会把入口灰掉且没得选。
+  // 新口径: 有名字就能点(wiring 负责选人/解析 id), 专辑不看名字。
+  testWidgets('artistId 为 0 但有艺人名 ⇒ 艺人入口可点并触发 openArtist', (tester) async {
+    final host = FakeHost();
+    final song = fakeSong(artistId: BigInt.zero, albumId: BigInt.zero);
+    await tester.pumpWidget(app(host, song));
+    await tester.tap(find.byType(SongOverflowButton));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<ListTile>(find.widgetWithText(ListTile, '艺人信息')).onTap,
+      isNotNull,
+    );
+    // 专辑入口不看名字: albumId 为 0 仍然禁用
     expect(
       tester.widget<ListTile>(find.widgetWithText(ListTile, '专辑信息')).onTap,
       isNull,
@@ -114,7 +179,121 @@ void main() {
     await tester.ensureVisible(find.text('艺人信息'));
     await tester.tap(find.text('艺人信息'));
     await tester.pumpAndSettle();
-    expect(host.openArtistCalls, 0);
+    expect(host.openArtistCalls, 1);
+    expect(host.openAlbumCalls, 0);
+  });
+
+  testWidgets('多艺人行(artist: A / B)时艺人入口可点', (tester) async {
+    final host = FakeHost();
+    final song = fakeSong(artistId: BigInt.zero, artist: 'Lvndr / Kiri');
+    await tester.pumpWidget(app(host, song));
+    await tester.tap(find.byType(SongOverflowButton));
+    await tester.pumpAndSettle();
+
+    final tile = tester.widget<ListTile>(find.widgetWithText(ListTile, '艺人信息'));
+    expect(tile.onTap, isNotNull);
+    await tester.ensureVisible(find.text('艺人信息'));
+    await tester.tap(find.text('艺人信息'));
+    await tester.pumpAndSettle();
+    expect(host.openArtistCalls, 1);
+  });
+
+  // wiring 层的多艺人选择: 解析/打开都可注入, 全程不联网。
+  group('wiring: 菜单「艺人信息」的多艺人语义', () {
+    late BuildContext ctx;
+    late List<String> resolved;
+    late List<String> opened;
+
+    SongActionWiring wiring() {
+      return SongActionWiring(
+        contextOf: () => ctx,
+        toast: (_) {},
+        isMounted: () => true,
+        loggedIn: () => true,
+        isLiked: (_) => false,
+        markLiked: (_, _) {},
+        rebuild: () {},
+        queue: PlayQueue<rust.SongDto>(),
+        playSongsList: (_, _) async {},
+        currentSong: () => null,
+        playSource: () => SongActionSource.other,
+        syncActionState: () async {},
+        openPlaylist: (_) async {},
+        resolveArtistId: (name) async {
+          resolved.add(name);
+          return BigInt.from(777);
+        },
+        onOpenArtist: (id, name) => opened.add('$name:$id'),
+      );
+    }
+
+    Future<void> pumpHost(WidgetTester tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (c) {
+              ctx = c;
+              return const Scaffold(body: SizedBox());
+            },
+          ),
+        ),
+      );
+    }
+
+    setUp(() {
+      resolved = [];
+      opened = [];
+    });
+
+    testWidgets('id 为 0 的多艺人: 弹「选择艺人」, 选中的名字走名字解析', (tester) async {
+      await pumpHost(tester);
+      unawaited(
+        wiring().buildHost().openArtist(
+          fakeSong(artistId: BigInt.zero, artist: 'Lvndr / Kiri'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('选择艺人'), findsOneWidget);
+      expect(find.text('Lvndr'), findsOneWidget);
+      expect(find.text('Kiri'), findsOneWidget);
+
+      await tester.tap(find.text('Kiri'));
+      await tester.pumpAndSettle();
+
+      expect(resolved, ['Kiri'], reason: '非第一个名字不能用曲目的 artistId');
+      expect(opened, ['Kiri:777']);
+    });
+
+    testWidgets('多艺人选第一个且 artistId 已知: 不联网解析, 直接用曲目 id', (tester) async {
+      await pumpHost(tester);
+      unawaited(
+        wiring().buildHost().openArtist(
+          fakeSong(artistId: BigInt.from(4242), artist: 'A / B'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('A'));
+      await tester.pumpAndSettle();
+
+      expect(resolved, isEmpty);
+      expect(opened, ['A:4242']);
+    });
+
+    testWidgets('名字缺失但 artistId 已知: 按 id 打开, 展示名回落「艺人」', (tester) async {
+      await pumpHost(tester);
+      unawaited(
+        wiring().buildHost().openArtist(
+          fakeSong(artistId: BigInt.from(888), artist: ' / '),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('这首歌没有关联艺人信息'), findsNothing);
+      expect(resolved, isEmpty);
+      expect(opened, ['艺人:888']);
+    });
   });
 
   testWidgets('回调抛异常时提示 操作失败', (tester) async {

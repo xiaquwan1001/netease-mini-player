@@ -6,6 +6,8 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import '../album_preview.dart';
 import '../app_sheet.dart';
 import '../app_settings.dart';
+import '../artist_lookup.dart'
+    show pickArtistName, resolveArtistIdByName, splitArtistLine;
 import '../artist_page.dart';
 import '../comment_thread.dart' show commentSourceKindLabel;
 import '../cover_art.dart' show CoverArt, kImageUserAgent;
@@ -62,6 +64,8 @@ class SongActionWiring {
     required this.playSource,
     required this.syncActionState,
     required this.openPlaylist,
+    this.resolveArtistId,
+    this.onOpenArtist,
   });
 
   /// 当前页面的 BuildContext(面板/对话框/路由跳转用; 调用瞬间取, 不缓存)。
@@ -103,6 +107,12 @@ class SongActionWiring {
 
   /// 打开歌单详情(相似歌单点进去用; 页面持有浏览态与红心集合)。
   final Future<void> Function(rust.Playlist playlist) openPlaylist;
+
+  /// 测试注入: 按艺人名解析 id(默认走 [resolveArtistIdByName] 的两级兜底)。
+  final Future<BigInt> Function(String name)? resolveArtistId;
+
+  /// 测试注入: 打开艺人主页(默认 [showArtistDetail])。
+  final void Function(BigInt artistId, String name)? onOpenArtist;
 
   /// "..." 菜单的回调宿主(登录态变化时由页面重建)
   SongActionHost buildHost() => SongActionHost(
@@ -433,20 +443,69 @@ class SongActionWiring {
     );
   }
 
+  /// 曲目「艺人信息」入口: 与专辑详情同构的多艺人语义。
+  ///
+  /// 上游 `ar[]` 只保证给名字, 多艺人时 id 常常直接是 0(实测
+  /// `Someday (feat. Kiri)` 的 Lvndr / Kiri), 所以"有名字就允许点": 拆名字 →
+  /// 多艺人先让用户选一位 → 再按名字解析 id。曲目自带的 artistId 只对**第一个**
+  /// 名字有效(其余艺人的 id 我们没保存), 选到别人必须重新解析。
+  ///
+  /// 名字拆不出来(空串/只有分隔符)但曲目带着 artistId 时仍按 id 打开 —— 与只看
+  /// artistId 的旧口径一致, 展示名回落已有的通用文案「艺人」。
   Future<void> _openSongArtist(rust.SongDto song) async {
     final context = contextOf();
-    if (song.artistId == BigInt.zero) {
-      toast(tr('这首歌没有关联艺人信息'));
+    final names = splitArtistLine(song.artist);
+    final String name;
+    final BigInt id;
+    if (names.isEmpty) {
+      if (song.artistId <= BigInt.zero) {
+        toast(tr('这首歌没有关联艺人信息'));
+        return;
+      }
+      name = tr('艺人');
+      id = song.artistId;
+    } else {
+      final first = names.first;
+      var pickedName = first;
+      if (names.length > 1) {
+        final picked = await pickArtistName(context, names);
+        if (picked == null || !context.mounted) return;
+        pickedName = picked;
+      }
+      name = pickedName;
+      if (name == first && song.artistId > BigInt.zero) {
+        id = song.artistId;
+      } else {
+        final resolve = resolveArtistId;
+        var resolvedId = BigInt.zero;
+        try {
+          resolvedId = resolve != null
+              ? await resolve(name)
+              : await resolveArtistIdByName(name);
+        } catch (_) {
+          resolvedId = BigInt.zero;
+        }
+        if (!context.mounted) return;
+        if (resolvedId == BigInt.zero) {
+          toast(trArgs('没有找到艺人「{0}」', <Object?>[name]));
+          return;
+        }
+        id = resolvedId;
+      }
+    }
+    final open = onOpenArtist;
+    if (open != null) {
+      open(id, name);
       return;
     }
     await showArtistDetail(
       context,
-      artistId: song.artistId,
-      name: song.artist,
-      onOpenAlbum: (id, name, cover) => showAlbumPreview(
+      artistId: id,
+      name: name,
+      onOpenAlbum: (albumId, albumName, cover) => showAlbumPreview(
         context,
-        albumId: id,
-        albumName: name,
+        albumId: albumId,
+        albumName: albumName,
         coverUrl: cover,
       ),
     );

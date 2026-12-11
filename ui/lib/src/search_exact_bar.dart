@@ -278,9 +278,14 @@ class SearchExactBar extends StatelessWidget {
     );
   }
 
+  /// 卡片副标题「真的会画出来」吗(卡片里的判据同样是 null/空串不画)。
+  static bool _hasText(String? s) => s != null && s.isNotEmpty;
+
   Widget _buildArtists(BuildContext context, ThemeData theme) {
+    // 艺人分区的副标题是 occupation, 上游没保留 ⇒ 这一分区通常一条都无副标题。
+    final hasSubtitle = view.artists.any((a) => _hasText(a.subtitle));
     return SizedBox(
-      height: _stripHeight(context),
+      height: _stripHeightFor(context, hasSubtitle: hasSubtitle),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(
@@ -305,8 +310,9 @@ class SearchExactBar extends StatelessWidget {
   }
 
   Widget _buildPlaylists(BuildContext context, ThemeData theme) {
+    final hasSubtitle = view.playlists.any((p) => _playlistSubtitle(p) != null);
     return SizedBox(
-      height: _stripHeight(context),
+      height: _stripHeightFor(context, hasSubtitle: hasSubtitle),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(
@@ -331,8 +337,9 @@ class SearchExactBar extends StatelessWidget {
   }
 
   Widget _buildPodcasts(BuildContext context, ThemeData theme) {
+    final hasSubtitle = view.podcasts.any((r) => _radioSubtitle(r) != null);
     return SizedBox(
-      height: _stripHeight(context),
+      height: _stripHeightFor(context, hasSubtitle: hasSubtitle),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(
@@ -383,18 +390,24 @@ const double _kStripVPad = 2;
 
 /// 实体卡片条的高度 —— 从这里算, 不再写死:
 ///
-///     条高 = coverCardStripHeight(封面 72 + 间距 4 + 12sp/11sp 各一行 + 2 余量)
+///     条高 = coverCardStripHeight(封面 72 + 间距 4 + 本分区实际画出的文字行 + 2 余量)
 ///            + 2 × _kStripVPad
+///
+/// 文字行按**这一分区实际有没有副标题**取: 卡片文本一律单行省略, 副标题却是可空的
+/// (multimatch 的 occupation 在 Rust `Artist` 里根本没保留; 歌单/播客也可能既无
+/// 创建者也无计数), 一律按两行预留就在条底留一条死白 —— 2026-12-11 用户反馈的
+/// 精确匹配艺人卡片(Mili)过高、挤掉下方歌曲列表正是这个。有副标题时仍是
+/// 12sp/11sp 两行, 几何与改前逐 dp 相同。
 ///
 /// 后面那 4dp 是条内 ListView 的 vertical padding: 卡片拿到的高度是
 /// 「条高 - 4」, 把它算进卡片内容就会在 1.25 字号起压到标题行。
 /// 旧口径是写死的 142(= 72 + 8 + 拍的文本 56 + 6): 1.0 字号下比实测多留 25.5dp
 /// (条里一截死白), 2.0 字号下反而不够(要 143.8, 卡片竖溢)。
-double _stripHeight(BuildContext context) =>
+double _stripHeightFor(BuildContext context, {required bool hasSubtitle}) =>
     coverCardStripHeight(
       context,
       cover: _kCoverSize,
-      lines: const [(12, 1), (11, 1)],
+      lines: hasSubtitle ? const [(12, 1), (11, 1)] : const [(12, 1)],
     ) +
     2 * _kStripVPad;
 

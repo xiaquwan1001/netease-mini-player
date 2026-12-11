@@ -367,4 +367,31 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('B10 「全部动态」行删掉同义副标题: 行矮 16dp, 面板高度不再空一行', (tester) async {
+    await _pumpAtPhone(
+      tester,
+      _feed(
+        events: [_event(1, userId: 10, userName: '本页作者')],
+        subscribed: [rust.Artist(id: BigInt.from(900), name: '已关注艺人')],
+      ),
+    );
+    await _openSheet(tester);
+
+    // 反馈原话「不知所以」: 「不按艺人筛选」与标题「全部动态」同义重复, 已整行删除
+    expect(_inSheet(find.text('不按艺人筛选')), findsNothing);
+    expect(find.text('不按艺人筛选'), findsNothing, reason: '死键也应从 strings_en 删掉');
+    expect(tester.widget<ListTile>(_row('全部动态')).subtitle, isNull);
+
+    // 裸单行 ListTile(头像 40 + 一行标题)在 1.0 字号下实测 56 —— 面板高度就是按它算的
+    expect(tester.getSize(_row('全部动态')).height, closeTo(56, 0.01));
+    // 53 标题区 + 52 搜索字段行 + 16 列表底部 padding + 56 全部动态行 + 1 分割线
+    // + (32 + 72) 本页艺人区块 + (24 + 20 + 72) 已关注区块 = 398
+    expect(
+      _panelHeight(tester),
+      closeTo(398, 0.5),
+      reason: '行高改成 56 后内容高必须跟着改, 否则面板底部多一条 16dp 死白',
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

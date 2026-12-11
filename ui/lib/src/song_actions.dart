@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'app_sheet.dart';
+import 'artist_lookup.dart' show splitArtistLine;
 import 'cover_art.dart';
 import 'layout.dart' show AppMetrics, kPagePadding, kSectionTitleGap;
 import 'net_retry.dart';
@@ -327,8 +328,15 @@ List<Widget> _menu(
     }
   }
 
-  // artistId/albumId 为 0 表示未知, 对应入口禁用(文案灰色)
-  final artistEnabled = song.artistId != BigInt.zero;
+  // artistId/albumId 为 0 表示未知, 对应入口禁用(文案灰色)。
+  // 艺人例外: 上游 `ar[]` 有时只给名字(`Someday (feat. Kiri)` 两个艺人 id 全是 0),
+  // 只要还有名字就让入口可点, 由 wiring 拆名字/让用户选一位再按名字解析 id。
+  //
+  // 判据必须与 wiring 同口径([splitArtistLine] 而非 `trim`), 否则 `artist: "/"`
+  // 这类只有分隔符的值会"入口可点 → 点开立即 toast"。代价: 每首歌建菜单时多一次
+  // 纯字符串切分(无 I/O、无分配外副作用), 可以忽略。
+  final artistEnabled =
+      song.artistId != BigInt.zero || splitArtistLine(song.artist).isNotEmpty;
   final albumEnabled = song.albumId != BigInt.zero;
 
   final groups = <({String title, List<Widget> items})>[

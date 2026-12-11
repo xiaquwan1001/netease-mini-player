@@ -132,7 +132,6 @@ const Map<String, String> kEnStrings = <String, String>{
       'Evens out volume across songs (measured with EBU R128)',
   '不感兴趣': 'Not interested',
   '不感兴趣需要先登录': 'Sign in first to mark as not interested',
-  '不按艺人筛选': 'No artist filter',
   '不支持的滤波器类型: {0}': 'Unsupported filter type: {0}',
   '不用了': 'Not now',
   '不用账号、不用填表: 点一下就提交给作者(失败会留在本地)': 'No account, no forms: one tap sends it to the author (failures stay local)',
