@@ -1,6 +1,6 @@
 > **设备口径（2026-12-09 起）**：安卓模拟器已全部退役（AVD/system-images/emulator 包已删，`~/bin/avd` 只打退役提示 exit 3）。本文中 `emulator-5554/5556`、`a34/a35/median-ui/pihub-a35` 均为**历史记录**，不可再复现；现行唯一测试设备 = 真机 P40 Pro `MDX5T20730009849`（Android 12 / SDK 31），跨项目先用 `dev-lease`。高版本安卓用例登记在 `android-test-ledger`。
 
-> 最近更新: **2026-12-09**。**v0.49.1(patch: v0.49.0 发版失败后的修复版)** —— 功能主体四件事:
+> 最近更新: **2026-12-11**。**v0.49.1(patch: v0.49.0 发版失败后的修复版)** —— 功能主体四件事:
 > ① **歌单/播客/队列正序倒序**(队列是**真实重排** `setAll(reversed,startAt)`,不是视图翻转);
 > ② **长列表分页懒加载** + 队列续页 + 乐观移出收藏(顺带修 **>1000 首截断** —— `offset` 是展示序、`total=trackIds.length`);
 > ③ **UI 渐进呈现**(详情页主行动区 `[播放全部][随机][收藏]` + AppBar ≤2 个动作、歌曲菜单 4 组、我的资产 2×2、设置两卡、排行榜折叠);
@@ -62,6 +62,34 @@
 > 第 5 次同族；日志里 `ci-gradle-mirror: 已安装` 但零命中镜像 URL）。判据：**同一 commit 的 Release tests gate 同一条腿绿**
 > ⇒ 基础设施 flake，`gh run rerun --failed` 后 CI `48551628322` success 9m3s。§ 不要因这类红回头改提交。
 > **待办**：真机三步验收（翻历史 / 面板搜艺人 / 联想点歌出声），清单 `.pi/plans/feed-search-fix-20261210/PLAN.md` §7。
+>
+> **2026-12-11 已发 v0.49.3（5 条用户反馈，tag → `6283268`）** —— 全部是 UI 问题，未动 Rust/FFI/生成代码：
+> ① **「全部动态」行下「不按艺人筛选」读不懂**：与标题同义重复 ⇒ 删 subtitle + 死键；面板高度改按真实单行算
+> （行高 72→56，2 位本页 + 1 位已关注时面板 486→**470**，不留 16dp 死白）。
+> ② **两艺人时「艺人信息」被禁用**：上游对 `Someday (feat. Kiri)` 回 `ar:[{id:0,Lvndr},{id:0,Kiri}]`
+> （`ncm raw cloudsearch` 实测）⇒ 旧判据只看 `artistId` 把入口灰掉。现在「有 id 或 有名字」可点：多艺人先弹
+> 「选择艺人」，选到**非第一位**才按名字解析 id（不会错用第一位的 artistId）。
+> ③ **专辑简介不能展开（回归）**：换全仓统一 `ExpandableText`（3 行 + 展开/收起）；同时给头部加
+> `0.45 屏高`限高 + 内部滚动 —— 否则 1200 字简介展开就 `RenderFlex overflowed` 且曲目表被挤没（复核探针实测）。
+> ④ **专辑艺人行弹「没有找到艺人」**：**不是**把专辑名当歌手（专辑 artist 确实是 `Diverse System`，真实 id 19185），
+> 是名字→id 只走 multimatch 而 `search_multimatch` 对该署名返回 `orders:[]`。新增公共解析层
+> `ui/lib/src/artist_lookup.dart`：multimatch 同名 → 综合搜索艺人板块**大小写不敏感**同名兜底；仍不做 `.first`
+> 兜底（解析不出只提示，不跳错人）。
+> ⑤ **精确匹配艺人卡片过高**：条高按分区实际内容（有无副标题）算 —— 无副标题 **116.5→100.0**（2.0 字号 151→118），
+> 有副标题几何逐 dp 不变。根因是 `exactViewOf` 不传 subtitle（multimatch 的 occupation 在 Rust `Artist` 里没保留）。
+> **门禁**：`tools/ci.sh` 本地全量 rc=0（rust tests/fmt/clippy + vendor smoke + 八道 checker + `dart format` 0 changed +
+> `dart analyze` 0 issue + flutter 全量含 golden **1997** + bridge + linux debug 构建 + android debug 双 ABI 出包）；
+> 本批门 `.pi/plans/feedback-20261211/gate.sh` **87 passed / 0 failed**；复核（产出方之外）**verdict OK**，
+> 独立复跑全量 **2010 passed / 0 failed**、`check-tokens` OK，并用探针反证 P1（未修版 625 字即溢出 130px）。
+> **真问题被复核抓住 1 条 P1**：我这边 worker 的 200 字用例测不出「展开后曲目列表消失」，返工后补 1200 字用例 + 反证。
+> **发版结果**：`chore(release): v0.49.3`（`6283268`，pubspec `0.49.3+128`）双推后 main CI `48710239655`
+> success **12m**（Flutter 5m20s / Android JVM 3m50s / Rust 1m49s / Debug APK 6m51s / Linux x64 2m55s · arm64 2m57s）；
+> tag Release `48710239584` success **23m**（tests gate 10m25s → Android+Linux 11m6s / Linux arm64 3m38s / Windows x64 12m49s
+> → publish 30s），**9 项资产**：android-arm64.apk 34.89 MB · linux-arm64.tar.gz 18.93 MB · linux-x64.tar.gz 19.62 MB ·
+> linux-x86_64.AppImage 18.72 MB · windows-x64.zip 22.11 MB · windows-x64-setup.exe 17.15 MB ·
+> minincm_0.49.3_amd64.deb 14.42 MB · minincm_0.49.3_arm64.deb 13.19 MB · SHA256SUMS.txt；产物层 **`versionCode=2128`**。
+> **待办**：真机验收这 5 条（截图 4 项 + 多艺人选择）；**存量**（非本轮回归）：全部艺人面板在 2.0 字号下
+> `rowExtent(56)` 会把「头像外壳」也乘 2 ⇒ 底部仍有 ~56dp 死白，已登记待单独收敛（口径参考 `avatarStripHeightFor`）。
 
 > 上一版 **v0.48.2(2026-12-08 已发)**(patch: 两个安卓用户反馈) —— ① **0.47.1 老用户升级被判「更老」**:
 > 根因是**同一版本两条构建链的 versionCode 不一致** —— GitHub Release/GitLab 发布件用
