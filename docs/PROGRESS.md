@@ -88,8 +88,13 @@
 > → publish 30s），**9 项资产**：android-arm64.apk 34.89 MB · linux-arm64.tar.gz 18.93 MB · linux-x64.tar.gz 19.62 MB ·
 > linux-x86_64.AppImage 18.72 MB · windows-x64.zip 22.11 MB · windows-x64-setup.exe 17.15 MB ·
 > minincm_0.49.3_amd64.deb 14.42 MB · minincm_0.49.3_arm64.deb 13.19 MB · SHA256SUMS.txt；产物层 **`versionCode=2128`**。
-> **待办**：真机验收这 5 条（截图 4 项 + 多艺人选择）；**存量**（非本轮回归）：全部艺人面板在 2.0 字号下
-> `rowExtent(56)` 会把「头像外壳」也乘 2 ⇒ 底部仍有 ~56dp 死白，已登记待单独收敛（口径参考 `avatarStripHeightFor`）。
+> **待办**：真机验收这 5 条（截图 4 项 + 多艺人选择）；**存量已收敛（2026-12-11 第二批）**：全部艺人面板在 2.0 字号下
+> `rowExtent(56)` 会把「头像外壳」也乘 2 ⇒ 底部 ~56dp 死白。修法 = `layout.dart` 新增
+> `avatarTileRowExtentFor(context, lines: [(字号,行高系数,行数)], minExtent:)`（口径同 `avatarStripHeightFor`：
+> **只放大文字段**，40dp 头像与 16dp 内边距固定）与 `smallLabelLineHeightFor(context)`（11sp 小标题行，1.0 下仍 16），
+> 面板高度算式全部改用它们 ⇒ 实测底部空隙 **1.625: 89→16 / 2.0: 71.8→16**（列表自身 padding），1.0 几何逐 dp 不变
+> （B10 仍是 398）。回归 `feed_all_artists_search_test` **B11**（两档字号；`git stash` 阴性对照实测红 89.0 / 71.75）。
+> 同族未处理：`comment/replies_sheet.dart` 的 `metrics.rowExtent(64)`（dense 双行 ListTile + 头像）同类放大，留待单独收敛。
 
 > 上一版 **v0.48.2(2026-12-08 已发)**(patch: 两个安卓用户反馈) —— ① **0.47.1 老用户升级被判「更老」**:
 > 根因是**同一版本两条构建链的 versionCode 不一致** —— GitHub Release/GitLab 发布件用

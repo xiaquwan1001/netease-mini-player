@@ -14,7 +14,13 @@ import '../feed_media.dart';
 import '../feed_share.dart';
 import '../error_views.dart';
 import '../feed_detail_page.dart';
-import '../layout.dart' show AppMetrics, avatarStripHeightFor, kPagePadding;
+import '../layout.dart'
+    show
+        AppMetrics,
+        avatarStripHeightFor,
+        avatarTileRowExtentFor,
+        kPagePadding,
+        smallLabelLineHeightFor;
 import '../net_retry.dart';
 import '../rust/api_all.dart' as rust;
 import '../toast.dart' show showToast;

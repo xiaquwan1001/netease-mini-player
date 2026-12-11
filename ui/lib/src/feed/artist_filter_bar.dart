@@ -20,32 +20,43 @@ const double _kSheetChromeHeight = 53;
 /// 输入框本体跟着涨, 写死会把最后一行挤出面板(口径见 `_contentHeight` 里的行高)。
 double _filterRowHeight(AppMetrics metrics) => metrics.rowExtent(40) + 12;
 
-/// 过滤到 0 行时那行「没有匹配的艺人」: `Padding(16)` 上下 + 11sp 单行(≈16)。
+/// 过滤到 0 行时那行「没有匹配的艺人」: `Padding(16)` 上下 + 11sp 单行。
 ///
 /// 必须计入 [_AllArtistsSheetState._contentHeight], 否则过滤到空时面板会塌到只剩
-/// 标题 + 搜索框两条缝。
-const double _kEmptyHintHeight = 16 + 16 + 16;
+/// 标题 + 搜索框两条缝。行高不在这里写死: 11sp 单行随字号放大
+/// (见 [smallLabelLineHeightFor])。
+const double _kEmptyHintPadding = 16;
 
 /// 列表自己的底部 padding(`ListView(padding: EdgeInsets.only(bottom: 16))`)。
 const double _kListBottomPadding = 16;
 
-/// 一行艺人(双行)的行高基准: 裸双行 `ListTile`(头像 40 + 名字 + 副标题)
-/// 在 1.0 字号下是 72(见 layout.dart 列表行审计的行高表), 大字号下跟着涨。
-const double _kListTileRowExtent = 72;
+/// 一行艺人(双行裸 `ListTile`: 头像 40 + 名字 + 副标题)的行高。
+///
+/// **不能**用 `metrics.rowExtent(72)`: 那会把 40dp 头像也乘字号, 2.0 字号算 144
+/// 而实测只有 104 ⇒ 每行在面板底部多留 40dp 死白。口径见
+/// [avatarTileRowExtentFor]: 只放大两行文字那一段。
+///
+/// 16/14 是 ListTile 标题(bodyLarge)/副标题(bodyMedium)的字号, 1.5/1.43 是
+/// Material 3 的行高系数; 1.0 字号下两行文字 44 + 内边距 16 = 60 < 72, 所以
+/// 仍取 72 —— 既有几何逐 dp 不变。
+double _artistRowExtent(BuildContext context) => avatarTileRowExtentFor(
+  context,
+  lines: const [(16, 1.5, 1), (14, 1.43, 1)],
+  minExtent: 72,
+);
 
-/// 「全部动态」那一行的行高基准: **单行**裸 `ListTile`(头像 40 + 名字)在
-/// 1.0 字号下实测 56。
+/// 「全部动态」那一行(单行裸 `ListTile`: 头像 40 + 名字)的行高。
 ///
 /// 2026-12-11 起这一行不再带副标题(原来那句「不按艺人筛选」与标题同义),
-/// 所以不能继续按双行的 72 算 —— 面板高度是内容驱动的, 多算 16 就会在面板底部
-/// 留一片 16dp 的死白。
-const double _kAllPostsRowExtent = 56;
+/// 1.0 字号下是 56; 2.0 字号下文字段 48 + 16 = 64 (头像不缩放, 见 [avatarTileRowExtentFor])。
+double _allPostsRowExtent(BuildContext context) =>
+    avatarTileRowExtentFor(context, lines: const [(16, 1.5, 1)], minExtent: 56);
 
-/// 「本页动态 · 按互动频率排序」标题行: `Padding(16, 12, 16, 4)` + 11sp 单行(≈16)。
-const double _kAuthorsLabelHeight = 12 + 4 + 16;
+/// 「本页动态 · 按互动频率排序」标题行: `Padding(16, 12, 16, 4)` + 11sp 单行。
+const double _kAuthorsLabelPadding = 12 + 4;
 
-/// 「已关注 · 本页暂无动态」标题行: `Padding(16, 0, 16, 4)` + 11sp 单行(≈16)。
-const double _kOthersLabelHeight = 4 + 16;
+/// 「已关注 · 本页暂无动态」标题行: `Padding(16, 0, 16, 4)` + 11sp 单行。
+const double _kOthersLabelPadding = 4;
 
 /// 两个区块之间的分割线(`Divider(height: 24)`)。
 const double _kSectionDividerHeight = 24;
@@ -400,9 +411,10 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
   /// 「底部一大片空白」再制造一遍。
   /// 已关注列表还没回来时行数不可知 ⇒ 返回 null, 调用方传 `double.infinity`,
   /// 即「0.75 屏高与可用高取小」的旧行为(取回来之后才收身到内容高)。
-  double? _contentHeight(AppMetrics metrics) {
+  double? _contentHeight(BuildContext context, AppMetrics metrics) {
     if (_subscribed == null && _error == null) return null; // 取数中: 行数不可知
-    final row = metrics.rowExtent(_kListTileRowExtent);
+    final row = _artistRowExtent(context);
+    final label = smallLabelLineHeightFor(context);
     final authors = _filteredAuthors;
     final others = _filteredOthers;
     // 固定区 + 搜索字段行 + 「全部动态」行(单行) + 它下面那条 `Divider(height: 1)`
@@ -410,16 +422,19 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
         _kSheetChromeHeight +
         _filterRowHeight(metrics) +
         _kListBottomPadding +
-        metrics.rowExtent(_kAllPostsRowExtent) +
+        _allPostsRowExtent(context) +
         1;
     if (authors.isNotEmpty) {
-      height += _kAuthorsLabelHeight + authors.length * row;
+      height += _kAuthorsLabelPadding + label + authors.length * row;
     }
     if (others.isNotEmpty) {
       height +=
-          _kSectionDividerHeight + _kOthersLabelHeight + others.length * row;
+          _kSectionDividerHeight +
+          _kOthersLabelPadding +
+          label +
+          others.length * row;
     }
-    if (_noMatch) height += _kEmptyHintHeight;
+    if (_noMatch) height += 2 * _kEmptyHintPadding + label;
     return height;
   }
 
@@ -483,7 +498,7 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
     // 比例上限仍是 0.75 屏高 ⇒ 艺人多的面板几何与改前逐 dp 相同。
     final metrics = AppMetrics.of(context);
     final height = metrics.sheetHeightFor(
-      contentHeight: _contentHeight(metrics) ?? double.infinity,
+      contentHeight: _contentHeight(context, metrics) ?? double.infinity,
       ratio: _kPanelRatio,
       minHeight: _kMinPanelHeight,
     );

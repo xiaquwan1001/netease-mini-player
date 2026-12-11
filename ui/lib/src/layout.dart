@@ -327,6 +327,48 @@ double avatarStripHeightFor(BuildContext context) {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
+// 「头像 + 文字」列表行(裸 ListTile)在**大字号**下的真实行高
+//
+// 面板高度按行数算时不能直接用 [rowExtentFor]: 它把**整行**乘字号, 而 ListTile 里
+// 左侧头像(40dp)与上下内边距是不缩放的 —— 2.0 字号下双行行高被算成 144, 实测
+// 只有 104 ⇒ 面板底部每行多 40dp 死白(2026-12-11 存量 backlog: 全部艺人面板
+// 2.0 字号约 56dp 死白)。口径同 [avatarStripHeightFor]: **只放大文字那一段**。
+// ───────────────────────────────────────────────────────────────────────────
+
+/// 头像行里 ListTile 自身的上下内边距之和(1.0 字号实测: 单行 56 − 文字段 24 − 头像占位)。
+const double kAvatarTileVerticalPadding = 16;
+
+/// 11sp 小标题(区块标题 / 空态文案)的单行高: 1.0 字号下 16(既有几何不动),
+/// 大字号下按 `scale(11) × 1.45` 放大(与 [avatarStripHeightFor] 同一系数)。
+double smallLabelLineHeightFor(BuildContext context) {
+  final scaled = MediaQuery.textScalerOf(context).scale(11) * 1.45;
+  return scaled < 16 ? 16 : scaled;
+}
+
+/// 「左侧头像 + 右侧文字」的 ListTile 行高: 行高 = max([minExtent], 内边距 + 文字段)。
+///
+/// [lines] 按行内从上到下的文字顺序传 `(字号, 行高系数, 行数)` —— Material 3 的
+/// `bodyLarge` / `bodyMedium` 是 16 × 1.5 / 14 × 1.43(ListTile 标题/副标题)。
+/// [minExtent] 是 1.0 字号下 M3 ListTile 的最小行高: 单行 56、双行 72、三行 88;
+/// 文字段超过它才继续长高(实测 1.625 单行仍 56 / 双行 88, 2.0 单行 64 / 双行 104)。
+///
+/// 参数化而不是写死行高: 面板是**内容驱动**的, 行高与内容高必须同一口径,
+/// 否则底部要么死白、要么最后一行被裁(见 `docs/PROGRESS.md` 2026-12-11)。
+double avatarTileRowExtentFor(
+  BuildContext context, {
+  required List<(double, double, int)> lines,
+  double minExtent = kRowExtent,
+}) {
+  final scaler = MediaQuery.textScalerOf(context);
+  var text = 0.0;
+  for (final (size, lineHeight, count) in lines) {
+    text += scaler.scale(size) * lineHeight * count;
+  }
+  final extent = text + kAvatarTileVerticalPadding;
+  return extent < minExtent ? minExtent : extent;
+}
+
+// ───────────────────────────────────────────────────────────────────────────
 // 定高横滑条: chip 条 / 封面卡片条(2026-11-28 · 定高横滑条几何收敛)
 //
 // 这两类条都是「SizedBox(height: 写死数字) + 横滑 ListView」, 写死的高度只在

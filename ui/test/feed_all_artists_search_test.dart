@@ -56,7 +56,9 @@ Widget _feed({
   List<rust.Artist> subscribed = const [],
   ArtistFeedLoader? loadArtistEvents,
   Future<BigInt?> Function(BigInt artistId)? loadArtistUserId,
+  TransitionBuilder? builder,
 }) => MaterialApp(
+  builder: builder,
   home: Scaffold(
     body: FeedView(
       loggedIn: true,
@@ -75,6 +77,30 @@ Future<void> _pumpAtPhone(WidgetTester tester, Widget view) async {
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(view);
+  await tester.pumpAndSettle();
+}
+
+/// 同 [_pumpAtPhone], 但把系统字号改成 [scale](面板几何要随字号重算)。
+///
+/// 必须在 `MaterialApp.builder` 里改: 包在外层会被 MaterialApp 自己从 View 建的
+/// MediaQuery 盖掉(踩过 —— 外层 wrapper 下 pump 出来的仍是 1.0 字号)。
+Future<void> _pumpAtPhoneScaled(
+  WidgetTester tester,
+  Widget Function(Widget Function(BuildContext, Widget?)) feed, {
+  required double scale,
+}) async {
+  tester.view.physicalSize = _phone;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    feed(
+      (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
+      ),
+    ),
+  );
   await tester.pumpAndSettle();
 }
 
@@ -394,4 +420,44 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  // 2026-12-11 存量 backlog: 面板高度按 `rowExtent(56/72)` 算时, 40dp 头像也被乘了
+  // 字号 —— 2.0 字号下双行行高算 144 而实测 104, 每行在面板底部多留 40dp 死白
+  // (实测底部空隙 71.8, 而列表自己的 padding 只有 16)。行高改成
+  // `avatarTileRowExtentFor`(只放大文字段)后, 底部空隙应回到列表 padding 的 16。
+  for (final scale in const [1.625, 2.0]) {
+    testWidgets('B11 $scale 字号: 面板底部不留一行死白(头像不随字号放大)', (tester) async {
+      await _pumpAtPhoneScaled(
+        tester,
+        (builder) => _feed(
+          events: [_event(1, userId: 10, userName: '本页作者')],
+          subscribed: [rust.Artist(id: BigInt.from(900), name: '已关注艺人')],
+          builder: builder,
+        ),
+        scale: scale,
+      );
+      await _openSheet(tester);
+
+      final list = tester.getRect(_inSheet(find.byType(ListView)));
+      final last = tester.getRect(_row('已关注艺人'));
+      // 最后一行要完整可见(行高算少了会把它裁掉), 底部只剩 ListView 自己的 16dp padding
+      expect(
+        list.bottom - last.bottom,
+        closeTo(16, 2),
+        reason: '$scale 字号下面板底部只剩列表 padding, 不再按整行 × 字号多算死白',
+      );
+      expect(
+        last.bottom,
+        lessThanOrEqualTo(list.bottom),
+        reason: '行高算少了会把最后一行挤出面板(不会报 overflow, 只是看不见)',
+      );
+      // 行高只放大文字段: 单行头像行(「全部动态」)在 1.625 仍 56, 2.0 才到 64
+      expect(
+        tester.getSize(_row('全部动态')).height,
+        closeTo(scale < 2.0 ? 56 : 64, 0.01),
+        reason: '40dp 头像不是文字, 不能被乘两倍',
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
