@@ -15,7 +15,8 @@
 
 ## 环境(用户级, 已就绪)
 
-- `~/android-dev/`: JDK21 / Android SDK(platform 36, build-tools 36, **NDK 28.2.13676358**) / **Flutter 3.50.1 stable**(Dart 3.14.0, engine 4d357148 = arm64 桌面引擎已链 libfontconfig)。Gradle 用项目 wrapper **9.3.1**(腾讯镜像),不跟 flutter 模板的 9.5.0。
+- `~/android-dev/`: JDK21 / Android SDK(platform 36, build-tools 36, **NDK 28.2.13676358**)；Gradle 用项目 wrapper **9.3.1**(腾讯镜像),不跟 flutter 模板的 9.5.0。
+- **Flutter 3.50.1 stable** 不在 `~/android-dev`（2026-12-09 起物理归并）：唯一入口 `/home/xuqianhui/flutter/sdks/3.50.1`（Dart 3.14.0, engine 4d357148 = arm64 桌面引擎已链 libfontconfig）；索引 `~/flutter/INDEX.md`，体检 `~/flutter/bin/fl-status`，`tools/env.sh` 的 `FLUTTER_ROOT` 已按此设置。
 - Rust **1.100.1**,由仓库根 `rust-toolchain.toml` 钉版本(clippy/rustfmt + Android×4/linux-arm64/windows-msvc 共 6 个 target),rustup 会按需自动装;全局默认工具链不必手动切。
 - 统一入口: `source tools/env.sh`(会配好 PATH 与国内镜像)。
 - 构建: `bash tools/build-linux.sh` / `bash tools/build-android.sh` / `bash tools/ci.sh`。
