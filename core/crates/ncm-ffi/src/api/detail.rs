@@ -266,6 +266,7 @@ pub async fn comments(
 /// `comments_with_sort`), 所以 `sort != 0` 走的是 eapi 新版评论端点
 /// (`/api/v1/resource/comments/{threadId}`, sortType = sort + 1)。语义仍是
 /// (limit, offset) 分页: offset 按已加载条数递推, service 再换算成 pageNo。
+/// **时间档的 cursor 翻页走 [`comments_new`]**(offset 换 pageNo 会给不出 cursor)。
 pub async fn comments_sorted(
     kind: String,
     resource_id: u64,
@@ -277,6 +278,26 @@ pub async fn comments_sorted(
     ffi_forward!(
         Capability::Comment,
         provider.comments_sorted(kind, resource_id, limit, offset, sort)
+    )
+}
+
+/// 新版评论端点(eapi `/api/v1/resource/comments/{threadId}`): 真正的排序 + 翻页.
+///
+/// `sort` 0 推荐 / 1 热度 / 2 时间(与 [`comments_sorted`] 同一套档位, 服务端
+/// sortType = sort + 1); `page` 从 1 起; `cursor_ms` = 上一页最后一条的 `time`
+/// (13 位毫秒, 第一页传 0) —— 服务端文档要求 `sort`=2(时间)的第二页起带它.
+pub async fn comments_new(
+    kind: String,
+    resource_id: u64,
+    limit: u32,
+    page: u32,
+    cursor_ms: u64,
+    sort: u32,
+) -> Result<CommentPage, FfiError> {
+    let kind = kind.as_str();
+    ffi_forward!(
+        Capability::Comment,
+        provider.comments_new(kind, resource_id, limit, page, cursor_ms, sort)
     )
 }
 

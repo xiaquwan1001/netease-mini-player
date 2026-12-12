@@ -86,8 +86,11 @@ class CommentThread extends StatefulWidget {
   /// 热门评论加载器(不传就走 rust.hotComments). 动态评论不支持热门, 传空即可
   final CommentPageLoader? loadHot;
 
-  /// 「时间」页签加载器(不传就走 rust.commentsSorted(sort: 2)). 动态评论不支持, 传空即可
-  final CommentPageLoader? loadLatest;
+  /// 「时间」页签加载器(不传就走 rust.commentsNew(sort: 2)).
+  ///
+  /// 这条是 pageNo + cursor 两参数的分页(见 [CommentLatestLoader]);
+  /// 第二页起必须带上一页末条的 time 作 cursor。动态评论不支持, 传空即可。
+  final CommentLatestLoader? loadLatest;
   final CommentLikeHook? like;
   final CommentRepliesLoader? loadReplies;
   final CommentReplyHook? reply;
@@ -122,7 +125,7 @@ class CommentThread extends StatefulWidget {
 ///
 /// - [all]: 接口默认页 = 精彩评论在前 + 其后是最新评论(推荐排序, 什么都不传, 老行为);
 /// - [hot]: 单独的热门评论接口(`comment_hot`), 可独立翻页;
-/// - [latest]: 同一个评论端点 + `sortType=2`(按时间倒序), 最新评论在前。
+/// - [latest]: 新版评论端点 + `sortType=3`(纯时间倒序, 不夹带精彩评论).
 enum CommentSortTab { all, hot, latest }
 
 /// State 对外公开: 详情页用 `GlobalKey<CommentThreadState>.focusComposer()`
@@ -215,25 +218,27 @@ class CommentThreadState extends State<CommentThread> {
       (limit, offset) =>
           rust.hotComments(threadId: _threadId, limit: limit, offset: offset);
 
-  /// 「时间」页签的加载器(测试可注入). 默认走 `comments_sorted(sort: 2)` ——
-  /// 服务端会因为 sort != 0 改走 eapi 新版评论端点(sortType=3, 纯时间倒序,
-  /// 不再夹带精彩评论; 老端点的 sortType 被服务端忽略, 见 ncm-service 的
-  /// comments_with_sort)。动态评论不支持排序, 调用方不注入.
-  CommentPageLoader get _loadLatestPage =>
+  /// 「时间」页签的加载器(测试可注入). 默认走 `rust.commentsNew(sort: 2)` ——
+  /// eapi 新版评论端点(sortType=3, 纯时间倒序, 不夹带精彩评论; 老端点的
+  /// sortType 被服务端忽略, 见 ncm-service 的 comments_with_sort).
+  /// 翻页参数是 pageNo + cursor(上一页末条 time), 用 [CommentLatestLoader] 而不是
+  /// (limit, offset) —— offset 是 u32, 装不下 13 位毫秒时间戳。
+  CommentLatestLoader get _loadLatestPage =>
       widget.loadLatest ??
-      (limit, offset) => rust.commentsSorted(
+      (limit, page, cursorMs) => rust.commentsNew(
         kind: widget.kind!,
         resourceId: widget.resourceId!,
         limit: limit,
-        offset: offset,
+        page: page,
+        cursorMs: cursorMs,
         sort: 2,
       );
 
-  /// 当前页签对应的加载器
+  /// 「全部/热门」两档的加载器(offset 分页); 时间档走 [CommentLatestLoader]
   CommentPageLoader get _fetchPage => switch (_tab) {
     CommentSortTab.all => _loadPage,
     CommentSortTab.hot => _loadHotPage,
-    CommentSortTab.latest => _loadLatestPage,
+    CommentSortTab.latest => _loadPage,
   };
 
   CommentLikeHook get _like =>
@@ -293,12 +298,18 @@ class CommentThreadState extends State<CommentThread> {
   /// (改造前这里靠 _loading/_error 两个字段自己判四态)。
   Future<List<rust.Comment>> _loadFirstPage() async {
     final tab = _tab;
-    final page = await _fetchPage(widget.pageSize, 0);
+    final page = await _firstPage(tab);
     // 取数期间用户切了页签: 旧页签的响应直接丢弃(AsyncView 已按页签换代)
     if (!mounted || tab != _tab) return _items;
     _applyFirstPage(page);
     return _items;
   }
+
+  /// 第一页: 「时间」档走 pageNo+cursor 的专用加载器, 其余两档走 offset 加载器
+  Future<rust.CommentPage> _firstPage(CommentSortTab tab) =>
+      tab == CommentSortTab.latest
+      ? _loadLatestPage(widget.pageSize, 1, BigInt.zero)
+      : _fetchPage(widget.pageSize, 0);
 
   /// 第一页落到 [_items] 上(整页重载的唯一落点): 作废旧代际的在途响应与预览缓存,
   /// 顺带补统计条与行内预览。
@@ -314,6 +325,8 @@ class CommentThreadState extends State<CommentThread> {
       _moreError = null;
       // 整页换过之后旧的翻页请求已作废, 别让 footer 的加载圈一直挂着
       _loadingMore = false;
+      // 时间档的 pageNo 从 1 重新数(第一页已落地)
+      _latestPage = 1;
       _items
         ..clear()
         ..addAll(page.comments);
@@ -335,7 +348,7 @@ class CommentThreadState extends State<CommentThread> {
   Future<void> _reloadSilently() async {
     final tab = _tab;
     try {
-      final page = await retryNetwork(() => _fetchPage(widget.pageSize, 0));
+      final page = await retryNetwork(() => _firstPage(tab));
       if (!mounted || tab != _tab) return;
       _applyFirstPage(page);
     } catch (_) {
@@ -344,6 +357,11 @@ class CommentThreadState extends State<CommentThread> {
   }
 
   /// 统计条: 只有资源类评论有(动态评论 threadId 带 uid, 接口不认), 失败静默.
+  ///
+  /// 第三项是**评论线程的被点赞数**(comment_info_list 的 likedCount, 即「抱一抱」),
+  /// 不是单曲红心总数 —— 后者服务端没有任何公开接口给(2026-12-12 实测:
+  /// `/api/song/like/get` 只回"当前账号的红心歌曲 id 列表", 与传哪个 id 无关),
+  /// 所以这里不要拿它假装红心数。
   Future<void> _loadStats() async {
     final tid = _threadId;
     if (tid.isEmpty || widget.threadId != null) return;
@@ -358,10 +376,23 @@ class CommentThreadState extends State<CommentThread> {
 
   /// "全部"页的 offset 只能数"最新评论"(接口的 offset 作用在 latest 上,
   /// 精彩评论每次都随首页一起返回; 用 items.length 会把位置算多, 还会重复拉热评)。
-  /// "热门/时间"两页是纯排序结果(没有夹带热评), 直接数总数。
+  /// "热门"页是纯排序结果(没有夹带热评), 直接数总数。
+  /// "时间"档不走 offset: 按 pageNo + cursor 翻页(见 [_loadLatestNext])。
   int get _nextOffset => _tab == CommentSortTab.all
       ? _items.where((c) => !c.hot).length
       : _items.length;
+
+  /// 「时间」档已加载的页数(服务端 pageNo 从 1 起); 其他档不用
+  int _latestPage = 0;
+
+  /// 「时间」档下一页: pageNo = 已加载页数 + 1, cursor = 已加载末条的 time(ms)。
+  ///
+  /// 服务端文档(新版评论接口): `sortType=3` 且非第一页时必须带 cursor,
+  /// 值就是上一条数据的 `time`。少了它第二页会从头顶重新开始(或者干脆不动)。
+  Future<rust.CommentPage> _loadLatestNext(int limit) {
+    final cursor = _items.isEmpty ? BigInt.zero : _items.last.timeMs;
+    return _loadLatestPage(limit, _latestPage + 1, cursor);
+  }
 
   Future<void> _loadMore() async {
     if (_loadingMore || !_hasMore) return;
@@ -372,7 +403,9 @@ class CommentThreadState extends State<CommentThread> {
     });
     try {
       final page = await retryNetwork(
-        () => _fetchPage(widget.pageSize, _nextOffset),
+        () => _tab == CommentSortTab.latest
+            ? _loadLatestNext(widget.pageSize)
+            : _fetchPage(widget.pageSize, _nextOffset),
       );
       if (!mounted || gen != _listGen) return;
       setState(() {
@@ -382,6 +415,7 @@ class CommentThreadState extends State<CommentThread> {
         _total = page.total;
         _hasMore = page.hasMore;
         _loadingMore = false;
+        if (_tab == CommentSortTab.latest) _latestPage++;
         _absorbOrphanReplies();
       });
       _schedulePreviews();

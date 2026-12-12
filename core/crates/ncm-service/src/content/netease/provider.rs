@@ -492,6 +492,19 @@ impl CommentProvider for NeteaseProvider {
         NeteaseProvider::comments_with_sort(self, kind, id, limit, offset, Some(sort))
     }
 
+    /// 新版评论端点(eapi): 真正的 pageNo + cursor 翻页(「时间」档第二页起要 cursor)
+    fn comments_new<'a>(
+        &'a self,
+        kind: &'a str,
+        id: u64,
+        limit: u32,
+        page: u32,
+        cursor: u64,
+        sort: u32,
+    ) -> BoxFuture<'a, ProviderResult<CommentPage>> {
+        NeteaseProvider::comments_new(self, kind, id, limit, page, cursor, sort)
+    }
+
     /// 评论统计(实测: vendor comment_info_list = /api/resource/commentInfo/list, weapi).
     /// 入参是 type(资源类型数字) + ids(逗号分隔), **不是 threadId** —— 传 threadId 只会拿到空数组;
     /// 这里用 split_thread_id 把 threadId 反解成 (type, id). 动态(A_EV_2_)的 id 段是

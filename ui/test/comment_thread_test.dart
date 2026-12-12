@@ -125,7 +125,7 @@ void main() {
             hotLoaded++;
             return page([comment(3, '热门页评论', hot: true)]);
           },
-          loadLatest: (limit, offset) async => page(const []),
+          loadLatest: (limit, pageNo, cursorMs) async => page(const []),
           like: (_, _) async => true,
           loadReplies: (_, _) async => page([]),
           reply: (_, _) async => true,
@@ -147,7 +147,9 @@ void main() {
     expect(find.text('精彩评论'), findsNothing);
   });
 
-  testWidgets('时间页签: 走 comments_sorted(sort: 2) 的加载器并整页重载', (tester) async {
+  testWidgets('时间页签: 走 commentsNew(时间档)的 pageNo+cursor 加载器并整页重载', (
+    tester,
+  ) async {
     final latestCalls = <String>[];
     await tester.pumpWidget(
       host(
@@ -157,8 +159,8 @@ void main() {
           loadPage: (limit, offset) async =>
               page([comment(1, '精彩评论', hot: true), comment(2, '旧评论')]),
           loadHot: (limit, offset) async => page([comment(3, '热门页评论')]),
-          loadLatest: (limit, offset) async {
-            latestCalls.add('$limit:$offset');
+          loadLatest: (limit, pageNo, cursorMs) async {
+            latestCalls.add('$limit:$pageNo:$cursorMs');
             return page([comment(9, '最新评论'), comment(8, '次新评论')]);
           },
           like: (_, _) async => true,
@@ -175,7 +177,7 @@ void main() {
 
     await tester.tap(find.text('时间'));
     await tester.pumpAndSettle();
-    expect(latestCalls, ['10:0']); // pageSize 默认 10
+    expect(latestCalls, ['10:1:0']); // pageSize 默认 10, 第一页 pageNo=1 / cursor=0
     expect(find.text('最新评论'), findsOneWidget);
     expect(find.text('次新评论'), findsOneWidget);
     // 整页重载: 旧页签的条目一条都不留(不是追加)
@@ -186,6 +188,68 @@ void main() {
     await tester.tap(find.text('全部'));
     await tester.pumpAndSettle();
     expect(find.text('旧评论'), findsOneWidget);
+  });
+
+  testWidgets('时间页翻页: pageNo 递增 + cursor = 上一页末条 time', (tester) async {
+    final calls = <String>[];
+    rust.Comment withTime(int id, String content, int timeMs) => rust.Comment(
+      id: BigInt.from(id),
+      userId: BigInt.from(100 + id),
+      userName: '用户$id',
+      repliedTo: null,
+      avatarUrl: null,
+      content: content,
+      timeMs: BigInt.from(timeMs),
+      likedCount: BigInt.zero,
+      liked: false,
+      replyCount: BigInt.zero,
+      ipLocation: '',
+      hot: false,
+      parentId: BigInt.zero,
+    );
+    await tester.pumpWidget(
+      host(
+        CommentThread(
+          kind: 'song',
+          resourceId: BigInt.one,
+          pageSize: 10,
+          loadPage: (limit, offset) async => page([comment(1, '占位')]),
+          loadLatest: (limit, pageNo, cursorMs) async {
+            calls.add('$limit:$pageNo:$cursorMs');
+            if (pageNo == 1) {
+              return rust.CommentPage(
+                threadId: 'R_SO_4_1',
+                comments: [
+                  withTime(9, '时间一', 1700000000001),
+                  withTime(8, '时间二', 1700000000000),
+                ],
+                total: BigInt.from(4),
+                hasMore: true,
+              );
+            }
+            return rust.CommentPage(
+              threadId: 'R_SO_4_1',
+              comments: [withTime(7, '时间三', 1699999999000)],
+              total: BigInt.from(4),
+              hasMore: false,
+            );
+          },
+          like: (_, _) async => true,
+          loadReplies: (_, _) async => page([]),
+          reply: (_, _) async => true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('时间'));
+    await tester.pumpAndSettle();
+    expect(calls, ['10:1:0']);
+
+    await tester.tap(find.text('加载更多评论'));
+    await tester.pumpAndSettle();
+    // 第二页: pageNo=2, cursor 必须是**上一页最后一条**的 time(不是第一条、也不是 offset)
+    expect(calls, ['10:1:0', '10:2:1700000000000']);
+    expect(find.text('时间三'), findsOneWidget);
   });
 
   testWidgets('全部页翻页: offset 只数最新评论, 热评不重复追加', (tester) async {

@@ -357,21 +357,26 @@ impl NeteaseProvider {
         })
     }
 
-    /// 单曲喜欢状态 + 喜欢总数(需要登录).
+    /// 单曲喜欢状态 + 喜欢总数 —— **服务端不提供, 恒报 unsupported**。
     ///
-    /// 走官方 App 的 `/api/song/like/get`(vendor 里补的模块, 见该文件注释):
-    /// api-enhanced 没有这个读接口, `song/detail` 也不带 likedCount。
-    /// 匿名请求会被服务端回 301 → 映射成 auth 错误, 由 UI 决定"不显示数量"。
+    /// 2026-12-12 真机实测(带 MUSIC_U, GET/POST/eapi 三种通道都试过):
+    /// `/api/song/like/get` 会**忽略 `id` 参数**, 固定返回「当前账号红心歌曲 id 列表」
+    /// `{ids, checkPoint}` —— 根本没有 `liked` / `likedCount` 字段。社区逆向记录
+    /// (Dmawa/netease-music-dylib v0.6.6)说它给 likedCount, 实测不成立。
+    /// 单曲红心总数在公开接口里拿不到(api-enhanced / netstart 全量接口表都没有),
+    /// 所以这里明确报错而不是返回 `{liked:false, likedCount:0}` —— 后者会让 UI
+    /// 静默地显示一个恒 0 的假数字(用户反馈 2026-12-12: 歌曲菜单 / 评论区都是 0)。
+    ///
+    /// 保留这个方法与 `Capability::SongLike` 是因为 FFI 契约在前; 真要实现的话得先
+    /// 找到能给单曲红心总数的端点(需要真机抓包确认)。
     pub(super) fn song_like_state<'a>(
         &'a self,
-        track: TrackId,
+        _track: TrackId,
     ) -> BoxFuture<'a, ProviderResult<SongLikeState>> {
         Box::pin(async move {
-            let (client, q) = self.authed_query("未登录不能查看喜欢数").await?;
-            let q = q.param("id", &track.to_string());
-            let resp = client.song_like_get(&q).await.map_err(map_error)?;
-            check_body(&resp.body)?;
-            Ok(parse_song_like_state(&resp.body))
+            Err(ProviderError::unsupported(
+                "服务端不提供单曲红心总数(/api/song/like/get 只回当前账号的红心歌曲 id 列表)",
+            ))
         })
     }
 

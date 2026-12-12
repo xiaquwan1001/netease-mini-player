@@ -152,26 +152,21 @@ class SongActionWiring {
   Future<void> openSongMv(rust.SongDto song, BigInt mvId) =>
       showMvPage(contextOf(), mvId: mvId, name: '${song.name} MV');
 
-  /// 歌曲菜单里的三项数量级: 喜欢人数 / 评论数 / 分享数(与原版对齐).
+  /// 歌曲菜单里的数量级: 评论数 / 分享数(与原版对齐).
   ///
-  /// 数据来源:
-  /// - 评论数 + 分享数: 评论线程统计 `R_SO_4_<id>`(我们本来就有这接口);
-  /// - 喜欢人数: 官方 App 的 `/api/song/like/get`(`likedCount`), api-enhanced
-  ///   里没有这个模块, 从官方客户端抓到的路径, 已按 vendor 规则加到 vendor 侧。
-  ///   该接口**需要登录**, 匿名返回 301 —— 未登录时不显示, 菜单其余项不受影响。
+  /// 数据来源: 评论线程统计 `R_SO_4_<id>`(`comment_info_list`)的
+  /// `commentCountDesc` 与 `shareCount`。
+  ///
+  /// **不显示喜欢数**(2026-12-12 实测): 以前这里读 `rust.songLikeState().likedCount`,
+  /// 但 `/api/song/like/get` 根本不回这个字段 —— 它应传 `id=歌曲id` 但服务端
+  /// **忽略 id**, 固定返回「当前账号红心歌曲 id 列表」`{ids, checkPoint}`
+  /// (GET/eapi/POST 三种通道实测一致), 于是 `likedCount` 恒 0。单曲红心总数
+  /// 在公开接口里没有(api-enhanced / netstart 全量接口表都无), 所以那一项干脆不显示,
+  /// 不再拿一个恒 0 的假数字占位。
   ///
   /// 任何一项失败都只是"这一项不显示", 绝不让菜单报错。
   Future<SongActionCounts> loadCounts(rust.SongDto song) async {
     final id = song.id;
-    Future<String?> likedLabel() async {
-      if (!loggedIn()) return null;
-      try {
-        final state = await rust.songLikeState(trackId: id);
-        return formatCountMagnitude(state.likedCount.toInt());
-      } catch (_) {
-        return null;
-      }
-    }
 
     Future<rust.CommentStats?> stats() async {
       try {
@@ -181,9 +176,7 @@ class SongActionWiring {
       }
     }
 
-    final results = await Future.wait<Object?>([likedLabel(), stats()]);
-    final liked = results[0] as String?;
-    final s = results[1] as rust.CommentStats?;
+    final s = await stats();
     String? comments;
     if (s != null) {
       // 上游自带官方文案("100w+"/"999+")优先, 没有才用我们的量级口径
@@ -195,7 +188,7 @@ class SongActionWiring {
     final shares = s == null
         ? null
         : formatCountMagnitude(s.shareCount.toInt());
-    return SongActionCounts(liked: liked, comments: comments, shares: shares);
+    return SongActionCounts(comments: comments, shares: shares);
   }
 
   /// 任意曲目的红心切换(列表/播放条共用; 先乐观更新, 失败回滚)

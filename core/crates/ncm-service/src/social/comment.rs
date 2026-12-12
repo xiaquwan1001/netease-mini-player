@@ -168,9 +168,12 @@ impl NeteaseProvider {
         offset: u32,
         sort: Option<u32>,
     ) -> BoxFuture<'a, ProviderResult<CommentPage>> {
-        // 0 = 推荐, 与老行为逐位一致; 其余档位换新版端点(1 热度 / 2 时间)
+        // 0 = 推荐, 与老行为逐位一致; 其余档位换新版端点(1 热度 / 2 时间)。
+        // 这条老签名只有 offset, 换算成 pageNo(第一页起)、cursor 恒 0;
+        // 要 cursor 翻页的调用方(UI 的「时间」档)直接走 [Self::comments_new]。
         if let Some(s) = sort.filter(|s| *s != 0) {
-            return self.comments_new(kind, id, limit, offset, s);
+            let page = offset.checked_div(limit).map_or(1, |p| p + 1);
+            return self.comments_new(kind, id, limit, page, 0, s);
         }
         Box::pin(async move {
             let (client, domain, ua, cookie) = self.snapshot();
@@ -204,16 +207,18 @@ impl NeteaseProvider {
     /// 那条路(老端点的 sortType 被服务端忽略, 见 [Self::comments_with_sort])。
     ///
     /// `sort` 是 UI 的档位(1 热度 / 2 时间), 透传成新端点的 `sortType = sort + 1`
-    /// (1 推荐 / 2 热度 / 3 时间)。翻页用 `offset` 换 `pageNo`(offset / limit + 1);
-    /// 官方文档说时间排序的**第二页起要带上一页最后一条的 `time` 作 cursor**,
-    /// 那条 cursor 是 13 位毫秒时间戳, 现在的 FFI 签名只有 u32 offset ⇒ 这里先只用
-    /// pageNo。若实测下一页退化, 再改 FFI 把 cursor(u64)显式传进来(不要用 u32 截断)。
+    /// (1 推荐 / 2 热度 / 3 时间)。翻页是 **pageNo + cursor** 两件: `page` 从 1 起,
+    /// `cursor` 是上一页最后一条的 `time`(13 位毫秒, 第一页传 0) —— 文档明说
+    /// `sortType=3` 且非第一页时要带 cursor。两个值都从 FFI 显式传进来(u64, 不许
+    /// 用 u32 截断毫秒时间戳); 老签名只有 `offset` 的路径走 [Self::comments_with_sort]
+    /// 换算成 pageNo(page = offset/limit + 1, cursor 恒 0)。
     pub(crate) fn comments_new<'a>(
         &'a self,
         kind: &'a str,
         id: u64,
         limit: u32,
-        offset: u32,
+        page: u32,
+        cursor: u64,
         sort: u32,
     ) -> BoxFuture<'a, ProviderResult<CommentPage>> {
         Box::pin(async move {
@@ -224,13 +229,16 @@ impl NeteaseProvider {
                 ProviderError::unsupported(format!("comments_new: 无法识别的 threadId {thread_id}"))
             })?;
             let (client, domain, ua, cookie) = self.snapshot();
-            let page_no = offset.checked_div(limit).map_or(1, |p| p + 1);
-            let q = make_query(&cookie, &domain, &ua)
+            let page_no = page.max(1);
+            let mut q = make_query(&cookie, &domain, &ua)
                 .param("type", resource_type)
                 .param("id", &id.to_string())
                 .param("limit", &limit.to_string())
                 .param("page", &page_no.to_string())
                 .param("sortType", &(sort + 1).to_string());
+            if cursor > 0 {
+                q = q.param("cursor", &cursor.to_string());
+            }
             let resp = client.comment_new(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             let mut page = parse_comments_new(&resp.body)?;
@@ -464,8 +472,9 @@ pub(crate) fn parse_comments(body: &Value) -> ProviderResult<CommentPage> {
 /// - 分页只有 `more`(bool), 没有 `hasMore`; 没有 `offset` 这几页的呼吸;
 /// - 每条的字段名与老端点一致(commentId/user/content/time/likedCount/liked/beReplied/
 ///   ipLocation/parentCommentId), 所以条目继续走 [parse_comment];
-/// - `showFloorComment` 在新端点里实测为 null ⇒ `replyCount` 拿不到, 楼层预览入口在这种
-///   列表里不显示(给 0 比造假数字好)。
+/// - `showFloorComment` 在新端点里实测为 null(2026-12-12 再核: **老端点**的列表响应里
+///   也同样是 null —— 即 `replyCount` 在这两条路上都是 0, 不是换端点带来的损失);
+///   哪天服务端开始给了, [parse_comment] 原样读得到(`showFloorComment.replyCount`)。
 pub(crate) fn parse_comments_new(body: &Value) -> ProviderResult<CommentPage> {
     let comments = body
         .get("comments")

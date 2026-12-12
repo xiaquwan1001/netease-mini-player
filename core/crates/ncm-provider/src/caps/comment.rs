@@ -38,6 +38,23 @@ pub trait CommentProvider: Send + Sync {
         Box::pin(async move { Err(ProviderError::unsupported("no comment sort")) })
     }
 
+    /// 新版评论端点(支持真正的 pageNo + cursor 翻页)。
+    ///
+    /// `cursor` = 上一页最后一条的 `time`(13 位毫秒, 第一页传 0), `page` 从 1 起;
+    /// `sort` 沿用 [Self::comments_sorted] 的档位(1 热度 / 2 时间)。
+    /// 默认实现报 unsupported ⇒ 由 `routed_call` 回落内置 provider(插件不实现评论)。
+    fn comments_new<'a>(
+        &'a self,
+        _kind: &'a str,
+        _id: u64,
+        _limit: u32,
+        _page: u32,
+        _cursor: u64,
+        _sort: u32,
+    ) -> BoxFuture<'a, ProviderResult<CommentPage>> {
+        Box::pin(async { Err(ProviderError::unsupported("no comment new")) })
+    }
+
     /// 评论统计(评论总数/分享数/点赞数). 能力复用 Capability::Comment.
     /// threadId 形如 R_SO_4_186016 / A_PL_0_24381616, 来自 CommentPage.thread_id 或 thread_id_for.
     fn comment_stats<'a>(

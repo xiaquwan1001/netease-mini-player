@@ -140,6 +140,11 @@ pub(crate) async fn raw(core: &mut Core, args: &Args) -> Result<(), BoxErr> {
         "search_multimatch" => client.search_multimatch(&q).await?,
         "pl_count" => client.pl_count(&q).await?,
         "comment_hot" => client.comment_hot(&q).await?,
+        // 老评论端点(weapi R_SO_4_/R_MV_5_/R_AL_3_/A_PL_0_/A_DJ_1_): 排障用
+        "comment_music" => client.comment_music(&q).await?,
+        "comment_album" => client.comment_album(&q).await?,
+        "comment_playlist" => client.comment_playlist(&q).await?,
+        "comment_dj" => client.comment_dj(&q).await?,
         // 新版评论端点(eapi): sortType 1 推荐 / 2 热度 / 3 时间 —— 排序排障入口
         "comment_new" => client.comment_new(&q).await?,
         "comment_info_list" => client.comment_info_list(&q).await?,

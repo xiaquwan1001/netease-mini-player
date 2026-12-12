@@ -274,7 +274,7 @@ fn comments_new_page_shape() {
     assert_eq!(page.comments[0].id, 5_283_361_886);
     assert_eq!(page.comments[0].time_ms, 1_618_057_027_143);
     assert_eq!(page.comments[0].ip_location, "浙江");
-    // 楼层预览的 replyCount 新端点给不出(showFloorComment 为 null)
+    // 楼层预览的 replyCount: 新端点实测 showFloorComment=null(老端点也是), 于是给 0
     assert_eq!(page.comments[0].reply_count, 0);
     assert_eq!(page.comments[1].parent_id, 5_283_361_886);
     assert_eq!(page.comments[1].replied_to.as_deref(), Some("ccrek"));

@@ -14,6 +14,18 @@
 > `feed_media.dart` 的动态图网格三处与 16:9 视频封面改 `useQualityTier: true`（按 显示尺寸×DPR×档位 取矩形图）。
 > 门禁：`dart analyze` 0 · 相关用例全绿（artist_page_tabs / comment_thread / feed_media）· `cargo clippy` 干净。
 >
+> **2026-12-12 追加两条（v0.49.6）**：
+> ④ **「时间」档翻页补 cursor** —— 新版评论端点文档要求 `sortType=3` 的第 2 页起带上一页末条 `time`
+> 作 cursor；新增 FFI `comments_new(kind, resource_id, limit, page, cursor_ms, sort)`（cursor 是 u64，
+> 不能用 u32 offset 截断），UI 的「时间」档按 `_latestPage`/末条 timeMs 自增，用例
+> `comment_thread_test`「时间页翻页: pageNo 递增 + cursor = 上一页末条 time」。
+> ⑤ **歌曲喜欢数/评论区第三项** —— 用户反馈「红心收藏数量接到点赞数上，两处都是 0」。实测
+> `GET/POST /api/song/like/get?id=` **忽略 id**，固定回「当前账号红心歌曲 id 列表」`{ids, checkPoint}`
+> （无 liked/likedCount，匿名 301），单曲红心总数公开接口里没有 ⇒ 删掉 vendor 的 `song_like_get`
+> 模块、`song_like_state` 明确报 unsupported、歌曲菜单不再显示这一项（不再拿恒 0 的假数字占位）；
+> 评论区第三项保持 `comment_info_list.likedCount`（抱一抱/线程点赞数），不冒充红心数。
+> 协议事实落 `.pi/memory/notes-api.md`。
+>
 > **发版经过**：v0.49.4（`5a384e7`）的 Release **断在 Windows 腿**——GitHub 2026-12-12 起把 `windows-latest`
 > 换成 `windows-2025-vs2026` 镜像，里面**没有 `unzip`** ⇒ `subosito/flutter-action@v2` 拉完 1.7GB zip 后
 > `setup.sh: line 54: unzip: command not found`（exit 127），其余腿全绿、Publish 被 skip。**这不是网络**。

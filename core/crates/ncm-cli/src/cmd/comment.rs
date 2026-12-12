@@ -8,12 +8,12 @@ pub(crate) async fn comments(core: &mut Core, args: &Args) -> Result<(), BoxErr>
     let kind = args
         .positional
         .first()
-        .ok_or("usage: ncm comments <song|playlist|album|podcast|mv|video> <id> [limit] [--sort N|--hot]")?
+        .ok_or("usage: ncm comments <song|playlist|album|podcast|mv|video> <id> [limit] [--sort N [--page N] [--cursor MS]|--hot]")?
         .clone();
     let id: u64 = args
         .positional
         .get(1)
-        .ok_or("usage: ncm comments <song|playlist|album|podcast|mv|video> <id> [limit] [--sort N|--hot]")?
+        .ok_or("usage: ncm comments <song|playlist|album|podcast|mv|video> <id> [limit] [--sort N [--page N] [--cursor MS]|--hot]")?
         .parse()?;
     let limit: u32 = args
         .positional
@@ -24,14 +24,26 @@ pub(crate) async fn comments(core: &mut Core, args: &Args) -> Result<(), BoxErr>
     let p = provider(core, Capability::Comment)?;
     announce(core);
     // 排序页签的 headless 验证入口: 与 UI 的「全部/热门/时间」一一对应
-    // (全部 = 不带 sortType, 热门 = hotcomments 端点, 时间 = sortType 2)
+    // (全部 = 老端点推荐排序, 热门 = hotcomments 端点, 时间 = 新版端点 sortType=3)
+    // 时间档翻页拿 `--page N`(从 1 起) + `--cursor <上一页末条 time, ms>`。
     let (page, what) = if args.has("--hot") {
         let thread_id =
             ncm_service::thread_id_for(&kind, id).ok_or_else(|| format!("unknown kind {kind}"))?;
         (p.hot_comments(&thread_id, limit, 0).await?, "hot")
     } else if let Some(sort) = args.value("--sort") {
+        let sort: u32 = sort.parse()?;
+        let page_no: u32 = args
+            .value("--page")
+            .map(|s| s.parse())
+            .transpose()?
+            .unwrap_or(1);
+        let cursor: u64 = args
+            .value("--cursor")
+            .map(|s| s.parse())
+            .transpose()?
+            .unwrap_or(0);
         (
-            p.comments_sorted(&kind, id, limit, 0, sort.parse()?)
+            p.comments_new(&kind, id, limit, page_no, cursor, sort)
                 .await?,
             "sorted",
         )

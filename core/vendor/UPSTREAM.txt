@@ -6,6 +6,10 @@ upstream: 133b65bfe482e41ebccf018870d3fce07bf58eb3  chore: 更新仓库地址
 #   ⚠ 2026-12-12 实测: 这些**老端点**上的 sortType 被服务端忽略(sort/query/body/
 #     int/string、weapi/eapi 全试过, sortType=1/2/3 首屏与不带排序逐条相同)。
 #     真正带排序的是下面新增的 comment_new, 老文件的透传只留作记录, 不要当排依据。
+# 本地删除的文件: src/api/song_like_get.rs(2026-12-12): 该端点(/api/song/like/get)
+#   实测忽略 id、只回「当前账号红心歌曲 id 列表」{ids, checkPoint}, 没有 liked/likedCount;
+#   以前拿它当"单曲喜欢数"做成 SongLikeState, 导致喜欢数恒 0(用户反馈)。已删模块 +
+#   service 改报 unsupported, 见 ncm-service 的 NeteaseProvider::song_like_state。
 # 本地新增的文件(2026-12-12, v0.50 评论区排序):
 #   src/api/comment_new.rs  eapi 新版评论端点(/api/v1/resource/comments/{threadId}),
 #                           sortType 1 推荐 / 2 热度 / 3 时间(上游同 pin 无此文件)
