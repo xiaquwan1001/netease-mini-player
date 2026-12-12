@@ -6,7 +6,7 @@
 
 - `core/` Rust workspace: `ncm-domain`(模型) / `ncm-provider`(Provider 抽象) / `ncm-service`(身份 + 网易云 provider) / `ncm-playback`(播放状态机 + 桌面 rodio/CPAL 后端 + 响度/EQ) / `ncm-plugin`(QuickJS 音源插件宿主，实验性、**已接进 Core/FFI/设置页但默认不扫描**) / `ncm-ffi`(Flutter 桥) / `ncm-cli`(headless 验证)。
 - 播放层归属：**全部在 `core/crates/ncm-playback`**（状态机 + 平台后端；`ncm-ffi`/`ncm-cli` 只消费它，不自己开音频）—— 改播放行为先改该 crate。
-- `core/vendor/ncm-api`: api-enhanced 的 Rust 移植,**锁定 commit**(见 `vendor/UPSTREAM.txt`),协议/加解密/风控细节都在这里,不要自己重写加密。
+- `core/vendor/ncm-api`: api-enhanced 的 Rust 移植,**锁定 commit**(见 `core/vendor/UPSTREAM.txt`),协议/加解密/风控细节都在这里,不要自己重写加密。
 - `ui/` Flutter(android + linux + **windows** 一份 UI),桥接用 flutter_rust_bridge 2.13,由 `ui/rust_builder`(cargokit)在构建时编译 Rust。
   `ui/windows/**` 是 `flutter create` 产物,只有 `runner/main.cpp`(窗口标题/尺寸)与 `rust_builder/windows/CMakeLists.txt`(manifest 路径 + 库名 `ncm_ffi`)是手改过的,别整体重新生成。
 - 平台层: Android 用 Kotlin(Media3/MediaSession/登录 WebView),桌面(Linux/Windows)用 **rodio/CPAL**(纯 Rust + symphonia, 无系统依赖;Linux=ALSA、Windows=WASAPI,同一份代码两个 `cfg`;代码在 `ncm-playback`)。
@@ -15,7 +15,7 @@
 
 ## 环境(用户级, 已就绪)
 
-- `~/android-dev/`: JDK21 / Android SDK(platform 36, build-tools 36, **NDK 28.2.13676358**)；Gradle 用项目 wrapper **9.3.1**(腾讯镜像),不跟 flutter 模板的 9.5.0。
+- `~/android-dev/`: JDK21 / Android SDK(platform 36, build-tools 36, **NDK 28.2.13676358**)；Gradle 用项目 wrapper **9.5.0**(腾讯镜像,= Flutter 3.50.1 模板值;AGP 9.3.1 / Kotlin 2.4.20),现查 `ui/android/gradle/wrapper/gradle-wrapper.properties`。
 - **Flutter 3.50.1 stable** 不在 `~/android-dev`（2026-12-09 起物理归并）：唯一入口 `/home/xuqianhui/flutter/sdks/3.50.1`（Dart 3.14.0, engine 4d357148 = arm64 桌面引擎已链 libfontconfig）；索引 `~/flutter/INDEX.md`，体检 `~/flutter/bin/fl-status`，`tools/env.sh` 的 `FLUTTER_ROOT` 已按此设置。
 - Rust **1.100.1**,由仓库根 `rust-toolchain.toml` 钉版本(clippy/rustfmt + Android×4/linux-arm64/windows-msvc 共 6 个 target),rustup 会按需自动装;全局默认工具链不必手动切。
 - 统一入口: `source tools/env.sh`(会配好 PATH 与国内镜像)。
