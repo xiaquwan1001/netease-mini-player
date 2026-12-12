@@ -385,11 +385,20 @@ jobs:
         with:
           workspaces: core
 
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.5.0 已满足)
-          cache: true
+      # 不用 subosito/flutter-action: GitHub 2026-12-12 起把 windows-latest 换成
+      # `windows-2025-vs2026` 镜像, 里面**没有 unzip** ⇒ flutter-action 的 setup.sh
+      # 拉完 1.7GB zip 后 `unzip: command not found`(exit 127), v0.49.4 的 Release
+      # 就断在这一步(不是网络、也不是代码)。改成自己下官方 zip 用内置 tar 解,
+      # 不再依赖镜像装了什么(`tar.exe` 是 Windows 10+ 自带)。
+      - name: Install Flutter 3.50.1 (windows, 不依赖 unzip)
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'flutter.zip'
+          Invoke-WebRequest -UseBasicParsing `
+            -Uri 'https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.50.1-stable.zip' `
+            -OutFile $zip
+          tar.exe -xf $zip -C $env:RUNNER_TEMP
+          "$env:RUNNER_TEMP\flutter\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
       - name: Enable Windows desktop + pub get
         working-directory: ui
