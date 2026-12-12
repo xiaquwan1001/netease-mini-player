@@ -7,6 +7,7 @@ import 'package:minincm/src/artist_sections.dart';
 import 'package:minincm/src/cover_art.dart' show CircleCover;
 import 'package:minincm/src/profile_scaffold.dart' show ProfileStatRow;
 import 'package:minincm/src/rust/api_all.dart' as rust;
+import 'package:minincm/src/song_tile.dart' show SongRow;
 
 import 'support/fakes.dart';
 import 'support/playback_spy.dart';
@@ -421,6 +422,43 @@ void main() {
     await tester.enterText(find.byType(TextField), '不存在的歌');
     await tester.pumpAndSettle();
     expect(find.textContaining('没有匹配'), findsOneWidget);
+  });
+
+  testWidgets('全部歌曲 tab: 状态栏内缩不会在「共 N 首」与第一首之间留空白(回归 2026-12-12)', (
+    tester,
+  ) async {
+    // 真机上 NestedScrollView 的 SliverAppBar 已吃过一次状态栏高度; 内层 ListView
+    // 未传 padding 时 ScrollView.buildSlivers 会再自动补一次 MediaQuery.padding.top
+    // ⇒ 「共 N 首 / 搜索」与第一行之间多出一条状态栏高的空白。
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.padding = const FakeViewPadding(top: 37);
+    tester.view.viewPadding = const FakeViewPadding(top: 37);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetPadding();
+      tester.view.resetViewPadding();
+    });
+    await pump(
+      tester,
+      detailData: detail(songs: 3),
+      loadSongsPage: (_, _) async => rust.ArtistSongPageDto(
+        songs: [song(0), song(1), song(2)],
+        hasMore: false,
+      ),
+    );
+    await revealTabs(tester);
+    await tester.tap(find.text('全部歌曲'));
+    await tester.pumpAndSettle();
+    final counter = tester.getRect(find.text('共 3 首'));
+    final firstRow = tester.getRect(find.byType(SongRow).first);
+    // 行内文字在行高盒里居中, 所以留 ~12dp 是正常呼吸; 状态栏(37)再叠上来就会 >40
+    expect(
+      firstRow.top - counter.bottom,
+      lessThan(24),
+      reason: 'tab 头与第一行之间不能重复预留状态栏高度',
+    );
   });
 
   testWidgets('空态: 全部歌曲无数据给空态文案', (tester) async {

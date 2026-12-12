@@ -140,6 +140,8 @@ pub(crate) async fn raw(core: &mut Core, args: &Args) -> Result<(), BoxErr> {
         "search_multimatch" => client.search_multimatch(&q).await?,
         "pl_count" => client.pl_count(&q).await?,
         "comment_hot" => client.comment_hot(&q).await?,
+        // 新版评论端点(eapi): sortType 1 推荐 / 2 热度 / 3 时间 —— 排序排障入口
+        "comment_new" => client.comment_new(&q).await?,
         "comment_info_list" => client.comment_info_list(&q).await?,
         "comment_mv" => client.comment_mv(&q).await?,
         "comment_video" => client.comment_video(&q).await?,

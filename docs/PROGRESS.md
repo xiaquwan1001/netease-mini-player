@@ -1,5 +1,19 @@
 > **设备口径（2026-12-09 起）**：安卓模拟器已全部退役（AVD/system-images/emulator 包已删，`~/bin/avd` 只打退役提示 exit 3）。本文中 `emulator-5554/5556`、`a34/a35/median-ui/pihub-a35` 均为**历史记录**，不可再复现；现行唯一测试设备 = 真机 P40 Pro `MDX5T20730009849`（Android 12 / SDK 31），跨项目先用 `dev-lease`。高版本安卓用例登记在 `android-test-ledger`。
 
+> **2026-12-12 用户反馈三条（待发版）**：
+> ① **艺人页「共 N 首/搜索」与第一行之间的莫名空白**（回归）—— NestedScrollView 的 pinned SliverAppBar 已吃过一次状态栏高度，
+> TabBarView 里**未传 `padding`** 的 ListView（`PagedListView`）又被 `ScrollView.buildSlivers` 自动补了一次
+> `MediaQuery.padding.top`，两条叠加。修在 `ui/lib/src/profile_scaffold.dart` 的 body：每个 tab 包
+> `MediaQuery.removePadding(removeTop: true)`；回归用例 `artist_page_tabs_test.dart`（注入 top=37 断言间距 < 24）。
+> ② **评论区「全部/热门/时间」只有一种呈现** —— 老端点 `weapi /api/v1/resource/comments/R_SO_4_*` 的 `sortType`
+> 实测被服务端忽略（weapi/eapi、body/query、int/string 全无效）；vendor 新增 eapi 端点 `comment_new.rs`
+> （`/api/v1/resource/comments/{threadId}`，sortType 1 推荐/2 热度/3 时间），service `comments_new` +
+> `parse_comments_new`，`comments_with_sort(sort≠0)` 改走它 ⇒ 「时间」是纯时间倒序（不再夹带精彩评论）。
+> 排障入口：`ncm comments <kind> <id> [limit] [--sort 2|--hot]`、`ncm raw comment_new type=0 id=… sortType=3`。
+> ③ **动态配图缩略图糊** —— `NetImage` 默认把**逻辑尺寸当像素**（380dp 只请求 380px，3.5 倍屏实际要铺 1330px ⇒ 放大 3.5 倍显示）；
+> `feed_media.dart` 的动态图网格三处与 16:9 视频封面改 `useQualityTier: true`（按 显示尺寸×DPR×档位 取矩形图）。
+> 门禁：`dart analyze` 0 · 相关用例全绿（artist_page_tabs / comment_thread / feed_media）· `cargo clippy` 干净。
+
 > 最近更新: **2026-12-11**。**v0.49.1(patch: v0.49.0 发版失败后的修复版)** —— 功能主体四件事:
 > ① **歌单/播客/队列正序倒序**(队列是**真实重排** `setAll(reversed,startAt)`,不是视图翻转);
 > ② **长列表分页懒加载** + 队列续页 + 乐观移出收藏(顺带修 **>1000 首截断** —— `offset` 是展示序、`total=trackIds.length`);

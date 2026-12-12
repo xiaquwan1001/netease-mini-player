@@ -216,7 +216,9 @@ class CommentThreadState extends State<CommentThread> {
           rust.hotComments(threadId: _threadId, limit: limit, offset: offset);
 
   /// 「时间」页签的加载器(测试可注入). 默认走 `comments_sorted(sort: 2)` ——
-  /// 与「全部」同一个端点, 只是 sortType=2(最新在前); 动态评论不支持排序, 调用方不注入.
+  /// 服务端会因为 sort != 0 改走 eapi 新版评论端点(sortType=3, 纯时间倒序,
+  /// 不再夹带精彩评论; 老端点的 sortType 被服务端忽略, 见 ncm-service 的
+  /// comments_with_sort)。动态评论不支持排序, 调用方不注入.
   CommentPageLoader get _loadLatestPage =>
       widget.loadLatest ??
       (limit, offset) => rust.commentsSorted(

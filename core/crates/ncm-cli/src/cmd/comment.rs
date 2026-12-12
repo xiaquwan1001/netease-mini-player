@@ -8,12 +8,12 @@ pub(crate) async fn comments(core: &mut Core, args: &Args) -> Result<(), BoxErr>
     let kind = args
         .positional
         .first()
-        .ok_or("usage: ncm comments <song|playlist|album|podcast|mv|video> <id> [limit]")?
+        .ok_or("usage: ncm comments <song|playlist|album|podcast|mv|video> <id> [limit] [--sort N|--hot]")?
         .clone();
     let id: u64 = args
         .positional
         .get(1)
-        .ok_or("usage: ncm comments <song|playlist|album|podcast|mv|video> <id> [limit]")?
+        .ok_or("usage: ncm comments <song|playlist|album|podcast|mv|video> <id> [limit] [--sort N|--hot]")?
         .parse()?;
     let limit: u32 = args
         .positional
@@ -23,7 +23,22 @@ pub(crate) async fn comments(core: &mut Core, args: &Args) -> Result<(), BoxErr>
         .unwrap_or(20);
     let p = provider(core, Capability::Comment)?;
     announce(core);
-    let page = p.comments(&kind, id, limit, 0).await?;
+    // 排序页签的 headless 验证入口: 与 UI 的「全部/热门/时间」一一对应
+    // (全部 = 不带 sortType, 热门 = hotcomments 端点, 时间 = sortType 2)
+    let (page, what) = if args.has("--hot") {
+        let thread_id =
+            ncm_service::thread_id_for(&kind, id).ok_or_else(|| format!("unknown kind {kind}"))?;
+        (p.hot_comments(&thread_id, limit, 0).await?, "hot")
+    } else if let Some(sort) = args.value("--sort") {
+        (
+            p.comments_sorted(&kind, id, limit, 0, sort.parse()?)
+                .await?,
+            "sorted",
+        )
+    } else {
+        (p.comments(&kind, id, limit, 0).await?, "all")
+    };
+    println!("tab = {what}");
     println!(
         "total = {} has_more = {} shown = {}",
         page.total,

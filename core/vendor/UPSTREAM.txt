@@ -3,4 +3,10 @@ upstream: 133b65bfe482e41ebccf018870d3fce07bf58eb3  chore: 更新仓库地址
 #   src/api/dj_sub.rs  (订阅/取消订阅电台, 2026-11-22 为 F5 电台收藏接入)
 # 本地新增的协议参数(2026-11-24 审计补录; v0.38.4 评论区「时间」排序):
 #   src/api/comment_{mv,playlist,music,dj,video,album}.rs  各加 sortType 透传(源本地新增, 非上游)
+#   ⚠ 2026-12-12 实测: 这些**老端点**上的 sortType 被服务端忽略(sort/query/body/
+#     int/string、weapi/eapi 全试过, sortType=1/2/3 首屏与不带排序逐条相同)。
+#     真正带排序的是下面新增的 comment_new, 老文件的透传只留作记录, 不要当排依据。
+# 本地新增的文件(2026-12-12, v0.50 评论区排序):
+#   src/api/comment_new.rs  eapi 新版评论端点(/api/v1/resource/comments/{threadId}),
+#                           sortType 1 推荐 / 2 热度 / 3 时间(上游同 pin 无此文件)
 # 本地对 Cargo.toml 的裁剪: 裁掉上游 server 特性(只保留客户端需要的部分)

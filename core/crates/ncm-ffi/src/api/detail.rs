@@ -260,11 +260,12 @@ pub async fn comments(
     )
 }
 
-/// 评论列表 + 排序(2026-11-23): `sort` = 0 推荐 / 1 热度 / 2 时间(最新在前).
+/// 评论列表 + 排序(2026-11-23, 2026-12-12 换端点): `sort` = 0 推荐 / 1 热度 / 2 时间(最新在前).
 ///
-/// 上游就是同一个评论端点上的 `sortType` 参数(vendor 透传), 所以分页语义
-/// (limit/offset + hasMore)与 [`comments`] 完全一致, UI 换页签只是换 sort。
-/// 匿名 + 非 0 排序可能被风控回 -462 ⇒ 照常变成 `[kind]` 可重试错误。
+/// 注意: 老评论端点的 `sortType` 实测被服务端忽略(见 `ncm-service` 的
+/// `comments_with_sort`), 所以 `sort != 0` 走的是 eapi 新版评论端点
+/// (`/api/v1/resource/comments/{threadId}`, sortType = sort + 1)。语义仍是
+/// (limit, offset) 分页: offset 按已加载条数递推, service 再换算成 pageNo。
 pub async fn comments_sorted(
     kind: String,
     resource_id: u64,

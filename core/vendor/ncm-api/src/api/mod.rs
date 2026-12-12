@@ -72,6 +72,7 @@ mod comment_info_list;
 mod comment_like;
 mod comment_music;
 mod comment_mv;
+mod comment_new;
 mod comment_playlist;
 mod comment_reply;
 mod comment_video;

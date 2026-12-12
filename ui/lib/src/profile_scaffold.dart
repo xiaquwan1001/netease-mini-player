@@ -385,7 +385,20 @@ class ProfileScaffold extends StatelessWidget {
         ],
         body: TabBarView(
           controller: controller,
-          children: [for (final t in tabs) t.builder(context)],
+          // 下掉「顶部系统内缩」: NestedScrollView 的 SliverAppBar 已经吃过一次状态栏高度,
+          // 而 TabBarView 里那些**自己没传 padding** 的 ListView(PagedListView 等)会被
+          // ScrollView.buildSlivers 自动补上 MediaQuery.padding.top —— 两条叠加就在
+          // 「共 N 首 / 搜索」这样的 tab 头和第一行之间留出一条莫名的空白
+          // (用户反馈 2026-12-12: 艺人页全部歌曲 tab)。padding 已归零的 MediaQuery
+          // 续下去, 内层滚动体不再重复预留; 页面自己显式传的 padding 不受影响。
+          children: [
+            for (final t in tabs)
+              MediaQuery.removePadding(
+                context: context,
+                removeTop: true,
+                child: t.builder(context),
+              ),
+          ],
         ),
       ),
     );

@@ -243,3 +243,39 @@ fn comment_floor_and_users_mapping() {
     assert_eq!(fans.len(), 1);
     assert!(!fans[0].followed);
 }
+
+/// 新版评论端点(eapi /api/v1/resource/comments/{threadId}, 2026-12-12 实测晴天
+/// 186016): 主列表是**纯排序结果**、精彩评论单独一节、分页只有 more。
+#[test]
+fn comments_new_page_shape() {
+    let body = json!({
+        "code": 200,
+        "total": 1969797u64,
+        "more": true,
+        "isMusician": false,
+        "hotComments": [{"commentId": 1u64, "content": "精彩", "likedCount": 99u64}],
+        "comments": [
+            {"commentId": 5283361886u64, "content": "晴天", "likedCount": 11938u64,
+             "time": 1618057027143u64, "liked": false,
+             "user": {"userId": 5u64, "nickname": "ccrek", "avatarUrl": "https://p/a.jpg"},
+             "ipLocation": {"location": "浙江"}, "parentCommentId": 0u64},
+            {"commentId": 5283361887u64, "content": "回复", "likedCount": 0u64,
+             "time": 1618057027144u64, "parentCommentId": 5283361886u64,
+             "beReplied": [{"content": "晴天", "user": {"nickname": "ccrek"}}],
+             "user": {"nickname": "B"}}
+        ]
+    });
+    let page = parse_comments_new(&body).expect("parse ok");
+    assert_eq!(page.total, 1_969_797);
+    assert!(page.has_more);
+    // 只有主列表: 精彩评论不混进来(时间排序就是纯时间序)
+    assert_eq!(page.comments.len(), 2);
+    assert!(!page.comments.iter().any(|c| c.hot));
+    assert_eq!(page.comments[0].id, 5_283_361_886);
+    assert_eq!(page.comments[0].time_ms, 1_618_057_027_143);
+    assert_eq!(page.comments[0].ip_location, "浙江");
+    // 楼层预览的 replyCount 新端点给不出(showFloorComment 为 null)
+    assert_eq!(page.comments[0].reply_count, 0);
+    assert_eq!(page.comments[1].parent_id, 5_283_361_886);
+    assert_eq!(page.comments[1].replied_to.as_deref(), Some("ccrek"));
+}

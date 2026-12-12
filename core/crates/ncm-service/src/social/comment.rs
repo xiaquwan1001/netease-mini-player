@@ -151,12 +151,15 @@ impl NeteaseProvider {
         self.comments_with_sort(kind, id, limit, offset, None)
     }
 
-    /// 评论列表 + 排序(2026-11-23): `sort` = None/0 推荐 · 1 热度 · 2 时间(最新在前)。
+    /// 评论列表 + 排序(2026-11-23, 2026-12-12 换端点):
+    /// `sort` = None/0 推荐 · 1 热度 · 2 时间(最新在前)。
     ///
-    /// 上游就是那几个 `R_SO_4_/R_PL_0_/R_AL_0_/R_DJ_0_/R_MV_1_/R_VI_62_` 端点上的
-    /// `sortType` 参数(vendor 里本地补的透传, 见 `vendor/UPSTREAM.txt`), 加密/风控仍走 vendor。
-    /// 匿名 + 非 0 排序可能被风控回 -462 ⇒ 这里照常映射成 `ProviderError`, UI 会显示
-    /// 可重试错误而不是空白列表。
+    /// **老端点的 `sortType` 是死的**: 实测(Rust CLI `ncm comments song 186016 5 --sort 2`,
+    /// 2026-12-12)在 `R_SO_4_/R_PL_0_/...` 上无论是 weapi 还是 eapi、body 还是 query、
+    /// int 还是 string, sortType=1/2/3 的首屏与不带排序逐条相同 —— vendor 的透传没错,
+    /// 是服务端不认。真正带排序语义的是 eapi 新版端点
+    /// `/api/v1/resource/comments/{threadId}`(见 [Self::comments_new]), 所以
+    /// `sort != 0` 一律改走那条路。
     pub(crate) fn comments_with_sort<'a>(
         &'a self,
         kind: &'a str,
@@ -165,17 +168,16 @@ impl NeteaseProvider {
         offset: u32,
         sort: Option<u32>,
     ) -> BoxFuture<'a, ProviderResult<CommentPage>> {
+        // 0 = 推荐, 与老行为逐位一致; 其余档位换新版端点(1 热度 / 2 时间)
+        if let Some(s) = sort.filter(|s| *s != 0) {
+            return self.comments_new(kind, id, limit, offset, s);
+        }
         Box::pin(async move {
             let (client, domain, ua, cookie) = self.snapshot();
             let q = make_query(&cookie, &domain, &ua)
                 .param("id", &id.to_string())
                 .param("limit", &limit.to_string())
                 .param("offset", &offset.to_string());
-            // sortType 只在显式要求排序时才带: 缺省不带 = 与旧行为逐位一致
-            let q = match sort {
-                Some(s) => q.param("sort", &s.to_string()),
-                None => q,
-            };
             let resp = match kind {
                 "song" => client.comment_music(&q).await,
                 "playlist" => client.comment_playlist(&q).await,
@@ -194,6 +196,45 @@ impl NeteaseProvider {
             check_body(&resp.body)?;
             let mut page = parse_comments(&resp.body)?;
             page.thread_id = thread_id_for(kind, id).unwrap_or_default();
+            Ok(page)
+        })
+    }
+
+    /// 新版评论端点(eapi `/api/v1/resource/comments/{threadId}`): **真正**带排序语义的
+    /// 那条路(老端点的 sortType 被服务端忽略, 见 [Self::comments_with_sort])。
+    ///
+    /// `sort` 是 UI 的档位(1 热度 / 2 时间), 透传成新端点的 `sortType = sort + 1`
+    /// (1 推荐 / 2 热度 / 3 时间)。翻页用 `offset` 换 `pageNo`(offset / limit + 1);
+    /// 官方文档说时间排序的**第二页起要带上一页最后一条的 `time` 作 cursor**,
+    /// 那条 cursor 是 13 位毫秒时间戳, 现在的 FFI 签名只有 u32 offset ⇒ 这里先只用
+    /// pageNo。若实测下一页退化, 再改 FFI 把 cursor(u64)显式传进来(不要用 u32 截断)。
+    pub(crate) fn comments_new<'a>(
+        &'a self,
+        kind: &'a str,
+        id: u64,
+        limit: u32,
+        offset: u32,
+        sort: u32,
+    ) -> BoxFuture<'a, ProviderResult<CommentPage>> {
+        Box::pin(async move {
+            let thread_id = thread_id_for(kind, id).ok_or_else(|| {
+                ProviderError::unsupported(format!("comments_new: 未知资源类型 {kind}"))
+            })?;
+            let (resource_type, _owner) = split_thread_id(&thread_id).ok_or_else(|| {
+                ProviderError::unsupported(format!("comments_new: 无法识别的 threadId {thread_id}"))
+            })?;
+            let (client, domain, ua, cookie) = self.snapshot();
+            let page_no = offset.checked_div(limit).map_or(1, |p| p + 1);
+            let q = make_query(&cookie, &domain, &ua)
+                .param("type", resource_type)
+                .param("id", &id.to_string())
+                .param("limit", &limit.to_string())
+                .param("page", &page_no.to_string())
+                .param("sortType", &(sort + 1).to_string());
+            let resp = client.comment_new(&q).await.map_err(map_error)?;
+            check_body(&resp.body)?;
+            let mut page = parse_comments_new(&resp.body)?;
+            page.thread_id = thread_id;
             Ok(page)
         })
     }
@@ -412,6 +453,30 @@ pub(crate) fn parse_comments(body: &Value) -> ProviderResult<CommentPage> {
             .or_else(|| body.get("hasMore"))
             .and_then(Value::as_bool)
             .unwrap_or(false),
+    })
+}
+
+/// 新版评论端点(eapi `/api/v1/resource/comments/{threadId}`)的响应形如
+/// {code:200, total, more, comments:[...], hotComments:[...], moreHot, isMusician}
+///
+/// 与老端点的区别(2026-12-12 实测晴天 186016):
+/// - 主列表 `comments` 就是**当前排序的纯列表**(不带精彩评论), `hotComments` 单独一节;
+/// - 分页只有 `more`(bool), 没有 `hasMore`; 没有 `offset` 这几页的呼吸;
+/// - 每条的字段名与老端点一致(commentId/user/content/time/likedCount/liked/beReplied/
+///   ipLocation/parentCommentId), 所以条目继续走 [parse_comment];
+/// - `showFloorComment` 在新端点里实测为 null ⇒ `replyCount` 拿不到, 楼层预览入口在这种
+///   列表里不显示(给 0 比造假数字好)。
+pub(crate) fn parse_comments_new(body: &Value) -> ProviderResult<CommentPage> {
+    let comments = body
+        .get("comments")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(|v| parse_comment(v, false)).collect())
+        .unwrap_or_default();
+    Ok(CommentPage {
+        thread_id: String::new(),
+        comments,
+        total: u64_of(body, "total").unwrap_or(0),
+        has_more: body.get("more").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 

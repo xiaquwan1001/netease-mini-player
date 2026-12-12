@@ -83,6 +83,11 @@ class FeedImageGrid extends StatelessWidget {
                   width: width,
                   height: width * 3 / 4,
                   radius: 8,
+                  // 按「显示尺寸 x DPR x 清晰度档位」要矩形图。
+                  // 不加这个(默认按逻辑尺寸当像素)时, 一块 380dp 的图只要 380px,
+                  // 在 3.5 倍屏上实际要铺 1330px ⇒ 放大 3.5 倍显示,
+                  // 用户反馈「关注对象的动态缩略图不够清晰」。
+                  useQualityTier: true,
                 ),
               ),
             ),
@@ -102,6 +107,7 @@ class FeedImageGrid extends StatelessWidget {
                   width: size,
                   height: size,
                   radius: 6,
+                  useQualityTier: true,
                 ),
               ),
           ],
@@ -191,55 +197,72 @@ class FeedVideoThumb extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    // AspectRatio 先定 16:9 的盒子, 再在里面拿**真实尺寸**去要图: 直接传
+    // double.infinity 时 NetImage 只能用 220 当高度算请求像素(宽屏/桌面就糊)。
     return AspectRatio(
       aspectRatio: 16 / 9,
       child: GestureDetector(
         onTap: () => onOpenUrl(url),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            NetImage(
-              url: coverUrl,
-              width: double.infinity,
-              height: double.infinity,
-              fit: BoxFit.cover,
-              icon: Icons.videocam_outlined,
-            ),
-            // 半透明暗化, 突出播放按钮
-            const ColoredBox(color: Colors.black26),
-            Center(
-              child: Container(
-                width: 52,
-                height: 52,
-                decoration: const BoxDecoration(
-                  color: Colors.white54,
-                  shape: BoxShape.circle,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : MediaQuery.sizeOf(context).width;
+            final height = constraints.maxHeight.isFinite
+                ? constraints.maxHeight
+                : width * 9 / 16;
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                NetImage(
+                  url: coverUrl,
+                  width: width,
+                  height: height,
+                  fit: BoxFit.cover,
+                  icon: Icons.videocam_outlined,
+                  // 16:9 封面铺满整卡宽: 按真实像素要图
+                  useQualityTier: true,
                 ),
-                child: const Icon(
-                  Icons.play_arrow,
-                  color: Colors.white,
-                  size: 32,
-                ),
-              ),
-            ),
-            Positioned(
-              top: 8,
-              right: 8,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.black54,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  tr('视频'),
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: Colors.white,
+                // 半透明暗化, 突出播放按钮
+                const ColoredBox(color: Colors.black26),
+                Center(
+                  child: Container(
+                    width: 52,
+                    height: 52,
+                    decoration: const BoxDecoration(
+                      color: Colors.white54,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.play_arrow,
+                      color: Colors.white,
+                      size: 32,
+                    ),
                   ),
                 ),
-              ),
-            ),
-          ],
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      tr('视频'),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );

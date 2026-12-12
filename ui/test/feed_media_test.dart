@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:minincm/src/cover_art.dart' show NetImage, imageCandidates;
 import 'package:minincm/src/feed_media.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 
@@ -136,5 +137,21 @@ void main() {
     expect(b.top, c.top);
     expect(d.top, greaterThan(a.top));
     expect(a.width, closeTo((300 - 12) / 3, 1));
+  });
+
+  // 回归 2026-12-12: 动态配图要按「显示尺寸 x DPR x 档位」取矩形图。
+  // 之前 NetImage 默认把逻辑尺寸当像素(300dp 只要 300px), 3.5 倍屏放大十几倍显示
+  // ⇒ 用户反馈「动态浏览的缩略图不够清晰」。
+  testWidgets('动态配图按真实像素取图(useQualityTier)', (tester) async {
+    await pumpGrid(tester, ['https://p/x1.jpg']);
+    final image = tester.widget<NetImage>(find.byType(NetImage).first);
+    expect(image.useQualityTier, isTrue);
+    // 走矩形缩略(带 param=WxH)而不是方图/原图
+    final candidates = imageCandidates(
+      'https://p/x1.jpg',
+      width: image.width,
+      height: image.height,
+    );
+    expect(candidates.first, contains('param='));
   });
 }
