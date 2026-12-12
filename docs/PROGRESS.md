@@ -1,6 +1,6 @@
 > **设备口径（2026-12-09 起）**：安卓模拟器已全部退役（AVD/system-images/emulator 包已删，`~/bin/avd` 只打退役提示 exit 3）。本文中 `emulator-5554/5556`、`a34/a35/median-ui/pihub-a35` 均为**历史记录**，不可再复现；现行唯一测试设备 = 真机 P40 Pro `MDX5T20730009849`（Android 12 / SDK 31），跨项目先用 `dev-lease`。高版本安卓用例登记在 `android-test-ledger`。
 
-> **2026-12-12 用户反馈三条（待发版）**：
+> **2026-12-12 用户反馈三条 → 已发 v0.49.5（tag `878ef2b`）**：
 > ① **艺人页「共 N 首/搜索」与第一行之间的莫名空白**（回归）—— NestedScrollView 的 pinned SliverAppBar 已吃过一次状态栏高度，
 > TabBarView 里**未传 `padding`** 的 ListView（`PagedListView`）又被 `ScrollView.buildSlivers` 自动补了一次
 > `MediaQuery.padding.top`，两条叠加。修在 `ui/lib/src/profile_scaffold.dart` 的 body：每个 tab 包
@@ -13,6 +13,19 @@
 > ③ **动态配图缩略图糊** —— `NetImage` 默认把**逻辑尺寸当像素**（380dp 只请求 380px，3.5 倍屏实际要铺 1330px ⇒ 放大 3.5 倍显示）；
 > `feed_media.dart` 的动态图网格三处与 16:9 视频封面改 `useQualityTier: true`（按 显示尺寸×DPR×档位 取矩形图）。
 > 门禁：`dart analyze` 0 · 相关用例全绿（artist_page_tabs / comment_thread / feed_media）· `cargo clippy` 干净。
+>
+> **发版经过**：v0.49.4（`5a384e7`）的 Release **断在 Windows 腿**——GitHub 2026-12-12 起把 `windows-latest`
+> 换成 `windows-2025-vs2026` 镜像，里面**没有 `unzip`** ⇒ `subosito/flutter-action@v2` 拉完 1.7GB zip 后
+> `setup.sh: line 54: unzip: command not found`（exit 127），其余腿全绿、Publish 被 skip。**这不是网络**。
+> 按纪律不重打 tag：`c469f2b fix(ci)` 把两条 Windows 腿改成「自己下官方 zip + `tar.exe` 解 + `GITHUB_PATH`」，
+> 再 patch 到 **v0.49.5**（0.49.5+130）。**v0.49.4 的 tag 留在远端但没有 Release**（与 v0.49.0 同一种状态）。
+>
+> **v0.49.5 验收（CI 为准）**：main CI `48931013620` success · tag Release `48931013714` success
+> （tests gate 9m25s → Windows 14m51s · Android+Linux 12m12s · Linux arm64 4m15s → publish 19s）。
+> Dart **1991 passed + 10 skipped** · Rust workspace **666 passed**（`ncm-service` 453）· Windows 腿首绿。
+> 资产 9 项：`MiniNCM-0.49.5-android-arm64.apk` 34.90 MB · `-linux-x64.tar.gz` 19.62 MB · `-linux-arm64.tar.gz` 18.94 MB ·
+> `-linux-x86_64.AppImage` 18.73 MB · `-windows-x64.zip` 22.12 MB · `-windows-x64-setup.exe` 17.16 MB ·
+> `minincm_0.49.5_amd64.deb` 14.42 MB · `minincm_0.49.5_arm64.deb` 13.19 MB · `SHA256SUMS.txt` 782 B。
 
 > 最近更新: **2026-12-11**。**v0.49.1(patch: v0.49.0 发版失败后的修复版)** —— 功能主体四件事:
 > ① **歌单/播客/队列正序倒序**(队列是**真实重排** `setAll(reversed,startAt)`,不是视图翻转);
