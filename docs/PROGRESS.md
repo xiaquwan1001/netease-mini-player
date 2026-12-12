@@ -38,6 +38,16 @@
 > 资产 9 项：`MiniNCM-0.49.5-android-arm64.apk` 34.90 MB · `-linux-x64.tar.gz` 19.62 MB · `-linux-arm64.tar.gz` 18.94 MB ·
 > `-linux-x86_64.AppImage` 18.73 MB · `-windows-x64.zip` 22.12 MB · `-windows-x64-setup.exe` 17.16 MB ·
 > `minincm_0.49.5_amd64.deb` 14.42 MB · `minincm_0.49.5_arm64.deb` 13.19 MB · `SHA256SUMS.txt` 782 B。
+>
+> **v0.49.6 验收（CI 为准，2026-12-12 已发）**：main CI `48940101544` success 11m28s · tag Release `48940101309`
+> success 23m42s（tests gate → Linux arm64 4m15s · Windows 14m51s · Android+Linux 12m12s → publish 19s；
+> 六条 CI 腿全 success、Release 五 job 全 success，Windows 腿连续第二版绿）。
+> Dart **1992 passed + 10 skipped**（+1 = 「时间页翻页: pageNo 递增 + cursor = 上一页末条 time」）·
+> Rust workspace **665 passed**（`ncm-service` 452，−1 = 删掉 `parse_song_like_state` 的单测）。
+> 资产 9 项（34.92 MB APK）：`MiniNCM-0.49.6-android-arm64.apk` 34.92 MB · `-linux-x64.tar.gz` 19.63 MB ·
+> `-linux-arm64.tar.gz` 18.94 MB · `-linux-x86_64.AppImage` 18.74 MB · `-windows-x64.zip` 22.13 MB ·
+> `-windows-x64-setup.exe` 17.16 MB · `minincm_0.49.6_amd64.deb` 14.42 MB · `minincm_0.49.6_arm64.deb` 13.19 MB ·
+> `SHA256SUMS.txt` 782 B。**待真机复测**：时间档「加载更多」需登录态（匿名下服务端忽略 sortType/pageNo）。
 
 > 最近更新: **2026-12-11**。**v0.49.1(patch: v0.49.0 发版失败后的修复版)** —— 功能主体四件事:
 > ① **歌单/播客/队列正序倒序**(队列是**真实重排** `setAll(reversed,startAt)`,不是视图翻转);
