@@ -141,9 +141,15 @@ class PlaylistHeaderCard extends StatelessWidget {
 /// 尺寸(2026-12-13 用户反馈「三个按钮占据两行, 应该减少宽度改为一行」):
 /// 字号 13 + 图标 18 + `VisualDensity.compact` + 左右内边距 10 + 间距 6
 /// ⇒ 360dp 上「播放全部 / 随机播放 / 收藏XX」同一行、中心 y 相同。
-/// 仍用 [Wrap] 而不是 Row: 300dp + 1.625 号字下四个带文字的按钮依旧放不进一行
-/// (算术见 narrow_width_audit_test 的 A11 用例), 换行比横向溢出好; 宽度够时
-/// 就是一行。按钮顺序不变。
+///
+/// 极窄屏/大字号(宽 < 340dp 或标签 13dp 被放大到 > 16dp ≈ 1.25 号字): 长文案三键
+/// ≈306dp 放进 300/320dp 的内宽就会折成两行, 此时换**短文案**(播放/随机/收藏/移出)
+/// 并把左右内边距收到 6、按钮间距收到 4 ⇒ 300dp 上 1.25/1.625 两档字号都还是一行。
+/// 完整文案改由 tooltip 提供, 免得短文案看不出语义; 宽度/字号够时 tooltip 不挂
+/// (不与可见文字重复)。
+/// 仍用 [Wrap] 而不是 Row: 四个按钮(本人歌单)在 300dp + 1.625 号字下依旧放不进
+/// 一行, 换行比横向溢出好; 三键在极窄屏下是一行(见 narrow_width_audit_test A11)。
+/// 按钮顺序不变。
 ///
 /// 语义口径:
 ///   · 播放全部 = 当前**展示**列表(`_display`:排序/筛选之后)从第一首起播, 与行点击同源;
@@ -178,70 +184,120 @@ class PlaylistActionRow extends StatelessWidget {
   final VoidCallback? onManage;
   final bool managing;
 
+  /// 极窄屏上限: 与 song_tile 的极窄屏口径一致(用户的 vivo 逻辑宽只有 300dp)。
+  /// 窄屏排版审计按这两个常量预测按钮文案, 所以是公开的。
+  static const double shortLabelMaxWidth = 340;
+
+  /// 字号上限: 标签 13dp 放大到 16dp(≈1.25 号字)以上时三键长文案同样放不进一行。
+  static const double shortLabelMaxScaledSize = 16;
+
   @override
   Widget build(BuildContext context) {
     // 四个按钮共用一套紧凑尺寸(见类注释): 只在 styleFrom 里写一遍, 免得
     // 「移出曲目」还停在默认尺寸把行高又顶上去。
-    const compactPadding = EdgeInsets.symmetric(horizontal: 10);
+    final shortLabels =
+        MediaQuery.sizeOf(context).width < shortLabelMaxWidth ||
+        MediaQuery.textScalerOf(context).scale(13) > shortLabelMaxScaledSize;
+    // 短文案模式把内边距/间距再收紧一档: 300dp 内宽 276 下 1.625 号字的三键
+    // (「已收藏」是3字) 也刚好不比一行宽 —— 内边距 8 时实测 280.4, 收成 6+间距 4
+    // 后 259.1, 给真机 CJK 度量留 ~17dp 余量。
+    final compactPadding = EdgeInsets.symmetric(
+      horizontal: shortLabels ? 6 : 10,
+    );
     const compactIcon = 18.0;
     // label 字族必须留在主题里: `ButtonStyle.textStyle` 是**整份替换**
     // (Material 里 AnimatedDefaultTextStyle 不再与 bodyMedium merge), 裸
     // `TextStyle(fontSize: 13)` 会把 fontFamily 一起丢掉 —— arm64 Linux 引擎没有
     // fontconfig、主题靠 theme.dart 显式挂 CJK, 那样按钮标签会整片空白。
-    final compactText = Theme.of(
-      context,
-    ).textTheme.labelLarge?.copyWith(fontSize: 13);
+    final compactText = Theme.of(context).textTheme.labelLarge
+        ?.copyWith(fontSize: 13);
+    // 短文案模式才挂 tooltip: 完整文案留在 tooltip 里保证可发现性。
+    Widget withFullLabelTooltip(String full, Widget child) =>
+        shortLabels ? Tooltip(message: full, child: child) : child;
+    final playAllLabel = tr('播放全部');
+    final shuffleLabel = tr('随机播放');
+    final subscribeLabelFull = subscribed ? tr('取消收藏') : subscribeLabel;
+    final manageLabelFull = managing ? tr('结束移出曲目') : tr('移出曲目');
     return Padding(
       padding: const EdgeInsets.fromLTRB(kPagePadding, 8, kPagePadding, 0),
       child: Wrap(
-        spacing: 6,
+        spacing: shortLabels ? 4 : 6,
         runSpacing: 6,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          FilledButton.tonalIcon(
-            onPressed: onPlayAll,
-            style: FilledButton.styleFrom(
-              padding: compactPadding,
-              visualDensity: VisualDensity.compact,
-              textStyle: compactText,
+          withFullLabelTooltip(
+            playAllLabel,
+            FilledButton.tonalIcon(
+              onPressed: onPlayAll,
+              style: FilledButton.styleFrom(
+                padding: compactPadding,
+                visualDensity: VisualDensity.compact,
+                // 命中区靠 padded 兜住(compact 下 = 48 − 密度调整 8 = 40dp, 比
+                // 视觉高 32dp 多 8dp); 改成 shrinkWrap 命中区会掉到视觉高, 不许改。
+                tapTargetSize: MaterialTapTargetSize.padded,
+                textStyle: compactText,
+              ),
+              icon: const Icon(Icons.play_arrow, size: compactIcon),
+              label: Text(shortLabels ? tr('播放') : playAllLabel),
             ),
-            icon: const Icon(Icons.play_arrow, size: compactIcon),
-            label: Text(tr('播放全部')),
           ),
-          OutlinedButton.icon(
-            onPressed: onShuffle,
-            style: OutlinedButton.styleFrom(
-              padding: compactPadding,
-              visualDensity: VisualDensity.compact,
-              textStyle: compactText,
-            ),
-            icon: const Icon(Icons.shuffle, size: compactIcon),
-            label: Text(tr('随机播放')),
-          ),
-          if (subscribeLabel != null)
+          withFullLabelTooltip(
+            shuffleLabel,
             OutlinedButton.icon(
-              onPressed: subscribeBusy ? null : onToggleSubscribe,
+              onPressed: onShuffle,
               style: OutlinedButton.styleFrom(
                 padding: compactPadding,
                 visualDensity: VisualDensity.compact,
+                tapTargetSize: MaterialTapTargetSize.padded,
                 textStyle: compactText,
               ),
-              icon: Icon(
-                subscribed ? Icons.favorite : Icons.favorite_border,
-                size: compactIcon,
+              icon: const Icon(Icons.shuffle, size: compactIcon),
+              label: Text(shortLabels ? tr('随机') : shuffleLabel),
+            ),
+          ),
+          if (subscribeLabel != null)
+            withFullLabelTooltip(
+              subscribeLabelFull!,
+              OutlinedButton.icon(
+                onPressed: subscribeBusy ? null : onToggleSubscribe,
+                style: OutlinedButton.styleFrom(
+                  padding: compactPadding,
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.padded,
+                  textStyle: compactText,
+                ),
+                icon: Icon(
+                  subscribed ? Icons.favorite : Icons.favorite_border,
+                  size: compactIcon,
+                ),
+                label: Text(
+                  shortLabels
+                      ? (subscribed ? tr('已收藏') : tr('收藏'))
+                      : subscribeLabelFull,
+                ),
               ),
-              label: Text(subscribed ? tr('取消收藏') : subscribeLabel!),
             ),
           if (onManage != null)
-            TextButton.icon(
-              onPressed: onManage,
-              style: TextButton.styleFrom(
-                padding: compactPadding,
-                visualDensity: VisualDensity.compact,
-                textStyle: compactText,
+            withFullLabelTooltip(
+              manageLabelFull,
+              TextButton.icon(
+                onPressed: onManage,
+                style: TextButton.styleFrom(
+                  padding: compactPadding,
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.padded,
+                  textStyle: compactText,
+                ),
+                icon: const Icon(
+                  Icons.remove_circle_outline,
+                  size: compactIcon,
+                ),
+                label: Text(
+                  shortLabels
+                      ? (managing ? tr('结束移出') : tr('移出'))
+                      : manageLabelFull,
+                ),
               ),
-              icon: const Icon(Icons.remove_circle_outline, size: compactIcon),
-              label: Text(managing ? tr('结束移出曲目') : tr('移出曲目')),
             ),
         ],
       ),

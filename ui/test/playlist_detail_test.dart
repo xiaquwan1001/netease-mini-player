@@ -608,11 +608,12 @@ void main() {
     await _pumpFrames(tester);
     expect(played, isNotNull, reason: '退出管理态后点行恢复起播');
   });
-  // 审计 c-ia P1 的硬约束: 300dp 下 AppBar 只有 2 个动作 + 主行动区换行 ⇒ 不溢出。
+  // 审计 c-ia P1 的硬约束: 300dp 下 AppBar 只有 2 个动作 + 主行动区不溢出。
   // 1.25 与 1.625 两档都量(本文件其它用例在 360 上跑, 这里专打最窄档)。
-  testWidgets('300dp @1.25 / @1.625: 不溢出(AppBar 2 个动作 + 主行动区换行)', (
-    tester,
-  ) async {
+  //
+  // 2026-12-13 第 2 批(P2-4): 300dp 内宽只有 276, 长文案三键 ≈306 会折行 ⇒ 宽 < 340dp
+  // 切短文案(播放/随机/已收藏), 完整文案留在 tooltip; 三键必须仍是一行。
+  testWidgets('300dp @1.25 / @1.625: 短文案三键一行(AppBar 2 个动作)', (tester) async {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     for (final scale in const [1.25, 1.625]) {
       tester.view.platformDispatcher.textScaleFactorTestValue = scale;
@@ -628,15 +629,78 @@ void main() {
         findsNWidgets(3),
         reason: '$tag AppBar = 返回键 + 评论 + 更多',
       );
-      for (final label in const ['播放全部', '随机播放']) {
-        expect(find.text(label), findsOneWidget, reason: '$tag 缺「$label」');
+      // 极窄屏走短文案(假数据已收藏 ⇒ 短版是「已收藏」), 长文案不进可见文字
+      for (final short in const ['播放', '随机', '已收藏']) {
+        expect(find.text(short), findsOneWidget, reason: '$tag 缺短文案「$short」');
+        final rect = tester.getRect(find.text(short));
+        expect(rect.left, greaterThanOrEqualTo(0), reason: '$tag「$short」左出屏');
+        expect(rect.right, lessThanOrEqualTo(300), reason: '$tag「$short」右出屏');
+      }
+      for (final full in const ['播放全部', '随机播放', '取消收藏']) {
+        expect(find.text(full), findsNothing, reason: '$tag 短文案模式下不再显示长文案');
         expect(
-          tester.getRect(find.text(label)).right,
-          lessThanOrEqualTo(300),
-          reason: '$tag 主行动区不出屏(换行而不是溢出)',
+          find.byTooltip(full),
+          findsOneWidget,
+          reason: '$tag 长文案要留在 tooltip 里',
         );
       }
+      // 三键同一行(中心 y 唯一): 改前紧凑尺寸下 300dp 会折成两行
+      final centers = [
+        for (final short in const ['播放', '随机', '已收藏'])
+          tester.getCenter(find.text(short)).dy,
+      ];
+      expect(centers.toSet().length, 1, reason: '$tag 三键同一行: $centers');
       await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  // P2-2 / 2026-12-13 第 2 批裁定: 紧凑尺寸只压视觉高, 但必须显式钉住
+  // `tapTargetSize: padded`(不许 shrinkWrap)。实测几何(Flutter 3.50):
+  //   · 外框(padded 命中区) = 48 + visualDensity.baseSizeAdjustment = 40;
+  //   · 视觉高(Material/InkWell 本体) = M3 minSize 40 + (−8) = 32;
+  //   ⇒ 命中区 = 视觉高 + 8。M3 建议的 48 在 compact 下拿不到: 要 48 就得取消
+  //   compact ⇒ 动作行外框 48 + 上边距 8 = 56 > 48, 会打破 album_preview_test
+  //   的 rowHeight ≤ 48 与 golden —— 裁定为残留(与 reviewer P2-2「不 <40 = 通过」同口径)。
+  testWidgets('主行动区: 窄屏命中区 ≥ 40dp 且 padded 不被 shrinkWrap 取代', (tester) async {
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    tester.view.platformDispatcher.textScaleFactorTestValue = 1.25;
+    await _pumpPage(tester, const Size(300, 640));
+    const tag = 'playlist_detail 300dp s=1.25';
+
+    for (final full in const ['播放全部', '随机播放', '取消收藏']) {
+      final button = find.byTooltip(full);
+      expect(button, findsOneWidget, reason: '$tag 缺「$full」');
+      final style = tester
+          .widget<ButtonStyleButton>(
+            find.descendant(
+              of: button,
+              matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+            ),
+          )
+          .style;
+      expect(
+        style?.tapTargetSize,
+        MaterialTapTargetSize.padded,
+        reason: '$tag「$full」不许用 shrinkWrap(命中区会掉到视觉高)',
+      );
+      final hitHeight = tester.getSize(button).height;
+      final visualHeight = tester
+          .getSize(
+            find.descendant(of: button, matching: find.byType(Material)).first,
+          )
+          .height;
+      // padded 兜住命中区: 不 < 40(reviewer P2-2 的硬指标)
+      expect(
+        hitHeight,
+        greaterThanOrEqualTo(40),
+        reason: '$tag「$full」命中区不 <40',
+      );
+      // padded 生效的证据: 命中区比视觉高多 8dp(= density 调整量); shrinkWrap 时为 0
+      expect(
+        hitHeight - visualHeight,
+        closeTo(8, 0.01),
+        reason: '$tag「$full」padded 必须比视觉高多出 8dp(density 调整)',
+      );
     }
   });
 }

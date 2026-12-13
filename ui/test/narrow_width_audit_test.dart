@@ -933,6 +933,12 @@ void main() {
     for (final width in const [300.0, 360.0, 420.0]) {
       for (final scale in const [1.0, 1.3, 1.625]) {
         final tag = _tag('专辑头卡', width, scale);
+        // 2026-12-13 第 2 批(P2-4): 宽 < 340dp 或 13dp 标签放大到 > 16dp 时主行动区
+        // 换短文案(「收藏」「已收藏」), 完整文案只在 tooltip 里。
+        final shortLabels =
+            width < PlaylistActionRow.shortLabelMaxWidth ||
+            scale * 13 > PlaylistActionRow.shortLabelMaxScaledSize;
+        final subscribeLabel = shortLabels ? '收藏' : '收藏专辑';
         // 收藏请求停在闸门里: 主行动区的收藏按钮一直是"忙碌"形态参与布局
         final gate = Completer<bool>();
         final errors = await pumpAudited(
@@ -949,12 +955,12 @@ void main() {
           scale: scale,
           height: 800,
           after: () async {
-            await tester.tap(find.text('收藏专辑'));
+            await tester.tap(find.text(subscribeLabel));
             // 不 pumpAndSettle: 请求还挂着, 按钮保持忙碌(禁用)
             await tester.pump();
             await tester.pump(const Duration(milliseconds: 80));
             final btn = tester.widget<OutlinedButton>(
-              find.widgetWithText(OutlinedButton, '收藏专辑'),
+              find.widgetWithText(OutlinedButton, subscribeLabel),
             );
             expect(btn.onPressed, isNull, reason: '收藏在飞时按钮必须禁用(防连点)');
           },
@@ -1056,8 +1062,12 @@ void main() {
   // 2026-12-09 审计 c-ia P1/P3: 主行动区 = 播放全部 / 随机播放 / 收藏 / 移出曲目
   // 四个带文字的按钮。算术: 300dp 减左右 kPagePadding 12×2 = 276dp, 1.625 号字下
   // 「播放全部」≈ 4×14×1.625 + 图标 18 + 内边距 ≈ 127dp, 两个就已经 262 + 8 间距 >
-  // 276 ⇒ **必须挂行**, 所以这里锁的是"换行而不是横向溢出"。
-  testWidgets('A11 主行动区(四键): 300dp 两档字号换行不溢出', (tester) async {
+  // 276 ⇒ 长文案**必须挂行**。
+  //
+  // 2026-12-13 第 2 批(P2-4): 宽 < 340dp(或 13dp 标签被放大到 > 16dp)改短文案
+  // (播放/随机/收藏/移出) + 左右内边距 8 ⇒ 两字按钮 ≈84dp, 前三个 84×3 + 12 =
+  // 265 < 276, 所以前三键**同一行**、第四个「移出」换行; 长文案改由 tooltip 承载。
+  testWidgets('A11 主行动区(四键): 300dp 两档字号都是短文案, 三键同行不溢出', (tester) async {
     for (final scale in const [1.25, 1.625]) {
       final tag = _tag('PlaylistActionRow', 300, scale);
       final errors = await pumpAudited(
@@ -1077,13 +1087,28 @@ void main() {
       );
       expectNoOverflow(errors, tag);
 
-      // 四个动作都在, 且一个都不出屏(换行是把整颗按钮挪到下一行)
-      for (final label in const ['播放全部', '随机播放', '收藏歌单', '移出曲目']) {
-        expect(find.text(label), findsOneWidget, reason: '$tag 缺「$label」');
-        final rect = tester.getRect(find.text(label));
-        expect(rect.left, greaterThanOrEqualTo(0), reason: '$tag「$label」左出屏');
-        expect(rect.right, lessThanOrEqualTo(300), reason: '$tag「$label」右出屏');
+      // 极窄屏是短文案(宽 < 340), 四个动作都在且不出屏
+      for (final short in const ['播放', '随机', '收藏', '移出']) {
+        expect(find.text(short), findsOneWidget, reason: '$tag 缺短文案「$short」');
+        final rect = tester.getRect(find.text(short));
+        expect(rect.left, greaterThanOrEqualTo(0), reason: '$tag「$short」左出屏');
+        expect(rect.right, lessThanOrEqualTo(300), reason: '$tag「$short」右出屏');
       }
+      // 完整文案只在 tooltip 里(短文案的可发现性)
+      for (final full in const ['播放全部', '随机播放', '收藏歌单', '移出曲目']) {
+        expect(find.text(full), findsNothing, reason: '$tag 短文案模式下不再显示长文案');
+        expect(
+          find.byTooltip(full),
+          findsOneWidget,
+          reason: '$tag 长文案要留在 tooltip 里',
+        );
+      }
+      // 前三键(都是两字)必须仍是同一行: 极窄屏“一行”口径
+      final centers = [
+        for (final short in const ['播放', '随机', '收藏'])
+          tester.getCenter(find.text(short)).dy,
+      ];
+      expect(centers.toSet().length, 1, reason: '$tag 三键同一行: $centers');
       await tester.pumpWidget(const SizedBox.shrink());
     }
   });

@@ -238,10 +238,10 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
     expect(_filterFocused(tester), isTrue);
   });
-  // 审计 c-ia P1: 300dp @1.25/@1.625 下 AppBar 只 2 个动作、主行动区换行 ⇒ 不溢出。
-  testWidgets('300dp @1.25 / @1.625: 不溢出(AppBar 2 个动作 + 主行动区换行)', (
-    tester,
-  ) async {
+  // 审计 c-ia P1: 300dp @1.25/@1.625 下 AppBar 只 2 个动作、主行动区不溢出。
+  // 2026-12-13 第 2 批(P2-4): 300dp 宽 < 340 ⇒ 切短文案(播放/随机/收藏), 完整文案
+  // 留在 tooltip; 三键必须仍是一行(长文案会折成两行)。
+  testWidgets('300dp @1.25 / @1.625: 短文案三键一行(AppBar 2 个动作)', (tester) async {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     for (final scale in const [1.25, 1.625]) {
       tester.view.platformDispatcher.textScaleFactorTestValue = scale;
@@ -257,14 +257,27 @@ void main() {
         findsNWidgets(3),
         reason: '$tag AppBar = 返回键 + 评论 + 更多',
       );
-      for (final label in const ['播放全部', '随机播放', '收藏播客']) {
-        expect(find.text(label), findsOneWidget, reason: '$tag 缺「$label」');
+      for (final short in const ['播放', '随机', '收藏']) {
+        expect(find.text(short), findsOneWidget, reason: '$tag 缺短文案「$short」');
         expect(
-          tester.getRect(find.text(label)).right,
+          tester.getRect(find.text(short)).right,
           lessThanOrEqualTo(300),
-          reason: '$tag 主行动区不出屏(换行而不是溢出)',
+          reason: '$tag 主行动区不出屏',
         );
       }
+      for (final full in const ['播放全部', '随机播放', '收藏播客']) {
+        expect(find.text(full), findsNothing, reason: '$tag 短文案模式下不再显示长文案');
+        expect(
+          find.byTooltip(full),
+          findsOneWidget,
+          reason: '$tag 长文案要留在 tooltip 里',
+        );
+      }
+      final centers = [
+        for (final short in const ['播放', '随机', '收藏'])
+          tester.getCenter(find.text(short)).dy,
+      ];
+      expect(centers.toSet().length, 1, reason: '$tag 三键同一行: $centers');
       await tester.pumpWidget(const SizedBox.shrink());
     }
   });
