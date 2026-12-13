@@ -983,6 +983,11 @@ const Map<String, String> kEnStrings = <String, String>{
   '累计 {0} 天 · 连续 {1} 天 · 本周 {2} 天':
       '{0} days total · {1} days streak · {2} this week',
   '纯文字卡片': 'Text-only card',
+  '分享图跟随主题强调色（不再恒红）；「分享歌词」选多少句就完整显示多少句（最多 12 句），二维码白边收窄': 'The shared image now follows your accent color (no longer always red); every selected lyric line is shown (up to 12), and the QR code has a slimmer white border',
+  '分享面板新增「纯文字卡片」开关；分享 / 保存 / 复制链接并成一行，预览图可用空间更大': 'The share sheet has a new “text-only card” switch, and Share / Save / Copy link now sit in one row, leaving more room for the preview',
+  '专辑页的封面、播放全部 / 随机播放 / 收藏随滚动收起（与歌单、播客详情一致），三个按钮并成一行': 'On album pages the cover and Play all / Shuffle / Favorite now scroll away (matching playlist and podcast pages), and the three buttons fit in one row',
+  '修: 选中歌词后离开播放详情再回来，不再残留「已选 N 句」并挡住点画面切换': 'Fix: after selecting lyrics, leaving and reopening the player no longer keeps the “N lines selected” state that blocked tapping the artwork to switch views',
+  '底部五个导航栏在页面下滑时自动收起、上滑唤回，给内容更多空间；切 tab 自动复位': 'The five bottom tabs now slide away when you scroll down and come back when you scroll up, giving content more room; switching tabs resets them',
   '纯黑 (OLED)': 'Pure black (OLED)',
   '结束移出曲目': 'Done removing tracks',
   '给 yrc 与 AMLL 打分择优, yrc 质量高时不联网比较': 'Scores yrc and AMLL and keeps the better one; skips the online comparison when yrc quality is good',
