@@ -7,6 +7,8 @@
 library;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:minincm/src/detail_faces.dart'
+    show DetailFace, clearsLyricSelection;
 import 'package:minincm/src/home/lyric_controller.dart';
 import 'package:minincm/src/lyric_source.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
@@ -28,6 +30,11 @@ LyricController _make() => LyricController(
 );
 
 void main() {
+  test('clearsLyricSelection: 切封面面必清, 回歌词面不清(纯函数口径)', () {
+    expect(clearsLyricSelection(DetailFace.cover), isTrue);
+    expect(clearsLyricSelection(DetailFace.lyrics), isFalse);
+  });
+
   test('collapse(): 收起详情页必须清空选中(否则再进来还写着「已选 N 句」)', () async {
     final c = _make();
     addTearDown(c.dispose);

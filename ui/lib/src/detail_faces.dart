@@ -30,6 +30,14 @@ enum DetailFace { lyrics, cover }
 DetailFace oppositeDetailFace(DetailFace face) =>
     face == DetailFace.cover ? DetailFace.lyrics : DetailFace.cover;
 
+/// 切到这一面时是否必须清掉「歌词多选」的选中集合。
+///
+/// 多选是**歌词面**的临时态: 切到封面面后, 屏幕上是封面图却顶着「已选 N 句」,
+/// 而多选态又把轻点翻面关掉(`DetailFaces.tappable = !selecting`) ⇒ 用户点画面
+/// 切不回歌词面(2026-12-13 用户反馈 3)。抽成纯函数是为了让这条口径可单测:
+/// 页面侧只负责 `if (clearsLyricSelection(face)) lyric.clearSelection();`。
+bool clearsLyricSelection(DetailFace face) => face == DetailFace.cover;
+
 /// 详情页「歌词 ⇄ 封面」容器: 轻点画面在两面之间切换。
 ///
 /// 为什么单独成一个控件(而不是写进 HomePage):
