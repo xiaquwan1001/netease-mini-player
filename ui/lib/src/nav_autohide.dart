@@ -233,7 +233,12 @@ class _NavAutoHideState extends State<NavAutoHide>
     // 没有底部导航(二级页 / 键盘 / 宽档 Rail): 与旧壳层逐像素一致, 不监听滚动。
     if (nav == null) {
       if (bar == null) return widget.content;
-      return Column(children: [Expanded(child: widget.content), bar]);
+      return Column(
+        children: [
+          Expanded(child: widget.content),
+          bar,
+        ],
+      );
     }
     // nav 自己那份 SafeArea 让出的系统 inset(手势机 4 / 三键机 48)。收起后 nav
     // 整条不占位, inset 也跟着没了 —— 槽底补回同样一条, 否则屏底内容(播放条)

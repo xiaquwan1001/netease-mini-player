@@ -36,10 +36,8 @@ Widget _list({ScrollController? controller}) => ListView.builder(
   controller: controller,
   itemExtent: 56,
   itemCount: 200,
-  itemBuilder: (context, i) => SizedBox(
-    height: 56,
-    child: Center(child: Text('行 $i')),
-  ),
+  itemBuilder: (context, i) =>
+      SizedBox(height: 56, child: Center(child: Text('行 $i'))),
 );
 
 Widget _host({
@@ -59,8 +57,10 @@ Widget _host({
 );
 
 /// 收起态的 nav 落在 offstage 子树里, 默认 finder 会跳过它 ⇒ 判据一律 skipOffstage: false。
-Finder _navAncestor(Finder matching) =>
-    find.ancestor(of: find.byKey(navKey, skipOffstage: false), matching: matching);
+Finder _navAncestor(Finder matching) => find.ancestor(
+  of: find.byKey(navKey, skipOffstage: false),
+  matching: matching,
+);
 
 /// nav 是否处于收起终态(子树被 [Offstage] 摘掉, 高度真归 0)。
 bool _navOffstage(WidgetTester tester) {
@@ -155,20 +155,14 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(_navOffstage(tester), isTrue, reason: '下滑后底栏必须收起');
-      expect(
-        _contentHeight(tester),
-        800,
-        reason: '收起后要把 nav 那 64dp 还给内容区',
-      );
+      expect(_contentHeight(tester), 800, reason: '收起后要把 nav 那 64dp 还给内容区');
       // 看不见也不许点: 收起期间 InkWell 还在子树里
       final ignore = tester.widget<IgnorePointer>(
         _navAncestor(find.byType(IgnorePointer, skipOffstage: false)).first,
       );
       expect(ignore.ignoring, isTrue);
       final semantics = tester.widget<ExcludeSemantics>(
-        _navAncestor(
-          find.byType(ExcludeSemantics, skipOffstage: false),
-        ).first,
+        _navAncestor(find.byType(ExcludeSemantics, skipOffstage: false)).first,
       );
       expect(semantics.excluding, isTrue);
     });
@@ -311,11 +305,7 @@ void main() {
 
       await tester.pumpWidget(_host());
       await tester.pumpAndSettle();
-      expect(
-        scrollListeners(),
-        withoutNav,
-        reason: '没有 nav 就不该为了收起去监听滚动',
-      );
+      expect(scrollListeners(), withoutNav, reason: '没有 nav 就不该为了收起去监听滚动');
 
       await tester.drag(find.byType(ListView), const Offset(0, -200));
       await tester.pumpAndSettle();
@@ -418,11 +408,7 @@ void main() {
       await tester.drag(find.byKey(panelListKey), const Offset(0, -200));
       await tester.pumpAndSettle();
 
-      expect(
-        _navOffstage(tester),
-        isFalse,
-        reason: '面板(深度 1)里的滑动不该收掉背后的底栏',
-      );
+      expect(_navOffstage(tester), isFalse, reason: '面板(深度 1)里的滑动不该收掉背后的底栏');
       expect(
         tester.getSize(find.byKey(outerListKey)).height,
         800 - kStubNavHeight,
@@ -447,11 +433,7 @@ void main() {
       await tester.drag(find.text('外层 1'), const Offset(0, -200));
       await tester.pumpAndSettle();
 
-      expect(
-        _navOffstage(tester),
-        isTrue,
-        reason: 'depth == 0 的本屏滚动必须照旧能收起',
-      );
+      expect(_navOffstage(tester), isTrue, reason: 'depth == 0 的本屏滚动必须照旧能收起');
     });
   });
 

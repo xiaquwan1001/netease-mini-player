@@ -370,9 +370,7 @@ class CommentShareCard extends StatelessWidget {
               decoration: BoxDecoration(
                 color: const Color(0xFF1E2129),
                 borderRadius: BorderRadius.circular(10),
-                border: Border(
-                  left: BorderSide(color: accent, width: 3),
-                ),
+                border: Border(left: BorderSide(color: accent, width: 3)),
               ),
               child: Text(
                 trArgs('来自{0}《{1}》', <Object?>[kind, source]),

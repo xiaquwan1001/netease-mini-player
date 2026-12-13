@@ -224,9 +224,7 @@ class SongShareCard extends StatelessWidget {
               decoration: BoxDecoration(
                 color: const Color(0xFF1E2129),
                 borderRadius: BorderRadius.circular(12),
-                border: Border(
-                  left: BorderSide(color: accentColor, width: 3),
-                ),
+                border: Border(left: BorderSide(color: accentColor, width: 3)),
               ),
               child: Text(
                 lyricLines.join('\n'),
@@ -360,9 +358,8 @@ class _SongShareSheetState extends State<_SongShareSheet> {
     // bodyMedium merge), 裸 `TextStyle(fontSize: 13)` 会连 fontFamily 一起丢掉 ——
     // arm64 Linux 引擎没有 fontconfig、主题靠 theme.dart 显式挂 CJK, 那样按钮
     // 与开关标题的中文会整片空白。
-    final actionTextStyle = Theme.of(
-      context,
-    ).textTheme.labelLarge?.copyWith(fontSize: 13);
+    final actionTextStyle = Theme.of(context).textTheme.labelLarge
+        ?.copyWith(fontSize: 13);
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),

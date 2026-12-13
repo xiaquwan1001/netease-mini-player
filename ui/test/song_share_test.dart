@@ -95,10 +95,11 @@ void main() {
     // 默认上限 = kShareMaxLyricLines(12): 旧版写死 6, 选多了一句也看不见
     final twelve = List.generate(kShareMaxLyricLines, (i) => 'l$i');
     expect(shareableLyricLines(List.generate(20, (i) => 'l$i')), twelve);
-    expect(
-      shareableLyricLines(List.generate(20, (i) => 'l$i'), max: 3),
-      ['l0', 'l1', 'l2'],
-    );
+    expect(shareableLyricLines(List.generate(20, (i) => 'l$i'), max: 3), [
+      'l0',
+      'l1',
+      'l2',
+    ]);
   });
 
   test('kShareMaxLyricLines 是卡片与选中集合共用的唯一上限', () {
@@ -137,10 +138,7 @@ void main() {
       expect(qrWidget.padding, lessThan(6));
       // 诉求⑤: 二维码与左侧小字列垂直居中(旧版是底对齐 ⇒ 左列中心比码块中心低几像素)
       final leftColumn = find
-          .ancestor(
-            of: find.text('扫码听这首歌'),
-            matching: find.byType(Column),
-          )
+          .ancestor(of: find.text('扫码听这首歌'), matching: find.byType(Column))
           .first;
       final qrCenterY = tester.getCenter(find.byType(ShareQrCode)).dy;
       final leftCenterY = tester.getCenter(leftColumn).dy;
@@ -198,9 +196,7 @@ void main() {
     });
 
     testWidgets('歌词: kShareMaxLyricLines 句全部渲染, 不再截到 6 行', (tester) async {
-      final lines = [
-        for (var i = 0; i < kShareMaxLyricLines; i++) '第 $i 句歌词',
-      ];
+      final lines = [for (var i = 0; i < kShareMaxLyricLines; i++) '第 $i 句歌词'];
       await _pumpCard(tester, _song(), lyricLines: lines);
       // 卡片里歌词 Text 的 maxLines = 实际句数, 12 句全部排出来
       expect(_renderedLines(tester, lines.join('\n')), kShareMaxLyricLines);

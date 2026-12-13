@@ -489,10 +489,9 @@ class LyricController extends ChangeNotifier {
   /// 卡片的 `maxLines` 也不再截断, 两边分开写会出现"选了 12 句只带出 8 句")。
   List<String> selectedTexts() {
     final indexes = _selectedLyricLines.toList()..sort();
-    return shareableLyricLines(
-      [for (final i in indexes) _textAt(i)],
-      max: kShareMaxLyricLines,
-    );
+    return shareableLyricLines([
+      for (final i in indexes) _textAt(i),
+    ], max: kShareMaxLyricLines);
   }
 
   /// 取第 [i] 行歌词的纯文本(逐字歌词把词拼回整行)
