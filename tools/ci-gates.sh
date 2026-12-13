@@ -192,17 +192,41 @@ cmd_android_prepare() {
   fi
 }
 
+# Android gradle 任务 + “镜像真的进了 :app 解析链”的机检。
+# 背景(2026-12-13 第 6 次 429): 镜像脚本装进 init.d 了, 但 ui/android/build.gradle.kts 的
+# `allprojects { repositories {} }` + repositoriesMode=PREFER_PROJECT 把 settings 级镜像全屏蔽,
+# 日志里只有 `Could not GET repo.maven.apache.org → 429`, 看上去像“网络抖”而查不出原因。
+# init 脚本现在会打一行 `ci-gradle-mirror: :app repositories = …`(纯本地, 不触网);
+# CI 上这行必须出现且含镜像 URL, 否则镜像再次白装 ⇒ 当场报红(本机未装 init 脚本时跳过断言)。
+android_gradle_with_mirror_assert() {
+  local task=$1 log
+  log=$(mktemp)
+  ( cd ui/android && run "$ANDROID_ENV" ./gradlew "$task" --console=plain ) 2>&1 | tee "$log"
+  local rc=${PIPESTATUS[0]}
+  if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    # 断言的不只是“出现了”, 而是“**排第一**”: 之前的半成品修法把镜像追在了 maven central
+    # 后面(日志里同样有这行, 429 照旧) ⇒ 只看存在就等于假绿。
+    if ! grep -qE '^ci-gradle-mirror: :app repositories = https://maven-central\.storage-download\.googleapis\.com/maven2/ \|' "$log"; then
+      rm -f "$log"
+      die "Maven 镜像没进 :app 的解析链(日志缺自证行) ⇒ 429 会再犯; 见 tools/ci-gradle-mirror.sh 文件头"
+    fi
+    echo "OK: Maven 镜像已在 :app 解析链首位($(grep -m1 -oE '^ci-gradle-mirror: :app repositories = .*' "$log" | cut -c1-120)…)"
+  fi
+  rm -f "$log"
+  return "$rc"
+}
+
 cmd_android_unit() {
   cmd_android_prepare
   # CI 侧 Maven Central 429 的缓解: 只加 GCS 镜像 + 重试次数, 不改仓库顺序(本机 no-op)
   bash tools/ci-gradle-mirror.sh install
-  ( cd ui/android && run "$ANDROID_ENV" ./gradlew :app:testDebugUnitTest --console=plain )
+  android_gradle_with_mirror_assert :app:testDebugUnitTest
 }
 
 cmd_android_lint() {
   cmd_android_prepare
   bash tools/ci-gradle-mirror.sh install
-  ( cd ui/android && run "$ANDROID_ENV" ./gradlew :app:lintDebug --console=plain )
+  android_gradle_with_mirror_assert :app:lintDebug
 }
 
 # ---- Android(设备侧: instrumented test) ----

@@ -40,6 +40,9 @@ write_init_script() {
 //     ⇒ 必须把 gradlePluginPortal() 显式补回来。
 
 def gcsMirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+// projectsEvaluated 里拿不到 settings 本体(Gradle 9 的 Project 没有 settings 属性), 所以在
+// beforeSettings 里存一份, 用于读 dependencyResolutionManagement.repositoriesMode。
+def ciSettings = null
 // Google Maven(maven.google.com)的镜像: GitHub 共享 runner 偶发拿不到 AGP 插件 marker
 // (2026-11-26 v0.41.6/v0.41.7 的 Release 各挂一次: `com.android.application:9.1.0` 明明
 // 在 Google Maven 上返回 200, runner 上却报 could not resolve, 而同一时刻 CI 的 android
@@ -52,6 +55,7 @@ def googleMirror = 'https://maven.aliyun.com/repository/google'
 // 插件解析链, 失败日志的 "Searched in: Google/MavenRepo/Gradle Central Plugin
 // Repository" 里没有镜像就是证据。beforeSettings 在求值前注入, 两条链都覆盖。
 beforeSettings { settings ->
+    ciSettings = settings
     // ---- 插件解析链(429 就发生在这条链上) ----
     def pluginRepos = settings.pluginManagement.repositories
     def hadPluginRepos = !pluginRepos.isEmpty()
@@ -103,6 +107,105 @@ beforeSettings { settings ->
             name = 'ciGoogleAliyunMirror'
             url = googleMirror
         }
+
+        // ---- 项目级(运行时 classpath)解析链(2026-12-13 第 6 次 429 的真因) ----
+        // 上面两条 settings 级注入对本项目 **一条也用不上**: ui/android/build.gradle.kts 里有
+        //   allprojects { repositories { google(); mavenCentral() } }
+        // 而 repositoriesMode 是默认的 PREFER_PROJECT ⇒ 一旦项目自己声明了仓库, Gradle 就
+        // **完全忽略** settings 级 dependencyResolutionManagement 那两条镜像。实测(:app):
+        //   [Google, MavenRepo(maven central), download.flutter.io, …]
+        // 于是 `io.flutter:<abi>_debug` 这类只存在于 download.flutter.io 的包, 先在 maven
+        // central 被问一次 → 429(限流是 IP 级, 与包存不存在无关, 不是 404) → 整个
+        // `:app:debugRuntimeClasspath` 解析失败, 日志报 `:app:processDebugNavigationResources
+        // FAILED`, **根本走不到第三跳 download.flutter.io**。
+        // 项目级仓库不能在这里加: 根 build.gradle.kts 的 `allprojects { repositories {} }` 在
+        // root 项目求值时就把 google()/mavenCentral() 塞进了 :app, 比本 beforeProject 早 ⇒
+        // 这里 addFirst 也只会拿到
+        //   [Google, MavenRepo, ciMavenCentralGcsMirror, …]  (实测)
+        // 排在 maven central **之后 = 白装**。所以真正的注入与排序放到下面 projectsEvaluated。
+        // FAIL_ON_PROJECT_REPOS 的 build(Flutter 的 flutter_tools/gradle includeBuild)碰
+        // project.repositories 会直接报 "repository ... was added by settings file" ⇒ 必须判模式。
+    }
+
+    // 项目级仓库注入 + 置顶(纯本地, 不触网)。顺序目标:
+    //   [GCS central 镜像, aliyun google 镜像, Flutter 引擎仓库, 项目原有的 …]
+    // 前三跳确定了就不再去问 repo.maven.apache.org, 429 自然打不到这里。
+    // 同时打一行自证日志: 证明镜像真的进了解析链(之前是"装了但零命中", 日志里没任何证据)。
+    gradle.projectsEvaluated { g ->
+        def failOnProjectRepos = false
+        try {
+            failOnProjectRepos = (ciSettings != null &&
+                ciSettings.dependencyResolutionManagement.repositoriesMode.get() ==
+                org.gradle.api.initialization.resolve.RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+        } catch (ignored) {
+        }
+        g.rootProject.allprojects { p ->
+            if (failOnProjectRepos) {
+                return
+            }
+            def wanted = [
+                ['ciMavenCentralGcsMirror', gcsMirror],
+                ['ciGoogleAliyunMirror', googleMirror],
+            ]
+            def engineRepo = flutterEngineRepo(p)
+            if (engineRepo != null) {
+                wanted << ['ciFlutterEngineMirror', engineRepo]
+            }
+            def added = []
+            wanted.each { name, url ->
+                def existing = p.repositories.findByName(name)
+                if (existing != null) {
+                    added << existing
+                } else {
+                    def fresh = p.repositories.maven { it.name = name; it.url = url }
+                    added << fresh
+                }
+            }
+            // 置顶(注入顺序 → 列表顺序: 倒着 addFirst)
+            added.reverse().each { r ->
+                p.repositories.remove(r)
+                p.repositories.addFirst(r)
+            }
+        }
+        try {
+            def app = g.rootProject.findProject(':app')
+            if (app != null) {
+                println('ci-gradle-mirror: :app repositories = ' + app.repositories.collect { it.url }.join(' | '))
+            }
+        } catch (ignored) {
+        }
+    }
+}
+
+// Flutter 引擎产物(<abi>_debug/_release)只在 download.flutter.io 上, 而本项目 :app 的仓库
+// 顺序里它在 maven central **之后** ⇒ 必须由镜像自己提前放一条。URL 与 FlutterPlugin 同源:
+// FLUTTER_STORAGE_BASE_URL(默认 https://storage.googleapis.com) + bin/cache/engine.realm。
+static def flutterEngineRepo(project) {
+    try {
+        def sdk = System.getenv('FLUTTER_ROOT')
+        if (!sdk) {
+            def lp = new File(project.rootDir, 'local.properties')
+            if (lp.isFile()) {
+                def props = new Properties()
+                lp.withInputStream { props.load(it) }
+                sdk = props.getProperty('flutter.sdk')
+            }
+        }
+        if (!sdk) {
+            return null
+        }
+        def realm = ''
+        def realmFile = new File(sdk, 'bin/cache/engine.realm')
+        if (realmFile.isFile()) {
+            realm = realmFile.text.trim()
+            if (realm) {
+                realm = realm + '/'
+            }
+        }
+        def storage = System.getenv('FLUTTER_STORAGE_BASE_URL') ?: 'https://storage.googleapis.com'
+        return storage.replaceAll('/+$', '') + '/' + realm + 'download.flutter.io'
+    } catch (ignored) {
+        return null
     }
 }
 MIRROR_GRADLE_EOF
