@@ -1,5 +1,26 @@
 > **设备口径（2026-12-09 起）**：安卓模拟器已全部退役（AVD/system-images/emulator 包已删，`~/bin/avd` 只打退役提示 exit 3）。本文中 `emulator-5554/5556`、`a34/a35/median-ui/pihub-a35` 均为**历史记录**，不可再复现；现行唯一测试设备 = 真机 P40 Pro `MDX5T20730009849`（Android 12 / SDK 31），跨项目先用 `dev-lease`。高版本安卓用例登记在 `android-test-ledger`。
 
+> **2026-12-13 用户反馈五条（未发版，工作树已合入 4+1 个 lane）**：
+> ① **分享图不跟主题色 + 二维码留白大 + 歌词只显示几行 + 没有纯文字开关** —— `song_share.dart` 的强调色原本硬编码
+> `0xFFEC4141`（`feed_share.dart` 同款）⇒ 改为 `Theme.colorScheme.primary`（卡片深色底不变）；二维码 `56+白边6` → `60+白边4`
+> 且与左侧小字列垂直居中；歌词上限统一常量 `kShareMaxLyricLines = 12`，卡片 `maxLines` 不再写死 6
+> （`LyricController.selectedTexts` 也改吃同一常量，旧版两处各截一次）；面板新增「纯文字卡片」开关（卡片 `showCover`）。
+> ② **分享面板三按钮两行占高** —— 分享/保存/复制链接收进同一 Row 三等分紧凑尺寸（fontSize 13 / icon 18 / compact）。
+> ③ **专辑页头部与播放/收藏按钮常驻占高（相对播客/歌单是回归）** —— 实证 `detail/podcast_detail_page.dart:546-563`
+> 与 `detail/playlist_detail_page.dart:999-1010` 本就是 `CustomScrollView(SliverToBoxAdapter(头部) → 动作行 → 列表)`，
+> 专辑页却是 `Column + 头部限高 45% + 内部滚动`；改为同一棵 sliver 树（头部/动作行随滚动滚走），
+> `PlaylistActionRow` 四键统一紧凑尺寸（360dp 三键同一行）。golden 只重出 5 张（动作行及下方位移）。
+> ④ **选中歌词后离开详情页仍显示「已选 N 句」且点画面切不回歌词面** —— `LyricController.collapse()` 不清选中集合，
+> 多选态又关掉切面手势（`tappable: !selecting`）；`collapse()` 与「切到封面面」都清选中。
+> ⑤ **底部五个导航栏常驻占高** —— 新增 `nav_autohide.dart`：内容区下滑累计 ≥24dp 收起、上滑 ≥24dp 唤回、
+> 近顶强制显示、换 tab 复位、播放条不参与；收起终态仍让出 `bottomChromeInset`（三键导航机播放条不被系统按钮压住）；
+> 只采信本屏页面 route 的滚动（弹层/sheet 里的滚动不收背后底栏）。
+> **门禁**：新增 `.pi/plans/feedback-20261213/gate.sh`（17 项静态判据 + 分 lane 单测 + `dart analyze` + tokens；自带
+> self-test 5 条坏样本必红）；reviewer 独立复核 = **27 PASS / 0 FAIL / 反向控制 6/6 红**，两个 P1 已修（
+> 按钮 `textStyle` 裸 `TextStyle` 丢主题字族 ⇒ arm64 Linux 标签空白；底栏收起后系统 inset 无人承担）。
+> 全量 `flutter test --exclude-tags network` = **2039 passed**；`dart analyze` 0 issue。
+> 真机清单 `.pi/plans/feedback-20261213/TEST-CHECKLIST.md`（A 分享图 / B 专辑页 / C 歌词选中 / D 底栏收起）。
+
 > **2026-12-12 用户反馈三条 → 已发 v0.49.5（tag `878ef2b`）**：
 > ① **艺人页「共 N 首/搜索」与第一行之间的莫名空白**（回归）—— NestedScrollView 的 pinned SliverAppBar 已吃过一次状态栏高度，
 > TabBarView 里**未传 `padding`** 的 ListView（`PagedListView`）又被 `ScrollView.buildSlivers` 自动补了一次
