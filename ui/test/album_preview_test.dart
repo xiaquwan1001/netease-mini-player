@@ -5,6 +5,8 @@ import 'package:minincm/src/artist_lookup.dart';
 import 'package:minincm/src/cover_art.dart';
 import 'package:minincm/src/detail/playlist_detail_parts.dart'
     show PlaylistActionRow;
+import 'package:minincm/src/layout.dart'
+    show kTwoColumnGap, kTwoColumnListWidth;
 import 'package:minincm/src/rust/api_all.dart' as rust;
 
 import 'support/fakes.dart';
@@ -234,6 +236,206 @@ void main() {
     // 整块(含上下留白)高 ≤ 48: 紧凑尺寸的硬指标
     final rowHeight = tester.getRect(find.byType(PlaylistActionRow)).height;
     expect(rowHeight, lessThanOrEqualTo(48), reason: '动作行整块高要 ≤ 48');
+    expect(tester.takeException(), isNull);
+  });
+
+  // ---- 双列(窗口 >= kTwoColumnMinWidth 900 且 >= kTwoColumnMinHeight 560) ----
+  // 与歌单/播客详情同构: 左栏 300(信息卡 + 动作行) / 间距 12 / 右栏曲目列表。
+  testWidgets('双列: 1280x720 左栏 300 + 间距 12 + 右栏曲目', (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final many = rust.AlbumDetailDto(
+      id: BigInt.from(9),
+      name: '叶惠美',
+      coverUrl: null,
+      artist: '周杰伦',
+      description: '经典专辑',
+      songs: [for (var i = 1; i <= 13; i++) song(i, '曲目$i')],
+    );
+    await tester.pumpWidget(
+      host(() {
+        showAlbumPreview(
+          tester.element(find.text('open')),
+          albumId: BigInt.from(9),
+
+          loadAlbum: (_) async => many,
+        );
+      }),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    final info = find.byKey(const Key('album-preview-info-column'));
+    final tracks = find.byKey(const Key('album-preview-songs-column'));
+    expect(info, findsOneWidget, reason: '宽档要有左栏');
+    expect(tracks, findsOneWidget, reason: '宽档要有右栏');
+
+    // 栅格: 左栏 kTwoColumnListWidth(300) / 栏间距 kTwoColumnGap(12) / 右栏吃剩余
+    final infoRect = tester.getRect(info);
+    final tracksRect = tester.getRect(tracks);
+    expect(infoRect.width, moreOrLessEquals(kTwoColumnListWidth, epsilon: 0.5));
+    expect(
+      tracksRect.left - infoRect.right,
+      moreOrLessEquals(kTwoColumnGap, epsilon: 0.5),
+      reason: '两栏之间的间距 = kTwoColumnGap',
+    );
+    expect(tracksRect.width, greaterThan(kTwoColumnListWidth));
+    // 两列同高(顶部/底部严格对齐)
+    expect(infoRect.top, moreOrLessEquals(tracksRect.top, epsilon: 0.5));
+    expect(infoRect.bottom, moreOrLessEquals(tracksRect.bottom, epsilon: 0.5));
+
+    // 切分点: 左栏 = 头部 + 动作行, 右栏 = 曲目
+    expect(
+      find.descendant(of: info, matching: find.byType(CoverArt)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: info, matching: find.text('播放全部')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: info, matching: find.text('曲目1')),
+      findsNothing,
+      reason: '曲目表在右栏, 不在左栏',
+    );
+    expect(
+      find.descendant(of: tracks, matching: find.text('曲目1')),
+      findsOneWidget,
+    );
+    expect(find.byType(CustomScrollView), findsOneWidget, reason: '右栏的滚动区');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('双列: 两列各自滚动, 左栏滚动不动右栏', (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    // 简介要长到「展开后左栏内容高于视口」, 否则左栏根本没有可滚区间。
+    final hugeDesc = List.filled(20, '这张专辑的简介很长, 用来验证双列左栏可以自己滚动。').join();
+    final many = rust.AlbumDetailDto(
+      id: BigInt.from(9),
+      name: '叶惠美',
+      coverUrl: null,
+      artist: '周杰伦',
+      description: hugeDesc,
+      songs: [for (var i = 1; i <= 13; i++) song(i, '曲目$i')],
+    );
+    await tester.pumpWidget(
+      host(() {
+        showAlbumPreview(
+          tester.element(find.text('open')),
+          albumId: BigInt.from(9),
+
+          loadAlbum: (_) async => many,
+        );
+      }),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    final info = find.byKey(const Key('album-preview-info-column'));
+    final tracks = find.byKey(const Key('album-preview-songs-column'));
+
+    // 先展开简介: 3 行截断态的头部远低于视口, 左栏没有可滚区间。
+    await tester.tap(find.text('展开'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final tracksTop0 = tester.getTopLeft(tracks).dy;
+    final coverTop0 = tester.getTopLeft(find.byType(CoverArt)).dy;
+
+    // 左栏自己滚: 封面滚走, 右栏(及其曲目)位置纹丝不动
+    await tester.drag(info, const Offset(0, -200));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.byType(CoverArt, skipOffstage: false)).dy,
+      lessThan(coverTop0),
+      reason: '左栏内容跟着左栏滚动上移',
+    );
+    expect(
+      tester.getTopLeft(tracks).dy,
+      moreOrLessEquals(tracksTop0, epsilon: 0.5),
+    );
+    expect(find.text('曲目1'), findsOneWidget, reason: '右栏曲目未被带走');
+
+    // 右栏自己滚: 滚动的是曲目列表, 左栏不跟着动
+    final infoTop1 = tester.getTopLeft(info).dy;
+    await tester.drag(tracks, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(find.text('曲目1'), findsNothing, reason: '右栏曲目已滚出视口');
+    expect(
+      tester.getTopLeft(info).dy,
+      moreOrLessEquals(infoTop1, epsilon: 0.5),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('双列空专辑: 右栏是空态, 左栏仍有头部与动作行', (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final empty = rust.AlbumDetailDto(
+      id: BigInt.from(9),
+      name: '空专辑',
+      coverUrl: null,
+      artist: '某人',
+      description: '',
+      songs: const [],
+    );
+    await tester.pumpWidget(
+      host(() {
+        showAlbumPreview(
+          tester.element(find.text('open')),
+          albumId: BigInt.from(9),
+
+          loadAlbum: (_) async => empty,
+        );
+      }),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    final tracks = find.byKey(const Key('album-preview-songs-column'));
+    expect(
+      find.descendant(of: tracks, matching: find.textContaining('暂无曲目')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('album-preview-info-column')),
+        matching: find.text('收藏专辑'),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('窄屏 360x800 仍是单列: 没有 300 宽左栏, 一棵 sliver 树', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      host(() {
+        showAlbumPreview(
+          tester.element(find.text('open')),
+          albumId: BigInt.from(9),
+
+          loadAlbum: (_) async => album(),
+        );
+      }),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('album-preview-info-column')), findsNothing);
+    expect(find.byKey(const Key('album-preview-songs-column')), findsNothing);
+    expect(find.byType(ListView), findsNothing, reason: '单列不许回退/偷加独立滚动列');
+    expect(
+      find.byType(CustomScrollView),
+      findsOneWidget,
+      reason: '仍是整页 sliver 树',
+    );
     expect(tester.takeException(), isNull);
   });
 
