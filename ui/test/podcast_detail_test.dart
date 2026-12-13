@@ -269,7 +269,7 @@ void main() {
     }
   });
   // ── 主行动区(审计 c-ia P1/P5: 播客页也必须能"播放全部")─────────────────────
-  testWidgets('主行动区: 播放全部 / 随机播放 / 收藏播客 三键都在第一屏', (tester) async {
+  testWidgets('主行动区: 播放全部 / 随机播放 / 收藏播客 三键同一行且在第一屏', (tester) async {
     await _pumpPage(tester, const Size(360, 800));
 
     for (final label in const ['播放全部', '随机播放', '收藏播客']) {
@@ -280,6 +280,13 @@ void main() {
         reason: '「$label」要在第一屏',
       );
     }
+
+    // 与专辑页同一个 PlaylistActionRow: 紧凑尺寸后 360dp 下三键同一行
+    final centers = [
+      for (final label in const ['播放全部', '随机播放', '收藏播客'])
+        tester.getCenter(find.text(label)).dy,
+    ];
+    expect(centers.toSet().length, 1, reason: '三键同一行: $centers');
   });
 
   testWidgets('播放全部: 队列 = 展示列表里的曲目, startAt = 0, 带续页闭包', (tester) async {

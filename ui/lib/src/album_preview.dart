@@ -10,6 +10,7 @@ import 'cover_art.dart';
 import 'detail/playlist_detail_parts.dart' show PlaylistActionRow;
 import 'error_views.dart' show InlineError;
 import 'expandable_text.dart';
+import 'layout.dart' show listBottomPadding;
 import 'net_retry.dart';
 import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
@@ -21,12 +22,6 @@ import 'toast.dart' show showToast;
 import 'i18n/i18n.dart';
 
 typedef AlbumLoader = Future<rust.AlbumDetailDto> Function(BigInt albumId);
-
-/// 头部(封面/艺人/计数/简介)最多占屏高的比例。
-///
-/// 简介展开后头部高度无上限, 必须留出固定的余量给操作行 + 曲目表:
-/// 0.45 ⇒ 即使简介几千字, 曲目表仍至少有半屏可点(头部超出部分自己滚)。
-const double _kHeaderMaxHeightFraction = 0.45;
 
 /// 专辑详情: 大图 + 专辑信息 + 曲目列表.
 /// 点曲目 → 关闭本页, 用整张专辑重置播放队列并从这首开始.
@@ -272,138 +267,148 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
       96.0,
       120.0,
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // 头部(封面/艺人/计数/简介)是**非滚动** Column 的固定子项: 简介展开后
-        // 高度无上限, 长简介会直接撞出 RenderFlex overflow 并把曲目表挤没。
-        // 限高 + 头部自己滚: 头部最多占屏高 45%, 余下的 55% 永远留给操作行+曲目表。
-        ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight:
-                MediaQuery.sizeOf(context).height * _kHeaderMaxHeightFraction,
-          ),
-          child: SingleChildScrollView(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  CoverArt(url: cover, size: coverSide, radius: 10),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // 专辑名只在 AppBar 出现一次(全页后正文不再重复标题)
-                        // 艺人可点: 单艺人直接进主页, 多艺人先弹窗选择(用户要求)
-                        InkWell(
-                          onTap: album == null
-                              ? null
-                              : () => _openArtist(context, album),
-                          borderRadius: BorderRadius.circular(4),
-                          child: Text(
-                            album?.artist ?? tr('未知艺人'),
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(
-                                  color: album == null
-                                      ? null
-                                      : Theme.of(context).colorScheme.primary,
-                                ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+    // 整页只有三段: 头部 / 主行动区 / 曲目表, **全部是 sliver** ⇒ 往下翻时
+    // 封面行与三个动作一起滚出视口(2026-12-13 用户反馈: 常驻头部浪费视野),
+    // 上滑滚回顶部则原样回来。
+    //
+    // 2026-12-13 之前这里是 Column 固定子项 + 「头部限高 45% 屏高 + 头部自己滚」
+    // 的补丁, 因为非滚动 Column 里简介展开会撞 RenderFlex overflow; 改成整页
+    // 滚动后补丁不再需要: 简介(含展开)只是把这个 sliver 撑长, 曲目表跟着往后,
+    // 高度无上限也不会溢出。
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    CoverArt(url: cover, size: coverSide, radius: 10),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // 专辑名只在 AppBar 出现一次(全页后正文不再重复标题)
+                          // 艺人可点: 单艺人直接进主页, 多艺人先弹窗选择(用户要求)
+                          InkWell(
+                            onTap: album == null
+                                ? null
+                                : () => _openArtist(context, album),
+                            borderRadius: BorderRadius.circular(4),
+                            child: Text(
+                              album?.artist ?? tr('未知艺人'),
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(
+                                    color: album == null
+                                        ? null
+                                        : Theme.of(context).colorScheme.primary,
+                                  ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
-                        ),
-                        if (songs.isNotEmpty)
-                          Text(
-                            trArgs('共 {0} 首', <Object?>[songs.length]),
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        // 简介 3 行截断 + 「展开」(与歌单/播客/艺人页同一个组件);
-                        // 原来只截断不展开, 长简介永远看不全。与上文的 6dp 间距
-                        // 改成组件的 topPadding, 不再额外摆一行 SizedBox。
-                        if (album != null && album.description.isNotEmpty)
-                          ExpandableText(
-                            text: album.description,
-                            topPadding: 6,
-                          ),
-                      ],
+                          if (songs.isNotEmpty)
+                            Text(
+                              trArgs('共 {0} 首', <Object?>[songs.length]),
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          // 简介 3 行截断 + 「展开」(与歌单/播客/艺人页同一个组件);
+                          // 原来只截断不展开, 长简介永远看不全。与上文的 6dp 间距
+                          // 改成组件的 topPadding, 不再额外摆一行 SizedBox。
+                          if (album != null && album.description.isNotEmpty)
+                            ExpandableText(
+                              text: album.description,
+                              topPadding: 6,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_subError != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                  child: Text(
+                    _subError!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Theme.of(context).colorScheme.error,
                     ),
                   ),
-                ],
-              ),
-            ),
+                ),
+              const Divider(height: 16),
+            ],
           ),
         ),
-        if (_subError != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-            child: Text(
-              _subError!,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11,
-                color: Theme.of(context).colorScheme.error,
-              ),
-            ),
+        // 主行动区同行滚走(不再是常驻的固定高一格)
+        SliverToBoxAdapter(
+          child: PlaylistActionRow(
+            onPlayAll: songs.isEmpty
+                ? null
+                : () => PlaybackBridge.instance.playSongs(songs, 0),
+            onShuffle: songs.isEmpty
+                ? null
+                : () {
+                    final shuffled = List<rust.SongDto>.of(songs)..shuffle();
+                    PlaybackBridge.instance.playSongs(shuffled, 0);
+                  },
+            onToggleSubscribe: widget.albumId > BigInt.zero
+                ? _toggleSubscribe
+                : null,
+            subscribeLabel: tr('收藏专辑'),
+            subscribed: _subscribed,
+            subscribeBusy: _subBusy,
           ),
-        const Divider(height: 16),
-        PlaylistActionRow(
-          onPlayAll: songs.isEmpty
-              ? null
-              : () => PlaybackBridge.instance.playSongs(songs, 0),
-          onShuffle: songs.isEmpty
-              ? null
-              : () {
-                  final shuffled = List<rust.SongDto>.of(songs)..shuffle();
-                  PlaybackBridge.instance.playSongs(shuffled, 0);
-                },
-          onToggleSubscribe: widget.albumId > BigInt.zero
-              ? _toggleSubscribe
-              : null,
-          subscribeLabel: tr('收藏专辑'),
-          subscribed: _subscribed,
-          subscribeBusy: _subBusy,
         ),
-        Expanded(
-          child: songs.isEmpty
-              ? EmptyView(
-                  icon: Icons.music_note_outlined,
-                  title: tr('这张专辑暂无曲目, 先去听听别的吧'),
-                )
-              : _songsArea(context, songs),
-        ),
+        if (songs.isEmpty)
+          // 空态吃掉剩余视口(hasScrollBody: false ⇒ 不满屏时正常停在中间)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: EmptyView(
+              icon: Icons.music_note_outlined,
+              title: tr('这张专辑暂无曲目, 先去听听别的吧'),
+            ),
+          )
+        else
+          _songsSliver(context, songs),
       ],
     );
   }
 
   /// 曲目表(非分页: 专辑曲目随专辑详情一次全量返回)
-  Widget _songsArea(BuildContext context, List<rust.SongDto> songs) {
-    return ListView.builder(
-      // 手势条留白(审查 P1-7.15: 全页列表要算底部 inset)
-      padding: EdgeInsets.only(
-        bottom: 12 + MediaQuery.viewPaddingOf(context).bottom,
+  Widget _songsSliver(BuildContext context, List<rust.SongDto> songs) {
+    return SliverPadding(
+      // 手势条留白(审查 P1-7.15: 全页滚动列表要算底部 inset); 整页只有这一个
+      // 滚动区, viewPadding 由 [listBottomPadding] 统一算, 不再手抄。
+      padding: EdgeInsets.only(bottom: listBottomPadding(context)),
+      sliver: SliverList.builder(
+        itemCount: songs.length,
+        itemBuilder: (context, i) {
+          final s = songs[i];
+          // 正在播放的那首在曲目表里要高亮(与歌单详情/日推同一语汇) ——
+          // 播放态由 SongRow 自己读全局 nowPlayingSongId, 页面不再各自接线。
+          return SongRow(
+            song: s,
+            layout: SongRowLayout.tile,
+            // 序号列(正在播放时换成喇叭); 专辑曲目没有封面
+            indexText: '${i + 1}',
+            subtitle: SongRowSubtitle.artist,
+            // 行尾 "..." = 统一歌曲菜单(专辑来源)
+            menuSource: SongActionSource.album,
+            // 无版权曲目灰显且点了没反应(官方同款)
+            tapOnlyWhenPlayable: true,
+            // 点播不退出专辑页(与歌单详情/日推一致): 换队列, 页面留在原地
+            onTap: () => PlaybackBridge.instance.playSongs(songs, i),
+          );
+        },
       ),
-      itemCount: songs.length,
-      itemBuilder: (context, i) {
-        final s = songs[i];
-        // 正在播放的那首在曲目表里要高亮(与歌单详情/日推同一语汇) ——
-        // 播放态由 SongRow 自己读全局 nowPlayingSongId, 页面不再各自接线。
-        return SongRow(
-          song: s,
-          layout: SongRowLayout.tile,
-          // 序号列(正在播放时换成喇叭); 专辑曲目没有封面
-          indexText: '${i + 1}',
-          subtitle: SongRowSubtitle.artist,
-          // 行尾 "..." = 统一歌曲菜单(专辑来源)
-          menuSource: SongActionSource.album,
-          // 无版权曲目灰显且点了没反应(官方同款)
-          tapOnlyWhenPlayable: true,
-          // 点播不退出专辑页(与歌单详情/日推一致): 换队列, 页面留在原地
-          onTap: () => PlaybackBridge.instance.playSongs(songs, i),
-        );
-      },
     );
   }
 }

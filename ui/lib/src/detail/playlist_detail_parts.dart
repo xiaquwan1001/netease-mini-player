@@ -135,12 +135,15 @@ class PlaylistHeaderCard extends StatelessWidget {
   }
 }
 
-/// 页面主行动区(歌单/播客详情头部卡片的下沿): 播放全部 / 随机播放 / 收藏
+/// 页面主行动区(歌单/播客/专辑详情头部卡片的下沿): 播放全部 / 随机播放 / 收藏
 /// (本人歌单再加「移出曲目」)。
 ///
-/// 用 [Wrap] 而不是 Row: 300dp + 1.625 号字下, 两个带文字的按钮就已经放不进
-/// 一行(算术见 narrow_width_audit_test 的 A11 用例), 换行比横向溢出好;
-/// 按钮顺序不变, 宽度够时仍是一行。
+/// 尺寸(2026-12-13 用户反馈「三个按钮占据两行, 应该减少宽度改为一行」):
+/// 字号 13 + 图标 18 + `VisualDensity.compact` + 左右内边距 10 + 间距 6
+/// ⇒ 360dp 上「播放全部 / 随机播放 / 收藏XX」同一行、中心 y 相同。
+/// 仍用 [Wrap] 而不是 Row: 300dp + 1.625 号字下四个带文字的按钮依旧放不进一行
+/// (算术见 narrow_width_audit_test 的 A11 用例), 换行比横向溢出好; 宽度够时
+/// 就是一行。按钮顺序不变。
 ///
 /// 语义口径:
 ///   · 播放全部 = 当前**展示**列表(`_display`:排序/筛选之后)从第一首起播, 与行点击同源;
@@ -177,33 +180,67 @@ class PlaylistActionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 四个按钮共用一套紧凑尺寸(见类注释): 只在 styleFrom 里写一遍, 免得
+    // 「移出曲目」还停在默认尺寸把行高又顶上去。
+    const compactPadding = EdgeInsets.symmetric(horizontal: 10);
+    const compactIcon = 18.0;
+    // label 字族必须留在主题里: `ButtonStyle.textStyle` 是**整份替换**
+    // (Material 里 AnimatedDefaultTextStyle 不再与 bodyMedium merge), 裸
+    // `TextStyle(fontSize: 13)` 会把 fontFamily 一起丢掉 —— arm64 Linux 引擎没有
+    // fontconfig、主题靠 theme.dart 显式挂 CJK, 那样按钮标签会整片空白。
+    final compactText = Theme.of(
+      context,
+    ).textTheme.labelLarge?.copyWith(fontSize: 13);
     return Padding(
       padding: const EdgeInsets.fromLTRB(kPagePadding, 8, kPagePadding, 0),
       child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
+        spacing: 6,
+        runSpacing: 6,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           FilledButton.tonalIcon(
             onPressed: onPlayAll,
-            icon: const Icon(Icons.play_arrow),
+            style: FilledButton.styleFrom(
+              padding: compactPadding,
+              visualDensity: VisualDensity.compact,
+              textStyle: compactText,
+            ),
+            icon: const Icon(Icons.play_arrow, size: compactIcon),
             label: Text(tr('播放全部')),
           ),
           OutlinedButton.icon(
             onPressed: onShuffle,
-            icon: const Icon(Icons.shuffle),
+            style: OutlinedButton.styleFrom(
+              padding: compactPadding,
+              visualDensity: VisualDensity.compact,
+              textStyle: compactText,
+            ),
+            icon: const Icon(Icons.shuffle, size: compactIcon),
             label: Text(tr('随机播放')),
           ),
           if (subscribeLabel != null)
             OutlinedButton.icon(
               onPressed: subscribeBusy ? null : onToggleSubscribe,
-              icon: Icon(subscribed ? Icons.favorite : Icons.favorite_border),
+              style: OutlinedButton.styleFrom(
+                padding: compactPadding,
+                visualDensity: VisualDensity.compact,
+                textStyle: compactText,
+              ),
+              icon: Icon(
+                subscribed ? Icons.favorite : Icons.favorite_border,
+                size: compactIcon,
+              ),
               label: Text(subscribed ? tr('取消收藏') : subscribeLabel!),
             ),
           if (onManage != null)
             TextButton.icon(
               onPressed: onManage,
-              icon: const Icon(Icons.remove_circle_outline),
+              style: TextButton.styleFrom(
+                padding: compactPadding,
+                visualDensity: VisualDensity.compact,
+                textStyle: compactText,
+              ),
+              icon: const Icon(Icons.remove_circle_outline, size: compactIcon),
               label: Text(managing ? tr('结束移出曲目') : tr('移出曲目')),
             ),
         ],

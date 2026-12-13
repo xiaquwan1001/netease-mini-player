@@ -2,6 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/album_preview.dart';
 import 'package:minincm/src/artist_lookup.dart';
+import 'package:minincm/src/cover_art.dart';
+import 'package:minincm/src/detail/playlist_detail_parts.dart'
+    show PlaylistActionRow;
 import 'package:minincm/src/rust/api_all.dart' as rust;
 
 import 'support/fakes.dart';
@@ -144,6 +147,94 @@ void main() {
       BigInt.from(2),
     ]);
     expect(playedIndex, 0);
+  });
+
+  testWidgets('专辑页整页滚动: 往下翻封面与动作行滚走, 滚回顶部恢复', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final many = rust.AlbumDetailDto(
+      id: BigInt.from(9),
+      name: '叶惠美',
+      coverUrl: null,
+      artist: '周杰伦',
+      description: '经典专辑',
+      songs: [for (var i = 1; i <= 13; i++) song(i, '曲目$i')],
+    );
+    await tester.pumpWidget(
+      host(() {
+        showAlbumPreview(
+          tester.element(find.text('open')),
+          albumId: BigInt.from(9),
+
+          loadAlbum: (_) async => many,
+        );
+      }),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    // 整页只有一个滚动区(封面/动作行/曲目表同属一个 CustomScrollView)
+    expect(find.byType(CustomScrollView), findsOneWidget);
+    expect(find.byType(ListView), findsNothing, reason: '曲目表不再是独立滚动的 ListView');
+
+    // 初态: 封面完整在视口内, 三个动作也在第一屏
+    final coverTop0 = tester.getTopLeft(find.byType(CoverArt)).dy;
+    expect(coverTop0, greaterThanOrEqualTo(0));
+    expect(tester.getCenter(find.text('播放全部')).dy, lessThan(800));
+
+    // 往下翻: 封面与动作行都随滚动离开视口(改前它们常驻固定高, 此断言必红)。
+    // 滚出视口的 sliver 子项不再"onstage" ⇒ 默认 finder 直接找不到; 要量坐标
+    // 必须 skipOffstage: false。
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(find.byType(CoverArt), findsNothing, reason: '下滑后封面已滚出视口');
+    expect(find.text('播放全部'), findsNothing, reason: '下滑后动作行已滚出视口');
+    expect(
+      tester.getTopLeft(find.byType(CoverArt, skipOffstage: false)).dy,
+      lessThan(0),
+      reason: '封面顶部的真实坐标在视口上方',
+    );
+    // 滚回顶部: 封面回到原位
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 600));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.byType(CoverArt)).dy,
+      moreOrLessEquals(coverTop0, epsilon: 0.5),
+      reason: '上滑滚回顶部后头部恢复',
+    );
+  });
+
+  testWidgets('主行动区: 360dp 下三个动作同一行(紧凑尺寸)', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      host(() {
+        showAlbumPreview(
+          tester.element(find.text('open')),
+          albumId: BigInt.from(9),
+
+          loadAlbum: (_) async => album(),
+        );
+      }),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    final centers = [
+      for (final label in const ['播放全部', '随机播放', '收藏专辑'])
+        tester.getCenter(find.text(label)).dy,
+    ];
+    expect(
+      centers.toSet().length,
+      1,
+      reason: '三个按钮中心 y 必须相同(改前默认尺寸在 360dp 下换行): $centers',
+    );
+    // 整块(含上下留白)高 ≤ 48: 紧凑尺寸的硬指标
+    final rowHeight = tester.getRect(find.byType(PlaylistActionRow)).height;
+    expect(rowHeight, lessThanOrEqualTo(48), reason: '动作行整块高要 ≤ 48');
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('专辑预览: albumId 为 0 时只显示封面标题(无网络请求)', (tester) async {
@@ -333,7 +424,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('超长简介展开: 头部限高不溢出, 曲目行仍可点, 收起回到 3 行', (tester) async {
+  testWidgets('超长简介展开: 整页滚动不溢出, 曲目行仍可点, 收起回到 3 行', (tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -366,7 +457,7 @@ void main() {
     final collapsedHeight = tester.getRect(find.text(huge)).height;
     expect(tester.takeException(), isNull);
 
-    // 展开: 头部限高(屏高 45%)后自己滚, 不再撑爆外层 Column
+    // 展开: 头部不再是「限高 + 自己滚」的固定高子项, 而是整页滚动区被撑长
     await tester.tap(find.text('展开'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull, reason: '展开后不得 RenderFlex overflow');
@@ -376,20 +467,8 @@ void main() {
       reason: '展开态不再截断',
     );
 
-    // 曲目行仍在树上且可点(改前展开会把曲目表挤没)
-    expect(find.text('晴天'), findsOneWidget);
-    await tester.tap(find.text('晴天'));
-    await tester.pumpAndSettle();
-    expect(played?.length, 2);
-    expect(played![1].name, '晴天');
-
-    // 「收起」按钮此刻被超长文本推到头部滚动区下方: 先把头部滚到底再点
-    final headerScroll = find.ancestor(
-      of: find.text(huge),
-      matching: find.byType(SingleChildScrollView),
-    );
-    expect(headerScroll, findsOneWidget, reason: '头部是独立滚动区');
-    await tester.drag(headerScroll, const Offset(0, -4000));
+    // 「收起」被超长文本推到视口外: 整页滚到它再点
+    await tester.scrollUntilVisible(find.text('收起'), 200);
     await tester.pumpAndSettle();
     await tester.tap(find.text('收起'));
     await tester.pumpAndSettle();
@@ -403,6 +482,15 @@ void main() {
       reason: '收起后回到 3 行高度',
     );
     expect(tester.takeException(), isNull);
+
+    // 曲目行仍在同一滚动区里且可点(改前展开会把曲目表挤没):
+    // 整页滚动后曲目被推到简介下方, 滚到它再点 —— 行为断言不变(能用新队列起播)。
+    await tester.scrollUntilVisible(find.text('晴天'), 200);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('晴天'));
+    await tester.pumpAndSettle();
+    expect(played?.length, 2);
+    expect(played![1].name, '晴天');
   });
 
   testWidgets('艺人行: multimatch 无命中时走综合搜索艺人板块兜底后打开 id', (tester) async {

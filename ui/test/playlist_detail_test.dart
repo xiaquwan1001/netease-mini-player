@@ -441,7 +441,7 @@ void main() {
     }
   });
   // ── 主行动区(审计 c-ia P1: 三个核心动作必须外露)────────────────────────────
-  testWidgets('主行动区: 播放全部 / 随机播放 / 收藏 三键都在第一屏', (tester) async {
+  testWidgets('主行动区: 播放全部 / 随机播放 / 收藏 三键同一行且在第一屏', (tester) async {
     await _pumpPage(tester, const Size(360, 800));
 
     // 假数据的歌单已收藏(subscribed: true) ⇒ 收藏键文案是「取消收藏」
@@ -453,6 +453,14 @@ void main() {
         reason: '「$label」要在第一屏(不必滚动就能点)',
       );
     }
+
+    // 2026-12-13 用户反馈「三个按钮占两行」: 紧凑尺寸后 360dp 下三键同一行,
+    // 中心 y 必须相等(改前默认尺寸在这里换行 ⇒ 本断言红)。
+    final centers = [
+      for (final label in const ['播放全部', '随机播放', '取消收藏'])
+        tester.getCenter(find.text(label)).dy,
+    ];
+    expect(centers.toSet().length, 1, reason: '三键同一行: $centers');
   });
 
   testWidgets('播放全部: 队列 = 当前展示列表, startAt = 0, 带续页闭包', (tester) async {
