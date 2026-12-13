@@ -603,6 +603,10 @@ class _HomePageState extends State<HomePage> {
   /// 走 [AppSettings.update] 而不是裸 setter: setter 只改内存不落盘, 重启就丢
   /// (这正是"切面没有记忆"的症状)。该字段与交互记录同域, 通知不会重建整棵树。
   void _onDetailFaceChanged(DetailFace face) {
+    // 选中歌词是"歌词面"的临时态: 切到封面面(点画面/播放条封面)即作废。
+    // 不清理的话屏幕上是封面图却顶着「已选 N 句」, 且多选态会让轻点切面失效
+    // (2026-12-13 用户反馈: 选歌词后不分享、再次打开详情只看到图片且点不回去)。
+    if (face == DetailFace.cover) _lyric.clearSelection();
     unawaited(AppSettings.instance.update(detailFace: face.name));
   }
 

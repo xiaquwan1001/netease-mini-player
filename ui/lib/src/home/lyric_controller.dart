@@ -9,7 +9,7 @@ import '../lyric_source.dart';
 import '../net_retry.dart' show friendlyError;
 import '../playback.dart';
 import '../rust/api_all.dart' as rust;
-import '../song_share.dart' show shareableLyricLines;
+import '../song_share.dart' show kShareMaxLyricLines, shareableLyricLines;
 import '../word_lyric_view.dart';
 import '../i18n/i18n.dart';
 
@@ -415,10 +415,16 @@ class LyricController extends ChangeNotifier {
     }
   }
 
-  /// 切 tab / 收起歌词: 只改状态 + 停 ticker, **不发通知**
+  /// 切 tab / 收起歌词: 只改状态 + 停 ticker + **清选中**, 不发通知
   /// (调用方自己的 setState 会重建; 与拆分前"setState 里置 false、之后 cancel"等价)。
+  ///
+  /// 为什么这里必须清选中(2026-12-13 用户反馈): 选中集合是"歌词面 + 多选态"的临时状态,
+  /// 收起详情页后集合还留着 ⇒ 再打开详情页顶部仍显示「已选 N 句」, 而歌词面的
+  /// 轻点切面在多选态被关掉(`tappable: !selecting`) ⇒ 用户点封面面切不回歌词面。
+  /// [toggle] 只覆盖"用按钮开关详情页"这条路, 切 tab/搜索跳转/收起都走这里。
   void collapse() {
     _showLyrics = false;
+    _selectedLyricLines.clear();
     _lyricTicker?.cancel();
     _lyricTicker = null;
   }
@@ -479,10 +485,14 @@ class LyricController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 选中行的文本(按行号排序, 最多 8 行 —— 分享卡片放不下更多)
+  /// 选中行的文本(按行号排序, 上限与分享卡片同一个常量 —— 2026-12-13 起
+  /// 卡片的 `maxLines` 也不再截断, 两边分开写会出现"选了 12 句只带出 8 句")。
   List<String> selectedTexts() {
     final indexes = _selectedLyricLines.toList()..sort();
-    return shareableLyricLines([for (final i in indexes) _textAt(i)], max: 8);
+    return shareableLyricLines(
+      [for (final i in indexes) _textAt(i)],
+      max: kShareMaxLyricLines,
+    );
   }
 
   /// 取第 [i] 行歌词的纯文本(逐字歌词把词拼回整行)
