@@ -30,8 +30,17 @@ import 'i18n/i18n.dart';
 String songShareUrl(BigInt trackId) =>
     'https://music.163.com/song?id=${trackId.toString()}';
 
+/// 分享卡片歌词行数上限(**唯一口径**).
+///
+/// 卡片高度自适应、面板已可滚动, 所以 12 句以内一律完整显示: 旧版把卡片写死在
+/// 6 行(`maxLines` 写死 6)再叠一层 `max: 6` 的截断, 用户选十几句歌词只看到几句.
+const int kShareMaxLyricLines = 12;
+
 /// 卡片标题行里的一行歌词: 去掉首尾空白, 空行丢弃
-List<String> shareableLyricLines(Iterable<String> lines, {int max = 6}) {
+List<String> shareableLyricLines(
+  Iterable<String> lines, {
+  int max = kShareMaxLyricLines,
+}) {
   final out = <String>[];
   for (final raw in lines) {
     final t = raw.trim();
@@ -100,11 +109,11 @@ Future<Uint8List?> capturePng(
 /// 排版口径(2026-12 回归 ⑥⑦; 340 卡片 / 内 padding 20 ⇒ 内容宽 300):
 /// | 元素 | 尺寸 |
 /// | --- | --- |
-/// | 封面 | 铺满内容宽的正方形 `width - 40`(340 卡片上 300), 圆角 16 |
+/// | 封面 | 铺满内容宽的正方形 `width - 40`(340 卡片上 300), 圆角 16; `showCover: false` 时整块不挂 |
 /// | 曲名 | 20 / w700, height 1.25, 最多 **4 行** |
 /// | 艺人 / 专辑 | 13 / 11, 各最多 **2 行** |
-/// | 歌词块 | 13, 最多 6 行 |
-/// | 二维码 | 56(含白边 6 ⇒ 68 见方), 右下角贴边, 与左侧小字底对齐 |
+/// | 歌词块 | 13, 最多 [kShareMaxLyricLines] 行(按实际行数给 `maxLines`, 不写死) |
+/// | 二维码 | 60 + 白边 4*2 ⇒ 68 见方, 与左侧小字列**垂直居中** |
 ///
 /// 为什么封面要铺满: 旧版是 88 缩略图 + 右侧文字列, 二维码块(84+12)反而比封面
 /// 更大更重, 视觉主体跑偏(诉求⑦)。封面独占一行后, 标题也拿到了整行宽度,
@@ -117,13 +126,23 @@ class SongShareCard extends StatelessWidget {
     required this.song,
     this.lyricLines = const [],
     this.width = 340,
+    this.accent,
+    this.showCover = true,
   });
 
   final rust.SongDto song;
 
-  /// 选中的歌词(最多 6 行, 调用方已过滤空行)
+  /// 选中的歌词(最多 [kShareMaxLyricLines] 行, 调用方已过滤空行)
   final List<String> lyricLines;
   final double width;
+
+  /// 强调色(歌词块左边框 + 品牌字). null ⇒ 跟主题走
+  /// (`Theme.of(context).colorScheme.primary`), 不再硬编码品牌红.
+  final Color? accent;
+
+  /// 是否画封面. false = 纯文字卡片(封面与其下方间距都不挂), 面板里的
+  /// 「纯文字卡片」开关就是切这一位.
+  final bool showCover;
 
   /// 卡片内 padding 与内容宽: 封面边长直接由它推出, 改动同步在 [build] 的
   /// `EdgeInsets.all` 上(两者共用 [_padding] 这个常量, 不会各改各的)。
@@ -136,15 +155,20 @@ class SongShareCard extends StatelessWidget {
   static const int _subtitleMaxLines = 2;
 
   /// 二维码边长(逻辑像素, 不含 ShareQrCode 自带的白边)。
-  /// 48 以下在 340 卡片里会糊掉模块, 64 以上又开始抢封面; 56 是两边都不亏的档。
-  static const double _qrSize = 56;
+  /// 48 以下在 340 卡片里会糊掉模块, 64 以上又开始抢封面; 60 是两边都不亏的档。
+  static const double _qrSize = 60;
+
+  /// 二维码白边(扫码静区). 旧版 6 在 60 的码块上像相框, 收到 4 仍满足
+  /// 静区下限(白边/码块 ≥ 4/60), 小尺寸下也扫得出。
+  static const double _qrPadding = 4;
 
   @override
   Widget build(BuildContext context) {
     const bg = Color(0xFF15171C);
     const fg = Color(0xFFF3F4F6);
     const muted = Color(0xFF9AA0AC);
-    const accent = Color(0xFFEC4141);
+    // 卡片底色/文字色是固定深色卡(不是主题 surface); 只有强调色跟主题
+    final accentColor = accent ?? Theme.of(context).colorScheme.primary;
     // 封面 = 铺满内容宽的正方形(cover_art 只接受显式边长, 所以在这里算)
     final coverSize = width - _padding * 2;
     return Container(
@@ -158,8 +182,10 @@ class SongShareCard extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          CoverArt(url: song.coverUrl, size: coverSize, radius: 16),
-          const SizedBox(height: 16),
+          if (showCover) ...[
+            CoverArt(url: song.coverUrl, size: coverSize, radius: 16),
+            const SizedBox(height: 16),
+          ],
           Text(
             song.name,
             maxLines: _titleMaxLines,
@@ -198,19 +224,23 @@ class SongShareCard extends StatelessWidget {
               decoration: BoxDecoration(
                 color: const Color(0xFF1E2129),
                 borderRadius: BorderRadius.circular(12),
-                border: const Border(left: BorderSide(color: accent, width: 3)),
+                border: Border(
+                  left: BorderSide(color: accentColor, width: 3),
+                ),
               ),
               child: Text(
                 lyricLines.join('\n'),
-                maxLines: 6,
+                // 行数上限 = 实际给的句数(调用方已按 kShareMaxLyricLines 收口),
+                // 不写死数字: 否则卡片上永远只画得出前几行
+                maxLines: lyricLines.length,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: fg, fontSize: 13, height: 1.6),
               ),
             ),
           ],
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
                 child: Column(
@@ -234,7 +264,7 @@ class SongShareCard extends StatelessWidget {
                     Text(
                       tr('轻音 MiniNCM'),
                       style: TextStyle(
-                        color: accent.withValues(alpha: 0.85),
+                        color: accentColor.withValues(alpha: 0.85),
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
                       ),
@@ -242,11 +272,14 @@ class SongShareCard extends StatelessWidget {
                   ],
                 ),
               ),
-              // 二维码缩到 56(含白边 6 ⇒ 68 见方): 旧版 84 让「扫码听」块
-              // 占掉半张卡片宽度, 右下还留一大片空白(诉求⑦)。
-              // 尺寸只在这一个常量里维护。
+              // 二维码 60 + 白边 4*2 = 68 见方: 旧版 84 让「扫码听」块占掉半张卡片
+              // 宽度, 右下还留一大片空白(诉求⑦)。尺寸/白边只在这两个常量里维护。
               const SizedBox(width: 12),
-              ShareQrCode(data: songShareUrl(song.id), size: _qrSize),
+              ShareQrCode(
+                data: songShareUrl(song.id),
+                size: _qrSize,
+                padding: _qrPadding,
+              ),
             ],
           ),
         ],
@@ -284,6 +317,15 @@ class _SongShareSheetState extends State<_SongShareSheet> {
   final GlobalKey _boundary = GlobalKey();
   bool _busy = false;
 
+  /// 「纯文字卡片」: 开 = 卡片不画封面. 只在本面板生命周期内有效(不持久化).
+  bool _textOnly = false;
+
+  /// 三个动作按钮统一的紧凑尺寸(360dp 宽下三等分不换行).
+  static const EdgeInsets _actionPadding = EdgeInsets.symmetric(
+    horizontal: 8,
+    vertical: 10,
+  );
+
   String get _filename {
     String safe(String s) => s.replaceAll(RegExp(r'[/\:*?"<>|]'), '_').trim();
     final base = '${safe(widget.song.artist)} - ${safe(widget.song.name)}';
@@ -314,6 +356,13 @@ class _SongShareSheetState extends State<_SongShareSheet> {
 
   @override
   Widget build(BuildContext context) {
+    // label 字族必须留在主题里: `ButtonStyle.textStyle` 是整份替换(不与
+    // bodyMedium merge), 裸 `TextStyle(fontSize: 13)` 会连 fontFamily 一起丢掉 ——
+    // arm64 Linux 引擎没有 fontconfig、主题靠 theme.dart 显式挂 CJK, 那样按钮
+    // 与开关标题的中文会整片空白。
+    final actionTextStyle = Theme.of(
+      context,
+    ).textTheme.labelLarge?.copyWith(fontSize: 13);
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -336,6 +385,7 @@ class _SongShareSheetState extends State<_SongShareSheet> {
                           song: widget.song,
                           lyricLines: widget.lyricLines,
                           width: width,
+                          showCover: !_textOnly,
                         ),
                       ),
                     );
@@ -343,11 +393,29 @@ class _SongShareSheetState extends State<_SongShareSheet> {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
+            // 封面是分享图里最占高的一块; 不要封面时能多留出整屏预览空间
+            SwitchListTile(
+              value: _textOnly,
+              onChanged: (v) => setState(() => _textOnly = v),
+              dense: true,
+              visualDensity: VisualDensity.compact,
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.text_fields, size: 18),
+              title: Text(tr('纯文字卡片'), style: actionTextStyle),
+            ),
+            const SizedBox(height: 8),
+            // 分享 / 保存 / 复制链接 同一行三等分(旧版复制链接单独占一行,
+            // 固定把预览图挤小了): 统一紧凑尺寸, 整块高 ≤ 56dp.
             Row(
               children: [
                 Expanded(
                   child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      padding: _actionPadding,
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 18,
+                      textStyle: actionTextStyle,
+                    ),
                     onPressed: _busy
                         ? null
                         : () => _run(() async {
@@ -364,9 +432,15 @@ class _SongShareSheetState extends State<_SongShareSheet> {
                     label: Text(tr('分享')),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Expanded(
                   child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: _actionPadding,
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 18,
+                      textStyle: actionTextStyle,
+                    ),
                     onPressed: _busy
                         ? null
                         : () => _run(() async {
@@ -382,18 +456,26 @@ class _SongShareSheetState extends State<_SongShareSheet> {
                     label: Text(tr('保存')),
                   ),
                 ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: _actionPadding,
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 18,
+                      textStyle: actionTextStyle,
+                    ),
+                    onPressed: () {
+                      Clipboard.setData(
+                        ClipboardData(text: songShareUrl(widget.song.id)),
+                      );
+                      showToast(context, tr('已复制分享链接'));
+                    },
+                    icon: const Icon(Icons.link),
+                    label: Text(tr('复制链接')),
+                  ),
+                ),
               ],
-            ),
-            const SizedBox(height: 6),
-            TextButton.icon(
-              onPressed: () {
-                Clipboard.setData(
-                  ClipboardData(text: songShareUrl(widget.song.id)),
-                );
-                showToast(context, tr('已复制分享链接'));
-              },
-              icon: const Icon(Icons.link, size: 18),
-              label: Text(tr('复制链接')),
             ),
           ],
         ),

@@ -60,7 +60,6 @@ String sharePngFilename(String base) {
 const Color _cardBg = Color(0xFF15171C);
 const Color _cardFg = Color(0xFFF3F4F6);
 const Color _cardMuted = Color(0xFF9AA0AC);
-const Color _cardAccent = Color(0xFFEC4141);
 
 /// 卡片右下角的品牌水印文本(测试与截图共用同一份文案)
 /// 分享图水印。**getter 而不是 final**：切语言后同一棵新树要读新文案
@@ -92,6 +91,8 @@ class FeedShareCard extends StatelessWidget {
     final title = event.title.trim();
     final song = event.song;
     final cover = (event.images.isNotEmpty ? event.images.first : null);
+    // 强调色跟主题走(卡片底色/文字色仍是固定深色卡的口径)
+    final accent = Theme.of(context).colorScheme.primary;
     return Container(
       width: width,
       padding: const EdgeInsets.all(20),
@@ -254,7 +255,7 @@ class FeedShareCard extends StatelessWidget {
               child: Text(
                 kShareWatermarkText,
                 style: TextStyle(
-                  color: _cardAccent.withValues(alpha: 0.85),
+                  color: accent.withValues(alpha: 0.85),
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
                 ),
@@ -294,6 +295,8 @@ class CommentShareCard extends StatelessWidget {
     final kind = sourceKindLabel.trim().isEmpty
         ? tr('动态')
         : tr(sourceKindLabel.trim());
+    // 强调色跟主题走(同上: 卡片底色/文字色不动)
+    final accent = Theme.of(context).colorScheme.primary;
     return Container(
       width: width,
       padding: const EdgeInsets.all(20),
@@ -337,7 +340,7 @@ class CommentShareCard extends StatelessWidget {
               Icon(
                 comment.liked ? Icons.favorite : Icons.favorite_border,
                 size: 13,
-                color: comment.liked ? _cardAccent : _cardMuted,
+                color: comment.liked ? accent : _cardMuted,
               ),
               const SizedBox(width: 4),
               Text(
@@ -367,8 +370,8 @@ class CommentShareCard extends StatelessWidget {
               decoration: BoxDecoration(
                 color: const Color(0xFF1E2129),
                 borderRadius: BorderRadius.circular(10),
-                border: const Border(
-                  left: BorderSide(color: _cardAccent, width: 3),
+                border: Border(
+                  left: BorderSide(color: accent, width: 3),
                 ),
               ),
               child: Text(
@@ -386,7 +389,7 @@ class CommentShareCard extends StatelessWidget {
               child: Text(
                 kShareWatermarkText,
                 style: TextStyle(
-                  color: _cardAccent.withValues(alpha: 0.85),
+                  color: accent.withValues(alpha: 0.85),
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
                 ),

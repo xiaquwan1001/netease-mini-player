@@ -5,6 +5,7 @@ import 'package:minincm/src/comment_thread.dart';
 import 'package:minincm/src/feed_share.dart';
 import 'package:minincm/src/feed_view.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
+import 'package:minincm/src/theme.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 /// 动态/评论分享面板回归: 预览卡片、水印开关、长按转发、评论长按分享.
@@ -69,6 +70,25 @@ class _ForwardHooks {
 }
 
 Widget host(Widget child) => MaterialApp(home: Scaffold(body: child));
+
+/// 带主题(樱粉)的宿主: 强调色跟主题的用例靠它把 `colorScheme.primary` 变成非红色
+Widget themedHost(ThemeData theme, Widget child) => MaterialApp(
+  theme: theme,
+  home: Scaffold(body: SingleChildScrollView(child: child)),
+);
+
+/// 卡片里带头 `Border.left` 的装饰(出处块左边框)的边框颜色。
+Color? cardAccentBorder(WidgetTester tester) {
+  final borders = tester
+      .widgetList<Container>(find.byType(Container))
+      .map((c) => c.decoration)
+      .whereType<BoxDecoration>()
+      .map((d) => d.border)
+      .whereType<Border>()
+      .where((b) => b.left.style != BorderStyle.none)
+      .toList();
+  return borders.isEmpty ? null : borders.first.left.color;
+}
 
 /// 记录 Clipboard.setData 的文本(平台通道走 mock, 不碰真 IO)
 String? trackClipboard(WidgetTester tester) {
@@ -385,6 +405,54 @@ void main() {
         sourceKindLabel: '歌曲',
       ),
       '用户甲：真好听\n—— 来自歌曲《夜空中最亮的星》',
+    );
+  });
+
+  testWidgets('动态卡片强调色跟主题: 水印取 colorScheme.primary', (tester) async {
+    final theme = buildLightTheme(accent: AccentPalette.pink);
+    final primary = theme.colorScheme.primary;
+    // 前提: 樱粉的 primary 不是旧硬编码品牌红, 否则看不出差别
+    expect(primary, isNot(const Color(0xFFEC4141)));
+    await tester.pumpWidget(
+      themedHost(theme, FeedShareCard(event: event(), watermark: true)),
+    );
+    final watermark = tester.widget<Text>(find.text(kShareWatermarkText));
+    expect(watermark.style?.color, primary.withValues(alpha: 0.85));
+  });
+
+  testWidgets('评论卡片强调色跟主题: 出处块左边框 / 已赞图标', (tester) async {
+    final theme = buildLightTheme(accent: AccentPalette.pink);
+    final primary = theme.colorScheme.primary;
+    final liked = rust.Comment(
+      id: BigInt.from(7),
+      userId: BigInt.from(100),
+      userName: '用户甲',
+      avatarUrl: null,
+      content: '这条动态真好听',
+      timeMs: BigInt.from(1700000000000),
+      likedCount: BigInt.from(23),
+      liked: true,
+      replyCount: BigInt.from(4),
+      ipLocation: '',
+      hot: false,
+      parentId: BigInt.zero,
+    );
+    await tester.pumpWidget(
+      themedHost(
+        theme,
+        CommentShareCard(
+          comment: liked,
+          sourceTitle: '夜空中最亮的星',
+          sourceKindLabel: '歌曲',
+          watermark: true,
+        ),
+      ),
+    );
+    expect(cardAccentBorder(tester), primary);
+    expect(tester.widget<Icon>(find.byIcon(Icons.favorite)).color, primary);
+    expect(
+      tester.widget<Text>(find.text(kShareWatermarkText)).style?.color,
+      primary.withValues(alpha: 0.85),
     );
   });
 }

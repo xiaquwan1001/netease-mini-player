@@ -982,6 +982,7 @@ const Map<String, String> kEnStrings = <String, String>{
   '系统按你的听歌口味推荐': 'Recommended by the system based on your listening taste',
   '累计 {0} 天 · 连续 {1} 天 · 本周 {2} 天':
       '{0} days total · {1} days streak · {2} this week',
+  '纯文字卡片': 'Text-only card',
   '纯黑 (OLED)': 'Pure black (OLED)',
   '结束移出曲目': 'Done removing tracks',
   '给 yrc 与 AMLL 打分择优, yrc 质量高时不联网比较': 'Scores yrc and AMLL and keeps the better one; skips the online comparison when yrc quality is good',
