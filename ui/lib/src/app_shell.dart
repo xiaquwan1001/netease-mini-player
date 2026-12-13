@@ -13,6 +13,7 @@ import 'layout.dart'
         kBottomNavLabelPadding,
         kRailWidth;
 import 'lifecycle_guard.dart' show runPostFrameIfAlive;
+import 'nav_autohide.dart' show NavAutoHide;
 import 'now_playing.dart' show nowPlayingSongId;
 import 'player_bar.dart';
 import 'popup_routes.dart' show dismissPopupRoute;
@@ -390,8 +391,18 @@ class _PlayerBarChrome extends StatelessWidget {
                   child: limited,
                 );
               }
-              final content = Expanded(child: limited);
-              final column = Column(children: [content, ?bar, ?nav]);
+              // 底部导航随滚动收起/唤回(2026-12-13 用户反馈 4): 内容下滑 >=24dp
+              // 收起 nav、上滑 >=24dp 唤回, 近顶强制显示, 换 tab(投递实例变)复位。
+              // 收起吃掉的只是 nav 那一条(kBottomNavHeight + 手势呼吸), 播放条不参与;
+              // nav == null(手机二级页让位 / 键盘 / 宽档 Rail)时与旧 Column 逐像素一致。
+              final column = NavAutoHide(
+                content: limited,
+                bar: bar,
+                nav: nav,
+                // 首页按 (tab, 是否被全屏页压住, 档位, 平台) 缓存底栏实例 ⇒ 只有
+                // 真换 tab 才换实例, 不会因为一次普通重建把收起态顶掉。
+                resetKey: navBar,
+              );
               if (rail == null || keyboardUp) return column;
               // 宽档: 左侧导航栏占满整列高度(含播放条那一行), 内容/播放条在右侧列。
               // Row 必须 stretch: NavigationRail 内部有 Flexible, 松高度会报
