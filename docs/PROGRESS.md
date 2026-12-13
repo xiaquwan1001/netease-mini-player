@@ -1,6 +1,6 @@
 > **设备口径（2026-12-09 起）**：安卓模拟器已全部退役（AVD/system-images/emulator 包已删，`~/bin/avd` 只打退役提示 exit 3）。本文中 `emulator-5554/5556`、`a34/a35/median-ui/pihub-a35` 均为**历史记录**，不可再复现；现行唯一测试设备 = 真机 P40 Pro `MDX5T20730009849`（Android 12 / SDK 31），跨项目先用 `dev-lease`。高版本安卓用例登记在 `android-test-ledger`。
 
-> **2026-12-13 用户反馈五条（未发版，工作树已合入 4+1 个 lane）**：
+> **2026-12-13 用户反馈五条（已发 v0.50.1，tag `53d71c3`）**：
 > ① **分享图不跟主题色 + 二维码留白大 + 歌词只显示几行 + 没有纯文字开关** —— `song_share.dart` 的强调色原本硬编码
 > `0xFFEC4141`（`feed_share.dart` 同款）⇒ 改为 `Theme.colorScheme.primary`（卡片深色底不变）；二维码 `56+白边6` → `60+白边4`
 > 且与左侧小字列垂直居中；歌词上限统一常量 `kShareMaxLyricLines = 12`，卡片 `maxLines` 不再写死 6
@@ -20,6 +20,20 @@
 > 按钮 `textStyle` 裸 `TextStyle` 丢主题字族 ⇒ arm64 Linux 标签空白；底栏收起后系统 inset 无人承担）。
 > 全量 `flutter test --exclude-tags network` = **2039 passed**；`dart analyze` 0 issue。
 > 真机清单 `.pi/plans/feedback-20261213/TEST-CHECKLIST.md`（A 分享图 / B 专辑页 / C 歌词选中 / D 底栏收起）。
+>
+> **发版经过（两次才绿）**：`v0.50.0`（`1ed908d`，`0.50.0+132`）的 main CI `49092372938` 与 Release `49092373028`
+> **双红在同一道 `dart format` 门**（本批 11 个文件没按 tall style 重排；Rust tests / Android JVM / analyze / tokens / 单测全绿）。
+> 按纪律 tag 保留不重打 ⇒ 只对这 11 个文件跑 `dart format`（**不是全仓**：`--set-exit-if-changed lib test` 现在 0 changed），
+> 并把 reviewer 遗留的第 2 批做完，发 **`v0.50.1`（`53d71c3`，`0.50.1+133`）**：
+> 专辑页宽屏（≥900dp）双列（`twoColumnFor` + `kTwoColumnListWidth/Gap`，与歌单/播客同构）、
+> 极窄屏/大字号主行动区短文案保一行（`<340dp` 或 `textScaler.scale(13)>16`；padded 命中区 40dp，48dp 记残留）、
+> `clearsLyricSelection(face)` 纯函数 + 单测。golden 只重出 `playlist_detail_300x640_s125.png`。
+> **结果**：main CI `49104459485` success、Release `49104459514` success，9 项资产
+> （APK arm64 33.30MB / linux-x64 18.73MB / linux-arm64 18.07MB / AppImage 17.88MB / windows.zip 21.11MB /
+> windows setup 16.37MB / deb amd64 13.76MB / deb arm64 12.59MB / SHA256SUMS）。
+> 全量 `flutter test --exclude-tags network` = **2045 passed**（`account_actions_test` 的日推缓存隔离用例在并发全量里偶发红、
+> 单独跑 19 条全绿，判为既有跨文件污染，已登记待查）。
+> **别再踩**：本批两次「后台完成通知丢」都是因为收工前 `auto_switch off` —— 等异步件期间必须保持 on（另加 auto_timer 兜底）。
 
 > **2026-12-12 用户反馈三条 → 已发 v0.49.5（tag `878ef2b`）**：
 > ① **艺人页「共 N 首/搜索」与第一行之间的莫名空白**（回归）—— NestedScrollView 的 pinned SliverAppBar 已吃过一次状态栏高度，
