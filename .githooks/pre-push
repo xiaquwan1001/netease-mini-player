@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# pre-push 门: 只跑「改一行就可能红、但本机极易忘」的两道 Dart 门。
+#
+# 为什么有它(2026-12-13): v0.48.1 / v0.50.0 两次 CI 红在 `format check (dart format, 只读不写)`,
+# 门本身一直存在、也一直在 `tools/ci.sh` 里, 问题只是"推送前没人跑它"。
+# 门存在 ≠ 会被调用 ⇒ 把两道最便宜的静态门接到触发点上(推送路径), 而不是靠记。
+#
+# 启用(每份克隆一次):  git config core.hooksPath .githooks
+# 临时跳过:            SKIP_PRE_PUSH=1 git push ...
+# 口径: 与 CI 完全同源 —— 只转发 `tools/ci-gates.sh dart-format|dart-analyze`, 不在这里手抄命令。
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+
+if [ "${SKIP_PRE_PUSH:-0}" = "1" ]; then
+  echo "pre-push: SKIP_PRE_PUSH=1 ⇒ 跳过 Dart 门(CI 仍会跑, 别常态化)"
+  exit 0
+fi
+
+# 工具链没装好就诚实 SKIP(不阻塞推送), 但不许假装跑过
+if ! source tools/env.sh >/dev/null 2>&1 || ! command -v dart >/dev/null; then
+  echo "pre-push: SKIP dart 不在 PATH(先 source tools/env.sh) —— 这两道门 CI 会再跑"
+  exit 0
+fi
+
+rc=0
+for gate in dart-format dart-analyze; do
+  echo "== pre-push: $gate"
+  if ! bash tools/ci-gates.sh "$gate"; then
+    rc=1
+  fi
+done
+
+if [ "$rc" -ne 0 ]; then
+  cat <<'EOF'
+
+pre-push 拦下: 上面至少一道 Dart 门红了。
+  · dart-format: 用 `dart format lib test`(只改你自己的越界文件, 不要整仓重排)后重提;
+  · dart-analyze: 按提示修, 别用 `flutter analyze`(本机会偶发 SIGSEGV)。
+确认要硬推: SKIP_PRE_PUSH=1 git push ...  (CI 会红, 别常态化)
+EOF
+fi
+exit "$rc"

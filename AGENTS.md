@@ -38,6 +38,7 @@
 
 - 改 Rust API 固定三步：`flutter_rust_bridge_codegen generate --rust-input crate::api --rust-root core/crates/ncm-ffi --dart-output ui/lib/src/rust` → `cargo build -p ncm_ffi` → `flutter test`；漏第二步报 `Content hash on Dart side ... different from Rust side`。codegen 需 rustfmt。
 - 静态检查门固定 `cd ui && dart analyze`（`flutter analyze` 本机会偶发 SIGSEGV，别重试或重装 Flutter）；Rust 侧 `cargo clippy --workspace --all-targets` 必须 0 warning（2026-11-13 清零，别再引入）。`dart format` 用 Dart 3.13 tall style 会重排全仓（~10k 行 diff），**不要顺手跑**；要统一格式就单独立一次提交并同时加 CI 门。
+  **推送前 hook**（2026-12-13，起因 = v0.48.1/v0.50.0 两次红在 `format check`）：`.githooks/pre-push` 自动跑 `dart-format` + `dart-analyze`（	≈6s，与 CI 同源转发 `tools/ci-gates.sh`）；每份克隆启用一次 `git config core.hooksPath .githooks`，临时绕过用 `SKIP_PRE_PUSH=1 git push`。
 - **发布纪律（2026-11-15 用户口径；双远端/CI 归属 = 全局 `rules/publish-ci.md`，本仓不复述）**：本仓增量 = **CI 与 Release 必须同时做**（不许只跑 CI 而不发 release）+ 版本号分级：**≤5 个 bug 反馈只加最小号**（patch +1，如 0.12.2→0.12.3）；**≤15 个反馈、或含架构改动加 0.1**（minor，如 0.12.x→0.13.0）；**1.0 只在用户明确认可「可以真实发布」时才提**。流程：`tools/bump-version.sh` → 提交 `chore(release): vX.Y.Z` → `git-dual-push`（分支 + tag）→ **GitHub CI + Release 绿就发完**（USTC 只作镜像，不等/不贴其 pipeline 号）。
 - **界面文案走 `tr()`**：新增/改写用户可见文案一律 `tr('中文原文')`（带插值用 `trArgs('… {0}', [...])`），
   并补 `ui/lib/src/i18n/strings_en.dart` 的英文条目 —— `ui/test/i18n_coverage_test.dart` 会红（漏翻 / 死键 / 残留中文）。
