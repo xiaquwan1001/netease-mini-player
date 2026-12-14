@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pre-push 门: 只跑「改一行就可能红、但本机极易忘」的两道 Dart 门。
+# pre-push 门: 只跑「改一行就可能红、但本机极易忘」的三道便宜门(Dart 两道 + 最优线)。
 #
 # 为什么有它(2026-12-13): v0.48.1 / v0.50.0 两次 CI 红在 `format check (dart format, 只读不写)`,
 # 门本身一直存在、也一直在 `tools/ci.sh` 里, 问题只是"推送前没人跑它"。
@@ -23,7 +23,7 @@ if ! source tools/env.sh >/dev/null 2>&1 || ! command -v dart >/dev/null; then
 fi
 
 rc=0
-for gate in dart-format dart-analyze; do
+for gate in dart-format dart-analyze golden-line; do
   echo "== pre-push: $gate"
   if ! bash tools/ci-gates.sh "$gate"; then
     rc=1

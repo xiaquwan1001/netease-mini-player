@@ -57,6 +57,10 @@ jobs:
         run: bash tools/ci-gates.sh dart-analyze
       - name: format check (dart format, 只读不写)
         run: bash tools/ci-gates.sh dart-format
+      # 最优线(2026-12-13): 接线完整性(门禁必须有调用方 / FFI 出口必须有 UI 入口) + 回归棘轮
+      # (用例数 / 视觉基线 / 覆盖率只许涨, 例外只许跌)。只读 grep 级, ≈2s。
+      - name: golden line (wiring + ratchet)
+        run: bash tools/ci-gates.sh golden-line
       - name: write-guard (测试不得直连写接口, CI 不触网)
         run: bash tools/ci-gates.sh write-guard
       # token 门(间距/圆角/字号白名单)与 write-guard 以前只在本地 tools/ci.sh 里,

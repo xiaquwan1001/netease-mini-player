@@ -24,21 +24,20 @@
 #   tools/ci-gates.sh sheet-entry          # tools/check-sheet-entry.sh(浮层只许经 app_sheet.dart 入口)
 #   tools/ci-gates.sh global-slots         # tools/check-global-slots.sh(全局槽位只许声明方/home_wiring 写)
 #   tools/ci-gates.sh docs                 # tools/check-docs.sh(docs/** 与根 *.md 的相对链接死链 + docs 根索引覆盖)
+#   tools/ci-gates.sh golden-line          # tools/golden-line.py check(最优线: 接线完整性 + 回归棘轮; 只读≈2s)
 #   tools/ci-gates.sh flutter-test         # flutter test --exclude-tags network(**含 golden**)
 #   tools/ci-gates.sh android-unit         # :app:testDebugUnitTest(Android JVM 单测, 不用设备/NDK)
 #   tools/ci-gates.sh android-instrumented # 设备级 androidTest(自动只挑 emulator-*; 没设备就 SKIP 退 0)。
 #                                          # 模拟器已退役(2026-12-09) ⇒ 在真机上跑用 DEV=<serial> 显式指定:
 #                                          #   DEV=MDX5T20730009849 bash tools/ci-gates.sh android-instrumented
-#   tools/ci-gates.sh android-test-emu     # 【可选】同上但钉**本项目真机** `MDX5T20730009849`(P40 Pro);
-#                                          # 不在线就 SKIP 退 0(名带 emu 是历史, 模拟器 2026-12-09 已退役)
 #   tools/ci-gates.sh android-lint         # :app:lintDebug(AGP 自带 lint; 已 0 error, 在 verify 里)
 #   tools/ci-gates.sh desktop-smoke        # 桌面无头冒烟(headless sway = vscreen profile `ncm-ui` + dbus;
 #                                          # 没 bundle / 缺 vscreen 或工具就 SKIP 退 0)
 #                                          # 含**交互级断言**(X11 注入焦点/按键/点击/改尺寸后断言存活+窗口属性不变,
 #                                          # 见 tools/smoke-desktop-headless 头注释), 本机约 **60s**
 #                                          # (vs 只有启动/单实例/信号时的 45s; 交互段 +15s)
-#   tools/ci-gates.sh verify               # 全部离线门(rust-lint/rust-test + dart 四道 + 六道 checker
-#                                          # + flutter-test + android-unit + android-lint);
+#   tools/ci-gates.sh verify               # 全部离线门(rust-lint/rust-test + dart 四道(含 golden-line)
+#                                          # + 六道 checker + flutter-test + android-unit + android-lint);
 #                                          # 带 NCM_INSTRUMENTED=1 时额外跑 android-instrumented(DEV 指定设备才真跑)
 #
 # 口径约定(改之前先读 .pi/memory/notes-build.md):
@@ -116,6 +115,15 @@ cmd_rust_test() {
 
 cmd_dart_format() {
   ( cd ui && run dart format --output=none --set-exit-if-changed lib test )
+}
+
+# 最优线(golden line): 不新增质量判据, 只把已有的质量资产数一遍并对基线判红/绿 ——
+# ① 接线完整性: 门禁子命令必须有真调用方; FFI 导出要么有 UI 调用点、要么白名单带理由
+# ② 回归棘轮: 用例数/视觉基线/覆盖率只许涨, 例外只许跌
+# 为什么它是门而不是脚本(365b067 的教训): 脚本躺着没人调 = 不存在; 这里接进 verify/CI/pre-push。
+cmd_golden_line() {
+  echo "+ python3 tools/golden-line.py check"
+  python3 "$ROOT/tools/golden-line.py" check
 }
 
 cmd_dart_analyze() {
@@ -254,23 +262,6 @@ cmd_android_instrumented() {
   run env DEV="$dev" bash tools/devui/androidtest "$@"
 }
 
-# 旧口径钉死 emulator-5554(a34)。模拟器 2026-12-09 全部删除 ⇒ 现在改为钉**本项目真机**
-# `MDX5T20730009849`(P40 Pro), 名字保留以免改调用方; 设备不在线就 SKIP 退 0。
-# 不进 verify(一轮 ~30s 构建 + ~16s 用例), 必须显式调用。
-cmd_android_test_emu() {
-  local dev=${DEV:-MDX5T20730009849}
-  command -v adb >/dev/null || {
-    echo "SKIP android-test-emu: PATH 里没有 adb(先 source tools/env.sh)"
-    return 0
-  }
-  if ! adb devices | tr -d '\r' | awk -v d="$dev" '$1 == d && $2 == "device" {found=1} END {exit !found}'; then
-    echo "SKIP android-test-emu: $dev 不在线(真机 P40 Pro 插 USB; 模拟器已于 2026-12-09 退役)"
-    return 0
-  fi
-  cmd_android_prepare
-  run env DEV="$dev" bash tools/devui/androidtest "$@"
-}
-
 cmd_desktop_smoke() {
   echo "+ bash tools/smoke-desktop-headless(含交互级断言, 本机 ≈60s)"
   local rc=0
@@ -303,6 +294,7 @@ cmd_verify() {
   cmd_rust_test
   cmd_dart_format
   cmd_dart_analyze
+  cmd_golden_line
   cmd_write_guard
   cmd_lock_poison
   cmd_tokens
@@ -334,6 +326,7 @@ case "$sub" in
   rust-test)     cmd_rust_test ;;
   dart-format)   cmd_dart_format ;;
   dart-analyze)  cmd_dart_analyze ;;
+  golden-line)   cmd_golden_line ;;
   write-guard)   cmd_write_guard ;;
   lock-poison)   cmd_lock_poison ;;
   tokens)        cmd_tokens ;;
@@ -346,7 +339,6 @@ case "$sub" in
   flutter-test)  cmd_flutter_test "$@" ;;
   android-unit)  cmd_android_unit ;;
   android-instrumented) cmd_android_instrumented "$@" ;;
-  android-test-emu) cmd_android_test_emu "$@" ;;
   desktop-smoke) cmd_desktop_smoke ;;
   android-lint)  cmd_android_lint ;;
   verify)        cmd_verify ;;

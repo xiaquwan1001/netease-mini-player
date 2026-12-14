@@ -1,0 +1,110 @@
+{
+  "schema": 1,
+  "ref": "04322da",
+  "date": "2026-12-13",
+  "note": "2026-12-13 首次建线: 取 v0.50.1 后实测。精简掉 android-test-emu(与 android-instrumented 逐字重复且零调用方); 3 个死 FFI 出口登记为待删(见 .pi/plans/golden-line-20261213/PLAN.md)。ffi_exports 只报不棘轮, 方向性判据是 ffi_dead(max)。",
+  "metrics": {
+    "tests.rust_attrs": {
+      "value": 666,
+      "kind": "min",
+      "desc": "Rust #[test] 注解数(含同时属性写法)"
+    },
+    "tests.dart_cases": {
+      "value": 1943,
+      "kind": "min",
+      "desc": "Dart test(/testWidgets( 用例数"
+    },
+    "tests.kotlin_attrs": {
+      "value": 35,
+      "kind": "min",
+      "desc": "Kotlin @Test 数(JVM 单测)"
+    },
+    "tests.golden_pngs": {
+      "value": 21,
+      "kind": "min",
+      "desc": "视觉基线 golden png 张数"
+    },
+    "wiring.ffi_exports": {
+      "value": 189,
+      "kind": "info",
+      "desc": "FFI 导出函数数(api-coverage.sh 口径; 只报不棘轮)"
+    },
+    "wiring.ffi_dead": {
+      "value": 9,
+      "kind": "max",
+      "desc": "无 UI 入口的 FFI 导出数(只许收敛; 明细与理由在白名单)"
+    },
+    "wiring.service_used": {
+      "value": 136,
+      "kind": "min",
+      "desc": "已接入 vendor endpoint 数"
+    },
+    "docs.root_unindexed": {
+      "value": 0,
+      "kind": "max",
+      "desc": "docs 根未进索引的篇数"
+    },
+    "hygiene.token_ok": {
+      "value": 19,
+      "kind": "max",
+      "desc": "// token-ok 例外条数(设计口径越界)"
+    },
+    "hygiene.docs_allowlist": {
+      "value": 0,
+      "kind": "max",
+      "desc": "文档门白名单条数"
+    }
+  },
+  "gates": {
+    "manual_ok": {
+      "verify": "人工总闸: CI 只调具体子命令(这是有意的), 收尾/发版前由人跑它"
+    },
+    "subcommands": [
+      "version",
+      "check-version",
+      "rust-lint",
+      "rust-test",
+      "dart-format",
+      "dart-analyze",
+      "golden-line",
+      "write-guard",
+      "lock-poison",
+      "tokens",
+      "icons",
+      "icons-pixels",
+      "row-padding",
+      "sheet-entry",
+      "global-slots",
+      "flutter-test",
+      "android-unit",
+      "android-instrumented",
+      "desktop-smoke",
+      "android-lint",
+      "verify"
+    ]
+  },
+  "wiring": {
+    "ffi_no_ui_entry_allow": {
+      "cache_stats": "宿主/排障口: 缓存页开关与诊断用, UI 走 cacheStats 的不同入口(有意保留)",
+      "cloud_song_url": "宿主口: 网盘取链由 CLI/插件用, 产品 UI 不暴露",
+      "consent_plaintext_storage": "宿主口: 明文凭据开关只在设置页的确认流里以文案出现",
+      "eq_profile_normalize": "宿主口: EQ 归一化给插件/CLI 校验, UI 用 normalizeEqProfile 之外的同值入口",
+      "player_tuning": "宿主口: 播放器调参由 CLI 与实验性设置用",
+      "comments_sorted": "待删: 已被 comments_page 的 sort 参数取代, UI 零调用",
+      "local_recent_songs": "保留: 宿主口(离线/未登录可直读本地库), UI 已收敛到 recent_songs 单一入口(v0.46.0)",
+      "podcast_programs": "待删: UI 已改走 podcast_programs_ordered(provider 老入口保留+有单测)",
+      "song_like_state": "待删: 红心态已随 SongDto 合并返回, UI 零调用"
+    },
+    "pending_cleanup": [
+      "cache_stats",
+      "cloud_song_url",
+      "comments_sorted",
+      "consent_plaintext_storage",
+      "eq_profile_normalize",
+      "local_recent_songs",
+      "player_tuning",
+      "podcast_programs",
+      "song_like_state"
+    ]
+  }
+}

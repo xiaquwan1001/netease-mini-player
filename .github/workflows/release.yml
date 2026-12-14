@@ -86,6 +86,8 @@ jobs:
         run: bash tools/ci-gates.sh dart-format
       - name: analyze (dart analyze)
         run: bash tools/ci-gates.sh dart-analyze
+      - name: golden line (wiring + ratchet)
+        run: bash tools/ci-gates.sh golden-line
       - name: write-guard (测试不得直连写接口, 发版不触网)
         run: bash tools/ci-gates.sh write-guard
       - name: design token 门 (间距/圆角/字号只允许有限集合)

@@ -47,9 +47,19 @@ bash tools/ci-gates.sh tokens
 echo "== 文档门 (相对链接死链 + docs 根索引)"
 bash tools/ci-gates.sh docs
 
+echo "== 四道固定 checker + 图标门 (2026-12-13 补齐: 以前只有 workflow 调, 本地 ci.sh 漏 ⇒ 本地绿≠CI 绿)"
+bash tools/ci-gates.sh lock-poison
+bash tools/ci-gates.sh row-padding
+bash tools/ci-gates.sh sheet-entry
+bash tools/ci-gates.sh global-slots
+bash tools/ci-gates.sh icons
+
 echo "== dart 格式 + analyze"
 bash tools/ci-gates.sh dart-format
 bash tools/ci-gates.sh dart-analyze
+
+echo "== 最优线 (接线完整性 + 回归棘轮, 只读≈2s)"
+bash tools/ci-gates.sh golden-line
 
 # ---- 以下需要真实构建产物, CI 的 build-* job 各自覆盖, 本地串起来跑 ----
 echo "== 全量测试(含 golden, 只排 network)"
