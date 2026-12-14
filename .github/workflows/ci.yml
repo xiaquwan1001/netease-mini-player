@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  # 定时跑(北京 00:30 = 16:30 UTC, 避开白天排队): 上游依赖/工具链/字体包会在没人提交时
+  # 漂移, 而"上次绿"不能证明"今天还是绿"。定时只跑静态/单测腿(build-android-debug /
+  # build-linux 用 `if: github.event_name != 'schedule'` 收掉), 所以一轮 ≈ 单测时长。
+  schedule:
+    - cron: '30 16 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -83,6 +88,12 @@ jobs:
         run: bash tools/ci-gates.sh row-padding
       - name: 全局槽位门 (全局槽位只许声明方/home_wiring 写)
         run: bash tools/ci-gates.sh global-slots
+      # 静态不变量门(2026-12-14, 回归考古 G 类): 三条判据都只在"对的机器/对的产物"上才暴露,
+      # x64 CI 以前全绿 —— ① 同 crate 里子模块重复声明祖先的 static 名(arm64 平板
+      # `core not initialized`)② gtk_window_maximize 只在 first_frame_cb 里(phosh 永不出首帧)
+      # ③ 每条 flutter build apk 都带 --split-per-abi/--target-platform(versionCode 偏移分叉)。
+      - name: 静态不变量门 (static 遮蔽 / maximize 位置 / split-per-abi 口径)
+        run: bash tools/ci-gates.sh static-invariants
       # 应用图标复现门(2026-12-02): 三端图标 + Android 自适应图标的 XML 都是
       # tools/gen-icon.py 的产物, 手改 PNG/XML 必须红。CI 用 --check-pixels:
       # runner 的 zlib/Pillow 与本机不一致时字节可能不同, 但图形一致就不算漂移。
@@ -171,6 +182,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     needs: [rust, flutter]
+    # 定时跑只验"静态/单测门今天还绿", 不重复产构建物(重活腿在 push/PR 上照旧)。
+    if: github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@v5
 
@@ -260,6 +273,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     needs: [rust, flutter]
+    # 同上: 定时跑不产 Linux bundle(它是 90 分钟的重活, 且 nightly 不需要产物)。
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:

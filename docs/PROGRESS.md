@@ -292,6 +292,12 @@
 
 ## 进度总览(2026-12-01 复核)
 
+**2026-12-14 复核(最优线后续批: 静态不变量门 + 夹具四象限 + 两份只读审计, 编排者独立跑 + 产出方之外的 reviewer 独立重跑)**: 计划与判据 `.pi/plans/golden-line-next-20261214/{PLAN.md,gate.sh,REVIEW.md}`, reviewer **PASS 33 / FAIL 0 / SKIP 0**(基线只收紧 / 接线无孤儿 / 5 次就地变异均能为真回归变红)。
+- **新门 `static-invariants`**(`tools/check-static-invariants.sh`, 已进 verify + ci.sh + ci.yml + release.yml): R1 static 遮蔽(**同 crate 与祖先模块同名才红**, 兄弟同名放行 —— 真仓 `WRITE_LOCK` 那对即此类, 裁定见 PLAN §6 D1)· R2 `gtk_window_maximize` 只在 `first_frame_cb` · R3 每条 `flutter build apk` 必须同带 `--split-per-abi`/`--target-platform`; `--selftest` = **12 类夹具 / 18 条负控**(含「兄弟同名必须绿」这条放宽面自身的判据, 以及字符串里 `{` 的解析器回归夹具)。
+- **夹具四象限**: `ui/test/support/pump_scaffold.dart` + `ui/test/inset_quadrant_test.dart` = 3 骨架页 × inset{0,37} × 字号{1.0,1.625} **12 例**, 判据是正向几何(inset 只算一次 / 1.625 文本真的变高); 阴性对照两组实测(去掉 `removePadding` ⇒ 2 例红且差值 = 37; `noScaling` ⇒ 6 例红), 产品代码零改动。
+- **verify 自动触发点**: ci.yml 加 `workflow_dispatch` + `schedule: 30 16 * * *`(北京 00:30), 定时只跑静态/单测腿(`build-android-debug`/`build-linux` 用 `if: event_name != 'schedule'` 收掉)。
+- **golden 去留定论(run 级)**: 192 run(CI 最近 40 + Release 全部 152)里 `golden_pages_test` 作为失败原因 **0 次** ⇒ 与提交级回扫一致, **保留但降级为人工复核网**, 另加第二判据(重出纪律已写进 `.pi/memory/notes-ui-rules.md`); 同构表 `.pi/plans/golden-line-next-20261214/HOMOGENEITY.md` 给出缺口(播客详情无手机档 golden 且不在窄屏审计、专辑 0 张、底部留白 6 种口径)。
+
 **2026-11-29 复核(v0.43.0 发布后, 缓存第二轮 + 同构收敛 + 页面内 UI 相互作用 + round2 剩余项 P0-1/C8/C9/C11/C7②/P2-7/P2-11, 编排者独立跑非 worker 自报)**: `bash tools/ci-gates.sh verify` = **EXIT=0 ALL GATES OK**
 (Rust **613** · Dart **1769 passed**(`--exclude-tags network`, 0 失败)· golden **21** 张零重出 · Kotlin JVM **35** · clippy 0 warning · `dart analyze` 0 · `lintDebug` 0 error / 10 warning(依赖版本提示)· 七道 checker OK),
 即本表下方数字。历史复核条目保留作进化对照(v0.42.x 与 v0.41.x 发版轮的存量记录在下面两个小节)。
@@ -349,7 +355,8 @@ golden 只重出 recommend 2 张(8/12 二分取消后日推预览行左移 4dp�
 | `./gradlew :app:lintDebug`(`ci-gates.sh android-lint`, **已进 `verify` + GitHub CI 阻塞门**) | **0 error / 10 warning**(全是依赖版本提示)。2026-11-18 清零: 66×media3 `UnstableApi` 收口到类级 `@OptIn`/`@UnstableApi` + 1×`GestureBackNavigation` 迁到 `OnBackPressedDispatcher`; 仍未用 baseline 掩盖 |
 | `ci-gates.sh desktop-smoke`(`NCM_DESKTOP_SMOKE=1` 才进 `verify`; 需现成 release bundle) | **PASS / 0 FAIL / 0 SKIP, 26 项 OK, 61s**(2026-11-18 本机实测): 启动+数据目录+`identity.json`+WM_CLASS+几何+单实例+SIGTERM · **⑦ 关闭行为三例**(默认退出 / 托盘降级 / 有宿主时 unmap + SecondaryActivate 恢复) · **⑧ 交互级**(windowfocus 回读 + XTEST 按键 4 次 + 播放条 4 次点击 + 缩窗 640x480/320x240/还原, 每步断言存活且几何·标题·Map State 不变, 主窗口仍 1 个, 日志无崩溃痕迹) |
 | `dart analyze` | **0 issue**(error / warning / info 全清) |
-| `ci-gates.sh golden-line`(**2026-12-13 新门**, 已进 verify / ci.yml / release.yml / pre-push) | **PASS 10 项指标 · FAIL 0 · WARN 4**(`python3 tools/golden-line.py check`; 计数是静态可数的代理值): 接线完整性(门禁子命令必须有真调用方 / FFI 导出必须有 UI 入口或白名单带理由 / docs 根索引完整) + **回归棘轮**(Rust #[test] 666 · Dart 用例 1943 · Kotlin @Test 35 · golden png 21 · 已接入 endpoint 136 · 死出口 ≤9 · token 例外 ≤19 只许跌)。基线 `tools/golden-line.baseline.json` 由 git 审; 改基线必须写理由。历史回放: `python3 tools/golden-line.py history` 逐 release tag 打表并标 `↓`(2026-12-13 实测 v0.49.4→v0.49.6 两处掉数 + 死出口 6→7→9) |
+| `ci-gates.sh golden-line`(**2026-12-13 新门**, 已进 verify / ci.yml / release.yml / pre-push) | **PASS 11 项指标 · FAIL 0 · WARN 4**(`python3 tools/golden-line.py check`; 计数是静态可数的代理值): 接线完整性(门禁子命令必须有真调用方 / FFI 导出必须有 UI 入口或白名单带理由 / docs 根索引完整) + **回归棘轮**(Rust #[test] 666 · Dart 用例 1943 · Kotlin @Test 35 · golden png 21 · 已接入 endpoint 136 · 死出口 ≤9 · token 例外 ≤19 只许跌)。基线 `tools/golden-line.baseline.json` 由 git 审; 改基线必须写理由。历史回放: `python3 tools/golden-line.py history` 逐 release tag 打表并标 `↓`(2026-12-13 实测 v0.49.4→v0.49.6 两处掉数 + 死出口 6→7→9) |
+| `ci-gates.sh static-invariants`(**2026-12-14 新门**, 已进 verify / ci.sh / ci.yml / release.yml) | **OK + `--selftest` 12 类夹具 / 18 条负控**(`bash tools/check-static-invariants.sh`; 全仓 ≈1s): R1 同 crate **祖先同名** static(遮蔽, b0a8778 的 `DATA_DIR` 形态; 兄弟同名放行 —— 真仓 `WRITE_LOCK`×2 即此类)· R2 `gtk_window_maximize` 只在 `first_frame_cb`(phosh 永不出首帧)· R3 `flutter build apk` 必须同带 `--split-per-abi`/`--target-platform`(ABI versionCode 偏移); 三条都是「只在对的机器/产物上暴露」的历史回归, x64 CI 以前全绿 |
 | `tools/check-write-guard.sh` | OK(测试不触网/不直连写接口) |
 | `tools/check-tokens.sh --strict` | **OK**(间距/圆角/字号 0 越界, 例外必须写 `// token-ok: 理由`) |
 | `tools/check-row-padding.sh --strict`(`ci-gates.sh row-padding`, 已进 `verify`) | **OK**(25 处行留白 / **3 个**具名口径 + 纵向只允许 0/6; 具名工厂 `SongRow.xxx(` 也计入 —— 数量比 C 步前少 2 处是因为同构参数收进了工厂, 见 2026-11-17 两个小节) |

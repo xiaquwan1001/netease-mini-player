@@ -98,6 +98,9 @@ jobs:
       # 文档门(2026-11-19): 与 ci.yml / verify 同口径(链接死链 0 + docs 根索引覆盖)
       - name: 文档门 (相对链接死链 + docs 根索引)
         run: bash tools/ci-gates.sh docs
+      # 静态不变量门(2026-12-14): 与 ci.yml 同口径 —— 发版门不许比 CI 弱。
+      - name: 静态不变量门 (static 遮蔽 / maximize 位置 / split-per-abi 口径)
+        run: bash tools/ci-gates.sh static-invariants
       # 三道固定门(2026-11-28 构建链审计 #4): 以前只在 verify 里, 任何 workflow 都没调
       - name: 锁中毒门 (生产代码禁 lock().unwrap())
         run: bash tools/ci-gates.sh lock-poison

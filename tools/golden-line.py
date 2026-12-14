@@ -85,6 +85,27 @@ def count_dart(root: Path, pattern: str) -> int:
 
 
 # ---------------------------------------------------------------- 快照
+def static_invariant_violations(root: Path) -> int:
+    """静态不变量门 R1(static 遮蔽)的违规**条数**: 复用 check-static-invariants.sh 的唯一实现。
+
+    为什么是数而不是布尔: 布尔只能表达"门红没红", 数能看趋势(例外只许收敛)。判红仍由
+    那条门自己做(它带 --selftest); 这里只取 --count, 口径漂了(脚本崩/输出不是数字)
+    就抛 —— 静默读成 0 正是 api-coverage 那次「口径漂了还一路抄旧数字」的形状。
+    老 tag 回放时树里没有这个脚本(门当时还不存在) ⇒ 0, 不能因此判红。
+    """
+    script = root / "tools/check-static-invariants.sh"
+    if not script.exists():
+        return 0
+    cp = subprocess.run(["bash", str(script), "--count", "--root", str(root)],
+                        capture_output=True, text=True)
+    out = (cp.stdout or "").strip()
+    if cp.returncode != 0 or not out.isdigit():
+        raise RuntimeError(
+            f"check-static-invariants.sh --count 读不到数(rc={cp.returncode}): "
+            f"{(cp.stderr or out).strip()[:200]}")
+    return int(out)
+
+
 def gate_matrix(root: Path) -> dict:
     """门禁子命令 × 调用方。判「门存在 ≠ 会被调用」的唯一机检。"""
     script = root / "tools/ci-gates.sh"
@@ -170,6 +191,9 @@ def snapshot(root: Path = ROOT) -> dict:
         "docs.root_unindexed": {"v": len(unindexed), "kind": "max", "desc": "docs 根未进索引的篇数"},
         "hygiene.token_ok": {"v": token_ok, "kind": "max", "desc": "// token-ok 例外条数(设计口径越界)"},
         "hygiene.docs_allowlist": {"v": len(allow), "kind": "max", "desc": "文档门白名单条数"},
+        "hygiene.static_shadowing_violations": {
+            "v": static_invariant_violations(root), "kind": "max",
+            "desc": "静态不变量门 R1(static 遮蔽)违规条数(只许收敛; 判红由该门自己做)"},
     }
     return {
         "schema": SCHEMA,

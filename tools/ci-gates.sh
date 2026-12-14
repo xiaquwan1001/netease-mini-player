@@ -23,6 +23,9 @@
 #   tools/ci-gates.sh row-padding          # tools/check-row-padding.sh --strict(行留白只许用具名口径)
 #   tools/ci-gates.sh sheet-entry          # tools/check-sheet-entry.sh(浮层只许经 app_sheet.dart 入口)
 #   tools/ci-gates.sh global-slots         # tools/check-global-slots.sh(全局槽位只许声明方/home_wiring 写)
+#   tools/ci-gates.sh static-invariants    # tools/check-static-invariants.sh(三条只读 grep 级判据:
+#                                          # R1 static 遮蔽 / R2 maximize 只在 first_frame_cb /
+#                                          # R3 split-per-abi 口径; 每类都只在"对的机器"上才暴露, 只读≈1s)
 #   tools/ci-gates.sh docs                 # tools/check-docs.sh(docs/** 与根 *.md 的相对链接死链 + docs 根索引覆盖)
 #   tools/ci-gates.sh golden-line          # tools/golden-line.py check(最优线: 接线完整性 + 回归棘轮; 只读≈2s)
 #   tools/ci-gates.sh flutter-test         # flutter test --exclude-tags network(**含 golden**)
@@ -37,7 +40,7 @@
 #                                          # 见 tools/smoke-desktop-headless 头注释), 本机约 **60s**
 #                                          # (vs 只有启动/单实例/信号时的 45s; 交互段 +15s)
 #   tools/ci-gates.sh verify               # 全部离线门(rust-lint/rust-test + dart 四道(含 golden-line)
-#                                          # + 六道 checker + flutter-test + android-unit + android-lint);
+#                                          # + 七道 checker + flutter-test + android-unit + android-lint);
 #                                          # 带 NCM_INSTRUMENTED=1 时额外跑 android-instrumented(DEV 指定设备才真跑)
 #
 # 口径约定(改之前先读 .pi/memory/notes-build.md):
@@ -157,6 +160,18 @@ cmd_sheet_entry() {
 cmd_global_slots() {
   echo "+ bash tools/check-global-slots.sh"
   bash "$ROOT/tools/check-global-slots.sh"
+}
+
+# 静态不变量门(回归考古 G 类, 2026-12-14): 三条「只在对的机器上才错」的判据, 只读 grep 级。
+#   ① R1 static 遮蔽: 同 crate 里子模块再声明祖先已有的 static 名 ⇒ 引用静默改指向
+#      (b0a8778 的 DATA_DIR, arm64 平板 "core not initialized", 潜伏 4 天);
+#   ② R2 `gtk_window_maximize` 只许在 first_frame_cb 里(未映射就最大化 ⇒ phosh/phoc 永不出首帧);
+#   ③ R3 每条 `flutter build apk` 都要带 --split-per-abi + --target-platform(versionCode 偏移分叉,
+#      老用户升不上来)。
+# 为什么是门而不是脚本(365b067 的教训): 静态判据躺着没人调 = 不存在; 见 check-static-invariants.sh 头。
+cmd_static_invariants() {
+  echo "+ bash tools/check-static-invariants.sh"
+  bash "$ROOT/tools/check-static-invariants.sh"
 }
 
 # 文档门: docs/**/*.md + 仓库根所有 *.md 的相对链接死链, 以及 docs/ 根文件的索引覆盖
@@ -302,6 +317,7 @@ cmd_verify() {
   cmd_row_padding
   cmd_sheet_entry
   cmd_global_slots
+  cmd_static_invariants
   cmd_docs
   cmd_flutter_test
   cmd_android_unit
@@ -335,6 +351,7 @@ case "$sub" in
   row-padding)   cmd_row_padding ;;
   sheet-entry)   cmd_sheet_entry ;;
   global-slots)  cmd_global_slots ;;
+  static-invariants) cmd_static_invariants ;;
   docs|doc)      cmd_docs ;;
   flutter-test)  cmd_flutter_test "$@" ;;
   android-unit)  cmd_android_unit ;;

@@ -47,12 +47,15 @@ bash tools/ci-gates.sh tokens
 echo "== 文档门 (相对链接死链 + docs 根索引)"
 bash tools/ci-gates.sh docs
 
-echo "== 四道固定 checker + 图标门 (2026-12-13 补齐: 以前只有 workflow 调, 本地 ci.sh 漏 ⇒ 本地绿≠CI 绿)"
+echo "== 固定 checker + 图标门 (2026-12-13 补齐: 以前只有 workflow 调, 本地 ci.sh 漏 ⇒ 本地绿≠CI 绿)"
 bash tools/ci-gates.sh lock-poison
 bash tools/ci-gates.sh row-padding
 bash tools/ci-gates.sh sheet-entry
 bash tools/ci-gates.sh global-slots
 bash tools/ci-gates.sh icons
+
+echo "== 静态不变量门 (static 遮蔽 / maximize 位置 / split-per-abi 口径, 只读≈1s)"
+bash tools/ci-gates.sh static-invariants
 
 echo "== dart 格式 + analyze"
 bash tools/ci-gates.sh dart-format

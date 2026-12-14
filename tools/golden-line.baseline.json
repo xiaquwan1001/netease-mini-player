@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "ref": "43d8a6b",
+  "ref": "74f0220",
   "date": "2026-12-14",
-  "note": "2026-12-13 首次建线(v0.50.1 后实测)。同日精简: 删 android-test-emu(与 android-instrumented 重复且零调用方) + 删 3 个死 FFI 导出(comments_sorted/podcast_programs/song_like_state, provider 能力与单测保留), ffi_dead 9→6 并把棘轮收到 6。改基线必须写明理由(哪一项、为什么合法变动)。",
+  "note": "2026-12-14 Lane B: 新增 static-invariants 门(ci-gates 子命令 + verify + ci.sh + ci.yml + release.yml 接线) ⇒ gates.subcommands 补该条; 新增指标 hygiene.static_shadowing_violations(kind=max, 值 0), 取 check-static-invariants.sh --count 的 R1 违规条数(只许收敛; 判红由该门自己做, 本指标只报趋势)。ci.yml 加 workflow_dispatch + schedule(定时只跑静态/单测腿, build-android-debug/build-linux 用 if 收掉)。tests.dart_cases 收口时收到 1955(含 Lane A 新增的 inset_quadrant_test.dart 12 例)。改基线必须写明理由(哪一项、为什么合法变动)。",
   "metrics": {
     "tests.rust_attrs": {
       "value": 666,
@@ -10,7 +10,7 @@
       "desc": "Rust #[test] 注解数(含同时属性写法)"
     },
     "tests.dart_cases": {
-      "value": 1943,
+      "value": 1955,
       "kind": "min",
       "desc": "Dart test(/testWidgets( 用例数"
     },
@@ -53,6 +53,11 @@
       "value": 0,
       "kind": "max",
       "desc": "文档门白名单条数"
+    },
+    "hygiene.static_shadowing_violations": {
+      "value": 0,
+      "kind": "max",
+      "desc": "静态不变量门 R1(static 遮蔽)违规条数(只许收敛; 判红由该门自己做)"
     }
   },
   "gates": {
@@ -75,6 +80,7 @@
       "row-padding",
       "sheet-entry",
       "global-slots",
+      "static-invariants",
       "flutter-test",
       "android-unit",
       "android-instrumented",
