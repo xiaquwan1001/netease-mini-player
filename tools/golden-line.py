@@ -361,13 +361,8 @@ def cmd_write_baseline(args) -> int:
                 "consent_plaintext_storage": "宿主口: 明文凭据开关只在设置页的确认流里以文案出现",
                 "eq_profile_normalize": "宿主口: EQ 归一化给插件/CLI 校验, UI 用 normalizeEqProfile 之外的同值入口",
                 "player_tuning": "宿主口: 播放器调参由 CLI 与实验性设置用",
-                # 3 个是 2026-12-13 统计出来的**新增**死出口(相对 v0.46.0 的 183/6):
-                # UI 已改走 `comments_page(sort)` / `podcast_programs_ordered` / 收藏态合并。
                 # 处置: 删 FFI 导出(provider 能力保留, 有单测锁老行为), 走 codegen 三步; 见 PLAN §待办.
-                "comments_sorted": "待删: 已被 comments_page 的 sort 参数取代, UI 零调用",
                 "local_recent_songs": "保留: 宿主口(离线/未登录可直读本地库), UI 已收敛到 recent_songs 单一入口(v0.46.0)",
-                "podcast_programs": "待删: UI 已改走 podcast_programs_ordered(provider 老入口保留+有单测)",
-                "song_like_state": "待删: 红心态已随 SongDto 合并返回, UI 零调用",
             },
             "pending_cleanup": [f for f in cov.get("ffi_no_ui_entry", [])],
         },

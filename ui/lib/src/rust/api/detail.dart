@@ -8,6 +8,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `SongLikeState`
+
 Future<AlbumDetailDto> albumDetail({required BigInt albumId}) =>
     RustLib.instance.api.crateApiDetailAlbumDetail(albumId: albumId);
 
@@ -64,30 +66,9 @@ Future<CommentPage> comments({
   offset: offset,
 );
 
-/// 评论列表 + 排序(2026-11-23, 2026-12-12 换端点): `sort` = 0 推荐 / 1 热度 / 2 时间(最新在前).
-///
-/// 注意: 老评论端点的 `sortType` 实测被服务端忽略(见 `ncm-service` 的
-/// `comments_with_sort`), 所以 `sort != 0` 走的是 eapi 新版评论端点
-/// (`/api/v1/resource/comments/{threadId}`, sortType = sort + 1)。语义仍是
-/// (limit, offset) 分页: offset 按已加载条数递推, service 再换算成 pageNo。
-/// **时间档的 cursor 翻页走 [`comments_new`]**(offset 换 pageNo 会给不出 cursor)。
-Future<CommentPage> commentsSorted({
-  required String kind,
-  required BigInt resourceId,
-  required int limit,
-  required int offset,
-  required int sort,
-}) => RustLib.instance.api.crateApiDetailCommentsSorted(
-  kind: kind,
-  resourceId: resourceId,
-  limit: limit,
-  offset: offset,
-  sort: sort,
-);
-
 /// 新版评论端点(eapi `/api/v1/resource/comments/{threadId}`): 真正的排序 + 翻页.
 ///
-/// `sort` 0 推荐 / 1 热度 / 2 时间(与 [`comments_sorted`] 同一套档位, 服务端
+/// `sort` 0 推荐 / 1 热度 / 2 时间(与 `comments_sorted` 同一个档位口径, 服务端
 /// sortType = sort + 1); `page` 从 1 起; `cursor_ms` = 上一页最后一条的 `time`
 /// (13 位毫秒, 第一页传 0) —— 服务端文档要求 `sort`=2(时间)的第二页起带它.
 Future<CommentPage> commentsNew({
@@ -110,12 +91,6 @@ Future<CommentPage> commentsNew({
 /// 缺数据时返回全 0, 不抛错; 只有 threadId 非法/动态才报 unsupported.
 Future<CommentStats> commentStats({required String threadId}) =>
     RustLib.instance.api.crateApiDetailCommentStats(threadId: threadId);
-
-/// 单曲喜欢状态 + 喜欢总数(需要登录; 官方 App 的 /api/song/like/get).
-///
-/// 匿名调用会得到 auth 错误(上游回 301), UI 侧当作"不显示数量"处理即可。
-Future<SongLikeState> songLikeState({required BigInt trackId}) =>
-    RustLib.instance.api.crateApiDetailSongLikeState(trackId: trackId);
 
 /// 精彩评论(可单独翻页): threadId 来自 comments() 的返回
 Future<CommentPage> hotComments({
@@ -625,29 +600,6 @@ class PurchasedSongEntry {
           artistName == other.artistName &&
           coverUrl == other.coverUrl &&
           paidTimeMs == other.paidTimeMs;
-}
-
-/// 单曲喜欢状态 + 喜欢总数(官方 App 的 /api/song/like/get; 需要登录).
-/// 与 CommentStats.likedCount 区分: 那个是评论线程被点赞数, 这里是歌曲喜欢人数.
-class SongLikeState {
-  /// 当前账号是否喜欢了这首歌
-  final bool liked;
-
-  /// 喜欢这首歌的人数
-  final BigInt likedCount;
-
-  const SongLikeState({required this.liked, required this.likedCount});
-
-  @override
-  int get hashCode => liked.hashCode ^ likedCount.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is SongLikeState &&
-          runtimeType == other.runtimeType &&
-          liked == other.liked &&
-          likedCount == other.likedCount;
 }
 
 class SongPurchasedPage {

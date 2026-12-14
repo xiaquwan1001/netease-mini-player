@@ -142,10 +142,11 @@ void main() {
     final radios = await _net(() => rust.podcastHot(limit: 3));
     expect(radios, isNotEmpty);
     expect(radios.first.programCount, greaterThan(BigInt.zero));
-    final programs = await rust.podcastPrograms(
+    final programs = await rust.podcastProgramsOrdered(
       radioId: radios.first.id,
       limit: 3,
       offset: 0,
+      ascending: false,
     );
     expect(programs, isNotEmpty);
     expect(programs.first.song, isNotNull);

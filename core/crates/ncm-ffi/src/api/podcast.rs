@@ -48,20 +48,6 @@ pub async fn podcast_radio(radio_id: u64) -> Result<PodcastRadio, FfiError> {
     ffi_forward!(Capability::Podcast, provider.podcast_radio(radio_id))
 }
 
-/// 某个播客的节目列表
-pub async fn podcast_programs(
-    radio_id: u64,
-    limit: u32,
-    offset: u32,
-) -> Result<Vec<PodcastProgramDto>, FfiError> {
-    let provider = route_target(Capability::Podcast)?;
-    let list = provider
-        .podcast_programs(radio_id, limit, offset)
-        .await
-        .map_err(FfiError::from)?;
-    Ok(list.into_iter().map(program_dto).collect())
-}
-
 /// 某个播客的节目列表, 顺序可选: `ascending = false` = 服务端默认顺序(最新在前),
 /// `true` = 最早在前。倒序走服务端 `asc`(不是本地翻转已取到的一页)。
 pub async fn podcast_programs_ordered(

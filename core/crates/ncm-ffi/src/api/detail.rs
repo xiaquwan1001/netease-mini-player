@@ -260,30 +260,9 @@ pub async fn comments(
     )
 }
 
-/// 评论列表 + 排序(2026-11-23, 2026-12-12 换端点): `sort` = 0 推荐 / 1 热度 / 2 时间(最新在前).
-///
-/// 注意: 老评论端点的 `sortType` 实测被服务端忽略(见 `ncm-service` 的
-/// `comments_with_sort`), 所以 `sort != 0` 走的是 eapi 新版评论端点
-/// (`/api/v1/resource/comments/{threadId}`, sortType = sort + 1)。语义仍是
-/// (limit, offset) 分页: offset 按已加载条数递推, service 再换算成 pageNo。
-/// **时间档的 cursor 翻页走 [`comments_new`]**(offset 换 pageNo 会给不出 cursor)。
-pub async fn comments_sorted(
-    kind: String,
-    resource_id: u64,
-    limit: u32,
-    offset: u32,
-    sort: u32,
-) -> Result<CommentPage, FfiError> {
-    let kind = kind.as_str();
-    ffi_forward!(
-        Capability::Comment,
-        provider.comments_sorted(kind, resource_id, limit, offset, sort)
-    )
-}
-
 /// 新版评论端点(eapi `/api/v1/resource/comments/{threadId}`): 真正的排序 + 翻页.
 ///
-/// `sort` 0 推荐 / 1 热度 / 2 时间(与 [`comments_sorted`] 同一套档位, 服务端
+/// `sort` 0 推荐 / 1 热度 / 2 时间(与 `comments_sorted` 同一个档位口径, 服务端
 /// sortType = sort + 1); `page` 从 1 起; `cursor_ms` = 上一页最后一条的 `time`
 /// (13 位毫秒, 第一页传 0) —— 服务端文档要求 `sort`=2(时间)的第二页起带它.
 pub async fn comments_new(
@@ -306,13 +285,6 @@ pub async fn comments_new(
 pub async fn comment_stats(thread_id: String) -> Result<CommentStats, FfiError> {
     let thread_id = thread_id.as_str();
     ffi_forward!(Capability::Comment, provider.comment_stats(thread_id))
-}
-
-/// 单曲喜欢状态 + 喜欢总数(需要登录; 官方 App 的 /api/song/like/get).
-///
-/// 匿名调用会得到 auth 错误(上游回 301), UI 侧当作"不显示数量"处理即可。
-pub async fn song_like_state(track_id: u64) -> Result<SongLikeState, FfiError> {
-    ffi_forward!(Capability::SongLike, provider.song_like_state(track_id))
 }
 
 /// 精彩评论(可单独翻页): threadId 来自 comments() 的返回

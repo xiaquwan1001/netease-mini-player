@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "ref": "04322da",
-  "date": "2026-12-13",
-  "note": "2026-12-13 首次建线: 取 v0.50.1 后实测。精简掉 android-test-emu(与 android-instrumented 逐字重复且零调用方); 3 个死 FFI 出口登记为待删(见 .pi/plans/golden-line-20261213/PLAN.md)。ffi_exports 只报不棘轮, 方向性判据是 ffi_dead(max)。",
+  "ref": "43d8a6b",
+  "date": "2026-12-14",
+  "note": "2026-12-13 首次建线(v0.50.1 后实测)。同日精简: 删 android-test-emu(与 android-instrumented 重复且零调用方) + 删 3 个死 FFI 导出(comments_sorted/podcast_programs/song_like_state, provider 能力与单测保留), ffi_dead 9→6 并把棘轮收到 6。改基线必须写明理由(哪一项、为什么合法变动)。",
   "metrics": {
     "tests.rust_attrs": {
       "value": 666,
@@ -25,12 +25,12 @@
       "desc": "视觉基线 golden png 张数"
     },
     "wiring.ffi_exports": {
-      "value": 189,
+      "value": 186,
       "kind": "info",
       "desc": "FFI 导出函数数(api-coverage.sh 口径; 只报不棘轮)"
     },
     "wiring.ffi_dead": {
-      "value": 9,
+      "value": 6,
       "kind": "max",
       "desc": "无 UI 入口的 FFI 导出数(只许收敛; 明细与理由在白名单)"
     },
@@ -90,21 +90,15 @@
       "consent_plaintext_storage": "宿主口: 明文凭据开关只在设置页的确认流里以文案出现",
       "eq_profile_normalize": "宿主口: EQ 归一化给插件/CLI 校验, UI 用 normalizeEqProfile 之外的同值入口",
       "player_tuning": "宿主口: 播放器调参由 CLI 与实验性设置用",
-      "comments_sorted": "待删: 已被 comments_page 的 sort 参数取代, UI 零调用",
-      "local_recent_songs": "保留: 宿主口(离线/未登录可直读本地库), UI 已收敛到 recent_songs 单一入口(v0.46.0)",
-      "podcast_programs": "待删: UI 已改走 podcast_programs_ordered(provider 老入口保留+有单测)",
-      "song_like_state": "待删: 红心态已随 SongDto 合并返回, UI 零调用"
+      "local_recent_songs": "保留: 宿主口(离线/未登录可直读本地库), UI 已收敛到 recent_songs 单一入口(v0.46.0)"
     },
     "pending_cleanup": [
       "cache_stats",
       "cloud_song_url",
-      "comments_sorted",
       "consent_plaintext_storage",
       "eq_profile_normalize",
       "local_recent_songs",
-      "player_tuning",
-      "podcast_programs",
-      "song_like_state"
+      "player_tuning"
     ]
   }
 }
