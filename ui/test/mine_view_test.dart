@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/messages/message_types.dart';
 import 'package:minincm/src/mine_view.dart';
+import 'package:minincm/src/song_actions.dart' show AppActions, SongActionHost;
 import 'package:minincm/src/user_page.dart' show UserPage;
 import 'package:minincm/src/rust/api_all.dart' as rust;
 
@@ -505,6 +506,69 @@ void main() {
       reason: '首屏应露出至少一个内容区块(审计 P7)',
     );
     expect(find.text('喜欢的歌'), findsOneWidget);
+  });
+
+  // bug 反馈: 「我喜欢」不显示红心标记 + 「共 N 首」放列表末尾单独一行;
+  // 收藏的歌单不含「我喜欢的音乐」(有独立区块).
+  testWidgets('我喜欢预览无红心、共 N 首在末尾、收藏歌单排除 special', (tester) async {
+    setTallView(tester, height: 2200);
+    final songs = [
+      for (var i = 1; i <= 9; i++) fakeSong(id: i, name: '喜欢的歌$i'),
+    ];
+    final host = SongActionHost(
+      loggedIn: true,
+      isLiked: (_) => true,
+      toggleLike: (_) async {},
+      playNext: (_) async {},
+      addToPlaylist: (_) async {},
+      share: (_) async {},
+      comments: (_) async {},
+      openArtist: (_) async {},
+      openAlbum: (_) async {},
+      download: (_) async {},
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppActions(
+          host: host,
+          child: Scaffold(
+            body: MineView(
+              loggedIn: true,
+              onLogin: () {},
+              onOpenAccounts: () {},
+              onOpenPlaylist: (_) {},
+              onOpenPodcast: (_) {},
+              onOpenAlbum: (_) {},
+              onOpenRecent: () {},
+              onOpenFollows: () async {},
+              onOpenFolloweds: () async {},
+              onOpenLiked: () {},
+              loadLiked: () async => songs,
+              loadPlaylists: () async => [
+                fakePlaylist(id: 9, name: '我喜欢的音乐', special: true),
+                fakePlaylist(id: 2, name: '收藏歌单A'),
+              ],
+              loadPodcasts: () async => const [],
+              loadAlbums: () async => const [],
+              loadRecent: () async => const [],
+              loadRanking: (_) async => const [],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 红心标记不出现(心形标题图标是 favorite_outline, 这里查实心 favorite)
+    expect(find.byIcon(Icons.favorite), findsNothing);
+    // 共 N 首在最后一行歌曲之下(单独一行)
+    final total = find.text('共 9 首');
+    expect(total, findsOneWidget);
+    final lastSong = tester.getRect(find.text('喜欢的歌8'));
+    expect(tester.getRect(total).top, greaterThanOrEqualTo(lastSong.bottom));
+    // 收藏的歌单不含 special(不重复出现两个「我喜欢的音乐」)
+    expect(find.text('我喜欢的音乐'), findsOneWidget);
+    expect(find.text('收藏歌单A'), findsOneWidget);
   });
 
   // 需求 2: 能跳到自己对外的主页形态(复用 user_page, 不另写资料卡)

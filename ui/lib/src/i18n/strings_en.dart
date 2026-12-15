@@ -1271,4 +1271,10 @@ const Map<String, String> kEnStrings = <String, String>{
   '「我喜欢的音乐」重新进入时不再每次重新加载（曲目详情按账号缓存 10 分钟，红心变更会立即刷新）': 'Reopening Liked Songs no longer reloads everything (track details are cached per account for 10 minutes and refresh immediately when you change a like)',
   '「我的」页把云盘/数字专辑/会员/勋章收进「我的资产」；设置页按「账号与内容 / 系统」分组；搜索页排行榜收成一行入口': 'The Mine page groups cloud drive, digital albums, membership and medals under My assets; Settings is split into Account & content and System; the charts block on Search is now a single row entry',
   '歌曲「更多」菜单按「播放与收藏 / 社区 / 跳转 / 更多」分组，常用动作更容易找到': 'The song More menu is grouped into Play & save / Community / Go to / More so common actions are easier to find',
+  '修复: 推荐/专辑/艺人/日推等列表的歌曲行重新显示红心，红心变化会实时同步到各页面': 'Fix: song rows in recommendations, albums, artists and daily picks show the heart again, and like changes sync across pages immediately',
+  '修复: 用户主页打开当前播放队列所属的歌单时，「定位正在播放」正确出现': 'Fix: “Locate playing track” now appears when opening the playlist of the current queue from a user profile',
+  '修复: 用户动态卡片进详情点赞后返回，列表里的赞数立即更新': 'Fix: after liking a post in detail and going back, the like count on the list card updates immediately',
+  '歌单内搜索在结果较少时给出「继续加载剩余 N 首」，不会再搜不到未加载页里的曲目': 'Searching inside a playlist now offers “Load remaining N songs” when results are short, so tracks on unloaded pages are no longer unreachable',
+  '修复: 「我喜欢」歌单/预览不再显示多余的红心标记；「我喜欢」的「共 N 首」改到列表末尾单独一行': 'Fix: Liked Songs and its preview no longer show redundant heart badges; the “N songs” total now sits on its own row at the end of the list',
+  '修复: 「我喜欢的音乐」不再混进「收藏的歌单」列表（已单独展现在「我喜欢」区块）': 'Fix: Liked Songs no longer appears inside the saved playlists list (it already has its own Liked section)',
 };

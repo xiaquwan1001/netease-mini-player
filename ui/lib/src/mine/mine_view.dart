@@ -211,8 +211,14 @@ class _MineViewState extends State<MineView> {
 
   Future<List<rust.SongDto>> Function() get _liked =>
       widget.loadLiked ?? rust.likedSongs;
-  Future<List<rust.Playlist>> Function() get _playlists =>
-      widget.loadPlaylists ?? rust.myPlaylists;
+  Future<List<rust.Playlist>> Function() get _playlists => () async {
+    final all = await (widget.loadPlaylists ?? rust.myPlaylists)();
+    // 「我喜欢的音乐」有独立的「我喜欢」区块, 不再混进「收藏的歌单」列表
+    return [
+      for (final p in all)
+        if (!p.special) p,
+    ];
+  };
   Future<List<rust.PodcastRadio>> Function() get _podcasts =>
       widget.loadPodcasts ?? (() => rust.subscribedPodcasts(limit: 50));
   Future<List<rust.AlbumItem>> Function() get _albums =>
@@ -657,17 +663,10 @@ class _LikedSection extends StatelessWidget {
                       song: preview[i],
                       // 与同页入口行同一栅格: 卡片边缘 12 + 行内 4 = 16
                       padding: kCardRowPadding,
-                      // 行尾「共 N 首」+ 更多按钮封顶 45%(列表行审计 B9)
+                      // 行尾「…」+ 更多按钮封顶 45%(列表行审计 B9)
                       capTrailing: true,
-                      // 预览被截断时在最后一行给出总数(整行"共 N 首")
-                      trailingExtra:
-                          songs.length > preview.length &&
-                              i == preview.length - 1
-                          ? Text(
-                              trArgs('共 {0} 首', <Object?>[songs.length]),
-                              style: Theme.of(context).textTheme.labelSmall,
-                            )
-                          : null,
+                      // 「我喜欢」里的曲目天然已喜欢: 不画红心标记, 不走宿主回落
+                      showLike: false,
                       // 行尾 "..." = 统一歌曲菜单(我喜欢按歌单来源)
                       menuSource: SongActionSource.playlist,
                       // 正在播放那首的高亮由 SongRow 读全局 nowPlayingSongId
@@ -682,6 +681,19 @@ class _LikedSection extends StatelessWidget {
                           playlistId: likedPlaylistId,
                         );
                       },
+                    ),
+                  // 预览被截断时在卡片末尾单独一行给出总数(不塞进最后一首的行尾)
+                  if (songs.length > preview.length)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: Text(
+                          trArgs('共 {0} 首', <Object?>[songs.length]),
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
+                      ),
                     ),
                 ],
               ),

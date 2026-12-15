@@ -118,6 +118,8 @@ class PlaylistSongsSliver extends StatelessWidget {
           ),
           // 行尾整组封顶 45%: 触顶时先截断时长
           capTrailing: true,
+          // 「我喜欢的音乐」里的曲目天然已喜欢: 不画红心标记(行菜单仍可取消喜欢)
+          showLike: !special,
           liked: liked.contains(song.id),
           onToggleLike: () => onToggleLike(song),
           menuSource: SongActionSource.playlist,

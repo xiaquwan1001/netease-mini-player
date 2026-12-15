@@ -231,6 +231,7 @@ class SongRow extends StatelessWidget {
     this.durationGap = 8,
     this.trailingExtra,
     this.capTrailing = false,
+    this.showLike = true,
     this.liked,
     this.onToggleLike,
     this.onMenu,
@@ -258,6 +259,7 @@ class SongRow extends StatelessWidget {
     bool capTrailing = false,
     Widget? trailingExtra,
     bool tapOnlyWhenPlayable = false,
+    bool showLike = true,
   }) => SongRow(
     key: key,
     song: song,
@@ -272,6 +274,7 @@ class SongRow extends StatelessWidget {
     capTrailing: capTrailing,
     trailingExtra: trailingExtra,
     tapOnlyWhenPlayable: tapOnlyWhenPlayable,
+    showLike: showLike,
   );
 
   /// 「整页列表 + 序号列」的单曲行: 每日推荐 / 历史每日推荐 / 最近听过 的歌曲页签。
@@ -311,6 +314,7 @@ class SongRow extends StatelessWidget {
     SongActionSource? menuSource = SongActionSource.other,
     bool capTrailing = false,
     bool tapOnlyWhenPlayable = false,
+    bool showLike = true,
   }) => SongRow(
     key: key,
     song: song,
@@ -328,6 +332,7 @@ class SongRow extends StatelessWidget {
     tapOnlyWhenPlayable: tapOnlyWhenPlayable,
     menuSource: menuSource,
     onTap: onTap,
+    showLike: showLike,
   );
 
   /// 艺人页「全部歌曲」/「搜索歌曲结果」的整页序号行: 自绘臂 + 序号(24 居中) +
@@ -428,6 +433,10 @@ class SongRow extends StatelessWidget {
   /// null = 这一行没有附加内容。
   final Widget? trailingExtra;
 
+  /// 是否显示红心(喜欢/收藏标记)。false = 整行不画红心, 也不走 [AppActions]
+  /// 宿主回落 —— 用于「我喜欢」歌单/预览(曲目天然已喜欢, 标记冗余)。
+  final bool showLike;
+
   /// 行尾(时长+红心+更多)是否封顶在可用宽的 45%(歌单详情口径):
   /// 触到上限时**先截断时长**, 歌名/徽标不被挤掉。
   final bool capTrailing;
@@ -516,6 +525,7 @@ class SongRow extends StatelessWidget {
 
   /// 点红心的动作: 显式 [onToggleLike] 优先, 否则退到动作宿主的 `toggleLike`。
   VoidCallback? _likeAction(BuildContext context) {
+    if (!showLike) return null;
     final explicit = onToggleLike;
     if (explicit != null) return explicit;
     final host = AppActions.maybeOf(context);
@@ -600,7 +610,7 @@ class SongRow extends StatelessWidget {
       marquee: titleMarquee,
       extraBadges: [
         // 没有可点路径时才在这里画只读红心(不要做 leading, 否则歌名缩进不齐)
-        if (readOnlyHeart && likeAction == null && likedNow) ...[
+        if (showLike && readOnlyHeart && likeAction == null && likedNow) ...[
           const SizedBox(width: 4),
           Icon(
             Icons.favorite,

@@ -659,6 +659,8 @@ class _LikedPreview extends StatelessWidget {
                   SongRow.cardIndexed(
                     song: songs[i],
                     indexText: '${i + 1}',
+                    // 「我喜欢」预览：曲目天然已喜欢，不画红心标记
+                    showLike: false,
                     tapOnlyWhenPlayable: true,
                     onTap: () => PlaybackBridge.instance.playSongs(songs, i),
                   ),
