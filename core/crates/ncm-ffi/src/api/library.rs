@@ -23,8 +23,10 @@ pub struct _Playlist {
 
 /// "我喜欢的音乐"里的曲目 id(红心状态的唯一真相)
 pub async fn liked_ids() -> Result<Vec<u64>, FfiError> {
-    let provider = route_target(Capability::Playlist)?;
-    let ids = provider.liked_ids().await.map_err(FfiError::from)?;
+    let ids = routed_call(Capability::Playlist, |p| {
+        Box::pin(async move { p.liked_ids().await })
+    })
+    .await?;
     Ok(ids.into_iter().map(|t| t.0).collect())
 }
 
@@ -43,12 +45,11 @@ pub async fn my_playlists() -> Result<Vec<Playlist>, FfiError> {
 
 /// 某个歌单的曲目
 pub async fn playlist_songs(playlist_id: u64) -> Result<Vec<SongDto>, FfiError> {
-    let provider = route_target(Capability::Playlist)?;
-    let songs = provider
-        .playlist_songs(playlist_id)
-        .await
-        .map_err(FfiError::from)?;
-    Ok(songs.into_iter().map(song_dto).collect())
+    ffi_forward!(
+        Capability::Playlist,
+        provider.playlist_songs(playlist_id),
+        map_each song_dto
+    )
 }
 
 /// 一页曲目(展示序): `offset`/`limit`/`descending` 都由分页 API 解释,
@@ -89,13 +90,12 @@ pub async fn playlist_songs_page(
     limit: u32,
     descending: bool,
 ) -> Result<PlaylistSongPageDto, FfiError> {
-    let provider = route_target(Capability::Playlist)?;
     let limit = limit.clamp(1, MAX_SONG_PAGE);
-    let page = provider
-        .playlist_songs_page(playlist_id, offset, limit, descending)
-        .await
-        .map_err(FfiError::from)?;
-    Ok(playlist_song_page_dto(page))
+    ffi_forward!(
+        Capability::Playlist,
+        provider.playlist_songs_page(playlist_id, offset, limit, descending),
+        map playlist_song_page_dto
+    )
 }
 
 /// "我喜欢的音乐"一页(展示序): 正序 = 最新收藏在前(现状), 倒序 = 最早在前。
@@ -109,23 +109,34 @@ pub async fn liked_songs_page(
     limit: u32,
     descending: bool,
 ) -> Result<PlaylistSongPageDto, FfiError> {
-    let provider = route_target(Capability::Playlist)?;
     let limit = limit.clamp(1, MAX_SONG_PAGE);
-    let page = provider
-        .liked_songs_page(offset, limit, descending)
-        .await
-        .map_err(FfiError::from)?;
-    Ok(playlist_song_page_dto(page))
+    ffi_forward!(
+        Capability::Playlist,
+        provider.liked_songs_page(offset, limit, descending),
+        map playlist_song_page_dto
+    )
 }
 
 /// "我喜欢的音乐"曲目详情(按收藏时间从新到旧)
+///
+/// 回落语义与 [`liked_songs_page`] 对齐(`Provider::liked_songs_page` 的默认实现):
+/// **只有**有序结果为空集时才回落 likelist 顺序; 有序查询的其它错误(网络/风控/鉴权)
+/// 原样上抛, 不再吞成空集(否则真实错因会被 likelist 的结果或错误盖住)。
+/// 老 provider 没有有序能力(`unsupported`)时仍回落 likelist 顺序。
 pub async fn liked_songs() -> Result<Vec<SongDto>, FfiError> {
+    // 多步拼装(有序查询 → likelist 回落 → 分块取详情), 故保留 route_target.
     let provider = route_target(Capability::Playlist)?;
-    // 优先用歌单详情的 addTime(真实收藏时间)排序; 老 provider 回落到 likelist 顺序
+    liked_songs_of(&*provider).await
+}
+
+/// [`liked_songs`] 的 provider 侧实现(拆出来便于用 stub provider 单测错误语义)。
+async fn liked_songs_of(provider: &dyn ncm_provider::Provider) -> Result<Vec<SongDto>, FfiError> {
+    // 优先用歌单详情的 addTime(真实收藏时间)排序; 空集/老 provider 才回落 likelist 顺序
     match provider.liked_songs_ordered().await {
         Ok(songs) if !songs.is_empty() => return Ok(songs.into_iter().map(song_dto).collect()),
         Ok(_) => {}
-        Err(_) => {}
+        Err(e) if e.kind == ncm_provider::ProviderErrorKind::Unsupported => {}
+        Err(e) => return Err(FfiError::from(e)),
     }
     let ids = provider.liked_ids().await.map_err(FfiError::from)?;
     if ids.is_empty() {
@@ -273,5 +284,195 @@ mod song_detail_tests {
         assert!(pick_song_by_id(songs, 999).is_none());
         // 空列表同样 None, 不 panic
         assert!(pick_song_by_id(Vec::new(), 999).is_none());
+    }
+}
+
+#[cfg(test)]
+mod liked_songs_error_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use ncm_domain::{SearchPage, Song, StreamUrl, TrackId};
+    use ncm_provider::{
+        BoxFuture, Capability, LyricProvider, PlaylistReadProvider, Provider, ProviderError,
+        ProviderErrorKind, ProviderResult, ReadProvider, SearchQuery, SongUrlRequest,
+    };
+
+    use super::liked_songs_of;
+
+    fn song(id: u64) -> Song {
+        Song {
+            id: TrackId::new(id),
+            name: format!("song-{id}"),
+            artists: Vec::new(),
+            album: None,
+            duration_ms: 0,
+            fee: None,
+            playable: true,
+        }
+    }
+
+    /// stub provider: `liked_songs_ordered` 可配置失败/结果; `liked_ids` 记被问次数.
+    struct LikedStub {
+        ordered: Vec<Song>,
+        ordered_err: Option<ProviderError>,
+        likelist_ids: Vec<u64>,
+        details: Vec<Song>,
+        likelist_calls: AtomicUsize,
+    }
+
+    impl LikedStub {
+        fn new(
+            ordered: Vec<Song>,
+            ordered_err: Option<ProviderError>,
+            likelist_ids: &[u64],
+            details: &[u64],
+        ) -> Self {
+            Self {
+                ordered,
+                ordered_err,
+                likelist_ids: likelist_ids.to_vec(),
+                details: details.iter().copied().map(song).collect(),
+                likelist_calls: AtomicUsize::new(0),
+            }
+        }
+
+        fn likelist_calls(&self) -> usize {
+            self.likelist_calls.load(Ordering::SeqCst)
+        }
+    }
+
+    impl ReadProvider for LikedStub {
+        fn search<'a>(&'a self, _q: &'a SearchQuery) -> BoxFuture<'a, ProviderResult<SearchPage>> {
+            Box::pin(async { Err(ProviderError::unsupported("stub")) })
+        }
+
+        fn song_url<'a>(
+            &'a self,
+            _r: &'a SongUrlRequest,
+        ) -> BoxFuture<'a, ProviderResult<StreamUrl>> {
+            Box::pin(async { Err(ProviderError::unsupported("stub")) })
+        }
+
+        fn songs_detail<'a>(&'a self, ids: &'a str) -> BoxFuture<'a, ProviderResult<Vec<Song>>> {
+            let wanted: Vec<u64> = ids
+                .split(',')
+                .filter_map(|s| s.trim().parse::<u64>().ok())
+                .collect();
+            Box::pin(async move {
+                Ok(wanted
+                    .iter()
+                    .filter_map(|id| self.details.iter().find(|s| s.id.0 == *id).cloned())
+                    .collect())
+            })
+        }
+    }
+
+    impl PlaylistReadProvider for LikedStub {
+        fn liked_ids<'a>(&'a self) -> BoxFuture<'a, ProviderResult<Vec<TrackId>>> {
+            self.likelist_calls.fetch_add(1, Ordering::SeqCst);
+            let ids = self.likelist_ids.clone();
+            Box::pin(async move { Ok(ids.into_iter().map(TrackId::new).collect()) })
+        }
+
+        fn liked_songs_ordered(&self) -> BoxFuture<'_, ProviderResult<Vec<Song>>> {
+            let ordered = self.ordered.clone();
+            let err = self.ordered_err.clone();
+            Box::pin(async move {
+                match err {
+                    Some(e) => Err(e),
+                    None => Ok(ordered),
+                }
+            })
+        }
+    }
+
+    impl LyricProvider for LikedStub {
+        fn lyric<'a>(
+            &'a self,
+            _track: TrackId,
+        ) -> BoxFuture<'a, ProviderResult<ncm_domain::Lyric>> {
+            Box::pin(async { Err(ProviderError::unsupported("stub")) })
+        }
+    }
+
+    impl Provider for LikedStub {
+        fn id(&self) -> &'static str {
+            "liked-stub"
+        }
+        fn name(&self) -> &str {
+            "LikedStub"
+        }
+        fn capabilities(&self) -> &'static [Capability] {
+            &[Capability::Playlist]
+        }
+    }
+
+    ncm_provider::impl_default_caps!(
+        LikedStub,
+        RecommendProvider,
+        PlaylistWriteProvider,
+        CommentProvider,
+        AccountProvider,
+        ArtistAlbumProvider,
+        RadioProvider,
+        CommunityProvider,
+        VipProvider,
+        CloudProvider,
+        MessageProvider
+    );
+
+    /// C2: 有序查询报网络错误 ⇒ 必须同 kind 上抛, 不许回落 likelist 盖住错因.
+    #[tokio::test]
+    async fn liked_songs_propagates_ordered_network_error() {
+        let stub = LikedStub::new(
+            Vec::new(),
+            Some(ProviderError::network("网络断了")),
+            &[9, 8],
+            &[8, 9],
+        );
+        let err = match liked_songs_of(&stub).await {
+            Ok(list) => panic!("网络错误必须上抛, 却回了 {} 条", list.len()),
+            Err(e) => e,
+        };
+        assert_eq!(err.kind, ProviderErrorKind::Network.as_str());
+        assert_eq!(err.detail, "网络断了", "错误细节原样保留");
+        assert!(err.retryable);
+        assert_eq!(stub.likelist_calls(), 0, "非空集错误不许回落 likelist");
+    }
+
+    /// 有序结果为空集 ⇒ 仍按原语义回落 likelist 顺序.
+    #[tokio::test]
+    async fn liked_songs_falls_back_to_likelist_when_ordered_is_empty() {
+        let stub = LikedStub::new(Vec::new(), None, &[7, 5], &[5, 7]);
+        let list = liked_songs_of(&stub).await.expect("空集回落应成功");
+        assert_eq!(
+            list.iter().map(|s| s.id).collect::<Vec<_>>(),
+            vec![7, 5],
+            "空集时顺序真相 = likelist 顺序"
+        );
+        assert_eq!(stub.likelist_calls(), 1);
+    }
+
+    /// 老 provider 不具备有序能力(`unsupported`) ⇒ 回落 likelist 顺序.
+    #[tokio::test]
+    async fn liked_songs_falls_back_on_unsupported_ordered() {
+        let stub = LikedStub::new(
+            Vec::new(),
+            Some(ProviderError::unsupported("no liked songs")),
+            &[5],
+            &[5],
+        );
+        let list = liked_songs_of(&stub).await.expect("unsupported 回落应成功");
+        assert_eq!(list.iter().map(|s| s.id).collect::<Vec<_>>(), vec![5]);
+        assert_eq!(stub.likelist_calls(), 1);
+    }
+
+    /// 有序结果非空 ⇒ 直接用有序结果, 不碰 likelist.
+    #[tokio::test]
+    async fn liked_songs_uses_ordered_songs_when_present() {
+        let stub = LikedStub::new(vec![song(3), song(2)], None, &[2, 3], &[2, 3]);
+        let list = liked_songs_of(&stub).await.expect("有序结果应直接返回");
+        assert_eq!(list.iter().map(|s| s.id).collect::<Vec<_>>(), vec![3, 2]);
+        assert_eq!(stub.likelist_calls(), 0);
     }
 }

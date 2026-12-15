@@ -10,12 +10,11 @@ pub(crate) use super::*;
 
 /// 每日推荐歌曲(原版每日推荐)
 pub async fn daily_recommend_songs() -> Result<Vec<SongDto>, FfiError> {
-    let provider = route_target(Capability::DailyRecommend)?;
-    let songs = provider
-        .daily_recommend_songs()
-        .await
-        .map_err(FfiError::from)?;
-    Ok(songs.into_iter().map(song_dto).collect())
+    ffi_forward!(
+        Capability::DailyRecommend,
+        provider.daily_recommend_songs(),
+        map_each song_dto
+    )
 }
 
 /// 每日推荐歌单(原版推荐歌单, 需要登录)
@@ -32,21 +31,18 @@ pub async fn heart_mode_songs(
     playlist_id: u64,
     count: u32,
 ) -> Result<Vec<SongDto>, FfiError> {
-    let provider = route_target(Capability::DailyRecommend)?;
-    let songs = provider
-        .intelligence_songs(song_id, playlist_id, count)
-        .await
-        .map_err(FfiError::from)?;
-    Ok(songs.into_iter().map(song_dto).collect())
+    ffi_forward!(
+        Capability::DailyRecommend,
+        provider.intelligence_songs(song_id, playlist_id, count),
+        map_each song_dto
+    )
 }
 
 // ---------------- 推荐页(私人 FM) / 我的(收藏播客/关注艺人/动态) ----------------
 
 /// 私人 FM(需登录)
 pub async fn personal_fm(limit: u32) -> Result<Vec<SongDto>, FfiError> {
-    let provider = route_target(Capability::PersonalFm)?;
-    let songs = provider.personal_fm(limit).await.map_err(FfiError::from)?;
-    Ok(songs.into_iter().map(song_dto).collect())
+    ffi_forward!(Capability::PersonalFm, provider.personal_fm(limit), map_each song_dto)
 }
 
 /// 已收藏/订阅的播客(需登录)

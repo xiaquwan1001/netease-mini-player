@@ -200,7 +200,18 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
       open(id, name);
       return;
     }
-    await showArtistDetail(context, artistId: id, name: name);
+    await showArtistDetail(
+      context,
+      artistId: id,
+      name: name,
+      // 从专辑进艺人页后再点「专辑」tab 要能回到专辑详情(之前漏传 ⇒ 卡片不可点)
+      onOpenAlbum: (albumId, albumName, cover) => showAlbumPreview(
+        context,
+        albumId: albumId,
+        albumName: albumName,
+        coverUrl: cover,
+      ),
+    );
   }
 
   @override

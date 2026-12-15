@@ -231,7 +231,7 @@ class SongRow extends StatelessWidget {
     this.durationGap = 8,
     this.trailingExtra,
     this.capTrailing = false,
-    this.liked = false,
+    this.liked,
     this.onToggleLike,
     this.onMenu,
     this.menuSource = SongActionSource.other,
@@ -432,10 +432,16 @@ class SongRow extends StatelessWidget {
   /// 触到上限时**先截断时长**, 歌名/徽标不被挤掉。
   final bool capTrailing;
 
-  /// 是否已收藏(红心形态)。
-  final bool liked;
+  /// 是否已收藏(红心形态); null = 用 [AppActions] 宿主的 `isLiked(song.id)`,
+  /// 没有宿主时按未收藏。
+  ///
+  /// 2026-12-14 回归修复: 推荐/专辑/艺人/日推等列表行此前既没传 `liked` 也没传
+  /// `onToggleLike` ⇒ 已收藏的歌连红心都没有。状态与点击动作这里统一退到
+  /// [AppActions](与 [SongTile] 一直以来的可点红心回落一致), 各页不用逐一手工接线。
+  final bool? liked;
 
-  /// 点红心 = 喜欢/取消喜欢; null = 不显示可点红心。
+  /// 点红心 = 喜欢/取消喜欢; null = 退到 [AppActions] 宿主的 `toggleLike(song)`,
+  /// 宿主也没有时按只读/不显示(见 [readOnlyHeart])。
   final VoidCallback? onToggleLike;
 
   /// 行尾"更多操作"; 与 [menuSource] 二选一(前者是页面自己的面板, 后者是统一菜单)。
@@ -504,22 +510,37 @@ class SongRow extends StatelessWidget {
   TextStyle? _playingTitleStyle(ThemeData theme) => theme.textTheme.bodyMedium
       ?.copyWith(color: theme.colorScheme.primary, fontWeight: FontWeight.w600);
 
+  /// 当前行红心是否点亮: 显式 [liked] 优先, 否则读动作宿主的红心真相。
+  bool _isLiked(BuildContext context) =>
+      liked ?? AppActions.maybeOf(context)?.isLiked(song.id) ?? false;
+
+  /// 点红心的动作: 显式 [onToggleLike] 优先, 否则退到动作宿主的 `toggleLike`。
+  VoidCallback? _likeAction(BuildContext context) {
+    final explicit = onToggleLike;
+    if (explicit != null) return explicit;
+    final host = AppActions.maybeOf(context);
+    return host == null ? null : () => host.toggleLike(song);
+  }
+
   /// 红心: 命中区 40x48dp(高仍 48 便于点按, 宽度让给歌名), 与各页原口径一致。
-  Widget _likeButton(ColorScheme scheme) => IconButton(
-    tooltip: liked ? tr('取消喜欢') : tr('喜欢'),
-    iconSize: 20,
-    padding: EdgeInsets.zero,
-    // tapTargetSize 默认 padded 会强行把命中区撑到 48x48(压掉 constraints),
-    // 这正是"改了 minWidth 却仍占 48dp"的原因。shrinkWrap 后宽度才真的是 40。
-    style: const ButtonStyle(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-    constraints: const BoxConstraints(minWidth: 40, minHeight: 48),
-    icon: Icon(
-      liked ? Icons.favorite : Icons.favorite_border,
-      size: 20,
-      color: liked ? scheme.primary : null,
-    ),
-    onPressed: onToggleLike,
-  );
+  Widget _likeButton(BuildContext context, ColorScheme scheme) {
+    final likedNow = _isLiked(context);
+    return IconButton(
+      tooltip: likedNow ? tr('取消喜欢') : tr('喜欢'),
+      iconSize: 20,
+      padding: EdgeInsets.zero,
+      // tapTargetSize 默认 padded 会强行把命中区撑到 48x48(压掉 constraints),
+      // 这正是"改了 minWidth 却仍占 48dp"的原因。shrinkWrap 后宽度才真的是 40。
+      style: const ButtonStyle(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+      constraints: const BoxConstraints(minWidth: 40, minHeight: 48),
+      icon: Icon(
+        likedNow ? Icons.favorite : Icons.favorite_border,
+        size: 20,
+        color: likedNow ? scheme.primary : null,
+      ),
+      onPressed: _likeAction(context),
+    );
+  }
 
   /// 行尾"..."(页面自带面板的形态; 统一菜单走 [SongOverflowButton])
   Widget _moreButton() => IconButton(
@@ -571,13 +592,15 @@ class SongRow extends StatelessWidget {
         marquee: titleMarquee,
       );
     }
+    final likedNow = _isLiked(context);
+    final likeAction = _likeAction(context);
     return SongTitleWithBadges(
       song: song,
       style: style,
       marquee: titleMarquee,
       extraBadges: [
         // 没有可点路径时才在这里画只读红心(不要做 leading, 否则歌名缩进不齐)
-        if (readOnlyHeart && onToggleLike == null && liked) ...[
+        if (readOnlyHeart && likeAction == null && likedNow) ...[
           const SizedBox(width: 4),
           Icon(
             Icons.favorite,
@@ -653,7 +676,7 @@ class SongRow extends StatelessWidget {
             Text(formatSongDuration(song.durationMs), style: durationStyle),
           ],
         ],
-        if (onToggleLike != null) _likeButton(scheme),
+        if (_likeAction(context) != null) _likeButton(context, scheme),
         // 二选一: 页面自带面板优先, 否则走统一菜单(不会出现两个"...")
         if (onMenu != null)
           _moreButton()
@@ -800,6 +823,7 @@ class SongRow extends StatelessWidget {
               style: subtitleStyle,
             ),
             trailing: _tileTrailing(
+              context,
               scheme,
               playable: playable,
               grey: grey,
@@ -819,6 +843,7 @@ class SongRow extends StatelessWidget {
   /// [maxWidth] 非空时封顶: ListTile 给 trailing 的是松约束, 时长随字号变宽会把
   /// 标题区挤扁(列表行审计 B5); 触顶时**时长先省略**, 歌名/徽标不被挤掉。
   Widget _tileTrailing(
+    BuildContext context,
     ColorScheme scheme, {
     required bool playable,
     required TextStyle grey,
@@ -837,7 +862,7 @@ class SongRow extends StatelessWidget {
         ?trailingExtra,
         if (showDuration && !narrow)
           maxWidth == null ? duration : Flexible(child: duration),
-        if (onToggleLike != null) _likeButton(scheme),
+        if (_likeAction(context) != null) _likeButton(context, scheme),
         // 二选一: 页面自带面板优先, 否则走统一菜单(不会出现两个"...")
         if (onMenu != null)
           _moreButton()

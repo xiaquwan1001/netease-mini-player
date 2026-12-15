@@ -11,6 +11,7 @@ import '../feed_detail_page.dart'
 import '../layout.dart';
 import '../net_retry.dart';
 import '../paged_list_view.dart';
+import '../platform.dart';
 import '../playback_bridge.dart';
 import '../profile_banner.dart';
 import '../profile_scaffold.dart';
@@ -350,14 +351,10 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
     }
   }
 
-  /// 动态 tab 里的外链(视频直链): 注入方负责打开; 未注入时提示, 不静默吞掉点击
+  /// 动态 tab 里的外链(视频直链): 注入方优先, 未注入时退回系统打开
+  /// (与用户页动态同一口径; 之前所有 showArtistDetail 调用点都没传 ⇒ 全死)。
   Future<void> _openUrl(String url) async {
-    final open = widget.onOpenUrl;
-    if (open == null) {
-      showToast(context, tr('暂不支持在当前版本打开动态外链'));
-      return;
-    }
-    await open(url);
+    await (widget.onOpenUrl ?? PlatformBridge.openUrl)(url);
   }
 
   @override

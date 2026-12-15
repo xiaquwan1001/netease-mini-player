@@ -56,22 +56,20 @@ pub async fn podcast_programs_ordered(
     offset: u32,
     ascending: bool,
 ) -> Result<Vec<PodcastProgramDto>, FfiError> {
-    let provider = route_target(Capability::Podcast)?;
-    let list = provider
-        .podcast_programs_ordered(radio_id, limit, offset, ascending)
-        .await
-        .map_err(FfiError::from)?;
-    Ok(list.into_iter().map(program_dto).collect())
+    ffi_forward!(
+        Capability::Podcast,
+        provider.podcast_programs_ordered(radio_id, limit, offset, ascending),
+        map_each program_dto
+    )
 }
 
 /// 单个节目详情
 pub async fn podcast_program(program_id: u64) -> Result<PodcastProgramDto, FfiError> {
-    let provider = route_target(Capability::Podcast)?;
-    let p = provider
-        .podcast_program(program_id)
-        .await
-        .map_err(FfiError::from)?;
-    Ok(program_dto(p))
+    ffi_forward!(
+        Capability::Podcast,
+        provider.podcast_program(program_id),
+        map program_dto
+    )
 }
 
 /// 收藏/取消收藏播客(电台): 需要登录; 成功后由调用方回写本地状态(与歌单/专辑同款口径)。

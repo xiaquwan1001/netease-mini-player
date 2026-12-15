@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/layout.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
+import 'package:minincm/src/song_actions.dart';
 import 'package:minincm/src/song_tile.dart';
 
 import 'support/fakes.dart';
@@ -221,5 +222,64 @@ void main() {
     // 歌名那块文字区域必须占到行宽的绝大部分
     final nameBox = tester.renderObject<RenderBox>(find.text('需要更多横向空间的歌名'));
     expect(nameBox.size.width, greaterThan(120));
+  });
+
+  // 2026-12-14 回归: 推荐/专辑/艺人/日推等页的 SongRow(不逐个传 liked/onToggleLike)
+  // 之前红心全丢 —— 已收藏的歌必须能看到实心红心, 且点它走全局动作宿主。
+  testWidgets('SongRow 未显式传 liked/onToggleLike 时退到 AppActions 宿主红心', (
+    tester,
+  ) async {
+    final likedId = BigInt.from(1);
+    final toggled = <rust.SongDto>[];
+    final host = SongActionHost(
+      loggedIn: true,
+      isLiked: (id) => id == likedId,
+      toggleLike: (s) async => toggled.add(s),
+      playNext: (_) async {},
+      addToPlaylist: (_) async {},
+      share: (_) async {},
+      comments: (_) async {},
+      openArtist: (_) async {},
+      openAlbum: (_) async {},
+      download: (_) async {},
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppActions(
+          host: host,
+          child: Scaffold(
+            body: Column(
+              children: [
+                SongRow(
+                  song: song(id: 1, name: '已收藏'),
+                  onTap: () {},
+                ),
+                SongRow(
+                  song: song(id: 2, name: '未收藏'),
+                  onTap: () {},
+                ),
+                SongRow.cardPreview(
+                  song: song(id: 1, name: '推荐页已收藏'),
+                  onTap: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // id=1 与 id=3 实心, id=2 空心
+    expect(find.byIcon(Icons.favorite), findsNWidgets(2));
+    expect(find.byIcon(Icons.favorite_border), findsOneWidget);
+
+    await tester.tap(find.byTooltip('取消喜欢').first);
+    await tester.pump();
+    expect(
+      toggled.single.id,
+      BigInt.from(1),
+      reason: '点红心应走 AppActions.toggleLike',
+    );
   });
 }

@@ -10,9 +10,6 @@ import 'rust/api_all.dart' as rust;
 /// 需要黑胶会员才能完整播放(`fee == 1`), Rust 侧映射成 [rust.SongDto.vip]。
 bool requiresVip(rust.SongDto song) => song.vip;
 
-/// 需要单独购买的数字专辑曲目(`fee == 4`), 与 VIP 是两回事, 不在此策略范围内。
-bool requiresPurchase(rust.SongDto song) => song.paid;
-
 /// 当前设置下是否要跳过这首歌。
 ///
 /// 只跳"会员曲目": 无版权曲目由 `playable == false` 在取链前就拦掉了,

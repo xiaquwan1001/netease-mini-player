@@ -114,8 +114,8 @@ class MineView extends StatefulWidget {
   /// 收藏的专辑(需登录). 缺省走 rust.subscribedAlbums.
   final Future<List<rust.AlbumItem>> Function()? loadAlbums;
 
-  /// 保存简介. **后端接口尚未接入**(见 [_MineViewState._editSignature]) ——
-  /// 为空时只弹输入框并提示"还没接入", 不伪造成功。
+  /// 保存简介. 生产入口由 tab_builder 注入真实现(FFI updateSignature);
+  /// 为空时只弹输入框并提示"当前入口还没接入后端接口", 不伪造成功。
   final Future<void> Function(String signature)? saveSignature;
 
   @override
@@ -180,15 +180,9 @@ class _MineViewState extends State<MineView> {
     );
   }
 
-  /// 编辑简介: **目前只有 UI 入口** —— core/vendor 没有任何「修改用户资料/签名」
-  /// 的端点(2026-11 核对: vendor/ncm-api 的 api/ 下只有 user_detail/user_playlist
-  /// 等只读接口, 没有 user/update), 所以这里弹输入框后如实提示「没接入」,
-  /// 不伪造成功、不自己造接口。
-  ///
-  /// 需要 Rust 侧补的能力(见交付报告): provider 新增 update_signature 能力
-  /// (网易云 /api/user/update, POST 表单 nickName/signature, 需带 csrf 与 device
-  /// cookie), FFI 暴露 updateSignature(signature: String); 注入
-  /// MineView.saveSignature 后这里自动变成真保存。
+  /// 编辑简介: 生产入口由 tab_builder 注入 [saveSignature] 走真保存
+  /// (FFI updateSignature → Rust /api/user/profile/update)。
+  /// 仅在调用方未注入实现时弹安全提示, 不伪造成功。
   Future<void> _editSignature() async {
     final text = await showAppDialog<String>(
       context,
@@ -197,7 +191,7 @@ class _MineViewState extends State<MineView> {
     if (text == null || !mounted) return;
     final save = widget.saveSignature;
     if (save == null) {
-      showToast(context, tr('简介保存还没接入后端接口(user/update), 暂不生效'));
+      showToast(context, tr('当前入口还没接入后端接口(未注入保存实现), 暂不生效'));
       return;
     }
     try {

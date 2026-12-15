@@ -96,11 +96,11 @@ pub async fn radio_recommend(cate_id: u64) -> Result<Vec<PodcastRadio>, FfiError
 
 /// 电台榜单(kind: hot/new/pay/hours/newcomer/popular/program).
 pub async fn radio_toplist(kind: String) -> Result<RadioToplistDto, FfiError> {
-    let provider = route_target(Capability::RadioExplore)?;
-    let r = provider
-        .radio_toplist(&kind)
-        .await
-        .map_err(FfiError::from)?;
+    let kind_ref = kind.as_str();
+    let r = routed_call(Capability::RadioExplore, |provider| {
+        Box::pin(async move { provider.radio_toplist(kind_ref).await })
+    })
+    .await?;
     Ok(RadioToplistDto {
         kind,
         radios: r.radios,

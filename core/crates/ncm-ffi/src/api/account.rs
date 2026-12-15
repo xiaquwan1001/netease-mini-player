@@ -80,11 +80,10 @@ pub async fn user_playlists_of(user_id: u64, limit: u32) -> Result<Vec<Playlist>
 
 /// 收藏曲目到指定歌单(需登录)
 pub async fn add_to_playlist(playlist_id: u64, track_id: u64) -> Result<bool, FfiError> {
-    let provider = route_target(Capability::PlaylistEdit)?;
-    provider
-        .add_to_playlist(playlist_id, ncm_domain::TrackId::new(track_id))
-        .await
-        .map_err(FfiError::from)
+    ffi_forward!(
+        Capability::PlaylistEdit,
+        provider.add_to_playlist(playlist_id, ncm_domain::TrackId::new(track_id))
+    )
 }
 
 /// 取播放直链: **产品取链路径**, 走插件路由(`Core::route_decision` + `route::call_routed`).

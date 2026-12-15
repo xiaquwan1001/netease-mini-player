@@ -209,17 +209,24 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   /// (分栏同屏时最多晚一帧)。没传访问器的旧调用方仍然只认入参快照。
   Set<BigInt> _liked = <BigInt>{};
 
+  /// 正在等待宿主落定的乐观翻转(本页点了红心但请求还没回)。同步宿主真相时
+  /// 跳过这些 id, 否则旧宿主快照会把乐观点亮立即抹掉(等回调完成后再对账)。
+  final Set<BigInt> _pendingLikes = <BigInt>{};
+
   /// 把宿主红心真相同步进页内副本(D06)。
   ///
   /// 为什么在 build 里做: 宿主变更(主页 `_markLiked` 的 setState)会重建分栏, 本页作为
   /// 子节点跟着 build —— 这是唯一能拿到"最新真相"的时机; 本页没有被重建时也就没有
   /// 新的一帧要画。只对本页已知 id 求值(曲目 + 副本已有条目), 不重建全量集合。
   /// 纯派生缓存刷新, 不发通知/不 setState。
-  void _syncLikedFromHost() {
-    final live = widget.likedOf;
+  void _syncLikedFromHost([bool Function(BigInt id)? hostLiked]) {
+    // 显式访问器优先; 不会有访问器时退回全局动作宿主的 isLiked (pushed route
+    // 与非首页调用点缺省接线也拿得到红心真相, 2026-12-14 回归修复)。
+    final live = widget.likedOf ?? hostLiked;
     if (live == null) return;
     final ids = <BigInt>{..._songs.map((s) => s.id), ..._liked};
     for (final id in ids) {
+      if (_pendingLikes.contains(id)) continue;
       final liked =
           live(id) || (widget.special && _likedFromSongs.contains(id));
       if (liked) {
@@ -526,7 +533,10 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     // 延迟且从不同步通知栏)。
     final host = AppActions.maybeOf(context);
     final wasLiked = _liked.contains(song.id);
-    setState(() => _applyLiked(song.id, !wasLiked));
+    setState(() {
+      _applyLiked(song.id, !wasLiked);
+      _pendingLikes.add(song.id);
+    });
     try {
       if (host != null) {
         // onLikeChanged 已由宿主的 markLiked 完成, 这里不再重复回调
@@ -542,6 +552,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
       if (host == null) setState(() => _applyLiked(song.id, wasLiked));
       _toast(trArgs('收藏失败: {0}', <Object?>[friendlyError(e)]));
     }
+    _pendingLikes.remove(song.id);
     if (!mounted) return;
     // 宿主是唯一真相(成功时已翻转、失败时已回滚), 用它给本页副本对账
     final truth = host?.isLiked(song.id);
@@ -841,8 +852,11 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 订阅动作宿主: host 身份变化(_markLiked/setLiked 后重投)时, pushed route
+    // 也会重建本页并同步红心副本(否则分栏之外的行红心永远停在打开时快照)。
+    final host = AppActions.maybeOf(context);
     // D06: 先拿宿主真相刷新红心副本, 再渲染(见 [_syncLikedFromHost])
-    _syncLikedFromHost();
+    _syncLikedFromHost(host?.isLiked);
     final display = _display;
     // 内嵌形态(主从分栏右栏): 没有 AppBar/返回箭头 —— 否则右栏里会出现一条
     // "返回箭头退整页"的错语义。AppBar 的那 2 个动作(评论/更多▾)挪到顶部一行;
@@ -1087,6 +1101,16 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     return false;
   }
 
+  /// 筛选态下继续把剩余页拉完(用户点"继续加载"): 筛选结果短/为空时列表没有
+  /// 滚动事件, 触底预取永远发不出来; 必须给一个显式入口把未加载页补进来,
+  /// 否则关键词落在已加载页之外就永远搜不到。
+  Future<void> _loadRemainingForSearch() async {
+    final gen = _pageGen;
+    while (mounted && gen == _pageGen && _hasMore && _songsError == null) {
+      await _loadMorePage();
+    }
+  }
+
   /// 曲目列表尾部: 加载中 / 加载更多失败(可重试) / 到底文案。
   ///
   /// 页级错误只挂在尾部(**不清已加载页**); 首屏错误/空态仍由
@@ -1120,6 +1144,27 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
           child: Text(
             trArgs('已加载全部 {0} 首', <Object?>[_songs.length]),
             style: theme.textTheme.labelSmall,
+          ),
+        ),
+      );
+    }
+    // 筛选态: 结果可能为空/很短 ⇒ 没有滚动事件触发触底预取, 给显式“继续加载”
+    // 入口(否则关键词在懒加载页之外永远没有命中路径)。
+    if (_filter.trim().isNotEmpty) {
+      final total = _total;
+      final remaining = total == null
+          ? null
+          : (total - _songs.length).clamp(0, total);
+      return box(
+        Center(
+          child: TextButton.icon(
+            onPressed: () => unawaited(_loadRemainingForSearch()),
+            icon: const Icon(Icons.expand_more, size: 18),
+            label: Text(
+              remaining != null && remaining > 0
+                  ? trArgs('继续加载剩余 {0} 首', <Object?>[remaining])
+                  : tr('继续加载并搜索'),
+            ),
           ),
         ),
       );

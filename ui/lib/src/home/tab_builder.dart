@@ -9,7 +9,6 @@ import '../messages_page.dart';
 import '../mine_view.dart';
 import '../new_release_page.dart';
 import '../platform.dart';
-import '../ranking_view.dart' show showPlayRanking;
 import '../recommend_view.dart';
 import '../rust/api_all.dart' as rust;
 import '../search_landing.dart';
@@ -161,10 +160,6 @@ class HomeTabBuilder {
           onOpenPodcast: navigation.openPodcastRadio,
           onHeartMode: () => openHeartMode(),
           onOpenDaily: navigation.openDiscover,
-          // B7 顶栏「自定义」卡可绑定的动作: 历史日推 = 每日推荐页第三个页签;
-          // 排行榜复用「我的」页同一个落地页(showPlayRanking)。
-          onOpenDailyHistory: () => navigation.openDiscover(initialTab: 2),
-          onOpenRanking: () => showPlayRanking(context),
           onOpenAlbum: (album) => showAlbumPreview(
             context,
             albumId: album.id,

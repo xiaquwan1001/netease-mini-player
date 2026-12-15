@@ -307,6 +307,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('pushed 详情页无 likedOf: 红心从 AppActions 宿主同步且随宿主刷新', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final live = <BigInt>{};
+    final key = GlobalKey<_HostBackedShellState>();
+    await tester.pumpWidget(_HostBackedShell(key: key, live: live));
+    for (var i = 0; i < 24; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(_firstRowLiked(tester), isFalse);
+
+    // 宿主红心变更 + 重投宿主(模拟 HomePage._refreshActionsHost 的 pushed route 通知)
+    key.currentState!.markLiked(_firstSongId);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    expect(
+      _firstRowLiked(tester),
+      isTrue,
+      reason: 'pushed route 必须订阅 AppActions 并同步红心副本',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('D06: 宿主红心变了(播放条/菜单改的)时详情页跟着回流', (tester) async {
     // 模拟主页的"我喜欢的音乐"集合: 详情页只看它, 不看自己的快照
     tester.view.physicalSize = const Size(1280, 720);
@@ -380,4 +406,77 @@ class _LiveLikedShellState extends State<_LiveLikedShell> {
       body: DetailPaneSplit(master: (context, _) => const SizedBox.expand()),
     ),
   );
+}
+
+class _HostBackedShell extends StatefulWidget {
+  const _HostBackedShell({super.key, required this.live});
+
+  final Set<BigInt> live;
+
+  @override
+  State<_HostBackedShell> createState() => _HostBackedShellState();
+}
+
+class _HostBackedShellState extends State<_HostBackedShell> {
+  late SongActionHost _host = _buildHost();
+
+  SongActionHost _buildHost() => SongActionHost(
+    loggedIn: true,
+    isLiked: (id) => id != null && widget.live.contains(id),
+    toggleLike: (song) async {
+      widget.live.add(song.id);
+      setState(() => _host = _buildHost());
+    },
+    playNext: (_) async {},
+    addToPlaylist: (_) async {},
+    share: (_) async {},
+    comments: (_) async {},
+    openArtist: (_) async {},
+    openAlbum: (_) async {},
+    download: (_) async {},
+  );
+
+  void markLiked(BigInt id) {
+    widget.live.add(id);
+    setState(() => _host = _buildHost());
+  }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    builder: (context, child) => AppActions(
+      host: _host,
+      child: ContentWidthLimit(child: child ?? const SizedBox.shrink()),
+    ),
+    home: const _HostBackedHome(),
+  );
+}
+
+class _HostBackedHome extends StatefulWidget {
+  const _HostBackedHome();
+
+  @override
+  State<_HostBackedHome> createState() => _HostBackedHomeState();
+}
+
+class _HostBackedHomeState extends State<_HostBackedHome> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        showPlaylistDetail(
+          context,
+          playlistId: _playlistId,
+          name: '华语流行精选',
+          loggedIn: true,
+          // 不传 likedIds / likedOf: 红心只能靠宿主回落(用户页/二级入口形态)
+          likedIds: const <BigInt>{},
+        ),
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => const Scaffold(body: SizedBox.expand());
 }

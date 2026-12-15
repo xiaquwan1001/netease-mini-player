@@ -21,7 +21,7 @@ import javax.crypto.spec.GCMParameterSpec
  * - 落盘: filesDir/cred/<key>.bin, 内容 = 12 字节 IV + 密文, 每次写随机 IV.
  * - 失效语义: 清数据/备份恢复导致密钥丢失或解密失败时, 一律删文件并回
  *   null / false, 绝不把异常抛到 Dart.
- * - 不打任何含明文的日志; Rust identity 侧尚未接线.
+ * - 不打任何含明文的日志; 已由 Dart CredentialSync 接线(启动 restore / 登录切号 drain).
  */
 object KeystoreChannel {
     private const val CHANNEL = "ncm/keystore"

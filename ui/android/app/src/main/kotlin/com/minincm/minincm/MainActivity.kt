@@ -176,7 +176,7 @@ class MainActivity : FlutterActivity() {
         }
 
         // 凭据存储: Android Keystore 后端(通道层, 见 KeystoreChannel.kt)
-        // Rust identity 侧尚未接线, 这里先把通道挂上, 便于 Dart/手工验证.
+        // 已由 Dart CredentialSync 接线(启动 restore / 登录切号 drain).
         KeystoreChannel.register(flutterEngine, this)
 
         // MV 播放: 起独立 VideoView Activity, 不进 Media3 歌曲队列

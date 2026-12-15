@@ -304,6 +304,35 @@ void main() {
     expect(_played.loadMore, isNotNull, reason: '分页队列要注册续页闭包');
   });
 
+  testWidgets('筛选态可继续加载剩余页: 关键词在懒加载范围外也能搜到', (tester) async {
+    await _pumpPage(tester);
+    expect(_pages.calls.length, 1, reason: '首屏只取第 0 页');
+
+    // 250 首在第 3 页(尚未加载) —— 首屏过滤无命中
+    await tester.enterText(find.byType(TextField), _songName(_totalSongs));
+    await tester.pump();
+    expect(find.textContaining('没有匹配'), findsOneWidget);
+    expect(_builtRowNames(tester).contains(_songName(_totalSongs)), isFalse);
+
+    // 显式入口必须出现(筛选结果为空时列表没有滚动事件, 触底预取发不出来)
+    final more = find.textContaining('继续加载剩余');
+    expect(more, findsOneWidget, reason: '筛选态未加载完要给继续加载入口');
+    await tester.tap(more);
+    await _pumpFrames(tester);
+
+    expect(
+      [for (final c in _pages.calls) c.offset],
+      <int>[0, _pageSize, _pageSize * 2],
+      reason: '点一次继续加载应把剩余页补完',
+    );
+    expect(
+      _builtRowNames(tester).contains(_songName(_totalSongs)),
+      isTrue,
+      reason: '未加载页里的歌要能搜到',
+    );
+    expect(find.text('已加载全部 $_totalSongs 首'), findsOneWidget);
+  });
+
   testWidgets('offset 前进量 = 请求 limit(即使回包条数更少)', (tester) async {
     // 第 2 页只回 60 条(上游丢了 40 首): offset 仍按**请求的 limit** 前进
     _pages.secondPageTake = 60;

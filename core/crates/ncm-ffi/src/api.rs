@@ -469,8 +469,10 @@ pub fn ping(name: String) -> String {
 /// - [`routed_call`]: 一次**路由调用**。单个 provider 方法调用一律用它 —— 插件侧失败
 ///   回落内置, 内置自身错误直接上抛。
 ///
-/// 两个名字刻意不复用: 45 处调用点看着一样、语义不同, 同名才是最容易误改的地方
+/// 两个名字刻意不复用: 语义不同, 同名才是最容易误改的地方
 /// (见 `.pi/plans/order-lazy-ia-20261209/audit/d-backend.md` §2 C1)。
+/// 单个 provider 方法调用已统一改走 `routed_call` / `ffi_forward!`; 剩下还保留
+/// `route_target` 的多步拼装点由 `tests/api_route_target_static_test.rs` 钉死白名单。
 fn route_target(cap: Capability) -> Result<std::sync::Arc<dyn ncm_provider::Provider>, FfiError> {
     route_target_of(core()?.lock().map_err(FfiError::from)?.route_decision(cap))
 }

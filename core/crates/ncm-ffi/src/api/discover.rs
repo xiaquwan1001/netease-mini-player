@@ -72,22 +72,20 @@ pub async fn playlists_by_category(
     limit: u32,
     offset: u32,
 ) -> Result<Vec<Playlist>, FfiError> {
-    let provider = route_target(Capability::Playlist)?;
-    let list = provider
-        .playlists_by_category(&cat, limit, offset)
-        .await
-        .map_err(FfiError::from)?;
-    Ok(list)
+    let cat = cat.as_str();
+    ffi_forward!(
+        Capability::Playlist,
+        provider.playlists_by_category(cat, limit, offset)
+    )
 }
 
 /// 精品歌单(编辑精选)
 pub async fn high_quality_playlists(cat: String, limit: u32) -> Result<Vec<Playlist>, FfiError> {
-    let provider = route_target(Capability::Playlist)?;
-    let list = provider
-        .high_quality_playlists(&cat, limit)
-        .await
-        .map_err(FfiError::from)?;
-    Ok(list)
+    let cat = cat.as_str();
+    ffi_forward!(
+        Capability::Playlist,
+        provider.high_quality_playlists(cat, limit)
+    )
 }
 
 /// 专辑列表项: 直接镜像 domain 类型 `AlbumItem`.
@@ -120,22 +118,19 @@ pub async fn new_albums(limit: u32, offset: u32) -> Result<Vec<AlbumItem>, FfiEr
 
 /// 相似歌曲
 pub async fn similar_songs(song_id: u64, limit: u32) -> Result<Vec<SongDto>, FfiError> {
-    let provider = route_target(Capability::Similar)?;
-    let list = provider
-        .similar_songs(song_id, limit)
-        .await
-        .map_err(FfiError::from)?;
-    Ok(list.into_iter().map(song_dto).collect())
+    ffi_forward!(
+        Capability::Similar,
+        provider.similar_songs(song_id, limit),
+        map_each song_dto
+    )
 }
 
 /// 相似歌单
 pub async fn similar_playlists(song_id: u64, limit: u32) -> Result<Vec<Playlist>, FfiError> {
-    let provider = route_target(Capability::Similar)?;
-    let list = provider
-        .similar_playlists(song_id, limit)
-        .await
-        .map_err(FfiError::from)?;
-    Ok(list)
+    ffi_forward!(
+        Capability::Similar,
+        provider.similar_playlists(song_id, limit)
+    )
 }
 
 /// 相似歌手(需登录)

@@ -40,8 +40,6 @@ class RecommendView extends StatefulWidget {
     this.loadNewAlbums,
     this.onOpenAlbum,
     this.onOpenNewRelease,
-    this.onOpenRanking,
-    this.onOpenDailyHistory,
   });
 
   final bool loggedIn;
@@ -67,14 +65,6 @@ class RecommendView extends StatefulWidget {
 
   /// 打开"新歌 / 新碟 / 艺人"分类页(不传就不显示"全部"入口)
   final VoidCallback? onOpenNewRelease;
-
-  /// 保留字段, **当前没有消费者**: 顶栏第一格已固定为「歌单广场」(2026-11-20
-  /// 用户口径, 删掉「自定义选择」)。home_page 仍在传这两个回调, 为避免越界改动
-  /// 那条车道, 这里先保留形参; 等 home_page 侧清理时一并删除。
-  final VoidCallback? onOpenRanking;
-
-  /// 见 [onOpenRanking](原「自定义」卡的历史日推动作, 现同样无人消费)。
-  final VoidCallback? onOpenDailyHistory;
 
   @override
   State<RecommendView> createState() => _RecommendViewState();

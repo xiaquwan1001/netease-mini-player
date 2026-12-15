@@ -43,11 +43,10 @@ pub struct FeedPageDto {
 
 /// 关注动态的一页(带游标). 需要"加载更多"的界面用这个.
 pub async fn feed_page(limit: u32, last_time: i64) -> Result<FeedPageDto, FfiError> {
-    let provider = route_target(Capability::Feed)?;
-    let page = provider
-        .feed_page(limit, last_time)
-        .await
-        .map_err(FfiError::from)?;
+    let page = routed_call(Capability::Feed, |provider| {
+        Box::pin(async move { provider.feed_page(limit, last_time).await })
+    })
+    .await?;
     Ok(FeedPageDto {
         events: page.events.into_iter().map(feed_event_dto).collect(),
         last_time: page.last_time,
@@ -84,12 +83,11 @@ pub async fn user_events(
     limit: u32,
     last_time: i64,
 ) -> Result<Vec<FeedEventDto>, FfiError> {
-    let provider = route_target(Capability::Feed)?;
-    let list = provider
-        .user_events(uid, limit, last_time)
-        .await
-        .map_err(FfiError::from)?;
-    Ok(list.into_iter().map(feed_event_dto).collect())
+    ffi_forward!(
+        Capability::Feed,
+        provider.user_events(uid, limit, last_time),
+        map_each feed_event_dto
+    )
 }
 
 /// 指定用户的动态一页(带游标). 需要「加载更早」的界面用这个.
@@ -102,11 +100,10 @@ pub async fn user_events_page(
     limit: u32,
     last_time: i64,
 ) -> Result<FeedPageDto, FfiError> {
-    let provider = route_target(Capability::Feed)?;
-    let page = provider
-        .user_events_page(uid, limit, last_time)
-        .await
-        .map_err(FfiError::from)?;
+    let page = routed_call(Capability::Feed, |provider| {
+        Box::pin(async move { provider.user_events_page(uid, limit, last_time).await })
+    })
+    .await?;
     Ok(FeedPageDto {
         events: page.events.into_iter().map(feed_event_dto).collect(),
         last_time: page.last_time,
@@ -148,11 +145,11 @@ pub async fn like_comment(
     comment_id: u64,
     liked: bool,
 ) -> Result<bool, FfiError> {
-    let provider = route_target(Capability::Comment)?;
-    provider
-        .like_comment(&thread_id, comment_id, liked)
-        .await
-        .map_err(FfiError::from)
+    let thread_id = thread_id.as_str();
+    ffi_forward!(
+        Capability::Comment,
+        provider.like_comment(thread_id, comment_id, liked)
+    )
 }
 
 /// 某条评论下的回复(楼层)
@@ -174,11 +171,12 @@ pub async fn reply_comment(
     comment_id: u64,
     content: String,
 ) -> Result<bool, FfiError> {
-    let provider = route_target(Capability::Comment)?;
-    provider
-        .reply_comment(&thread_id, comment_id, &content)
-        .await
-        .map_err(FfiError::from)
+    let thread_id = thread_id.as_str();
+    let content = content.as_str();
+    ffi_forward!(
+        Capability::Comment,
+        provider.reply_comment(thread_id, comment_id, content)
+    )
 }
 
 /// 用户列表项: 直接镜像 domain 类型 `UserItem`.
@@ -210,11 +208,7 @@ pub async fn user_followeds(uid: u64, limit: u32, offset: u32) -> Result<Vec<Use
 
 /// 关注/取关某人(需登录)
 pub async fn set_follow(uid: u64, follow: bool) -> Result<bool, FfiError> {
-    let provider = route_target(Capability::Follow)?;
-    provider
-        .set_follow(uid, follow)
-        .await
-        .map_err(FfiError::from)
+    ffi_forward!(Capability::Follow, provider.set_follow(uid, follow))
 }
 
 /// 最近播放的专辑(需登录)
@@ -224,12 +218,7 @@ pub async fn recent_albums(limit: u32) -> Result<Vec<AlbumItem>, FfiError> {
 
 /// 最近播放的歌单(需登录)
 pub async fn recent_playlists(limit: u32) -> Result<Vec<Playlist>, FfiError> {
-    let provider = route_target(Capability::Recent)?;
-    let list = provider
-        .recent_playlists(limit)
-        .await
-        .map_err(FfiError::from)?;
-    Ok(list)
+    ffi_forward!(Capability::Recent, provider.recent_playlists(limit))
 }
 
 /// 最近播放的播客/电台(需登录)
@@ -248,8 +237,10 @@ pub struct MessageCountsDto {
 
 /// 未读消息计数(需登录)
 pub async fn message_counts() -> Result<MessageCountsDto, FfiError> {
-    let provider = route_target(Capability::Message)?;
-    let c = provider.message_counts().await.map_err(FfiError::from)?;
+    let c = routed_call(Capability::Message, |provider| {
+        Box::pin(async move { provider.message_counts().await })
+    })
+    .await?;
     Ok(MessageCountsDto {
         private: c.private,
         notices: c.notices,

@@ -243,10 +243,15 @@ class _HomePageState extends State<HomePage> {
       },
       likedOf: () => _liked,
       markLiked: _markLiked,
-      setLiked: (ids) => setState(() => _liked = ids),
-      clearLiked: () => _liked = <BigInt>{},
-      rebuildActionsHost: () =>
-          publishActionsHost(context, _songActions.buildHost()),
+      setLiked: (ids) {
+        setState(() => _liked = ids);
+        _refreshActionsHost();
+      },
+      clearLiked: () {
+        _liked = <BigInt>{};
+        _refreshActionsHost();
+      },
+      rebuildActionsHost: _refreshActionsHost,
       setSearchBusy: (busy) => _search.setBusy(busy),
       currentTrackIdOf: () => _current?.id,
       touchInteraction: _touchInteraction,
@@ -886,6 +891,13 @@ class _HomePageState extends State<HomePage> {
 
   bool _isLiked(BigInt? trackId) => trackId != null && _liked.contains(trackId);
 
+  /// 红心集合变了就重投动作宿主: [AppActions] 以 host 身份变化通知订阅者,
+  /// 这样 pushed route(专辑/艺人/用户主页等)里靠宿主读红心的 [SongRow] 也会
+  /// 在别处点红心/启动补拉后跟着刷新(2026-12-14 回归修复)。
+  void _refreshActionsHost() {
+    publishActionsHost(context, _songActions.buildHost());
+  }
+
   /// 动作闭包改红心集合(原动作方法里的 setState; 见 SongActionWiring.markLiked)
   void _markLiked(BigInt trackId, bool liked) {
     if (!mounted) return;
@@ -896,6 +908,7 @@ class _HomePageState extends State<HomePage> {
         _liked.remove(trackId);
       }
     });
+    _refreshActionsHost();
   }
 
   /// 无版权提示(与官方一致的"点了才告诉你")

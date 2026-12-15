@@ -8,6 +8,7 @@ import 'package:minincm/src/detail/playlist_detail_parts.dart'
 import 'package:minincm/src/layout.dart'
     show kTwoColumnGap, kTwoColumnListWidth;
 import 'package:minincm/src/rust/api_all.dart' as rust;
+import 'package:minincm/src/song_actions.dart';
 
 import 'support/fakes.dart';
 import 'support/playback_spy.dart';
@@ -806,5 +807,40 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('以父之名'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('专辑页曲目行: 已收藏歌曲显示实心红心(宿主 isLiked)', (tester) async {
+    final actionHost = SongActionHost(
+      loggedIn: true,
+      isLiked: (id) => id == BigInt.from(1),
+      toggleLike: (_) async {},
+      playNext: (_) async {},
+      addToPlaylist: (_) async {},
+      share: (_) async {},
+      comments: (_) async {},
+      openArtist: (_) async {},
+      openAlbum: (_) async {},
+      download: (_) async {},
+    );
+    await tester.pumpWidget(
+      AppActions(
+        host: actionHost,
+        child: host(() {
+          showAlbumPreview(
+            tester.element(find.text('open')),
+            albumId: BigInt.from(9),
+            loadAlbum: (_) async => album(),
+          );
+        }),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('以父之名'), findsOneWidget);
+    expect(find.text('晴天'), findsOneWidget);
+    // id=1《以父之名》已收藏 ⇒ 可点实心; id=2《晴天》未收藏 ⇒ 可点空心
+    expect(find.byTooltip('取消喜欢'), findsOneWidget);
+    expect(find.byTooltip('喜欢'), findsOneWidget);
   });
 }

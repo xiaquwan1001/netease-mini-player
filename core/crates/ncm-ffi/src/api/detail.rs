@@ -18,11 +18,10 @@ pub struct AlbumDetailDto {
 }
 
 pub async fn album_detail(album_id: u64) -> Result<AlbumDetailDto, FfiError> {
-    let provider = route_target(Capability::Album)?;
-    let album = provider
-        .album_detail(album_id)
-        .await
-        .map_err(FfiError::from)?;
+    let album = routed_call(Capability::Album, |provider| {
+        Box::pin(async move { provider.album_detail(album_id).await })
+    })
+    .await?;
     Ok(AlbumDetailDto {
         id: album.id,
         name: album.name,
@@ -66,11 +65,10 @@ pub async fn playlist_detail(playlist_id: u64) -> Result<PlaylistDetail, FfiErro
 
 /// 收藏/取消收藏歌单(需登录)
 pub async fn set_playlist_subscribed(playlist_id: u64, subscribed: bool) -> Result<bool, FfiError> {
-    let provider = route_target(Capability::PlaylistDetail)?;
-    provider
-        .set_playlist_subscribed(playlist_id, subscribed)
-        .await
-        .map_err(FfiError::from)
+    ffi_forward!(
+        Capability::PlaylistDetail,
+        provider.set_playlist_subscribed(playlist_id, subscribed)
+    )
 }
 
 #[frb(mirror(Comment))]
@@ -302,9 +300,10 @@ pub async fn hot_comments(
 
 /// 分享资源到动态(需登录). kind = song | playlist | album | podcast
 pub async fn share_resource(kind: String, resource_id: u64, msg: String) -> Result<bool, FfiError> {
-    let provider = route_target(Capability::Share)?;
-    provider
-        .share_resource(&kind, resource_id, &msg)
-        .await
-        .map_err(FfiError::from)
+    let kind = kind.as_str();
+    let msg = msg.as_str();
+    ffi_forward!(
+        Capability::Share,
+        provider.share_resource(kind, resource_id, msg)
+    )
 }

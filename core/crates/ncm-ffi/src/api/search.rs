@@ -168,6 +168,10 @@ pub async fn recent_songs(limit: u32) -> Result<Vec<SongDto>, FfiError> {
         guard.session.is_logged_in()
     };
     if logged_in {
+        // 多步容错(服务端失败/空结果回落到本地历史), 取到 provider 后还有别的判断 ⇒
+        // 保留 route_target; 单个 provider 方法调用才用 routed_call/ffi_forward!.
+        // 语义不对称: 这里插件侧失败也落到本地历史(local_recent_songs), 而非内置
+        // provider, 与 C1 的「插件失败回落内置」不同 —— 属当前刻意保留, 后续单独立项。
         if let Ok(provider) = route_target(Capability::Recent) {
             if let Ok(list) = provider.recent_songs(limit).await {
                 if !list.is_empty() {

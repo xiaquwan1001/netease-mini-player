@@ -66,7 +66,7 @@ class LoginActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         onBackPressedDispatcher.addCallback(this, backCallback)
         CookieManager.getInstance().setAcceptCookie(true)
-        val loginUrl = intent?.getStringExtra(EXTRA_URL) ?: LOGIN_URL
+        val loginUrl = LOGIN_URL
 
         loadingBar = ProgressBar(this).apply { visibility = ProgressBar.GONE }
 
@@ -228,8 +228,6 @@ class LoginActivity : ComponentActivity() {
     /** 加载登录页(带"页面已经关了"守卫). */
     private fun loadLoginPage(url: String) {
         if (isFinishing || isDestroyed || !::webView.isInitialized) return
-        // 允许 adb 指定别的 URL(排查网络/区域差异用):
-        //   adb shell am start -n com.minincm.minincm/.LoginActivity --es url https://y.music.163.com/m/login
         webView.loadUrl(url)
     }
 
@@ -289,7 +287,6 @@ class LoginActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_COOKIE = "cookie"
-        const val EXTRA_URL = "url"
         const val REQUEST_CODE = 7001
 
         /** 移动端授权页(官方 302 目标); 不要用带 #/login 的桌面路由 */

@@ -15,6 +15,7 @@ import '../feed_media.dart'
 import '../format.dart' show formatFanCount;
 import '../layout.dart';
 import '../net_retry.dart';
+import '../now_playing.dart';
 import '../platform.dart';
 import '../playback_bridge.dart';
 import '../profile_banner.dart';
@@ -223,20 +224,56 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
     }
   }
 
+  /// 当前打开的用户主页是不是自己(只有自己的「我喜欢的音乐」才走 likedSongsPage;
+  /// 对方的 specialType=5 是对方的公开歌单, 走普通歌单分页)。
+  Future<bool> _isOwnProfile() async {
+    if (!_loggedIn) return false;
+    try {
+      return await rust.myUid() == widget.userId;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _openPlaylist(rust.Playlist playlist) async {
     // 播放能力统一走 PlaybackBridge(单入口); 未绑定时歌单只展示不可播
     if (!PlaybackBridge.instance.canPlaySongs) {
       showToast(context, tr('当前页面不支持播放'));
       return;
     }
+    final special = playlist.special && await _isOwnProfile();
+    if (!mounted) return;
+    final as = _withSpecial(playlist, special);
+    // 首页绑定的 openPlaylist 会带上当前队列来源 currentPlaylistId(详情页定位用)。
+    if (PlaybackBridge.instance.canOpenPlaylist) {
+      await PlaybackBridge.instance.openPlaylist(as);
+      return;
+    }
     await showPlaylistDetail(
       context,
-      playlistId: playlist.id,
-      name: playlist.name,
-      coverUrl: playlist.coverUrl,
-      special: playlist.special,
+      playlistId: as.id,
+      name: as.name,
+      coverUrl: as.coverUrl,
+      special: as.special,
+      loggedIn: _loggedIn,
+      currentTrackId: nowPlayingSongId.value,
+      // 兜底路径拿不到队列来源, 显式 null(勿误改)。
+      currentPlaylistId: null,
     );
   }
+
+  /// 以 [special] 覆盖歌单的「我喜欢」标记(仅改变时新建 DTO, 否则原样复用)。
+  static rust.Playlist _withSpecial(rust.Playlist p, bool special) =>
+      p.special == special
+      ? p
+      : rust.Playlist(
+          id: p.id,
+          name: p.name,
+          coverUrl: p.coverUrl,
+          trackCount: p.trackCount,
+          special: special,
+          subscribed: p.subscribed,
+        );
 
   /// 关注/粉丝 chip 入口: 宿主有钩子就交给宿主, 否则打开关注/粉丝列表页.
   ///
@@ -696,7 +733,7 @@ class _RefreshableEventsState extends State<_RefreshableEvents> {
 /// 只渲染"卡片 + 四态"(走 [AsyncView]), 不自带滚动容器:
 /// · tab 里外层是 [_RefreshableEvents](下拉刷新);
 /// · 「我的」页嵌在整页 ListView 里, 由整页的下拉刷新代际换 key 重拉。
-class UserEventsList extends StatelessWidget {
+class UserEventsList extends StatefulWidget {
   const UserEventsList({
     super.key,
     required this.load,
@@ -717,23 +754,55 @@ class UserEventsList extends StatelessWidget {
   final int? maxItems;
 
   @override
+  State<UserEventsList> createState() => _UserEventsListState();
+}
+
+class _UserEventsListState extends State<UserEventsList> {
+  /// 详情页点赞回写后的本地覆盖(按事件 id): 返回列表时卡片赞数/状态跟着更新。
+  ///
+  /// 下拉刷新会换 ValueKey 重挂载本列表(覆盖自然清空), 与重新取数的快照一致。
+  final Map<BigInt, rust.FeedEventDto> _likedOverride =
+      <BigInt, rust.FeedEventDto>{};
+
+  void _applyLike(
+    rust.FeedEventDto base,
+    BigInt eventId,
+    bool liked,
+    BigInt likedCount,
+  ) {
+    setState(() {
+      _likedOverride[eventId] = _copyEventWithLike(
+        _likedOverride[eventId] ?? base,
+        liked: liked,
+        likedCount: likedCount,
+      );
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     return AsyncView<List<rust.FeedEventDto>>(
-      load: load,
-      emptyText: emptyText ?? tr('还没有发布动态'),
+      load: widget.load,
+      emptyText: widget.emptyText ?? tr('还没有发布动态'),
       keepAlive: true,
       builder: (context, events, reload) {
-        final limit = maxItems;
+        final limit = widget.maxItems;
         final shown = limit == null || events.length <= limit
             ? events
             : events.sublist(0, limit);
+        final effective = [for (final e in shown) _likedOverride[e.id] ?? e];
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (var i = 0; i < shown.length; i++) ...[
+            for (var i = 0; i < effective.length; i++) ...[
               if (i > 0) const SizedBox(height: 8),
-              _EventSummaryCard(event: shown[i], onOpenUrl: onOpenUrl),
+              _EventSummaryCard(
+                event: effective[i],
+                onOpenUrl: widget.onOpenUrl,
+                onLikeChanged: (id, liked, likedCount) =>
+                    _applyLike(effective[i], id, liked, likedCount),
+              ),
             ],
           ],
         );
@@ -742,16 +811,49 @@ class UserEventsList extends StatelessWidget {
   }
 }
 
+/// 复制一条动态并替换点赞状态(详情页点赞回传后回写列表卡片, 与关注流同构)。
+rust.FeedEventDto _copyEventWithLike(
+  rust.FeedEventDto e, {
+  required bool liked,
+  required BigInt likedCount,
+}) => rust.FeedEventDto(
+  id: e.id,
+  threadId: e.threadId,
+  userId: e.userId,
+  kind: e.kind,
+  userName: e.userName,
+  avatarUrl: e.avatarUrl,
+  text: e.text,
+  song: e.song,
+  coverUrl: e.coverUrl,
+  images: e.images,
+  videoUrl: e.videoUrl,
+  title: e.title,
+  timeMs: e.timeMs,
+  liked: liked,
+  likedCount: likedCount,
+  shareCount: e.shareCount,
+  commentCount: e.commentCount,
+);
+
 /// 一条动态的列表摘要(卡片): 类型 + 时间 / 正文或标题 / 互动计数.
 ///
 /// 关注流里的完整卡片(feed_view 的 _FeedCard)带配图/视频/点赞按钮, 体量大且是
 /// 私有实现; 用户主页/「我的」页只要"看得见有什么动态 + 点进详情", 所以这里用一份
 /// 摘要版, 点击统一进 [showFeedDetail]。
 class _EventSummaryCard extends StatelessWidget {
-  const _EventSummaryCard({required this.event, this.onOpenUrl});
+  const _EventSummaryCard({
+    required this.event,
+    this.onOpenUrl,
+    this.onLikeChanged,
+  });
 
   final rust.FeedEventDto event;
   final Future<void> Function(String url)? onOpenUrl;
+
+  /// 详情页点赞/取消后回写列表(与关注流 _FeedCard 的 onLikeChanged 同构)
+  final void Function(BigInt eventId, bool liked, BigInt likedCount)?
+  onLikeChanged;
 
   static const Map<String, IconData> _kindIcons = {
     'song': Icons.music_note,
@@ -782,6 +884,7 @@ class _EventSummaryCard extends StatelessWidget {
     context,
     event: event,
     onOpenUrl: onOpenUrl ?? PlatformBridge.openUrl,
+    onLikeChanged: onLikeChanged,
   );
 
   @override

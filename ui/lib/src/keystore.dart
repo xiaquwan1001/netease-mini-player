@@ -7,7 +7,7 @@ import 'rust/api_all.dart' as rust;
 ///
 /// 原生侧见 `ui/android/app/src/main/kotlin/**/KeystoreChannel.kt`:
 /// AES-256-GCM 密钥(alias `minincm-cred-v1`)加密后落到 `filesDir/cred/<key>.bin`.
-/// Rust identity 侧尚未接线, 这里只提供能被上层调用的通道.
+/// Rust identity 侧已由 Dart CredentialSync 接线(启动 restore / 登录切号 drain).
 ///
 /// 平台差异: 非 Android 上 `available()` 恒为 false, `put()` 返回 false,
 /// 绝不在非 Android 平台偷偷写明文; 上层据此决定回退方案.

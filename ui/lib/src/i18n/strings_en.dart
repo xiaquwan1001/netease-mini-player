@@ -438,6 +438,8 @@ const Map<String, String> kEnStrings = <String, String>{
   '已全部加载': 'All loaded',
   '已加载全部 {0} 期': 'All {0} episode loaded|All {0} episodes loaded',
   '已加载全部 {0} 首': 'All {0} song loaded|All {0} songs loaded',
+  '继续加载剩余 {0} 首': 'Load remaining {0} track|Load remaining {0} tracks',
+  '继续加载并搜索': 'Load more and search',
   '已关注': 'Following',
   '已关注 · 本页暂无动态': 'Following · no feed posts on this page',
   '已减少《{0}》这类推荐': 'Will recommend fewer songs like "{0}"',
@@ -694,7 +696,6 @@ const Map<String, String> kEnStrings = <String, String>{
   '时间': 'Time',
   '显示': 'Show',
   '显示翻译': 'Show translation',
-  '暂不支持在当前版本打开动态外链': 'Opening feed post links is not supported in this version',
   '暂停': 'Pause',
   '暂停恢复时的淡入时长, 0 = 关闭(切歌始终不淡入)':
       'Fade-in duration when resuming, 0 = off (track changes never fade in)',
@@ -962,7 +963,7 @@ const Map<String, String> kEnStrings = <String, String>{
   '签到成功, 云贝 +{0}(累计 {1} 天)':
       'Check-in successful, cloud coins +{0} ({1} days total)',
   '简介': 'Bio',
-  '简介保存还没接入后端接口(user/update), 暂不生效': 'Saving the bio is not wired to the backend yet (user/update), so it has no effect for now',
+  '当前入口还没接入后端接口(未注入保存实现), 暂不生效': 'This entry is not wired to the backend yet (no save implementation injected), so it has no effect for now',
   '简介已保存': 'Bio saved',
   '粉丝': 'Followers',
   '粉丝 {0}': '{0} follower|{0} followers',
