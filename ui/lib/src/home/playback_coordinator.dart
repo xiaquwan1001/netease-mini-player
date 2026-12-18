@@ -465,7 +465,11 @@ class PlaybackCoordinator extends ChangeNotifier {
     // 先抢代际: 后发起的这次一进来就让先前那次作废(它的取链结果晚到也不许落地)
     final gen = ++_playGen;
     userStopped = false;
-    _restoredFromDisk = false;
+    // 恢复现场的占位播放条要撑到这次起播真的落地: 取链/取封面期间轮询仍可能读到
+    // 空播放器, 提前清 _restoredFromDisk 会让 poll 把恢复出来的进度条冲成 00:00
+    // (用户反馈: 续播先回退到开头、闪到记忆点再回到开头)。
+    // 只有改播别的曲目才提前放开; 同一首续播的成功路径在 `_resolveAndPlay` 里清。
+    if (_player?.trackId != song.id) _restoredFromDisk = false;
     // 续播位置不在这里清: 由 `_takeResumePositionFor` 取走即清(否则 _resolveAndPlay 读不到)
     var allowVip = explicit;
     var attempts = 0;
@@ -752,9 +756,11 @@ class PlaybackCoordinator extends ChangeNotifier {
       // 代际守卫(adoptPlayer 之前): 播放调用本身也是异步的 —— 它落地期间用户又切歌时,
       // 这份快照属于旧曲, 写回播放条/现场就是「播错歌」。真实状态由 500ms 轮询收敛。
       if (_superseded(gen)) return false;
+      // 播放真的落地了: 恢复占位态到此结束(失败路径保留它, 别把记忆位置冲掉)
+      _restoredFromDisk = false;
       adoptPlayer(state);
       // 桌面(Rust)没有起播位置参数 ⇒ 起播后 seek 到同一位置;
-      // Android 的起播位置已随 play(positionMs) 交给 ExoPlayer(setMediaItem 后、prepare 前),
+      // Android 的起播位置已随 play(positionMs) 交给 ExoPlayer(setMediaItem(item, startMs)),
       // 补 seek 反而可能把已前进几十毫秒的进度回拨 ⇒ Android 分支跳过(审计 P2, 2026-11-23)。
       if (resumeMs > 0 && !_disposed && !playback.isAndroid) {
         await seekTo(resumeMs.toDouble());
@@ -788,7 +794,8 @@ class PlaybackCoordinator extends ChangeNotifier {
     if (_restoredFromDisk || _player?.trackId == null) {
       final song = queue.current;
       if (song != null) {
-        _restoredFromDisk = false;
+        // 不在 `_resolveAndPlay` 落地前清 _restoredFromDisk: 取链期间轮询会拿空的
+        // 播放器状态覆盖恢复出来的播放条。清理由 playSong/_resolveAndPlay 负责。
         // 续播位置不在这里 seek: 统一在 `_resolveAndPlay` 取(`_takeResumePositionFor`),
         // 这样任何起播路径都吃得到, 不必每处记得再 seek 一次。
         await playSong(song, explicit: true);

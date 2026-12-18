@@ -934,6 +934,75 @@ void main() {
       expect(h.playback.startPositions.last, isNull);
     });
 
+    test('恢复现场按播放: 取链期间轮询不把记忆位置冲成 00:00', () async {
+      final dir = (await Directory.systemTemp.createTemp('ncm-coord')).path;
+      addTearDown(() => deleteTempPathQuietly(dir));
+
+      final songs = [fakeSong(id: 7, name: '恢复曲')];
+      await PlaybackStateStore(dir).save(
+        SavedPlayback(
+          songs: songs,
+          index: 0,
+          positionMs: 42000,
+          mode: PlayMode.repeatAll,
+          libraryTitle: '正在播放',
+        ),
+      );
+
+      final h = _Harness(dataDir: dir);
+      addTearDown(h.dispose);
+      await h.coordinator.restoreFromDisk(dir);
+      await pumpEventQueue();
+      h.playback.current = PlayerView.empty;
+
+      // 取链挂起: 播放器此时仍是空的, poll 不得覆盖恢复出来的播放条/位置
+      final gate = api.songUrlGates['7'] = Completer<void>();
+      final pending = h.coordinator.toggle();
+      await pumpEventQueue();
+      await h.coordinator.poll();
+      expect(h.coordinator.player!.trackId, BigInt.from(7));
+      expect(h.coordinator.player!.positionMs, BigInt.from(42000));
+
+      gate.complete();
+      await pending;
+      await pumpEventQueue();
+      expect(h.playback.startPositions.single, BigInt.from(42000));
+    });
+
+    test('恢复现场按播放失败: 保留记忆位置, 重试仍从 42s 起播', () async {
+      final dir = (await Directory.systemTemp.createTemp('ncm-coord')).path;
+      addTearDown(() => deleteTempPathQuietly(dir));
+
+      final songs = [fakeSong(id: 7, name: '恢复曲')];
+      await PlaybackStateStore(dir).save(
+        SavedPlayback(
+          songs: songs,
+          index: 0,
+          positionMs: 42000,
+          mode: PlayMode.repeatAll,
+          libraryTitle: '正在播放',
+        ),
+      );
+
+      final h = _Harness(dataDir: dir);
+      addTearDown(h.dispose);
+      await h.coordinator.restoreFromDisk(dir);
+      await pumpEventQueue();
+      h.playback.current = PlayerView.empty;
+
+      api.songUrlError = StateError('network down');
+      await h.coordinator.toggle();
+      await pumpEventQueue();
+      await h.coordinator.poll();
+      expect(h.coordinator.player!.positionMs, BigInt.from(42000));
+      expect(h.errors, isNotEmpty);
+
+      api.songUrlError = null;
+      await h.coordinator.toggle();
+      await pumpEventQueue();
+      expect(h.playback.startPositions.single, BigInt.from(42000));
+    });
+
     test('点击暂停 → 播放按下 → 分别走 pause/resume 并立刻落盘', () async {
       final dir = (await Directory.systemTemp.createTemp('ncm-coord')).path;
       addTearDown(() => deleteTempPathQuietly(dir));

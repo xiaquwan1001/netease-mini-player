@@ -581,19 +581,22 @@ class MainActivity : FlutterActivity() {
                         MediaMetadata.PICTURE_TYPE_FRONT_COVER,
                     )
                 }
+                // 恢复现场的续播(F7): 起播位置用 Media3 的原子入口 setMediaItem(item, startMs)。
+                // 不能拆成 setMediaItem(item) + seekTo(startMs) + prepare(): setMediaItems
+                // 与 seekTo 是两条异步命令, 内部线程先应用新 timeline 后, 再用 seekTo 携带的
+                // 旧(空) timeline 解析位置会失败并 resetInternal, 位置被打回 0(用户反馈:
+                // 退出 App 后下次播放先从开头出声、进度条闪到记忆点又跳回开头)。
+                val startMs = ((args["positionMs"] as? Number)?.toLong() ?: 0L)
+                    .coerceAtLeast(0L)
                 val item = MediaItem.Builder()
                     .setUri(url)
                     .setMediaId(trackId.toString())
                     .setMediaMetadata(metadata.build())
                     .build()
-                c.setMediaItem(item)
-                // 恢复现场的续播(F7): 起播位置直接交给 ExoPlayer —— 比"起播后再 seek"稳,
-                // 不会出现"先用 0 加载一段, 再跳"的观感(也不看 seek 通道的时序)
-                val startMs = (args["positionMs"] as? Number)?.toLong() ?: 0L
+                c.setMediaItem(item, startMs)
                 // 接口给的时长(审计 U2 尾巴): Dart 已经把 song.durationMs 传进来, 不再写死 0 ——
                 // 否则换曲后进度条要等下一次 500ms 轮询才有总长。缺失/非法仍按 0(未知)处理。
                 val durationMs = (args["durationMs"] as? Number)?.toLong() ?: 0L
-                if (startMs > 0L) c.seekTo(startMs)
                 c.prepare()
                 // 换曲/首次起播: **不淡入**(2026-11-23 用户口径 —— 淡入会把歌曲开头
                 // 1s 盖成静音, 听感是错过开头)。标志在下一次 `play()` 里生效并清掉。
