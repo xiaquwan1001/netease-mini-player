@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/queue.dart';
 import 'package:minincm/src/queue_guide.dart';
@@ -143,6 +145,57 @@ void main() {
         ], startAt: 1);
       expect(await advance.next(queue, QueueGuide.fm), isNull);
       expect(queue.items.length, 2);
+    });
+
+    test('续播取数在飞时队列被 setAll 替换: 旧回包不追加也不动新队列下标', () async {
+      final gate = Completer<void>();
+      final advance = GuideQueueAdvance(
+        fetchFm: () async {
+          await gate.future;
+          return [fakeSong(id: 3, name: '旧FM3'), fakeSong(id: 4, name: '旧FM4')];
+        },
+        fetchHeart: (_) async => const [],
+      );
+      final queue = PlayQueue<rust.SongDto>()
+        ..setAll([
+          fakeSong(id: 1, name: '旧1'),
+          fakeSong(id: 2, name: '旧2'),
+        ], startAt: 1);
+      final pending = advance.next(queue, QueueGuide.fm);
+      await pumpEventQueue();
+
+      // 取数在飞: 用户从搜索/歌单点了另一批歌(queue.setAll 整队替换)
+      queue.setAll([fakeSong(id: 9, name: '新歌')], startAt: 0);
+      gate.complete();
+      final next = await pending;
+
+      expect(next, isNull, reason: '旧队列的续播结果必须作废');
+      expect(queue.items.map((s) => s.id.toInt()).toList(), [
+        9,
+      ], reason: '不得把旧 FM 曲目追加进新队列');
+      expect(queue.index, 0, reason: '不得移动新队列下标');
+    });
+
+    test('isStale 在 await 后为真: 丢弃续批且不推进下标', () async {
+      final gate = Completer<void>();
+      final advance = GuideQueueAdvance(
+        fetchFm: () async {
+          await gate.future;
+          return [fakeSong(id: 3, name: 'FM3')];
+        },
+        fetchHeart: (_) async => const [],
+      );
+      final queue = PlayQueue<rust.SongDto>()
+        ..setAll([fakeSong(id: 1, name: '旧1')], startAt: 0);
+      var stale = false;
+      final pending = advance.next(queue, QueueGuide.fm, isStale: () => stale);
+      await pumpEventQueue();
+      // 队列没被改, 但引导态/播放代际已变(例如用户切了 FM/换了歌)
+      stale = true;
+      gate.complete();
+      expect(await pending, isNull);
+      expect(queue.items.length, 1, reason: '作废的续批不许追加');
+      expect(queue.index, 0, reason: '作废的续批不许推进下标');
     });
   });
 

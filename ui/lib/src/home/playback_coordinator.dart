@@ -175,6 +175,12 @@ class PlaybackCoordinator extends ChangeNotifier {
   /// 显式状态回灌代际: 在途 poll 若跨越了一次 adoptPlayer, 结果作废。
   int _playerEpoch = 0;
 
+  /// 显式状态回灌代际(getter 给页面做 seek 响应的代际守卫)。
+  ///
+  /// 任何 [adoptPlayer](seek/暂停/停止/起播快照)都会 ++: 在途 seek 的回包若跨过
+  /// 一次显式回灌 —— 含换歌在途后新曲落地 adopt —— 捕获的旧代与当前不一致即作废。
+  int get playerEpoch => _playerEpoch;
+
   /// 启动 500ms 轮询(调用点与拆分前 `initState` 末尾的 `Timer.periodic` 一致)。
   void startPolling() {
     _ticker?.cancel();
@@ -199,9 +205,14 @@ class PlaybackCoordinator extends ChangeNotifier {
     // 恢复出来的"未加载现场": 播放器实际是空的, 别用它覆盖恢复出来的播放条
     if (_restoredFromDisk && state.trackId == null) return;
     // 停止请求刚发出: 命令到达服务前 poll 可能仍读到旧曲目, 别把清空的播放条复活。
+    // 只拦旧曲快照回灌 `_player`: 把它按空播放态处理, 后面的轮询心跳(歌词/响度/
+    // 通知/播完判定)照跑, 否则停止期间整段心跳被跳过。等原生快照清空才收敛。
     if (_expectStopped) {
-      if (state.trackId != null) return;
-      _expectStopped = false;
+      if (state.trackId != null) {
+        state = PlayerView.empty;
+      } else {
+        _expectStopped = false;
+      }
     }
     // 刚起播时 Android 的 play 返回值是用请求参数拼的(含续播位置), 而
     // MediaController 的 PlayerInfo 要等 binder 回调才刷新: 期间的 500ms 轮询
@@ -343,8 +354,20 @@ class PlaybackCoordinator extends ChangeNotifier {
   /// 正在取链/起播的代际(null = 当前没有起播在途); 用于抑制旧曲播完的自动续播。
   int? _playLoadingGen;
 
-  /// 当前起播代际(getter 给页面做 seek 响应的代际守卫)
+  /// 当前起播代际(getter 给页面入口做 await 前后的代际守卫)。
   int get playGeneration => _playGen;
+
+  /// 全进程「用户播放意图」序号(跨协调器实例单调递增)。
+  ///
+  /// 给跨页面/拿不到协调器实例的入口用(心动模式 / 私人 FM / 联想点歌): 入口
+  /// 捕获或 bump 一次, `await` 后若已变说明期间用户发起过更新的操作(点歌/停播/
+  /// 切引导态), 这份旧回包必须整份作废。
+  static int _playActionSeq = 0;
+
+  static int get playActionSeq => _playActionSeq;
+
+  /// 记一次新的用户播放意图, 返回本次序号(入口互相取代靠它)。
+  static int bumpPlayActionSeq() => ++_playActionSeq;
 
   /// 这次起播是否已被后一次 [playSong] 取代
   bool _superseded(int gen) => gen != _playGen;
@@ -384,6 +407,10 @@ class PlaybackCoordinator extends ChangeNotifier {
       var next = guideOf() == QueueGuide.none
           ? queue.onEnded()
           : await guideNext();
+      // 等待引导态续播取数期间用户可能已手动点歌/换了队列(playGen 变):
+      // 页面侧 GuideQueueAdvance 的队列快照守卫已保证旧结果不污染新队列; 这里
+      // 也不再补页/通知/抢播。
+      if (_superseded(endGen)) return;
       // 分页列表起的队列只含已加载的那几页: 顺序播放走到队尾且还有下一页时,
       // 先补一页再续播(否则连续播放会停在「第 100 首」)。repeatAll/shuffle 在
       // onEnded 里永远不会返回 null, 所以它们的行为一字不变。
@@ -519,6 +546,7 @@ class PlaybackCoordinator extends ChangeNotifier {
     }
     // 先抢代际: 后发起的这次一进来就让先前那次作废(它的取链结果晚到也不许落地)
     final gen = ++_playGen;
+    bumpPlayActionSeq();
     _playLoadingGen = gen;
     userStopped = false;
     // 恢复现场的占位播放条要撑到这次起播真的落地: 取链/取封面期间轮询仍可能读到
@@ -526,7 +554,8 @@ class PlaybackCoordinator extends ChangeNotifier {
     // (用户反馈: 续播先回退到开头、闪到记忆点再回到开头)。
     // 只有改播别的曲目才提前放开; 同一首续播的成功路径在 `_resolveAndPlay` 里清。
     if (_player?.trackId != song.id) _restoredFromDisk = false;
-    // 续播位置不在这里清: `_resolveAndPlay` 成功落地后才 consume(失败/被取代都保留)
+    // 续播位置不在这里清: 同一首在 `_resolveAndPlay` 成功落地后才 consume
+    // (失败/被取代保留); 改播别的曲目会在取位置时清掉上一首的记忆
     try {
       var allowVip = explicit;
       var attempts = 0;
@@ -598,6 +627,7 @@ class PlaybackCoordinator extends ChangeNotifier {
     _localAudio = intent;
     // 抢代际: 正在取链的那一次必须作废, 否则它晚到会把播放器改成别的曲目
     final gen = ++_playGen;
+    bumpPlayActionSeq();
     _playLoadingGen = gen;
     userStopped = false;
     _restoredFromDisk = false;
@@ -797,7 +827,7 @@ class PlaybackCoordinator extends ChangeNotifier {
       publishStreamNote(song.id, note);
       // 恢复现场的续播位置: 只对恢复出来的那一首有效; **成功落地才 consume**,
       // 这样同一首并发两次起播/一次失败重试都还能拿到记忆位置(取走即清会让
-      // 后发起的那次拿到 0 并从开头起播)。
+      // 后发起的那次拿到 0 并从开头起播)。改播别的曲目则立即清掉上一首的记忆。
       // 封面是第二个真实 await(命中缓存时是微任务级, 未命中要下载): 期间可能又被点歌
       final artwork = await _artworkFor(song);
       // 代际守卫(上播放器之前): 旧代绝不能把播放器改成自己要播的那首
@@ -834,6 +864,9 @@ class PlaybackCoordinator extends ChangeNotifier {
       // 补 seek 反而可能把已前进几十毫秒的进度回拨 ⇒ Android 分支跳过(审计 P2, 2026-11-23)。
       if (resumeMs > 0 && !_disposed && !playback.isAndroid) {
         await seekTo(resumeMs.toDouble());
+        // 桌面续播的 seek 也是真实 await: 期间用户可能已点别的歌(playGen 变)或
+        // 页面已销毁 —— 旧代到此为止, 响度账本/历史/歌词/预取都属于新曲, 不得再写。
+        if (_disposed || _superseded(gen)) return false;
       }
       // 立刻按这首的响度给一次增益(未测到就先 0 dB, 轮询里会再补一次)
       _loudnessAppliedTrackId = playingId;
@@ -845,7 +878,8 @@ class PlaybackCoordinator extends ChangeNotifier {
       _prefetchNextTrack();
       return true;
     } catch (e) {
-      // 播放没起来: 续播位置仍在(只有成功落地才 consume), 下次重试仍从记忆位置续。
+      // 播放没起来: 同一首的续播位置仍在(只有成功落地才 consume), 重试仍从记忆位置续。
+      // 改播别的曲目才会清掉它(见 `_resumePositionFor`)。
       // 被后一次起播取代的旧代失败也不许弹错(会盖掉新曲的操作反馈)。
       if (_disposed || _superseded(gen)) return false;
       toastError(friendlyError(e));
@@ -879,6 +913,9 @@ class PlaybackCoordinator extends ChangeNotifier {
     }
     if (_toggleBusy) return;
     final gen = _playGen;
+    // 暂停/继续也是用户播放意图: 在飞的心动模式/私人 FM 取数回包靠 playActionSeq
+    // 判 stale, 只按暂停/继续若不推进序号, 旧回包到达时仍会整队覆盖并抢播。
+    bumpPlayActionSeq();
     final playing = _player?.playing ?? false;
     _toggleBusy = true;
     try {
@@ -898,6 +935,7 @@ class PlaybackCoordinator extends ChangeNotifier {
   Future<void> stopPlayback() async {
     // 停播也抢代际: 清空队列前若还有取链在途, 那份晚到的结果不许把歌又播起来
     final gen = ++_playGen;
+    bumpPlayActionSeq();
     _playLoadingGen = null;
     _resumeAfterPlayMs = 0;
     _resumeAfterPlayTrackId = null;
@@ -941,8 +979,11 @@ class PlaybackCoordinator extends ChangeNotifier {
   int _settleMinPositionMs = 0;
   int _settleDurationMs = 0;
 
-  /// 取"恢复现场的续播位置"(不清): 只对 [trackId] 这首有效, 其余返回 0 并清掉
-  /// 过期的记忆(用户另点了别的歌, 以后再回到这首不该沿用旧位置)。
+  /// 取"恢复现场的续播位置"(不清): 只对 [trackId] 这首有效。
+  ///
+  /// 同一首失败/被取代都保留(成功落地才由 [_consumeResumePosition] consume);
+  /// 改播别的曲目返回 0 并立即清掉上一首的记忆(用户另点了别的歌, 以后再回到
+  /// 这首不该沿用旧位置)。
   int _resumePositionFor(BigInt trackId) {
     final ms = _resumeAfterPlayMs;
     final id = _resumeAfterPlayTrackId;
@@ -955,7 +996,8 @@ class PlaybackCoordinator extends ChangeNotifier {
     return ms;
   }
 
-  /// 起播成功落地后清掉已用掉的续播位置(失败/被取代时保留, 重试仍从记忆位置起)。
+  /// 同一首起播成功落地后清掉已用掉的续播位置(失败/被取代时保留, 重试仍从记忆
+  /// 位置起; 改播别的曲目由 [_resumePositionFor] 立即清)。
   void _consumeResumePosition(BigInt trackId, int ms) {
     if (ms <= 0) return;
     if (_resumeAfterPlayTrackId == trackId && _resumeAfterPlayMs == ms) {

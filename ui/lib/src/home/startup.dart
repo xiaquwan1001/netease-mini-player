@@ -314,7 +314,9 @@ class HomeStartup {
     final request = AudioTuningRequest.fromSettings(settings);
     if (request != _lastTuning) {
       _lastTuning = request;
-      unawaited(applyAudioTuning());
+      // 当前曲可能已有缓存的响度增益: 必须带着它重配, 否则本次设置变更(EQ/音量/
+      // 焦点)会把已生效的响度增益覆盖回 0 dB(P2-1)。无当前曲/无缓存安全回落 0。
+      unawaited(applyAudioTuningForTrack(coordinator.player?.trackId?.toInt()));
     }
     if (settings.cacheLimitMb != _lastCacheLimitMb) {
       _lastCacheLimitMb = settings.cacheLimitMb;

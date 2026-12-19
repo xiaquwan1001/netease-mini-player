@@ -9,6 +9,7 @@ import 'daily_refresh.dart' show DailyRefresh;
 import 'layout.dart' show AppMetrics;
 import 'section_header.dart';
 import 'net_retry.dart';
+import 'home/playback_coordinator.dart';
 import 'playback_bridge.dart';
 import 'playlist_square_page.dart';
 import 'radio_explore_page.dart';
@@ -82,6 +83,9 @@ class _RecommendViewState extends State<RecommendView> {
   /// (2026-12-03 反馈)。现在改成广播信号: 各区块的 [AsyncView] 只换 future,
   /// 旧内容保留到新结果到达。
   final ValueNotifier<int> _manualRefresh = ValueNotifier<int>(0);
+
+  /// 私人 FM 取数在途(连点只发一轮)。
+  bool _fmBusy = false;
 
   /// 日推区块的合并信号(手动刷新 + 跨天/不感兴趣)。
   ///
@@ -220,6 +224,13 @@ class _RecommendViewState extends State<RecommendView> {
       _snack(tr('私人 FM 需要先登录'));
       return;
     }
+    // 连点只发一轮: 两轮同接口回包谁后回来都会覆盖同一份全局队列/引导态。
+    if (_fmBusy) return;
+    _fmBusy = true;
+    // 取数是真实往返: 期间用户可能点了别的歌/开了心动模式/又发了新操作。
+    // 入口抢一次全局播放意图序号, await 后变了就把这份 FM 回包整份作废。
+    final action = PlaybackCoordinator.bumpPlayActionSeq();
+    bool stale() => !mounted || action != PlaybackCoordinator.playActionSeq;
     try {
       // 私人FM 的 /api/v1/radio/get 实测**一次只回 2 首**(2026-11-19 CLI 取证)。
       // 只取一批 ⇒ 队列面板里永远只有两首歌, 播完就被 PlayMode 接管(用户反馈)。
@@ -228,6 +239,7 @@ class _RecommendViewState extends State<RecommendView> {
         () => retryNetwork(_fm),
         batches: kFmBatchesPerFill,
       );
+      if (stale()) return;
       if (playable.isEmpty) {
         _snack(tr('暂时没有可播放的 FM 曲目'));
         return;
@@ -239,7 +251,10 @@ class _RecommendViewState extends State<RecommendView> {
         source: SongActionSource.personalFm,
       );
     } catch (e) {
+      if (stale()) return;
       _snack(friendlyError(e));
+    } finally {
+      _fmBusy = false;
     }
   }
 

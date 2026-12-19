@@ -52,5 +52,13 @@ void main() {
       isTrue,
       reason: 'c.seekTo 后立刻读 c.currentPosition 还是旧位置, 进度条会弹回',
     );
+    expect(
+      RegExp(
+        r'"volume"\s*->\s*\{[^}]*stateMap\(c,\s*volumeOverride\s*=\s*v\)',
+        dotAll: true,
+      ).hasMatch(source),
+      isTrue,
+      reason: 'setUserVolume / c.volume = v 是异步命令, 立刻 stateMap(c) 读到旧 volume',
+    );
   });
 }

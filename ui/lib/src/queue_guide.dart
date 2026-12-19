@@ -54,6 +54,32 @@ Future<List<rust.SongDto>> loadFmBatches(
   return fresh;
 }
 
+/// 队列在某个 `await` 之前的形态(内容引用 + 下标)。
+///
+/// 引导态续播/心动模式/联想点歌都要跨越真实网络往返; 期间用户可能从别的列表
+/// 点歌(`PlayQueue.setAll` 换整队)、删/拖队列项或移动下标。回包落地前用
+/// [matches] 对比: 不一致就说明"这已经不是发起请求时那份队列", 旧结果必须丢弃,
+/// 不许把旧曲目追加/推进到新队列上。
+class QueueShape<T> {
+  QueueShape.of(PlayQueue<T> queue)
+    : _items = List<T>.of(queue.items),
+      _index = queue.index;
+
+  final List<T> _items;
+  final int _index;
+
+  /// 当前队列是否仍与快照一致(同元素引用序 + 同下标)。
+  bool matches(PlayQueue<T> queue) {
+    if (queue.index != _index) return false;
+    final items = queue.items;
+    if (items.length != _items.length) return false;
+    for (var i = 0; i < _items.length; i++) {
+      if (!identical(items[i], _items[i])) return false;
+    }
+    return true;
+  }
+}
+
 /// 引导态的"下一首/续一批"决策器。
 ///
 /// 语义(与用户口径一致):
@@ -86,15 +112,24 @@ class GuideQueueAdvance {
   /// 顺序前进一首; 队列末尾就续一批再前进。返回 null = 没有更多。
   ///
   /// [queue] 会被就地修改(追加新曲目 + 移动下标), 调用方负责通知 UI。
+  ///
+  /// [isStale] 是调用方补的"这次续播是否已作废"判据(引导态被切/播放代际变了);
+  /// 与队列快照一样只在取数 `await` 之后、真正改队列之前检查 —— 一旦作废直接
+  /// 返回 null, 不追加、不推进下标。
   Future<rust.SongDto?> next(
     PlayQueue<rust.SongDto> queue,
-    QueueGuide guide,
-  ) async {
+    QueueGuide guide, {
+    bool Function()? isStale,
+  }) async {
     if (guide == QueueGuide.none) return queue.onEnded();
     final forward = queue.advanceSequential();
     if (forward != null) return forward;
     final seed = queue.current;
     final seen = _recentIds(queue);
+    // 从这一刻起队列/引导态不能再被替换: 续播取数是真实 await, 期间用户可能
+    // 从别的列表点歌(queue.setAll)、删/拖队列项, 回包后绝不能再往新队列追加/推进。
+    final shape = QueueShape.of(queue);
+    bool stale() => (isStale?.call() ?? false) || !shape.matches(queue);
     final List<rust.SongDto> fresh;
     try {
       if (guide == QueueGuide.fm) {
@@ -107,6 +142,7 @@ class GuideQueueAdvance {
       // 取数失败就停在这一首(与"播完一首取不到链"同口径), 下一次手动切还能再试
       return null;
     }
+    if (stale()) return null;
     if (fresh.isEmpty) return null;
     for (final song in fresh) {
       queue.append(song);

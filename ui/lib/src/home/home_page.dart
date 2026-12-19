@@ -152,6 +152,11 @@ class _HomePageState extends State<HomePage> {
   /// seek 请求序号: 连续拖两次时, 先发起但晚返回的那次响应不许盖掉后一次的结果。
   int _seekSeq = 0;
 
+  /// 心动模式请求序号 + 忙锁: 取数期间用户点了别的歌/切了引导态/又发起了
+  /// 新的操作, 旧回包必须作废; 连点入口只发一轮请求。
+  int _heartSeq = 0;
+  bool _heartBusy = false;
+
   // ---- 歌词 ----
   /// 歌词状态机(数据/索引计算/加载/跟随/多选/翻译开关)在拆壳 S2 搬到
   /// [LyricController]; 这里只留最薄的接线与 [_buildLyrics] 渲染。
@@ -750,6 +755,24 @@ class _HomePageState extends State<HomePage> {
       _toast(tr('先播一首歌, 再开启心动模式'));
       return;
     }
+    // 连点入口只发一轮请求: 两轮同接口回包谁后回来都会覆盖同一份全局队列/引导态。
+    if (_heartBusy) return;
+    _heartBusy = true;
+    // 入口抢代际: 取数期间用户点了别的歌/切了引导态/发起了新的播放操作, 这份
+    // 旧回包落地前必须作废 —— 不改队列/引导态/不起播/失败提示也不盖新操作。
+    final gen = ++_heartSeq;
+    final action = PlaybackCoordinator.bumpPlayActionSeq();
+    final guideAtStart = _queueUI.guide;
+    final queueShape = QueueShape<rust.SongDto>.of(_queue);
+    bool stale() =>
+        !mounted ||
+        gen != _heartSeq ||
+        action != PlaybackCoordinator.playActionSeq ||
+        _queueUI.guide != guideAtStart ||
+        !queueShape.matches(_queue);
+    // 落地(队列/引导态已提交)之后, stale() 会被本次自己的 setAll/enterGuide 判真;
+    // 失败提示只对「尚未提交且被外部新操作取代」的旧回包静默, 已提交的失败要如实报。
+    var committed = false;
     _search.setBusy(true);
     try {
       final songs = await retryNetwork(
@@ -759,7 +782,7 @@ class _HomePageState extends State<HomePage> {
           count: 30,
         ),
       );
-      if (!mounted) return;
+      if (stale()) return;
       final seen = <BigInt>{id};
       final list = <rust.SongDto>[?current];
       for (final s in songs) {
@@ -776,15 +799,17 @@ class _HomePageState extends State<HomePage> {
       // 标题决定列表/播放条显示什么。只改一处会出现图标/列表对不上的老问题。
       _queueUI.enterGuide(QueueGuide.heart);
       _account.enterHeartMode();
+      committed = true;
       unawaited(_syncActionState());
       // 顺序前进一首(种子曲就是 list[0], 从第一条推荐开始播); 不能用 queue.next(),
       // 随机播放下它会随机挑一首, 心动模式的"顺序"就没了
       final next = _queue.advanceSequential();
       if (next != null) await _coordinator.playSong(next);
     } catch (e) {
-      if (!mounted) return;
+      if (!committed && stale()) return;
       _toast(friendlyError(e));
     } finally {
+      _heartBusy = false;
       if (mounted) _search.setBusy(false);
     }
   }
@@ -836,20 +861,43 @@ class _HomePageState extends State<HomePage> {
   /// 不用 `_search.clear()`, 那会连用户输入与上一轮结果一起清掉。
   Future<void> _playSuggestSong(rust.SuggestItem item) async {
     _searchFocus.unfocus();
+    // 取详情是真实往返: 期间用户可能从列表点了别的歌/又发起了新操作(队列与
+    // 起播都已换代), 旧回包不许把队列重置成 [A] 并抢播 A, 失败提示也不许盖新操作。
+    final action = PlaybackCoordinator.bumpPlayActionSeq();
+    var queueShape = QueueShape<rust.SongDto>.of(_queue);
+    bool stale() =>
+        !mounted ||
+        action != PlaybackCoordinator.playActionSeq ||
+        !queueShape.matches(_queue);
+    // 入队是否已落地: enqueue 自己的 `_queue.setAll` 会换掉队列快照, 落地后起播
+    // 由协调器的代际守卫兜底, 返回后不再用入口序号判旧回包(会被本次起播
+    // 对 playActionSeq 的自增误伤); 未落地时才受旧回包守卫约束。
+    var committed = false;
     final r = await playSuggestSong(
       item,
       load: (id) => rust.songDetail(songId: id),
       // 单曲队列(同 _playFromSearch 的收尾口径): 不走 PlaybackBridge.playSongs,
       // 那会经 applyPlaybackStarted 把页面切进"正在播放"列表态。
       enqueue: (song) {
+        if (stale()) return;
         _queue.setAll(<rust.SongDto>[song], startAt: 0);
         _account.setPlaySource(SongActionSource.other);
         _coordinator.userStopped = false;
         _account.clearQueuePlaylistId();
+        // 入队是本次操作自己的落地动作: 立刻重拍队列快照, 后续 stale() 比的是
+        // "入队之后有没有被外部动过", 而不是被自己的 setAll 判过期(P0-1)。
+        queueShape = QueueShape<rust.SongDto>.of(_queue);
+        committed = true;
       },
-      play: (song) => _coordinator.playSong(song, explicit: true),
+      play: (song) async {
+        if (stale()) return;
+        await _coordinator.playSong(song, explicit: true);
+      },
     );
     if (!mounted) return;
+    // 未入队(notFound/unplayable/取详情失败)才受入口守卫约束; enqueue 已落地后
+    // 起播由协调器代际守卫兜底, 不再拿入口序号判(会被本次 playSong 自增误伤)。
+    if (!committed && stale()) return;
     switch (r.result) {
       case SuggestPlayResult.played:
         break;
@@ -932,8 +980,17 @@ class _HomePageState extends State<HomePage> {
   Future<void> _next() async {
     // 引导态(心动/私人FM): 下一首按 provider 的顺序走, 不许随机/单曲循环接管
     if (_queueUI.guide != QueueGuide.none) {
+      final guide = _queueUI.guide;
+      final gen = _coordinator.playGeneration;
       final song = await _guideNext();
-      if (song != null) await _coordinator.playSong(song);
+      if (song == null) return;
+      // await 期间引导态被切/已有新的起播: 不许把旧曲目抢播出去
+      if (!mounted ||
+          _queueUI.guide != guide ||
+          gen != _coordinator.playGeneration) {
+        return;
+      }
+      await _coordinator.playSong(song);
       return;
     }
     final next = _queue.next();
@@ -977,7 +1034,16 @@ class _HomePageState extends State<HomePage> {
   Future<rust.SongDto?> _guideNext() async {
     final guide = _queueUI.guide;
     if (guide == QueueGuide.none) return null;
-    final next = await _guideAdvance.next(_queue, guide);
+    final gen = _coordinator.playGeneration;
+    final next = await _guideAdvance.next(
+      _queue,
+      guide,
+      // 取数期间用户点歌/换引导态/已有新起播: 续播结果作废(不追加/不推进下标)
+      isStale: () =>
+          !mounted ||
+          _queueUI.guide != guide ||
+          gen != _coordinator.playGeneration,
+    );
     _queueUI.queueChanged();
     return next;
   }
@@ -1025,7 +1091,9 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _seekTo(double ms) async {
     final target = ms.round();
-    final playGen = _coordinator.playGeneration;
+    // 代际取协调器的显式状态回灌代际(adoptPlayer 自增): 覆盖暂停/停止/起播落地,
+    // 含「换歌在途期间发起 seek, 新曲随后 adopt」—— 旧 seek 回包必须作废。
+    final epoch = _coordinator.playerEpoch;
     final seq = ++_seekSeq;
     // seek 是用户的明确意图: 无论之前是否拖过歌词, seek 后都恢复自动跟随,
     // 否则一次误触/拖动歌词后, 歌词从此不再跟着播放滚动(拖/点进度条都算 seek).
@@ -1036,8 +1104,8 @@ class _HomePageState extends State<HomePage> {
       _lyric.resumeFollow(notify: false);
     });
     final state = await _playback.seek(BigInt.from(target));
-    if (!mounted || seq != _seekSeq || playGen != _coordinator.playGeneration) {
-      return; // 更晚的 seek 或换歌已发起: 这份旧回包作废
+    if (!mounted || seq != _seekSeq || epoch != _coordinator.playerEpoch) {
+      return; // 更晚的 seek 或期间有显式状态回灌(换歌 adopt/暂停等): 这份旧回包作废
     }
     _coordinator.adoptPlayer(state);
     _lyric.syncIndex(state, force: true);

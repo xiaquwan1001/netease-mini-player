@@ -42,6 +42,14 @@ class MvPlayerActivity : Activity() {
     /** 是否因生命周期(onPause)而暂停; 只有这种情况 onResume 才自动续播 */
     private var pausedByLifecycle = false
 
+    /**
+     * 这次生命周期暂停**之前**是否真的在播(onPause 里在 `video.pause()` 之前抓)。
+     *
+     * onResume 的续播判据(审计 P2-2): 只有暂停前确为播放中才自动续播;
+     * 用户手动暂停 / 焦点暂停后回前台/重建都不得自启。
+     */
+    private var wasPlayingAtPause = false
+
     /** 是否因**音频焦点**被别人抢走而暂停; 只有拿到 AUDIOFOCUS_GAIN 才恢复(U-04) */
     private var pausedByFocus = false
 
@@ -75,6 +83,8 @@ class MvPlayerActivity : Activity() {
                     pausedByFocus = true
                     video.pause()
                 }
+                // 失焦后即便有"重建后落位续播"的待办, 也不再自动起播
+                shouldResumeOnPrepared = false
             }
 
             MvAudioFocusPolicy.Action.RESUME -> {
@@ -105,6 +115,14 @@ class MvPlayerActivity : Activity() {
      * 在 onResume 里对还没 prepare 的播放器 seekTo 会被那次 prepare 冲掉, 所以要等 onPrepared。
      */
     private var pendingSeekMs = -1
+
+    /**
+     * [pendingSeekMs] 落回后是否自动续播(true = onPrepared 里 seekTo 之后还要 start)。
+     *
+     * 与位置分开记录: 旋转/重建只该恢复**位置**, 不能把暂停/失焦状态改成自动起播 ——
+     * 用户暂停或焦点被抢走后旋转, prepare 完成若无条件 start 会直接把 MV 放出声。
+     */
+    private var shouldResumeOnPrepared = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -160,9 +178,19 @@ class MvPlayerActivity : Activity() {
             // "记下位置等 prepare", 结果就是从 0 重播。
             val seek = pendingSeekMs
             if (seek >= 0) {
+                val resume = shouldResumeOnPrepared
                 pendingSeekMs = -1
-                mp.seekTo(seek)
-                video.start()
+                shouldResumeOnPrepared = false
+                when (MvPendingSeekPolicy.actionOnPrepared(seek, resume)) {
+                    MvPendingSeekPolicy.Action.SEEK_AND_START -> {
+                        mp.seekTo(seek)
+                        video.start()
+                    }
+
+                    MvPendingSeekPolicy.Action.SEEK_ONLY -> mp.seekTo(seek)
+
+                    MvPendingSeekPolicy.Action.NONE -> Unit
+                }
             }
             videoIntrinsicWidth = mp.videoWidth
             videoIntrinsicHeight = mp.videoHeight
@@ -306,7 +334,16 @@ class MvPlayerActivity : Activity() {
         // 重新 openVideo/prepare, 播放位置归零; 而重算几何是 parent.post 的异步动作,
         // 等它跑完再抓位置就已经是 0 了。位置交给 onPrepared 落回去(那里负责 seekTo)。
         val position = video.currentPosition
-        if (position > 0) pendingSeekMs = position
+        if (position > 0) {
+            pendingSeekMs = position
+            // 只恢复位置, 不改播放意图: 记录旋转那一刻是否真的在播
+            // (用户暂停/失焦/生命周期暂停都保持暂停, 不在 prepare 完成后偷偷 start)
+            shouldResumeOnPrepared = MvPendingSeekPolicy.shouldResumeAfterRebuild(
+                isPlaying = video.isPlaying,
+                pausedByLifecycle = pausedByLifecycle,
+                pausedByFocus = pausedByFocus,
+            )
+        }
         // 容器尺寸要等这一轮配置变化重新布局后才更新: applyVideoGeometry 会先按当前尺寸算
         // 一次, 再挂一次性布局监听, 等新尺寸落地后补算(见那里的注释)。
         applyVideoGeometry(videoIntrinsicWidth, videoIntrinsicHeight)
@@ -322,6 +359,10 @@ class MvPlayerActivity : Activity() {
         } else {
             resumePositionMs = video.currentPosition
             pausedByLifecycle = true
+            // 必须在 video.pause() 之前抓: pause() 之后 isPlaying 恒为 false(P2-2)
+            wasPlayingAtPause = video.isPlaying
+            // 后台 prepare 完成也不自动起播; 回到前台由 onResume 重新决定是否续播
+            shouldResumeOnPrepared = false
             video.pause()
         }
     }
@@ -339,13 +380,19 @@ class MvPlayerActivity : Activity() {
             holdingFocus = requestAudioFocus()
             return
         }
+        // 只有暂停前确为播放中才自动续播; 用户手动暂停后回前台不得自启(P2-2)
+        val shouldResume = MvPendingSeekPolicy.shouldResumeOnReturn(
+            wasPlayingAtPause = wasPlayingAtPause,
+            pausedByFocus = pausedByFocus,
+        )
         if (video.duration > 0) {
-            // 播放器还在(窗口没被重建): 直接落位置续播, 不必等 onPrepared
+            // 播放器还在(窗口没被重建): 落位置, 只有确实在播过才续播, 不必等 onPrepared
             video.seekTo(resumePositionMs)
-            video.start()
+            if (shouldResume) video.start()
         } else {
             // MediaPlayer 已被重建且还没 prepare 好: 交给 onPrepared 落位置
             pendingSeekMs = resumePositionMs
+            shouldResumeOnPrepared = shouldResume
         }
     }
 
@@ -358,5 +405,55 @@ class MvPlayerActivity : Activity() {
     companion object {
         const val EXTRA_URL = "mv_url"
         const val EXTRA_TITLE = "mv_title"
+    }
+}
+
+/**
+ * MV 旋转/重建后的落位与续播判据(纯逻辑, JVM 单测见 src/test/.../**/MvPendingSeekPolicyTest.kt)。
+ *
+ * 旋转/窗口重建时 VideoView 的 surface 可能被重建 ⇒ 重新 prepare 且位置归零;
+ * 但"恢复到哪个位置"与"要不要自动开始播放"是两件事:
+ * 暂停(用户暂停/失焦/生命周期暂停)后旋转只能落回位置, 绝不能把旧的在播意图套回来。
+ */
+internal object MvPendingSeekPolicy {
+    /** onPrepared 拿到待落位置后要做的动作 */
+    enum class Action {
+        /** 没有待落位置: 什么都不做(首次 prepare 由 onCreate 末尾的 start 起播) */
+        NONE,
+
+        /** 只落回位置, 保持暂停 */
+        SEEK_ONLY,
+
+        /** 落回位置并续播(旋转/重建前确实在播) */
+        SEEK_AND_START,
+    }
+
+    /**
+     * 旋转/重建记录位置时, 是否应在 prepare 完成后自动续播。
+     *
+     * 只有"此刻确实在播"且没有被生命周期/焦点暂停才为 true:
+     * [isPlaying] 为 false 涵盖用户按了暂停以及正在 prepare/缓冲(此时也不能偷偷 start)。
+     */
+    fun shouldResumeAfterRebuild(
+        isPlaying: Boolean,
+        pausedByLifecycle: Boolean,
+        pausedByFocus: Boolean,
+    ): Boolean = isPlaying && !pausedByLifecycle && !pausedByFocus
+
+    /**
+     * 生命周期暂停后回到前台(onResume)是否自动续播。
+     *
+     * [wasPlayingAtPause] = onPause 在 `video.pause()` **之前**抓到的 `video.isPlaying`;
+     * 用户手动暂停时为 false ⇒ 不自动播。焦点暂停(pausedByFocus=true)也不自动播:
+     * 焦点恢复由 focusListener 的 GAIN 决定(见 onResume 的 pausedByFocus 分支)。
+     */
+    fun shouldResumeOnReturn(wasPlayingAtPause: Boolean, pausedByFocus: Boolean): Boolean =
+        wasPlayingAtPause && !pausedByFocus
+
+    /** onPrepared 拿到待落位置后的动作 */
+    fun actionOnPrepared(pendingSeekMs: Int, shouldResume: Boolean): Action = when {
+        pendingSeekMs < 0 -> Action.NONE
+        shouldResume -> Action.SEEK_AND_START
+        else -> Action.SEEK_ONLY
     }
 }

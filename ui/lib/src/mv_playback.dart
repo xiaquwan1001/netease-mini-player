@@ -12,16 +12,29 @@ enum MvSongDuckPlan {
   /// 歌曲没在播: 什么都不用做
   none,
 
-  /// 歌曲在播: 先暂停
+  /// 需要让路: 按 [mvSongPauseMode] 暂停歌曲
   pause,
 }
 
 /// 起播 MV 前「要不要让歌曲让路」(U-04)。
 ///
-/// 只有歌曲**真的在播**才暂停 —— 用户可能只是点开 MV 页看评论, 点"播放"才是真起播,
-/// 不能因为打开了页面就无声地把他的播放停掉。判断放在这里是为了可单测。
-MvSongDuckPlan mvDuckPlan({required bool songPlaying}) =>
-    songPlaying ? MvSongDuckPlan.pause : MvSongDuckPlan.none;
+/// 非「总是在后台播放」档: 只有歌曲**真的在播**才暂停 —— 用户可能只是点开 MV 页看评论,
+/// 点"播放"才是真起播, 不能因为打开了页面就无声地把他的播放停掉。判断放在这里是为了可单测。
+///
+/// 「总是在后台播放」档([mvSongPauseMode] == immediate): 该档 MV 不申请音频焦点,
+/// 没有系统兜底; 且 `state().playing` 在淡出挂起期会被原生报成 false(候选 5, 原生
+/// stateMap 把 isFadeOutPending 折成 playing=false, 但 ExoPlayer 仍在出声)。所以这一档
+/// 起播 MV 前**无条件**立即静音暂停, 不看 [songPlaying], 消灭淡出窗口期的双声。
+MvSongDuckPlan mvDuckPlan({
+  required bool songPlaying,
+  AudioFocusPolicy focusMode = AudioFocusPolicy.followSystem,
+}) {
+  if (songPlaying) return MvSongDuckPlan.pause;
+  if (mvSongPauseMode(focusMode) == MvSongPauseMode.immediate) {
+    return MvSongDuckPlan.pause;
+  }
+  return MvSongDuckPlan.none;
+}
 
 /// 让歌曲让路时用哪种暂停。
 ///
@@ -74,7 +87,7 @@ MvReturnPlan mvReturnPlan({
 abstract class MvSongGate {
   const MvSongGate();
 
-  /// 当前歌曲是否在播
+  /// 当前歌曲是否在播(依据 `state().playing`; 淡出挂起期可能报 false)
   Future<bool> isPlaying();
 
   /// 暂停歌曲(调用前应确认在播)。淡出语义: 通道立刻返回, 真正停在 `fadeMs` 之后。
@@ -143,17 +156,24 @@ class MvPlayback {
   /// 这是**体验层**的一层: 返回 MV 页后默认不自动恢复(见 [mvReturnPlan])。
   /// 原生侧还有一层兜底: MvPlayerActivity 申请音频焦点, 歌曲 ExoPlayer 打开了
   /// handleAudioFocus ⇒ 即使这里暂停失败/漏掉, 歌曲也会被系统焦点压停。
-  /// 「总是在后台播放」档没有这层兜底, 所以那一档必须立即停(见 [mvSongPauseMode])。
+  /// 「总是在后台播放」档没有这层兜底, 所以那一档必须立即停(见 [mvSongPauseMode]),
+  /// 且不看 `isPlaying()` 无条件停(淡出挂起期原生报 playing=false, 见 [mvDuckPlan])。
+  /// 返回值仍只看「状态是否报在播」: 防御性静音不等于暂停了用户的播放,
+  /// 不应触发返回页的续播提示或失败时的误恢复。
   Future<bool> duckSong() async {
-    final bool playing;
+    bool playing;
     try {
       playing = await songGate.isPlaying();
     } catch (e) {
       debugPrint('[NCM-MV] 读歌曲播放状态失败(按「未在播」处理): $e');
+      playing = false;
+    }
+    final focus = focusMode();
+    if (mvDuckPlan(songPlaying: playing, focusMode: focus) ==
+        MvSongDuckPlan.none) {
       return false;
     }
-    if (mvDuckPlan(songPlaying: playing) == MvSongDuckPlan.none) return false;
-    final pauseMode = mvSongPauseMode(focusMode());
+    final pauseMode = mvSongPauseMode(focus);
     try {
       switch (pauseMode) {
         case MvSongPauseMode.immediate:
@@ -166,10 +186,10 @@ class MvPlayback {
       return false;
     }
     debugPrint(
-      '[NCM-MV] 歌曲正在播 ⇒ 起播 MV 前已暂停'
+      '[NCM-MV] 起播 MV 前已让歌曲让路'
       '(${pauseMode == MvSongPauseMode.immediate ? '立即' : '淡出'}, 返回后不自动恢复)',
     );
-    return true;
+    return playing;
   }
 
   /// 把 [duckSong] 刚暂停的歌曲放回播放(MV 起播失败时用)。

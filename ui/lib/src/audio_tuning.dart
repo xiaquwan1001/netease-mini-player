@@ -116,6 +116,13 @@ final LruMap<int, double> _loudnessGainCache = LruMap<int, double>(
   maxEntries: 512,
 );
 
+/// 当前响度账本对应的曲目(`applyLoudnessForTrack` / [applyAudioTuningForTrack] 更新)。
+///
+/// 设置变更触发的调音请求只有音量/EQ/焦点新值、不知道当前曲的测量结果;
+/// 靠它把已缓存的响度增益带上(无缓存回落 0), 并让测量晚到的旧曲识别出
+/// "当前曲已换"而不覆盖新曲(P2-1)。
+int? _loudnessTrackId;
+
 /// 冷启动「播放器还没就绪」的重试退避(ms): 最多 3 次, 合计再等 1.7s。
 ///
 /// 竞态来源(P-06): `main.dart` 的 `_bootstrap` 里 `unawaited(applyAudioTuning())`
@@ -133,6 +140,18 @@ bool isTuningNotReady(Object error) {
   final text = error.toString().toLowerCase();
   return text.contains('not_ready') || text.contains('not initialized');
 }
+
+/// 「最新请求优先」序号: 每次调音([applyAudioTuning])与每次按曲测响度
+/// ([applyLoudnessForTrack])都在 await 之前领一个号; 只有仍等于本值的那张票才
+/// 有资格落地、重试、提示。
+///
+/// 竞态来源(2026-12-19 竞态审计 P1-5): 旧请求进了 `not_ready` 退避重试, 期间新
+/// 请求已把新参数应用到播放器, 旧请求重试成功又把参数改回旧值; 或切歌后旧曲的
+/// 响度测量才完成, 拿旧曲增益覆盖正在播的新曲。
+int _tuningSeq = 0;
+
+/// 这张请求票是否仍是最新(被更新的调音/响度请求取代后返回 false)。
+bool _isCurrentTuning(int seq) => seq == _tuningSeq;
 
 /// EQ 旁路是否已经提示过(同一状态只打扰一次: 播放 tick 会反复调本函数)。
 bool _eqBypassNotified = false;
@@ -173,7 +192,10 @@ void _reportEqEcho(Map<String, Object?>? echo) {
 }
 
 /// 真正调一次底层(不含重试/上报), 把两个平台分支与重试逻辑分开。
-Future<void> _applyTuningOnce(AudioTuningRequest request) async {
+///
+/// [seq] = 本次调音请求的序号: 回显只在仍是当前请求时消费, 旧请求的回显不能
+/// 清掉/弹出 EQ 旁路提示(那是更新的状态才该管的事)。
+Future<void> _applyTuningOnce(AudioTuningRequest request, int seq) async {
   if (_facade.isAndroid) {
     // Android: Media3(S3)消费同一份参数 —— 增益乘系统音量档、淡入用 ValueAnimator、
     // 硬解/边听边存/缓存上限/EQ 由 Kotlin 侧建 player 时套用
@@ -190,7 +212,7 @@ Future<void> _applyTuningOnce(AudioTuningRequest request) async {
       // 音频焦点策略(「总是在后台播放」/「总是停止播放」/「跟随系统」)
       audioFocus: request.audioFocus.id,
     );
-    _reportEqEcho(echo);
+    if (_isCurrentTuning(seq)) _reportEqEcho(echo);
     return;
   }
   // 桌面(Linux/Windows): rodio + Rust 的 GainLimiter。斜率与 Android 同口径:
@@ -211,22 +233,37 @@ Future<void> _applyTuningOnce(AudioTuningRequest request) async {
 /// 但**不再静默** —— 冷启动竞态按 [kTuningRetryDelaysMs] 有限次重试, 仍失败则
 /// 打日志 + 一次性提示, 其它异常同样留日志(P-06)。
 ///
+/// [loudnessGainDb] 不传(null)时沿用当前曲已缓存的响度增益:
+/// 设置变更(EQ/音量/焦点)用默认请求重配时不能把当前曲的响度增益冲成 0 dB;
+/// 启动时还没有当前曲、或当前曲未测到时安全回落 0(P2-1)。
+///
 /// [retryDelaysMs] 仅供测试缩短退避, 生产调用方不用传。
 Future<void> applyAudioTuning({
-  double loudnessGainDb = 0.0,
+  double? loudnessGainDb,
   List<int> retryDelaysMs = kTuningRetryDelaysMs,
 }) async {
+  final seq = ++_tuningSeq;
+  final trackId = _loudnessTrackId;
+  final effectiveLoudness =
+      loudnessGainDb ??
+      (trackId == null ? 0.0 : (_loudnessGainCache[trackId] ?? 0.0));
   final request = AudioTuningRequest.fromSettings(
     AppSettings.instance,
-    loudnessGainDb: loudnessGainDb,
+    loudnessGainDb: effectiveLoudness,
   );
   final maxAttempts = retryDelaysMs.length + 1;
   for (var attempt = 1; ; attempt++) {
+    // 退避等待结束后(以及每轮循环开头)复查: 已被更新的请求取代就静默作废,
+    // 旧参数绝不能晚到覆盖新参数
+    if (!_isCurrentTuning(seq)) return;
     try {
-      await _applyTuningOnce(request);
+      await _applyTuningOnce(request, seq);
+      if (!_isCurrentTuning(seq)) return;
       _tuningFailureNotified = false;
       return;
     } catch (e) {
+      // 旧请求的失败/重试/提示都不再有意义: 静默丢弃, 不误报"播放参数暂未生效"
+      if (!_isCurrentTuning(seq)) return;
       final retryIndex = attempt - 1;
       if (isTuningNotReady(e) && retryIndex < retryDelaysMs.length) {
         final delayMs = retryDelaysMs[retryIndex];
@@ -247,16 +284,31 @@ Future<void> applyAudioTuning({
   }
 }
 
+/// 设置变更(EQ/音量/焦点等)后按当前曲重配调音。
+///
+/// [trackId] 以播放协调器给的当前曲为准(本地音频/无曲时也同步过来, 避免
+/// 沿用上一首的缓存增益); 无缓存时安全回落 0 dB。
+Future<void> applyAudioTuningForTrack(int? trackId) {
+  _loudnessTrackId = trackId;
+  return applyAudioTuning();
+}
+
 /// R2b: 为某首曲目应用响度均衡。
 ///
 /// 顺序: 缓存命中 → 直接用; 未测且音频已缓存 → 后台测量并写 `loudness.json`;
 /// 都没拿到(未缓存/未解码能力) → 按 0 dB 播放(任务书 §2.1 的验收口径)。
 Future<void> applyLoudnessForTrack(int trackId, {String? streamUrl}) async {
+  // 在测量 await **之前**领号: 测量期间若已有更新的调音请求或切歌(新曲会再调
+  // 本函数/applyAudioTuning), 这张票即作废。不能"测完再领号"—— 那样旧曲的
+  // 测量照样会调 applyAudioTuning 并把正在播的新曲增益覆盖成旧曲的。
+  final seq = ++_tuningSeq;
   final settings = AppSettings.instance;
   if (!settings.loudnessNormalize) {
+    _loudnessTrackId = null;
     await applyAudioTuning();
     return;
   }
+  _loudnessTrackId = trackId;
   var gain = _loudnessGainCache[trackId];
   if (gain == null) {
     final target = settings.loudnessTargetLufs;
@@ -295,6 +347,16 @@ Future<void> applyLoudnessForTrack(int trackId, {String? streamUrl}) async {
   }
   // 只有真的测到才记进缓存: 否则 0 dB 会被当成"已知", 之后的补测就不会再发生了
   if (gain != null) _loudnessGainCache.put(trackId, gain);
+  // 测量期间被更新的调音请求或切歌取代:
+  // - 同一首仍是当前曲(设置变更抢占了这张票, 新请求按缓存缺失回落成 0 dB):
+  //   把刚入缓存的增益按最新设置补落地, 否则当前曲停在 0 dB 直到换曲/重启;
+  // - 已切歌/换曲(`_loudnessTrackId` 已变): 丢弃, 旧曲增益不能套到新曲上。
+  if (!_isCurrentTuning(seq)) {
+    if (gain != null && _loudnessTrackId == trackId) {
+      await applyAudioTuning(loudnessGainDb: gain);
+    }
+    return;
+  }
   await applyAudioTuning(loudnessGainDb: gain ?? 0.0);
 }
 
@@ -313,6 +375,7 @@ bool hasLoudnessGain(int trackId) => _loudnessGainCache.containsKey(trackId);
 void forgetLoudnessGain({int? trackId}) {
   if (trackId == null) {
     _loudnessGainCache.clear();
+    _loudnessTrackId = null;
   } else {
     _loudnessGainCache.remove(trackId);
   }

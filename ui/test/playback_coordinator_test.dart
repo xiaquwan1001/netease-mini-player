@@ -49,6 +49,10 @@ class _FakeApi implements RustLibApi {
 
   final List<BigInt> songUrlCalls = <BigInt>[];
 
+  /// 写听歌历史 / 取歌词的曲目记录(候选 4: 旧代 seek 回包后不许再写这两项)。
+  final List<BigInt> rememberPlayCalls = <BigInt>[];
+  final List<BigInt> lyricCalls = <BigInt>[];
+
   /// 按曲目 id 挂"取链闸门": 用例自己决定这次取链何时返回。
   ///
   /// U1(代际守卫)的用例要的就是"先发起的那次取链**后**完成" —— 没有闸门就
@@ -61,6 +65,8 @@ class _FakeApi implements RustLibApi {
     songUrlError = null;
     songUrlCalls.clear();
     songUrlGates.clear();
+    rememberPlayCalls.clear();
+    lyricCalls.clear();
   }
 
   @override
@@ -90,31 +96,45 @@ class _FakeApi implements RustLibApi {
   }
 
   @override
-  Future<bool> crateApiSearchRememberPlay({required rust.SongDto song}) async =>
-      true;
+  Future<bool> crateApiSearchRememberPlay({required rust.SongDto song}) async {
+    rememberPlayCalls.add(song.id);
+    return true;
+  }
 
   @override
   Future<rust.WordLyricDto> crateApiLyricWordLyricLines({
     required BigInt trackId,
-  }) async => const rust.WordLyricDto(
-    lines: <rust.WordLyricLineDto>[],
-    translationLines: <String?>[],
-    hasWordTiming: false,
-    lineLevel: <rust.LyricLineDto>[],
-  );
+  }) async {
+    lyricCalls.add(trackId);
+    return const rust.WordLyricDto(
+      lines: <rust.WordLyricLineDto>[],
+      translationLines: <String?>[],
+      hasWordTiming: false,
+      lineLevel: <rust.LyricLineDto>[],
+    );
+  }
 
   @override
   Future<rust.WordLyricDto?> crateApiLyricTtmlLyricLines({
     required BigInt trackId,
-  }) async => null;
+  }) async {
+    lyricCalls.add(trackId);
+    return null;
+  }
 
   @override
   Future<List<rust.LyricLineDto>> crateApiLyricLyricLinesI18N({
     required BigInt trackId,
-  }) async => const <rust.LyricLineDto>[];
+  }) async {
+    lyricCalls.add(trackId);
+    return const <rust.LyricLineDto>[];
+  }
 
   @override
-  Future<String> crateApiAccountLyric({required BigInt trackId}) async => '';
+  Future<String> crateApiAccountLyric({required BigInt trackId}) async {
+    lyricCalls.add(trackId);
+    return '';
+  }
 
   @override
   Future<rust.LoudnessDto?> crateApiPlaybackLoudnessCached({
@@ -283,6 +303,9 @@ class _Harness {
   final List<String> errors = <String>[];
   final List<double> seeks = <double>[];
 
+  /// 非 null = 桌面续播的 seekTo 等它完成(候选 4: 控制 seek 回包晚到)。
+  Completer<void>? seekGate;
+
   /// 引导态(心动模式/私人FM)与它的"下一首"结果序列。
   QueueGuide guide = QueueGuide.none;
   final List<rust.SongDto?> guideResults = <rust.SongDto?>[];
@@ -310,7 +333,11 @@ class _Harness {
     toast: toasts.add,
     toastError: errors.add,
     dragActive: () => dragging,
-    seekTo: (ms) async => seeks.add(ms),
+    seekTo: (ms) async {
+      seeks.add(ms);
+      final gate = seekGate;
+      if (gate != null) await gate.future;
+    },
     onPlaybackStarted: (playlistId, source) => startedCalls += 1,
     onRestored: () => restoredCalls += 1,
     guideOf: () => guide,
@@ -962,6 +989,78 @@ void main() {
       expect(h.playback.startPositions.last, isNull);
     });
 
+    test('桌面续播 await seekTo 期间换歌: 旧代不写历史/歌词/响度账本', () async {
+      final dir = (await Directory.systemTemp.createTemp('ncm-coord')).path;
+      addTearDown(() => deleteTempPathQuietly(dir));
+
+      final songA = fakeSong(id: 7, name: '旧曲', durationMs: 200000);
+      final songB = fakeSong(id: 8, name: '新曲', durationMs: 200000);
+      await PlaybackStateStore(dir).save(
+        SavedPlayback(
+          songs: [songA, songB],
+          index: 0,
+          positionMs: 42000,
+          mode: PlayMode.repeatAll,
+          libraryTitle: '正在播放',
+        ),
+      );
+
+      final h = _Harness(dataDir: dir);
+      addTearDown(h.dispose);
+      await h.coordinator.restoreFromDisk(dir);
+      await pumpEventQueue();
+      h.playback.current = PlayerView.empty;
+      // 恢复现场自身对 A 取过一次歌词(基线); 之后只断言 A 的旧 seek 回包不再触发新副作用
+      final lyricAFromRestore = api.lyricCalls
+          .where((id) => id == songA.id)
+          .length;
+
+      final seekGate = h.seekGate = Completer<void>();
+      final pendingA = h.coordinator.playSong(songA, explicit: true);
+      await pumpEventQueue();
+      expect(h.seeks, [42000.0], reason: '桌面续播起播后发起 seek');
+      expect(h.playback.plays.map((p) => p.trackId), [BigInt.from(7)]);
+
+      // seek 在飞: 用户点了另一首 B 并正常落地(历史/歌词都归 B)
+      await h.coordinator.playSong(songB, explicit: true);
+      await pumpEventQueue();
+      expect(h.playback.plays.map((p) => p.trackId), [
+        BigInt.from(7),
+        BigInt.from(8),
+      ]);
+      expect(api.rememberPlayCalls, contains(BigInt.from(8)));
+
+      // 旧代 A 的 seek 回包晚到: 必须立刻作废, 不许继续跑 A 的历史/歌词/响度账本
+      seekGate.complete();
+      await pendingA;
+      await pumpEventQueue();
+      expect(
+        api.rememberPlayCalls,
+        isNot(contains(BigInt.from(7))),
+        reason: '旧代 seek 回包后不许把 A 写进听歌历史',
+      );
+      expect(
+        api.lyricCalls.where((id) => id == songA.id).length,
+        lyricAFromRestore,
+        reason: '旧代 seek 回包后不许 lyric.load(A) 覆盖正在播的 B 的歌词',
+      );
+
+      // 响度账本: B 落地后账本已记 B; 旧代 A 若回写 A, 下一轮 poll 会把 B 当换曲重算主色
+      final paletteBefore = h.paletteCalls;
+      h.playback.current = _view(
+        trackId: BigInt.from(8),
+        playing: true,
+        positionMs: 0,
+        durationMs: 200000,
+      );
+      await h.coordinator.poll();
+      expect(
+        h.paletteCalls,
+        paletteBefore,
+        reason: '旧代不得把响度账本改回 A(否则 B 会被误判为换曲)',
+      );
+    });
+
     test('恢复现场按播放: 取链期间轮询不把记忆位置冲成 00:00', () async {
       final dir = (await Directory.systemTemp.createTemp('ncm-coord')).path;
       addTearDown(() => deleteTempPathQuietly(dir));
@@ -1116,6 +1215,45 @@ void main() {
       expect(state, isNotNull, reason: '暂停/继续必须立刻记住位置');
       expect(state!.songs.length, 1);
     });
+    test('toggle() 暂停/继续推进 playActionSeq: 取数在飞期间按暂停/继续旧回包 stale', () async {
+      final h = _Harness(songs: [fakeSong(id: 1)]);
+      addTearDown(h.dispose);
+      h.playback.current = _view(trackId: BigInt.one, playing: true);
+      h.coordinator.adoptPlayer(h.playback.current);
+
+      // 模拟心动模式/私人 FM 入口: 取数前捕获用户播放意图序号。
+      final fetchAction = PlaybackCoordinator.playActionSeq;
+      // 取数在飞, 用户只按暂停(队列/引导态/playGeneration 都不变)。
+      final pauseGate = h.playback.pauseGate = Completer<void>();
+      final pendingPause = h.coordinator.toggle();
+      await pumpEventQueue();
+      expect(
+        PlaybackCoordinator.playActionSeq,
+        isNot(fetchAction),
+        reason: '暂停入口必须推进 playActionSeq(即使 pause 命令仍在途)',
+      );
+      expect(
+        fetchAction != PlaybackCoordinator.playActionSeq,
+        isTrue,
+        reason: '取数在飞期间按暂停 → 旧回包 stale, 不得整队覆盖并抢播',
+      );
+      pauseGate.complete();
+      await pendingPause;
+      await pumpEventQueue();
+      expect(h.playback.pauseCalls, 1);
+      expect(h.coordinator.player!.playing, isFalse);
+
+      // 继续(播放)走 resume 分支, 同样要推进序号作废在飞取数。
+      final resumeAction = PlaybackCoordinator.playActionSeq;
+      await h.coordinator.toggle();
+      expect(h.playback.resumeCalls, 1);
+      expect(
+        PlaybackCoordinator.playActionSeq,
+        isNot(resumeAction),
+        reason: '继续入口必须推进 playActionSeq, 旧回包 stale',
+      );
+      expect(h.coordinator.player!.playing, isTrue);
+    });
     test('恢复现场并发两次起播同一首: 后发起的一次仍带记忆位置 42s', () async {
       final dir = (await Directory.systemTemp.createTemp('ncm-coord')).path;
       addTearDown(() => deleteTempPathQuietly(dir));
@@ -1186,6 +1324,11 @@ void main() {
       await pumpEventQueue();
       final second = h.coordinator.toggle();
       await pumpEventQueue();
+      expect(
+        api.songUrlCalls.where((id) => id == BigInt.from(7)).length,
+        1,
+        reason: '取链期间第二次 toggle 不应再发起取链(_resumeStarting 缺失会变 2)',
+      );
       gate.complete();
       await Future.wait([first, second]);
       await pumpEventQueue();
@@ -1222,6 +1365,103 @@ void main() {
         h.coordinator.player!.playing,
         isTrue,
         reason: '旧曲暂停回包不能把新曲播放态压成暂停',
+      );
+    });
+
+    test('停止等待原生清空期间: 旧曲快照不回灌播放条, 但轮询心跳照跑', () async {
+      var clock = DateTime(2026, 1, 1, 23, 0);
+      final timer = SleepTimer(now: () => clock);
+      var expired = 0;
+      timer.onExpire = () => expired += 1;
+      final h = _Harness(
+        songs: [fakeSong(id: 1, name: '停止中')],
+        sleepTimer: timer,
+      );
+      addTearDown(h.dispose);
+
+      h.coordinator.adoptPlayer(
+        _view(
+          trackId: BigInt.one,
+          playing: true,
+          positionMs: 500,
+          durationMs: 200000,
+        ),
+      );
+      await h.coordinator.stopPlayback();
+      expect(h.coordinator.player!.trackId, isNull);
+      expect(h.playback.stopCalls, 1);
+
+      // 原生还没清空(仍回旧曲快照): 播放条不许被复活, 但心跳照常走完
+      h.playback.current = _view(
+        trackId: BigInt.one,
+        playing: true,
+        positionMs: 600,
+        durationMs: 200000,
+      );
+      timer.start(
+        duration: const Duration(minutes: 15),
+        mode: SleepTimerMode.immediate,
+      );
+      clock = clock.add(const Duration(minutes: 16));
+      await h.coordinator.poll();
+      expect(
+        h.coordinator.player!.trackId,
+        isNull,
+        reason: '停止期间原生仍回旧 trackId, 旧曲快照不许把播放条复活',
+      );
+      expect(expired, 1, reason: '轮询心跳不能被整段跳过(睡眠定时到点立刻停要照常触发)');
+
+      // 原生快照清空后 _expectStopped 收敛: 后续新曲正常回灌
+      h.playback.current = PlayerView.empty;
+      await h.coordinator.poll();
+      h.playback.current = _view(
+        trackId: BigInt.two,
+        playing: true,
+        positionMs: 100,
+        durationMs: 200000,
+      );
+      await h.coordinator.poll();
+      expect(
+        h.coordinator.player!.trackId,
+        BigInt.two,
+        reason: '_expectStopped 必须在原生清空后收敛',
+      );
+    });
+
+    test('换歌在途期间捕获的 playerEpoch 在换歌 adopt 后失效', () async {
+      final h = _Harness(
+        songs: [
+          fakeSong(id: 1, name: '旧'),
+          fakeSong(id: 2, name: '新'),
+        ],
+      );
+      addTearDown(h.dispose);
+      h.coordinator.adoptPlayer(
+        _view(
+          trackId: BigInt.one,
+          playing: true,
+          positionMs: 100,
+          durationMs: 200000,
+        ),
+      );
+
+      final gate = api.songUrlGates['2'] = Completer<void>();
+      final pending = h.coordinator.playSong(
+        fakeSong(id: 2, name: '新'),
+        explicit: true,
+      );
+      await pumpEventQueue();
+      // 换歌在途(playGeneration 已经抢过代际): 此刻发出的 seek 捕获旧 epoch
+      final epochDuringSwap = h.coordinator.playerEpoch;
+
+      gate.complete();
+      await pending;
+      await pumpEventQueue();
+      expect(h.coordinator.player!.trackId, BigInt.two);
+      expect(
+        h.coordinator.playerEpoch,
+        isNot(epochDuringSwap),
+        reason: '新曲落地 adoptPlayer 必须 bump playerEpoch, 旧 seek 回包才能作废',
       );
     });
 

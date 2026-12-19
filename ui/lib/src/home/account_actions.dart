@@ -163,9 +163,17 @@ class AccountActions extends ChangeNotifier {
   int get accountEpoch => _accountEpoch;
   int _accountEpoch = 0;
 
-  /// 记一次账号身份变化并通知页面重挂载(切号/登出/清凭据的内部调用点)。
+  /// 红心拉取的请求序号(同一代账号内也按「最新发起优先」丢弃旧回包)。
+  int _likedSeq = 0;
+
+  /// 记一次账号身份变化并通知页面重挂载(切号/登出/清凭据/登录成功的内部调用点)。
+  ///
+  /// 同时清掉「我喜欢的音乐」歌单 id 缓存: 它属于上一个账号, 留着会让新账号
+  /// 的队列来源指向旧账号的歌单; 在飞的账号域异步回包也靠 [accountEpoch]
+  /// 守卫丢弃(见 loadLiked / syncAccount / resolveLikedPlaylistId)。
   void bumpAccountEpoch() {
     _accountEpoch += 1;
+    _likedPlaylistId = null;
     notifyListeners();
   }
 
@@ -243,6 +251,9 @@ class AccountActions extends ChangeNotifier {
       await showLoginSheet(
         contextOf(),
         onLoggedIn: () async {
+          // 登录成功 = 换了一代身份: 让旧会话在飞的 syncAccount/loadLiked 回包
+          // 作废, 否则旧账号的 auth 错可能把刚登录的新账号登出。
+          bumpAccountEpoch();
           await syncAccount();
           await refreshInfo();
         },
@@ -260,6 +271,8 @@ class AccountActions extends ChangeNotifier {
       }
       final ok = await auth.commitCookie(cookie);
       if (ok) {
+        // 同上: 登录成功换代, 旧会话在飞的账号域回包作废。
+        bumpAccountEpoch();
         // 记住这个账号(昵称/uid) 并设为当前账号, 下次可直接切换
         await syncAccount();
       }
@@ -342,9 +355,12 @@ class AccountActions extends ChangeNotifier {
 
   /// refresh init 信息(登录态/设备 id/会员状态)
   Future<void> refreshInfo() async {
+    final epoch = accountEpoch;
     try {
       final dir = await dataDirOf();
       final info = await rust.init(dataDir: dir);
+      // 旧代 refreshInfo 晚到不能把新账号的登录态快照盖回去。
+      if (epoch != accountEpoch) return;
       if (isMounted()) setInfo(info);
       // 登录/登出/切号都汇到 refreshInfo, 在这里统一 drain Keystore 桥的 pending
       unawaited(credentialSync.drainPending());
@@ -365,13 +381,18 @@ class AccountActions extends ChangeNotifier {
   /// 拷了数据目录). 只有服务端明确回 auth 错才清登录态 —— 网络/风控失败不动, 免得
   /// 一次网络抖动就把人踢下线.
   Future<void> syncAccount() async {
+    final epoch = accountEpoch;
     try {
       await rust.accountSyncActive();
     } catch (e) {
       // 结构化错误直接看 kind(FfiError.auth); 不再靠文本前缀 contains
       if (errorKind(e) != 'auth') return;
+      // 校验期间已切号/登出/重新登录(代际变了): 这个 auth 错属于旧账号,
+      // 不能把新登录的账号登出。
+      if (epoch != accountEpoch) return;
       try {
         await rust.logout();
+        bumpAccountEpoch();
         await refreshInfo();
         toast(tr('登录状态已失效, 请重新登录'));
       } catch (_) {}
@@ -403,9 +424,11 @@ class AccountActions extends ChangeNotifier {
 
   /// 拉一次"我喜欢的音乐"的 id 集合. 失败不影响播放, 只是红心状态未知。
   Future<void> loadLiked() async {
+    final epoch = accountEpoch;
+    final seq = ++_likedSeq;
     try {
       final ids = await retryNetwork(rust.likedIds);
-      if (!isMounted()) return;
+      if (!isMounted() || epoch != accountEpoch || seq != _likedSeq) return;
       setLiked(ids.toSet());
     } catch (_) {}
   }
@@ -494,8 +517,11 @@ class AccountActions extends ChangeNotifier {
   /// 解析"我喜欢的音乐"歌单 id(缓存). 失败静默: 只是"定位正在播放"少一个依据.
   Future<void> resolveLikedPlaylistId() async {
     if (_likedPlaylistId != null) return;
+    final epoch = accountEpoch;
     try {
       final pls = await rust.myPlaylists();
+      // 回包晚到且账号已换代: 这个 id 属于旧账号, 丢弃。
+      if (epoch != accountEpoch) return;
       for (final p in pls) {
         if (p.special) {
           if (isMounted()) {
@@ -516,10 +542,12 @@ class AccountActions extends ChangeNotifier {
       toast(tr('登录后才能查看我喜欢的音乐'));
       return;
     }
+    final epoch = accountEpoch;
     setSearchBusy(true);
     try {
       final pls = await retryNetwork(rust.myPlaylists);
-      if (!isMounted()) return;
+      // 旧代回包不得写 _likedPlaylistId 也不得用旧账号歌单打开详情。
+      if (!isMounted() || epoch != accountEpoch) return;
       rust.Playlist? found;
       for (final p in pls) {
         if (p.special) {

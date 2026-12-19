@@ -728,7 +728,12 @@ class PlaybackService : MediaSessionService() {
         animator?.cancel()
         val pending = pendingAfterFadeOut
         pendingAfterFadeOut = null
-        pending?.invoke()
+        // 淡出的正常收尾在 startFadeRamp 的 onAnimationEnd 里(先交回目标音量再执行排队动作),
+        // 但这里取消了 animator ⇒ 那条 onDone 不会跑; 有排队暂停/停止时必须补回目标音量,
+        // 否则暂停落地时播放器停在淡出中途的低音量(下次起播半静音)。
+        val plan = FadeCancelPolicy.plan(hasPendingAfterFadeOut = pending != null)
+        if (plan.restoreTargetVolume) exoPlayer?.volume = targetVolume()
+        if (plan.runPendingAction) pending?.invoke()
     }
 
     /**
@@ -811,8 +816,7 @@ class PlaybackService : MediaSessionService() {
     private fun targetVolume(): Float {
         // 精细音量 = 系统音量档 × 10^(gainDb/20), 钳到 0..1:
         // 正增益在系统音量满时自然封顶, 不引入额外削波(削波只发生在 EQ 样本级)
-        val linear = 10.0.pow(gainDb / 20.0).toFloat()
-        return (userVolume * linear).coerceIn(0f, 1f)
+        return FadeOutGainPolicy.targetVolumeFor(userVolume, gainDb)
     }
 
     /** 当前实际音量 = 系统音量档 × 10^(appliedGainDb/20): 斜坡期间 appliedGainDb 还没到 gainDb */
@@ -834,6 +838,20 @@ class PlaybackService : MediaSessionService() {
                 fadeRunning = fadeAnimator != null || fadeArmedAt != 0L,
             ) == VolumeOwner.Fade
         ) {
+            return
+        }
+        // 淡出挂起期间(P2-4): 增益变化**不**截断淡出, 也不立即执行 pendingAfterFadeOut(暂停/停止)。
+        // 淡出每帧仍把音量压向 0; 这里只把新目标记到 appliedGainDb, 等淡出的 onDone
+        // 用新的 targetVolume() 恢复音量后再落地排队动作。用户拖音量(setUserVolume)、
+        // 淡出中又点播放(playWithFade)、MV 让路(pauseImmediately) 仍走既有口径。
+        if (FadeOutGainPolicy.shouldDeferGainChange(
+                fadeOutPending = isFadeOutPending,
+                fadeAnimatorRunning = fadeAnimator != null,
+            )
+        ) {
+            gainSlewAnimator?.cancel()
+            gainSlewAnimator = null
+            appliedGainDb = gainDb
             return
         }
         // 增益变化与淡入互斥: 这里(重新)接管 volume, 先取消淡入(last-wins)
@@ -1390,5 +1408,66 @@ private class SkipAwarePlayer(private val delegate: Player) : ForwardingPlayer(d
 
     override fun play() {
         PlaybackService.instance?.playWithFade() ?: delegate.play()
+    }
+}
+
+/**
+ * 淡出被提前打断时的收尾计划(纯逻辑, JVM 单测见 src/test/.../**/FadeCancelPolicyTest.kt)。
+ *
+ * 淡出 ramp 的正常收尾在 startFadeRamp 的 onAnimationEnd 里: 先把音量交回目标值,
+ * 再执行排队的暂停/停止。但 cancelFade(用户拖音量 / 换曲 / 立即暂停 / 淡出中又点播放)会取消
+ * animator ⇒ 那条 onDone 不会跑。若此时还有排队的暂停/停止,
+ * 必须先补回目标音量再执行, 否则暂停落地时播放器停在淡出中途的低音量(下次起播半静音)。
+ *
+ * 注: configure 带来的增益变化在淡出挂起期间**不再**走 cancelFade, 而是延后到淡出收尾
+ * (见 [FadeOutGainPolicy])。
+ */
+internal data class FadeCancelPlan(
+    val restoreTargetVolume: Boolean,
+    val runPendingAction: Boolean,
+)
+
+internal object FadeCancelPolicy {
+    /**
+     * [hasPendingAfterFadeOut] = 淡出被取消时是否有排队的暂停/停止动作。
+     *
+     * 有排队动作 ⇒ 先恢复目标音量再执行它; 没有(纯淡入挂起/重新淡出)⇒ 不动音量,
+     * 由调用方各自负责落音量。
+     */
+    fun plan(hasPendingAfterFadeOut: Boolean): FadeCancelPlan =
+        if (hasPendingAfterFadeOut) {
+            FadeCancelPlan(restoreTargetVolume = true, runPendingAction = true)
+        } else {
+            FadeCancelPlan(restoreTargetVolume = false, runPendingAction = false)
+        }
+}
+
+/**
+ * 淡出挂起期间收到增益变化(configure)时的决策(纯逻辑, JVM 单测见 FadeCancelPolicyTest.kt)。
+ *
+ * 为什么不再 cancelFade(P2-4): cancelFade 会把 pendingAfterFadeOut(暂停/停止)**立即**执行,
+ * 听感上正在淡出的声音被一刀截断。淡出挂起时增益变化只该更新目标(appliedGainDb = gainDb),
+ * 让淡出自然收尾: onAnimationEnd 的 onDone 用**最新** targetVolume() 恢复音量, 再落地排队动作。
+ *
+ * 例外(保持既有已声明设计, 不在这里改):
+ * - setUserVolume: 用户拖音量档要即刻响应 ⇒ cancelFade 打断淡出并立即落地 pending;
+ * - playWithFade: 淡出中又点播放 ⇒ 丢弃 pending 并起播;
+ * - pauseImmediately(MV 让路): 直接暂停, 不等淡出。
+ */
+internal object FadeOutGainPolicy {
+    /**
+     * 是否把增益变化延后到淡出收尾。只有 pending 动作与淡出动画**都在**时才延后:
+     * 光有 pending 没有动画时没人会来收尾, 必须走既有 cancelFade 兜底(否则暂停会静默丢掉)。
+     */
+    fun shouldDeferGainChange(fadeOutPending: Boolean, fadeAnimatorRunning: Boolean): Boolean =
+        fadeOutPending && fadeAnimatorRunning
+
+    /**
+     * 淡出收尾/打断时恢复到的线性目标音量 = 用户音量档 × 10^(gainDb/20), 钳到 0..1。
+     * 取调用时的**当前** gainDb(淡出挂起期间可能已被 configure 更新), 不是淡出开始时的旧值。
+     */
+    fun targetVolumeFor(userVolume: Float, gainDb: Double): Float {
+        val linear = 10.0.pow(gainDb / 20.0).toFloat()
+        return (userVolume * linear).coerceIn(0f, 1f)
     }
 }

@@ -67,6 +67,12 @@ class MainActivity : FlutterActivity() {
      */
     private var pendingLocalAudio: Pair<LocalAudioPayload, Long>? = null
 
+    /** 「打开音频」意图的单调序号(见 [acceptOpenAudio]); 只有最新一次请求的结果允许交付 */
+    private var openAudioSeq = 0L
+
+    /** 已排队/交付过的最大打开音频序号: 旧的慢拷贝晚到时靠它判过期 */
+    private var lastQueuedOpenAudioSeq = 0L
+
     /** 交给 Dart 的一条「打开这个音频」: path 是已落盘的绝对路径, error 非 null 时不播 */
     private class LocalAudioPayload(
         val path: String,
@@ -660,7 +666,9 @@ class MainActivity : FlutterActivity() {
                 // 用户音量档交给服务管(服务会乘上精细增益), 避免两端各存一份音量状态
                 val svc = PlaybackService.instance
                 if (svc != null) svc.setUserVolume(v) else c.volume = v
-                result.success(stateMap(c))
+                // 命令已异步下发, 立刻读 c.volume 还是旧缓存(与 pause/resume/seek 同口径):
+                // 按请求值回包, 否则 UI 音量会先弹回旧值, 下一次 state 轮询才纠正
+                result.success(stateMap(c, volumeOverride = v))
             }
             "state" -> result.success(stateMap(c))
             else -> result.notImplemented()
@@ -671,6 +679,7 @@ class MainActivity : FlutterActivity() {
         c: MediaController,
         playingOverride: Boolean? = null,
         positionOverride: Long? = null,
+        volumeOverride: Float? = null,
     ): Map<String, Any?> {
         val duration = if (c.duration == C.TIME_UNSET) 0L else c.duration
         // 淡出挂起态必须在这层合并(审计 P1, 2026-11-23): MediaController.isPlaying 读的是
@@ -686,7 +695,7 @@ class MainActivity : FlutterActivity() {
             "playing" to playing,
             "positionMs" to (positionOverride ?: c.currentPosition),
             "durationMs" to duration,
-            "volume" to c.volume.toDouble(),
+            "volume" to (volumeOverride ?: c.volume).toDouble(),
         )
     }
 
@@ -869,6 +878,9 @@ class MainActivity : FlutterActivity() {
 
     /** uri → 可播放的本地绝对路径(必要时先落盘), 然后排队等 Dart 就绪 */
     private fun acceptOpenAudio(uri: Uri) {
+        // 每个「打开音频」意图取一个单调序号: content:// 的落盘在 ioExecutor 上, 慢拷贝
+        // 晚到回主线程时若已有更新的请求, 这份旧结果必须丢弃(不能覆盖用户最后打开的那个)。
+        val seq = ++openAudioSeq
         val mime = runCatching { contentResolver.getType(uri) }.getOrNull()
         val name = queryDisplayName(uri)
             ?: uri.lastPathSegment?.substringAfterLast('/')
@@ -878,9 +890,12 @@ class MainActivity : FlutterActivity() {
         if (uri.scheme == "file") {
             val path = uri.path
             if (path.isNullOrBlank()) {
-                queueLocalAudio(LocalAudioPayload("", title, mime, uri.toString(), "文件路径为空"))
+                queueLocalAudio(
+                    LocalAudioPayload("", title, mime, uri.toString(), "文件路径为空"),
+                    seq,
+                )
             } else {
-                queueLocalAudio(LocalAudioPayload(path, title, mime, uri.toString()))
+                queueLocalAudio(LocalAudioPayload(path, title, mime, uri.toString()), seq)
             }
             return
         }
@@ -900,11 +915,19 @@ class MainActivity : FlutterActivity() {
                 android.util.Log.w(TAG, "打开音频失败: " + uri + " " + e.message)
                 LocalAudioPayload("", title, mime, uri.toString(), "读不到这个文件")
             }
-            runOnUiThread { queueLocalAudio(payload) }
+            runOnUiThread { queueLocalAudio(payload, seq) }
         }
     }
 
-    private fun queueLocalAudio(payload: LocalAudioPayload) {
+    private fun queueLocalAudio(payload: LocalAudioPayload, seq: Long) {
+        if (!OpenAudioOrderPolicy.shouldDeliver(lastQueuedOpenAudioSeq, seq)) {
+            android.util.Log.i(
+                TAG,
+                "丢弃被更新请求覆盖的打开音频: " + payload.uri + " (seq=$seq <= $lastQueuedOpenAudioSeq)",
+            )
+            return
+        }
+        lastQueuedOpenAudioSeq = seq
         pendingLocalAudio = payload to System.currentTimeMillis()
         deliverPendingLocalAudio()
     }
@@ -973,4 +996,16 @@ class MainActivity : FlutterActivity() {
         controller = null
         super.onDestroy()
     }
+}
+
+/**
+ * 「打开音频」的乱序判定(纯逻辑, JVM 单测见 src/test/.../**/OpenAudioOrderPolicyTest.kt)。
+ *
+ * content:// 要先把文件拷到 cache 才交给 Dart, 走的是后台线程; file:// 直接同步排队。
+ * 先打开的大文件 A 可能比后打开的小文件 B 晚很多才拷完 —— 用单调序号把旧结果丢掉,
+ * 保证用户最后打开的 B 不会被 A 的迟到回包顶掉。
+ */
+internal object OpenAudioOrderPolicy {
+    /** [seq] 严格大于已接受的最大序号 [lastSeq] 才允许排队/交付(旧的迟到结果一律丢弃)。 */
+    fun shouldDeliver(lastSeq: Long, seq: Long): Boolean = seq > lastSeq
 }

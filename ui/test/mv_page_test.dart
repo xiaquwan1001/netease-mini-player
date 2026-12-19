@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -70,6 +71,29 @@ class _FakePlayback extends MvPlayback {
   // 这些用例不关心"歌曲让路"(U-04 另有 mv_song_duck_test.dart), 且宿主上没有真播放器
   @override
   Future<bool> duckSong() async => false;
+}
+
+/// 可挂起的 MV 播放替身: 记录 duck/unduck/play, duck 可延迟完成(候选 19)。
+class _DelayedMvPlayback extends MvPlayback {
+  _DelayedMvPlayback({required this.log, this.duckFuture});
+
+  final List<String> log;
+  final Future<bool> Function()? duckFuture;
+
+  @override
+  bool get supportsInlinePlayback => true;
+
+  @override
+  Future<bool> duckSong() async {
+    log.add('mv.duck');
+    return duckFuture?.call() ?? false;
+  }
+
+  @override
+  Future<void> unduckSong() async => log.add('mv.unduck');
+
+  @override
+  Future<void> play(String url, String title) async => log.add('mv.play');
 }
 
 Future<void> pumpMv(
@@ -179,6 +203,68 @@ void main() {
     expect(find.textContaining('播放失败'), findsOneWidget);
     expect(find.textContaining('403 expired'), findsOneWidget);
     expect(calls, isEmpty);
+  });
+
+  // 审计 Dart #19: 取链在飞时退页(State 已 dispose), 延迟回来的直链不得再 duck
+  // 歌曲或拉起 MV, 也不得在 dispose 后 setState。
+  testWidgets('退页后才返回的直链: 不再 duck 歌曲也不拉起 MV', (tester) async {
+    final log = <String>[];
+    final url = Completer<rust.MvUrlDto>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MvPage(
+          mvId: BigInt.from(1),
+          name: 'm',
+          playback: _DelayedMvPlayback(log: log),
+          loadDetail: (_) async => mvDetail(),
+          loadUrl: (_, r) => url.future,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('播放'));
+    await tester.pumpAndSettle();
+
+    // 退页(dispose)后才收到直链
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pumpAndSettle();
+    url.complete(mvUrl());
+    await tester.pumpAndSettle();
+
+    expect(log, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  // 审计 Dart #19: duck 在飞时退页, 延迟完成后不得拉起 MV; 已暂停的歌曲按
+  // 现有失败回滚口径恢复(unduck)。
+  testWidgets('退页后才完成的 duck: 不拉起 MV 且回滚已暂停的歌曲', (tester) async {
+    final log = <String>[];
+    final duck = Completer<bool>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MvPage(
+          mvId: BigInt.from(1),
+          name: 'm',
+          playback: _DelayedMvPlayback(log: log, duckFuture: () => duck.future),
+          loadDetail: (_) async => mvDetail(),
+          loadUrl: (_, r) async => mvUrl(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('播放'));
+    await tester.pumpAndSettle();
+    expect(log, ['mv.duck']);
+
+    // duck 在飞期间退页
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pumpAndSettle();
+    duck.complete(true);
+    await tester.pumpAndSettle();
+
+    expect(log, ['mv.duck', 'mv.unduck']);
+    expect(log.contains('mv.play'), isFalse);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('300dp + 1.25 字号: 详情页不溢出且关键文案可见', (tester) async {

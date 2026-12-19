@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -110,20 +111,40 @@ void main() {
       expect(await store.load(), isNull, reason: '清空队列后旧 save 晚到落地会把已删现场写回来');
     });
 
-    test('连续两次 save: 后一次快照胜出', () async {
+    test('连续两次 save: 后一次快照胜出(首个写盘被延迟时也不许旧快照后写回)', () async {
       final dir = await Directory.systemTemp.createTemp('ncm-play-state');
       addTearDown(() => deleteTempDirQuietly(dir));
-      final store = PlaybackStateStore(dir.path);
+      final realFile = File('${dir.path}/play_state.json');
+      final realTmp = File('${dir.path}/play_state.json.tmp');
+      final realDir = Directory(dir.path);
 
-      final first = store.save(
-        SavedPlayback(songs: [_song(3)], index: 0, positionMs: 1111),
+      // 用 IOOverrides 只给「第一次 save 的写盘」注入延迟(不改进生产 API):
+      // 串行实现下第二次必然排在第一次之后并胜出; 旧的非串行实现里第二次先落地,
+      // 第一次 300ms 后写回同一 .tmp 再 rename, 把后一次快照覆盖掉。
+      await IOOverrides.runZoned(
+        () async {
+          final store = PlaybackStateStore(dir.path);
+          final first = store.save(
+            SavedPlayback(songs: [_song(3)], index: 0, positionMs: 1111),
+          );
+          final second = store.save(
+            SavedPlayback(songs: [_song(4)], index: 0, positionMs: 2222),
+          );
+          await Future.wait([first, second]);
+        },
+        createFile: (path) => _DelayedWriteFile(
+          path.endsWith('.tmp') ? realTmp : realFile,
+          (contents) async {
+            if (contents.contains('"positionMs":1111')) {
+              await Future<void>.delayed(const Duration(milliseconds: 300));
+            }
+          },
+        ),
+        createDirectory: (path) => _PassthroughDirectory(realDir),
       );
-      final second = store.save(
-        SavedPlayback(songs: [_song(4)], index: 0, positionMs: 2222),
-      );
-      await Future.wait([first, second]);
 
-      final back = await store.load();
+      final back = await PlaybackStateStore(dir.path).load();
+      expect(back, isNotNull);
       expect(back!.current.id, BigInt.from(4));
       expect(back.positionMs, 2222);
     });
@@ -213,4 +234,74 @@ void main() {
       expect(oledDarkLabel(effective: true), contains('#000000'));
     });
   });
+}
+
+/// 测试用 File 代理: 让匹配 [delayIf] 的那次写盘先等一会, 用来固定两次 save 的完成顺序。
+class _DelayedWriteFile implements File {
+  _DelayedWriteFile(this._inner, this._delayIf);
+
+  final File _inner;
+  final Future<void> Function(String contents) _delayIf;
+
+  @override
+  String get path => _inner.path;
+
+  @override
+  File get absolute => _inner.absolute;
+
+  @override
+  Future<bool> exists() => _inner.exists();
+
+  @override
+  Future<String> readAsString({Encoding encoding = utf8}) =>
+      _inner.readAsString(encoding: encoding);
+
+  @override
+  Future<File> writeAsString(
+    String contents, {
+    FileMode mode = FileMode.write,
+    Encoding encoding = utf8,
+    bool flush = false,
+  }) async {
+    await _delayIf(contents);
+    await _inner.writeAsString(
+      contents,
+      mode: mode,
+      encoding: encoding,
+      flush: flush,
+    );
+    return this;
+  }
+
+  @override
+  Future<File> rename(String newPath) => _inner.rename(newPath);
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) =>
+      _inner.delete(recursive: recursive);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('unexpected File call: ${invocation.memberName}');
+}
+
+/// 测试用 Directory 代理: 只转发 [create], 其余调用直接报错(避免悄悄绕过断言)。
+class _PassthroughDirectory implements Directory {
+  _PassthroughDirectory(this._inner);
+
+  final Directory _inner;
+
+  @override
+  String get path => _inner.path;
+
+  @override
+  Future<Directory> create({bool recursive = false}) async {
+    await _inner.create(recursive: recursive);
+    return this;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError(
+    'unexpected Directory call: ${invocation.memberName}',
+  );
 }

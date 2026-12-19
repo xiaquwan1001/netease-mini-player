@@ -151,6 +151,8 @@ class _MvPageState extends State<MvPage> with WidgetsBindingObserver {
     });
     try {
       final u = await _loadUrl(widget.mvId, 0);
+      // 退页(dispose)后拒绝继续: 不 duck 歌曲、不拉起 MV(审计 Dart #19)。
+      if (!mounted) return;
       final url = u.url;
       if (url == null || url.isEmpty) {
         throw Exception(tr('该 MV 无可播放链接(可能需要 VIP 或已下架)'));
@@ -159,6 +161,14 @@ class _MvPageState extends State<MvPage> with WidgetsBindingObserver {
       // 这一层管"听感顺滑"; 原生侧 MvPlayerActivity 的音频焦点是"无论如何不叠音"的兜底。
       final duckedNow = await widget.playback.duckSong();
       if (duckedNow) _duckedSong = true;
+      if (!mounted) {
+        // duck 已在飞时退页: 不能起播 MV; 若刚暂停过歌曲, 按失败回滚口径恢复。
+        if (_duckedSong) {
+          _duckedSong = false;
+          await widget.playback.unduckSong();
+        }
+        return;
+      }
       await widget.playback.play(
         _toHttps(url),
         _detail?.name ?? widget.name ?? 'MV',

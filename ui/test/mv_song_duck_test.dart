@@ -133,6 +133,27 @@ void main() {
       expect(mvDuckPlan(songPlaying: false), MvSongDuckPlan.none);
     });
 
+    // 候选 5(Android 审计): 淡出挂起期原生 stateMap 把 isFadeOutPending 折成
+    // playing=false, 但真实 ExoPlayer 仍在出声。「总是在后台播放」档的 MV 不申请
+    // 音频焦点, 没有系统兜底 ⇒ 该档必须无条件让路; 其余档位保持“真在播才暂停”。
+    test('总是在后台播放档: 状态报未在播也要让路(淡出挂起期双声防线)', () {
+      expect(
+        mvDuckPlan(songPlaying: false, focusMode: AudioFocusPolicy.alwaysPlay),
+        MvSongDuckPlan.pause,
+      );
+      expect(
+        mvDuckPlan(
+          songPlaying: false,
+          focusMode: AudioFocusPolicy.followSystem,
+        ),
+        MvSongDuckPlan.none,
+      );
+      expect(
+        mvDuckPlan(songPlaying: false, focusMode: AudioFocusPolicy.alwaysStop),
+        MvSongDuckPlan.none,
+      );
+    });
+
     test('没暂停过歌曲 ⇒ 返回后什么都不做', () {
       expect(mvReturnPlan(songWasDucked: false), MvReturnPlan.nothing);
     });
@@ -211,6 +232,51 @@ void main() {
     // 关键: 没有 song.pause(淡出语义, 通道立刻返回) —— 只有立即暂停
     expect(log, ['song.isPlaying', 'song.pauseImmediate', 'mv.play']);
     expect(log.contains('song.pause'), isFalse);
+  });
+
+  // 候选 5(Android 审计): 点暂停后歌曲处于淡出挂起期 —— `state().playing` 被原生
+  // 折成 false, 但 ExoPlayer 仍在出声。alwaysPlay 档仍必须调用 pauseImmediately。
+  testWidgets('总是在后台播放档 + 淡出挂起(playing 报 false): 仍立即静音暂停', (tester) async {
+    final log = <String>[];
+    final gate = _RecordingGate(playing: false, log: log);
+    await _pumpMv(
+      tester,
+      _RecordingPlayback(
+        gate: gate,
+        log: log,
+        duckFocusMode: AudioFocusPolicy.alwaysPlay,
+      ),
+    );
+
+    await tester.tap(find.text('播放'));
+    await tester.pumpAndSettle();
+
+    expect(log, ['song.isPlaying', 'song.pauseImmediate', 'mv.play']);
+    expect(log.contains('song.pause'), isFalse);
+
+    // 防御性静音不算「暂停了用户的播放」: 返回本页不误提示、也不恢复歌曲
+    await _leaveAndReturn(tester);
+    expect(find.textContaining('歌曲已暂停'), findsNothing);
+    expect(log.contains('song.resume'), isFalse);
+  });
+
+  // 非 alwaysPlay 档: 状态报未在播就不暂停(包括淡出挂起被报 false —— 那档有焦点兜底)
+  testWidgets('总是停止档 + playing 报 false: 不暂停歌曲直接起 MV', (tester) async {
+    final log = <String>[];
+    final gate = _RecordingGate(playing: false, log: log);
+    await _pumpMv(
+      tester,
+      _RecordingPlayback(
+        gate: gate,
+        log: log,
+        duckFocusMode: AudioFocusPolicy.alwaysStop,
+      ),
+    );
+
+    await tester.tap(find.text('播放'));
+    await tester.pumpAndSettle();
+
+    expect(log, ['song.isPlaying', 'mv.play']);
   });
 
   testWidgets('从 MV 返回: 不自动恢复歌曲, 给一次手动续播提示', (tester) async {

@@ -189,7 +189,9 @@ class HomeTabBuilder {
         );
       case 2:
         return FeedView(
-          key: ValueKey('feed-${info?.loggedIn}'),
+          // epoch: 两个账号都登录时 loggedIn 都是 true, 只看 loggedIn 会复用同一个
+          // 页面 State ⇒「关注」页保留上一个账号的动态(与推荐/我的同口径)。
+          key: ValueKey('feed-${info?.loggedIn}-${account.accountEpoch}'),
           loggedIn: info?.loggedIn == true,
           onLogin: account.login,
           onOpenUrl: PlatformBridge.openUrl,
