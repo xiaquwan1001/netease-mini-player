@@ -969,6 +969,69 @@ void main() {
       expect(h.playback.startPositions.single, BigInt.from(42000));
     });
 
+    test('恢复现场按播放后: 原生快照未刷新时轮询不把进度条冲回开头', () async {
+      final dir = (await Directory.systemTemp.createTemp('ncm-coord')).path;
+      addTearDown(() => deleteTempPathQuietly(dir));
+
+      final songs = [fakeSong(id: 7, name: '恢复曲', durationMs: 200000)];
+      await PlaybackStateStore(dir).save(
+        SavedPlayback(
+          songs: songs,
+          index: 0,
+          positionMs: 42000,
+          mode: PlayMode.repeatAll,
+          libraryTitle: '正在播放',
+        ),
+      );
+
+      final h = _Harness(dataDir: dir);
+      addTearDown(h.dispose);
+      await h.coordinator.restoreFromDisk(dir);
+      await pumpEventQueue();
+      h.playback.current = PlayerView.empty;
+      // Android play() 返回的合成快照: 立即带起播位置
+      h.playback.playState = _view(
+        trackId: BigInt.from(7),
+        playing: true,
+        positionMs: 42000,
+        durationMs: 200000,
+      );
+
+      await h.coordinator.toggle();
+      await pumpEventQueue();
+      expect(h.coordinator.player!.positionMs, BigInt.from(42000));
+
+      // 原生 PlayerInfo 还没追上: 连续两次轮询读到空/位置 0 的旧快照
+      h.playback.current = PlayerView.empty;
+      await h.coordinator.poll();
+      expect(h.coordinator.player!.trackId, BigInt.from(7));
+      expect(h.coordinator.player!.positionMs, BigInt.from(42000));
+
+      h.playback.current = _view(
+        trackId: BigInt.from(7),
+        playing: true,
+        positionMs: 0,
+        durationMs: 200000,
+      );
+      await h.coordinator.poll();
+      await h.coordinator.poll();
+      expect(
+        h.coordinator.player!.positionMs,
+        BigInt.from(42000),
+        reason: '未追上的旧快照不许把进度条冲回 00:00',
+      );
+
+      // 快照追上(同曲、位置不低于起播点、时长已回来) → 正常跟播
+      h.playback.current = _view(
+        trackId: BigInt.from(7),
+        playing: true,
+        positionMs: 43000,
+        durationMs: 200000,
+      );
+      await h.coordinator.poll();
+      expect(h.coordinator.player!.positionMs, BigInt.from(43000));
+    });
+
     test('恢复现场按播放失败: 保留记忆位置, 重试仍从 42s 起播', () async {
       final dir = (await Directory.systemTemp.createTemp('ncm-coord')).path;
       addTearDown(() => deleteTempPathQuietly(dir));

@@ -153,6 +153,11 @@ class PlaybackCoordinator extends ChangeNotifier {
   /// 轮询/暂停/seek 之后回灌快照(原 `setState(() => _player = state)`)。
   void adoptPlayer(PlayerView state) {
     if (_disposed) return;
+    // 任何显式状态回灌(seek/暂停/停止/起播快照)都代表用户意图已落地,
+    // 之前那次起播的"等原生确认"守卫到此结束(起播路径会在调用后重新装上)。
+    _settleTrackId = null;
+    _settleMinPositionMs = 0;
+    _settleDurationMs = 0;
     _player = state;
     notifyListeners();
   }
@@ -179,6 +184,20 @@ class PlaybackCoordinator extends ChangeNotifier {
     if (_disposed) return;
     // 恢复出来的"未加载现场": 播放器实际是空的, 别用它覆盖恢复出来的播放条
     if (_restoredFromDisk && state.trackId == null) return;
+    // 刚起播时 Android 的 play 返回值是用请求参数拼的(含续播位置), 而
+    // MediaController 的 PlayerInfo 要等 binder 回调才刷新: 期间的 500ms 轮询
+    // 会读到旧/空快照(trackId 为 null 或位置 0), 直接把进度条冲回开头, 随后
+    // 真状态回来又弹回记忆位置(有时抖两次)。守到原生快照追上起播事实为止。
+    if (_settleTrackId != null) {
+      final stale =
+          state.trackId != _settleTrackId ||
+          state.positionMs < BigInt.from(_settleMinPositionMs) ||
+          (_settleDurationMs > 0 && state.durationMs == BigInt.zero);
+      if (stale) return;
+      _settleTrackId = null;
+      _settleMinPositionMs = 0;
+      _settleDurationMs = 0;
+    }
     final wasPlaying = _player?.playing ?? false;
     // 值没变就不重建: 暂停时每 500ms 一次无意义的整页重建,
     // 除了费电还会让 uiautomator 之类"等空闲"的工具永远等不到稳定帧。
@@ -759,6 +778,10 @@ class PlaybackCoordinator extends ChangeNotifier {
       // 播放真的落地了: 恢复占位态到此结束(失败路径保留它, 别把记忆位置冲掉)
       _restoredFromDisk = false;
       adoptPlayer(state);
+      // adoptPlayer 会清守卫; 起播后再装上, 等原生 PlayerInfo 追上这份起播快照。
+      _settleTrackId = song.id;
+      _settleMinPositionMs = resumeMs;
+      _settleDurationMs = state.durationMs.toInt();
       // 桌面(Rust)没有起播位置参数 ⇒ 起播后 seek 到同一位置;
       // Android 的起播位置已随 play(positionMs) 交给 ExoPlayer(setMediaItem(item, startMs)),
       // 补 seek 反而可能把已前进几十毫秒的进度回拨 ⇒ Android 分支跳过(审计 P2, 2026-11-23)。
@@ -830,6 +853,16 @@ class PlaybackCoordinator extends ChangeNotifier {
   /// 为什么要记 id: 恢复后用户可能直接从搜索另点一首, 那个位置不能套到新曲上。
   int _resumeAfterPlayMs = 0;
   BigInt? _resumeAfterPlayTrackId;
+
+  /// 起播落地后的"等原生确认"守卫: 记住刚起播的曲目/最小位置/时长。
+  ///
+  /// Android 的 `play` 返回值按请求拼出(立即有起播位置), 而 MediaController 的
+  /// PlayerInfo 靠 binder 回调刷新, 500ms 轮询在追上之前可能读到空/旧快照。
+  /// 守卫期间忽略不满足"同曲 + 位置不低于起播点 + 时长已回来"的轮询结果,
+  /// 一旦追上或任何显式 adoptPlayer(seek/暂停/停止)即清掉。
+  BigInt? _settleTrackId;
+  int _settleMinPositionMs = 0;
+  int _settleDurationMs = 0;
 
   /// 取出并清空"恢复现场的续播位置": 只对 [trackId] 这首有效, 其余返回 0。
   int _takeResumePositionFor(BigInt trackId) {
