@@ -144,6 +144,17 @@ class _FakePlayback extends Playback {
   /// 非 null = state() 抛错(MediaController 连接中)。
   Object? stateError;
 
+  /// state() 的并发闸门队列: 每项对应一次 state 调用(先取快照、再等闸门)。
+  /// 用来构造「先发起的 poll 晚返回」的乱序时序。
+  final List<Completer<void>> stateGates = <Completer<void>>[];
+
+  /// 非 null = pause()/resume() 等对应闸门才返回(模拟命令回包晚到)。
+  Completer<void>? pauseGate;
+  Completer<void>? resumeGate;
+
+  /// 非 null = play() 记录完入参后等它完成(模拟两次起播同时在途)。
+  Completer<void>? playGate;
+
   /// play() 成功后的播放态(默认按入参曲目造一个"播放中")。
   PlayerView? playState;
 
@@ -161,7 +172,10 @@ class _FakePlayback extends Playback {
   Future<PlayerView> state() async {
     final err = stateError;
     if (err != null) throw err;
-    return current;
+    final snapshot = current;
+    final gate = stateGates.isEmpty ? null : stateGates.removeAt(0);
+    if (gate != null) await gate.future;
+    return snapshot;
   }
 
   @override
@@ -177,6 +191,8 @@ class _FakePlayback extends Playback {
     plays.add((trackId: trackId, url: url, title: title));
     // F7: 恢复现场的续播位置必须随"起播"一起传到原生(不再靠起播后再 seek 一次)
     startPositions.add(startPositionMs);
+    final gate = playGate;
+    if (gate != null) await gate.future;
     current =
         playState ??
         PlayerView(
@@ -192,15 +208,27 @@ class _FakePlayback extends Playback {
   @override
   Future<PlayerView> pause() async {
     pauseCalls += 1;
-    current = _copy(current, playing: false);
-    return current;
+    final result = _copy(current, playing: false);
+    current = result;
+    final gate = pauseGate;
+    if (gate != null) {
+      pauseGate = null;
+      await gate.future;
+    }
+    return result;
   }
 
   @override
   Future<PlayerView> resume() async {
     resumeCalls += 1;
-    current = _copy(current, playing: true);
-    return current;
+    final result = _copy(current, playing: true);
+    current = result;
+    final gate = resumeGate;
+    if (gate != null) {
+      resumeGate = null;
+      await gate.future;
+    }
+    return result;
   }
 
   @override
@@ -1087,6 +1115,210 @@ void main() {
       final state = await _waitForPersistedState(dir);
       expect(state, isNotNull, reason: '暂停/继续必须立刻记住位置');
       expect(state!.songs.length, 1);
+    });
+    test('恢复现场并发两次起播同一首: 后发起的一次仍带记忆位置 42s', () async {
+      final dir = (await Directory.systemTemp.createTemp('ncm-coord')).path;
+      addTearDown(() => deleteTempPathQuietly(dir));
+
+      final song = fakeSong(id: 7, name: '恢复曲', durationMs: 200000);
+      await PlaybackStateStore(dir).save(
+        SavedPlayback(
+          songs: [song],
+          index: 0,
+          positionMs: 42000,
+          mode: PlayMode.repeatAll,
+          libraryTitle: '正在播放',
+        ),
+      );
+
+      final h = _Harness(dataDir: dir);
+      addTearDown(h.dispose);
+      await h.coordinator.restoreFromDisk(dir);
+      await pumpEventQueue();
+      h.playback.current = PlayerView.empty;
+
+      final gate = h.playback.playGate = Completer<void>();
+      final first = h.coordinator.playSong(song, explicit: true);
+      await pumpEventQueue();
+      final second = h.coordinator.playSong(song, explicit: true);
+      await pumpEventQueue();
+      expect(h.playback.startPositions.length, 2);
+      gate.complete();
+      await Future.wait([first, second]);
+      await pumpEventQueue();
+
+      expect(h.playback.startPositions.length, 2);
+      expect(
+        h.playback.startPositions.last,
+        BigInt.from(42000),
+        reason: '续播位置只能成功落地后才清, 后发起的那次不能从 0 起播',
+      );
+
+      // 成功落地后记忆位置已经消费: 再播同一首从头开始
+      await h.coordinator.playSong(song, explicit: true);
+      await pumpEventQueue();
+      expect(h.playback.startPositions.last, isNull);
+    });
+
+    test('恢复现场连点两次播放: 取链期间只发起一次起播', () async {
+      final dir = (await Directory.systemTemp.createTemp('ncm-coord')).path;
+      addTearDown(() => deleteTempPathQuietly(dir));
+
+      final song = fakeSong(id: 7, name: '恢复曲', durationMs: 200000);
+      await PlaybackStateStore(dir).save(
+        SavedPlayback(
+          songs: [song],
+          index: 0,
+          positionMs: 42000,
+          mode: PlayMode.repeatAll,
+          libraryTitle: '正在播放',
+        ),
+      );
+
+      final h = _Harness(dataDir: dir);
+      addTearDown(h.dispose);
+      await h.coordinator.restoreFromDisk(dir);
+      await pumpEventQueue();
+      h.playback.current = PlayerView.empty;
+
+      final gate = api.songUrlGates['7'] = Completer<void>();
+      final first = h.coordinator.toggle();
+      await pumpEventQueue();
+      final second = h.coordinator.toggle();
+      await pumpEventQueue();
+      gate.complete();
+      await Future.wait([first, second]);
+      await pumpEventQueue();
+
+      expect(h.playback.plays, hasLength(1), reason: '连点两次不能并发起播两次');
+      expect(h.playback.startPositions.single, BigInt.from(42000));
+    });
+
+    test('暂停回包晚到且期间已换歌: 旧暂停快照不许覆盖新曲状态', () async {
+      final h = _Harness(songs: [fakeSong(id: 1), fakeSong(id: 2)]);
+      addTearDown(h.dispose);
+      h.playback.current = _view(
+        trackId: BigInt.one,
+        playing: true,
+        positionMs: 5000,
+        durationMs: 200000,
+      );
+      h.coordinator.adoptPlayer(h.playback.current);
+
+      final gate = h.playback.pauseGate = Completer<void>();
+      final pendingPause = h.coordinator.toggle();
+      await pumpEventQueue();
+
+      // 暂停命令还没回来, 用户直接点了另一首
+      await h.coordinator.playSong(fakeSong(id: 2), explicit: true);
+      await pumpEventQueue();
+      expect(h.coordinator.player!.trackId, BigInt.two);
+
+      gate.complete();
+      await pendingPause;
+      await pumpEventQueue();
+      expect(h.coordinator.player!.trackId, BigInt.two);
+      expect(
+        h.coordinator.player!.playing,
+        isTrue,
+        reason: '旧曲暂停回包不能把新曲播放态压成暂停',
+      );
+    });
+
+    test('并发 poll 乱序返回: 先发起的旧快照不覆盖后发起的新结果', () async {
+      final h = _Harness(songs: [fakeSong(id: 1)]);
+      addTearDown(h.dispose);
+
+      h.playback.current = _view(
+        trackId: BigInt.one,
+        playing: true,
+        positionMs: 100,
+        durationMs: 200000,
+      );
+      final gate = Completer<void>();
+      h.playback.stateGates.add(gate);
+      final oldPoll = h.coordinator.poll();
+      await pumpEventQueue();
+
+      h.playback.current = _view(
+        trackId: BigInt.one,
+        playing: true,
+        positionMs: 200,
+        durationMs: 200000,
+      );
+      await h.coordinator.poll();
+      expect(h.coordinator.player!.positionMs, BigInt.from(200));
+
+      gate.complete();
+      await oldPoll;
+      expect(
+        h.coordinator.player!.positionMs,
+        BigInt.from(200),
+        reason: '晚到的旧 poll 不许把位置倒回 100ms',
+      );
+    });
+
+    test('在途 poll 跨越显式 adopt: 旧快照作废', () async {
+      final h = _Harness(songs: [fakeSong(id: 1)]);
+      addTearDown(h.dispose);
+
+      h.playback.current = _view(
+        trackId: BigInt.one,
+        playing: true,
+        positionMs: 100,
+        durationMs: 200000,
+      );
+      final gate = Completer<void>();
+      h.playback.stateGates.add(gate);
+      final oldPoll = h.coordinator.poll();
+      await pumpEventQueue();
+
+      h.coordinator.adoptPlayer(
+        _view(
+          trackId: BigInt.one,
+          playing: true,
+          positionMs: 500,
+          durationMs: 200000,
+        ),
+      );
+      gate.complete();
+      await oldPoll;
+      expect(h.coordinator.player!.positionMs, BigInt.from(500));
+    });
+
+    test('手动起播取链期间旧曲播完: 不抢跑自动续播', () async {
+      final h = _Harness(
+        songs: [fakeSong(id: 1), fakeSong(id: 2), fakeSong(id: 3)],
+      );
+      addTearDown(h.dispose);
+
+      h.coordinator.adoptPlayer(
+        _view(
+          trackId: BigInt.one,
+          playing: true,
+          positionMs: 990,
+          durationMs: 1000,
+        ),
+      );
+      h.playback.current = _view(
+        trackId: BigInt.one,
+        playing: false,
+        positionMs: 1000,
+        durationMs: 1000,
+      );
+
+      final gate = api.songUrlGates['3'] = Completer<void>();
+      final pending = h.coordinator.playSong(fakeSong(id: 3), explicit: true);
+      await pumpEventQueue();
+      await h.coordinator.poll();
+      expect(h.playback.plays, isEmpty);
+
+      gate.complete();
+      await pending;
+      await pumpEventQueue();
+      expect(h.playback.plays.map((p) => p.trackId), [
+        BigInt.from(3),
+      ], reason: '用户选的新曲不能被旧曲的自动下一首取代');
     });
   });
 }

@@ -95,6 +95,38 @@ void main() {
       await store.clear();
       expect(await store.load(), isNull);
     });
+
+    test('save/clear 并发按调用顺序串行: clear 不被旧 save 写回', () async {
+      final dir = await Directory.systemTemp.createTemp('ncm-play-state');
+      addTearDown(() => deleteTempDirQuietly(dir));
+      final store = PlaybackStateStore(dir.path);
+
+      final saving = store.save(
+        SavedPlayback(songs: [_song(3)], index: 0, positionMs: 1234),
+      );
+      final clearing = store.clear();
+      await Future.wait([saving, clearing]);
+
+      expect(await store.load(), isNull, reason: '清空队列后旧 save 晚到落地会把已删现场写回来');
+    });
+
+    test('连续两次 save: 后一次快照胜出', () async {
+      final dir = await Directory.systemTemp.createTemp('ncm-play-state');
+      addTearDown(() => deleteTempDirQuietly(dir));
+      final store = PlaybackStateStore(dir.path);
+
+      final first = store.save(
+        SavedPlayback(songs: [_song(3)], index: 0, positionMs: 1111),
+      );
+      final second = store.save(
+        SavedPlayback(songs: [_song(4)], index: 0, positionMs: 2222),
+      );
+      await Future.wait([first, second]);
+
+      final back = await store.load();
+      expect(back!.current.id, BigInt.from(4));
+      expect(back.positionMs, 2222);
+    });
   });
 
   group('设置: 主题模式三档 + 独立「纯黑 (OLED)」开关', () {

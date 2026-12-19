@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -145,6 +146,23 @@ class PlaybackStateStore {
 
   File get _file => File('$dataDir/$fileName');
 
+  /// 同一路径的 save/clear 串行队列: 否则两次落盘会并发写同一个 .tmp,
+  /// 而「先 save 后 clear」也可能 clear 先落地、旧 save 晚到把现场又写回来
+  /// (用户清空队列 → 下次启动恢复出已删除的队列)。future 一律吞错,
+  /// 前一条失败不阻塞后一条。
+  static final Map<String, Future<void>> _tails = <String, Future<void>>{};
+
+  Future<void> _enqueue(Future<void> Function() action) {
+    final key = _file.absolute.path;
+    final previous = _tails[key] ?? Future<void>.value();
+    late final Future<void> current;
+    current = previous.then((_) => action()).whenComplete(() {
+      if (identical(_tails[key], current)) _tails.remove(key);
+    });
+    _tails[key] = current;
+    return current;
+  }
+
   /// 读不到/坏文件/未写过都返回 null。
   Future<SavedPlayback?> load() async {
     if (dataDir.isEmpty) return null;
@@ -157,20 +175,26 @@ class PlaybackStateStore {
   }
 
   /// 保存(失败静默: 状态记忆是锦上添花, 绝不能因为写盘失败影响播放)。
-  Future<void> save(SavedPlayback state) async {
-    if (dataDir.isEmpty) return;
-    try {
-      await Directory(dataDir).create(recursive: true);
-      final tmp = File('${_file.path}.tmp');
-      await tmp.writeAsString(encodePlayback(state), flush: true);
-      await tmp.rename(_file.path);
-    } catch (_) {}
+  Future<void> save(SavedPlayback state) {
+    if (dataDir.isEmpty) return Future<void>.value();
+    final text = encodePlayback(state);
+    return _enqueue(() async {
+      try {
+        await Directory(dataDir).create(recursive: true);
+        final tmp = File('${_file.path}.tmp');
+        await tmp.writeAsString(text, flush: true);
+        await tmp.rename(_file.path);
+      } catch (_) {}
+    });
   }
 
   /// 用户清空队列/退出登录时抹掉现场。
-  Future<void> clear() async {
-    try {
-      if (await _file.exists()) await _file.delete();
-    } catch (_) {}
+  Future<void> clear() {
+    if (dataDir.isEmpty) return Future<void>.value();
+    return _enqueue(() async {
+      try {
+        if (await _file.exists()) await _file.delete();
+      } catch (_) {}
+    });
   }
 }

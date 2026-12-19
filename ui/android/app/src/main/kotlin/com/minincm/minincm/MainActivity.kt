@@ -624,12 +624,36 @@ class MainActivity : FlutterActivity() {
                 // 命令已发出: 缓存里的 isPlaying 还是旧值, 按请求意图报"未播"(同上一条的理由)
                 result.success(stateMap(c, playingOverride = false))
             }
-            "pause" -> { c.pause(); result.success(stateMap(c)) }
-            "resume" -> { c.play(); result.success(stateMap(c)) }
-            "stop" -> { c.stop(); c.clearMediaItems(); result.success(stateMap(c)) }
+            // pause/resume/seek 的命令是异步送到 MediaSession 的, 立刻读
+            // MediaController 缓存(PlayerInfo)拿到的还是命令前旧值: 直接回给 Dart
+            // 会让按钮/进度条先弹回旧状态, 下一次 poll 才纠正(与 play 同一个坑)。
+            // 返回时按**请求意图**覆写变化的字段, 与 pauseImmediate/playResult 同口径。
+            "pause" -> {
+                c.pause()
+                result.success(stateMap(c, playingOverride = false))
+            }
+            "resume" -> {
+                c.play()
+                result.success(stateMap(c, playingOverride = true))
+            }
+            "stop" -> {
+                c.stop()
+                c.clearMediaItems()
+                result.success(
+                    mapOf<String, Any?>(
+                        "trackId" to null,
+                        "playing" to false,
+                        "positionMs" to 0L,
+                        "durationMs" to 0L,
+                        "volume" to c.volume.toDouble(),
+                    ),
+                )
+            }
             "seek" -> {
-                c.seekTo(((args?.get("positionMs") as? Number)?.toLong() ?: 0L))
-                result.success(stateMap(c))
+                val target = ((args?.get("positionMs") as? Number)?.toLong() ?: 0L)
+                    .coerceAtLeast(0L)
+                c.seekTo(target)
+                result.success(stateMap(c, positionOverride = target))
             }
             "volume" -> {
                 val v = ((args?.get("volume") as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
@@ -643,7 +667,11 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun stateMap(c: MediaController, playingOverride: Boolean? = null): Map<String, Any?> {
+    private fun stateMap(
+        c: MediaController,
+        playingOverride: Boolean? = null,
+        positionOverride: Long? = null,
+    ): Map<String, Any?> {
         val duration = if (c.duration == C.TIME_UNSET) 0L else c.duration
         // 淡出挂起态必须在这层合并(审计 P1, 2026-11-23): MediaController.isPlaying 读的是
         // 会话缓存的 PlayerInfo, 淡出期间只有音量动画、无 Player 事件 ⇒ 只覆写服务的
@@ -656,7 +684,7 @@ class MainActivity : FlutterActivity() {
         return mapOf(
             "trackId" to c.currentMediaItem?.mediaId?.toLongOrNull(),
             "playing" to playing,
-            "positionMs" to c.currentPosition,
+            "positionMs" to (positionOverride ?: c.currentPosition),
             "durationMs" to duration,
             "volume" to c.volume.toDouble(),
         )

@@ -26,4 +26,31 @@ void main() {
       reason: '不许退回不带起播位置的 setMediaItem(item)',
     );
   });
+
+  test('pause/resume/seek 的回包按请求意图覆写缓存里还没刷新的字段', () {
+    expect(
+      RegExp(
+        r'"pause"\s*->\s*\{[^}]*stateMap\(c,\s*playingOverride\s*=\s*false\)',
+        dotAll: true,
+      ).hasMatch(source),
+      isTrue,
+      reason: 'c.pause() 是异步命令, 立刻 stateMap(c) 读到旧的 playing=true',
+    );
+    expect(
+      RegExp(
+        r'"resume"\s*->\s*\{[^}]*stateMap\(c,\s*playingOverride\s*=\s*true\)',
+        dotAll: true,
+      ).hasMatch(source),
+      isTrue,
+      reason: 'c.play() 是异步命令, 立刻 stateMap(c) 读到旧的 playing=false',
+    );
+    expect(
+      RegExp(
+        r'"seek"\s*->\s*\{[^}]*c\.seekTo\(target\)[^}]*stateMap\(c,\s*positionOverride\s*=\s*target\)',
+        dotAll: true,
+      ).hasMatch(source),
+      isTrue,
+      reason: 'c.seekTo 后立刻读 c.currentPosition 还是旧位置, 进度条会弹回',
+    );
+  });
 }

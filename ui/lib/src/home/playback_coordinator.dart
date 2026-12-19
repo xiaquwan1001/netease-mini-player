@@ -153,11 +153,14 @@ class PlaybackCoordinator extends ChangeNotifier {
   /// 轮询/暂停/seek 之后回灌快照(原 `setState(() => _player = state)`)。
   void adoptPlayer(PlayerView state) {
     if (_disposed) return;
-    // 任何显式状态回灌(seek/暂停/停止/起播快照)都代表用户意图已落地,
-    // 之前那次起播的"等原生确认"守卫到此结束(起播路径会在调用后重新装上)。
+    // 任何显式状态回灌(seek/暂停/停止/起播快照)都代表用户意图已落地:
+    // 之前那次起播的"等原生确认"守卫到此结束(起播路径会在调用后重新装上),
+    // 同时在途的老 poll 也必须作废 —— 否则它们晚到会用旧快照盖掉新状态。
+    _playerEpoch++;
     _settleTrackId = null;
     _settleMinPositionMs = 0;
     _settleDurationMs = 0;
+    _expectStopped = false;
     _player = state;
     notifyListeners();
   }
@@ -165,6 +168,12 @@ class PlaybackCoordinator extends ChangeNotifier {
   // ---------------- 轮询 ----------------
 
   Timer? _ticker;
+
+  /// 轮询序号: 并发/乱序完成的旧 poll 不能盖掉后发起 poll 的结果。
+  int _pollSeq = 0;
+
+  /// 显式状态回灌代际: 在途 poll 若跨越了一次 adoptPlayer, 结果作废。
+  int _playerEpoch = 0;
 
   /// 启动 500ms 轮询(调用点与拆分前 `initState` 末尾的 `Timer.periodic` 一致)。
   void startPolling() {
@@ -175,6 +184,8 @@ class PlaybackCoordinator extends ChangeNotifier {
   /// 轮询播放态(原 `_pollPlayer`)。歌词展开期间由 LyricController 的 120ms
   /// ticker 复用同一个 [poll], 全仓只有这一处"读播放器 + 追帧"的实现。
   Future<void> poll() async {
+    final seq = ++_pollSeq;
+    final epoch = _playerEpoch;
     PlayerView state;
     try {
       state = await playback.state();
@@ -182,8 +193,16 @@ class PlaybackCoordinator extends ChangeNotifier {
       return; // 播放后端未就绪(MediaController 连接中)时忽略
     }
     if (_disposed) return;
+    // 并发/乱序: 后发起的 poll 已经拿到结果(bump seq), 或期间有显式动作落地
+    // (adopt/seek/暂停/起播 bump epoch) ⇒ 这份旧快照作废, 不许回灌。
+    if (seq != _pollSeq || epoch != _playerEpoch) return;
     // 恢复出来的"未加载现场": 播放器实际是空的, 别用它覆盖恢复出来的播放条
     if (_restoredFromDisk && state.trackId == null) return;
+    // 停止请求刚发出: 命令到达服务前 poll 可能仍读到旧曲目, 别把清空的播放条复活。
+    if (_expectStopped) {
+      if (state.trackId != null) return;
+      _expectStopped = false;
+    }
     // 刚起播时 Android 的 play 返回值是用请求参数拼的(含续播位置), 而
     // MediaController 的 PlayerInfo 要等 binder 回调才刷新: 期间的 500ms 轮询
     // 会读到旧/空快照(trackId 为 null 或位置 0), 直接把进度条冲回开头, 随后
@@ -290,7 +309,13 @@ class PlaybackCoordinator extends ChangeNotifier {
   /// 播完判定: 从播放态落到非播放态, 且位置已在末尾附近.
   /// Media3/rodio 都不保证把 "ENDED" 送到 UI 层, 所以用轮询兜底.
   bool _looksEnded(bool wasPlaying, PlayerView s) {
-    if (userStopped || _advancing || dragActive() || !wasPlaying || s.playing) {
+    // 正在为一次新起播取链/起播: 旧曲此刻到末尾不能触发自动续播(否则会盖掉用户选的新曲)
+    if (userStopped ||
+        _advancing ||
+        _playLoadingGen != null ||
+        dragActive() ||
+        !wasPlaying ||
+        s.playing) {
       return false;
     }
     if (s.durationMs == BigInt.zero) return false;
@@ -315,6 +340,12 @@ class PlaybackCoordinator extends ChangeNotifier {
   /// 范式与 `paged_list_view.dart` 的 `_generation` / `detail_faces.dart` 的 `_bigToken` 一致。
   int _playGen = 0;
 
+  /// 正在取链/起播的代际(null = 当前没有起播在途); 用于抑制旧曲播完的自动续播。
+  int? _playLoadingGen;
+
+  /// 当前起播代际(getter 给页面做 seek 响应的代际守卫)
+  int get playGeneration => _playGen;
+
   /// 这次起播是否已被后一次 [playSong] 取代
   bool _superseded(int gen) => gen != _playGen;
 
@@ -326,7 +357,10 @@ class PlaybackCoordinator extends ChangeNotifier {
 
   Future<void> _onTrackEnded() async {
     if (_advancing) return;
+    // 手动起播/切歌在途时, 旧曲的结束事件不能抢跑(否则会把用户的选择取代成自动下一首)
+    if (_playLoadingGen != null) return;
     _advancing = true;
+    final endGen = _playGen;
     try {
       // 本地音频播完就停: 队列里只有这一个文件, 自动续播只会把同一首无限重播
       if (isLocalAudioTrackId(_player?.trackId)) {
@@ -364,6 +398,8 @@ class PlaybackCoordinator extends ChangeNotifier {
       }
       // 下标/队列已经变了(引导态还可能追加了一批): 队列面板要跟着重排
       queueChanged();
+      // 等待分页/引导期间用户可能已手动点了别的歌(playGen 变): 不抢走这次起播
+      if (_superseded(endGen)) return;
       await playSong(next);
     } finally {
       _advancing = false;
@@ -483,55 +519,60 @@ class PlaybackCoordinator extends ChangeNotifier {
     }
     // 先抢代际: 后发起的这次一进来就让先前那次作废(它的取链结果晚到也不许落地)
     final gen = ++_playGen;
+    _playLoadingGen = gen;
     userStopped = false;
     // 恢复现场的占位播放条要撑到这次起播真的落地: 取链/取封面期间轮询仍可能读到
     // 空播放器, 提前清 _restoredFromDisk 会让 poll 把恢复出来的进度条冲成 00:00
     // (用户反馈: 续播先回退到开头、闪到记忆点再回到开头)。
     // 只有改播别的曲目才提前放开; 同一首续播的成功路径在 `_resolveAndPlay` 里清。
     if (_player?.trackId != song.id) _restoredFromDisk = false;
-    // 续播位置不在这里清: 由 `_takeResumePositionFor` 取走即清(否则 _resolveAndPlay 读不到)
-    var allowVip = explicit;
-    var attempts = 0;
-    var skippedVip = 0;
-    void reportSkipped() {
-      if (skippedVip > 0 && !_disposed) {
-        toast(trArgs('已跳过 {0} 首 VIP 歌曲(可在设置里关闭)', <Object?>[skippedVip]));
-      }
-    }
-
-    var target = song;
-    while (true) {
-      if (!allowVip && _skipVip(target)) {
-        skippedVip += 1;
-      } else {
-        final started = await _resolveAndPlay(target, gen);
-        // 已经被后一次起播取代: 既不继续往后跳(那是给别人跳的), 也不落盘/提示 ——
-        // 播放器、队列与现场此刻都属于新的那一次。
-        if (_superseded(gen)) return;
-        if (started) {
-          reportSkipped();
-          _persist(force: true);
-          return;
+    // 续播位置不在这里清: `_resolveAndPlay` 成功落地后才 consume(失败/被取代都保留)
+    try {
+      var allowVip = explicit;
+      var attempts = 0;
+      var skippedVip = 0;
+      void reportSkipped() {
+        if (skippedVip > 0 && !_disposed) {
+          toast(trArgs('已跳过 {0} 首 VIP 歌曲(可在设置里关闭)', <Object?>[skippedVip]));
         }
       }
-      // 跳过只发生在非主动点选的曲目上; 一旦绕到下一首就回到"自动续播"口径
-      allowVip = false;
-      attempts += 1;
-      if (attempts >= queue.items.length) {
-        if (!_disposed) notifyListeners();
-        reportSkipped();
-        return;
+
+      var target = song;
+      while (true) {
+        if (!allowVip && _skipVip(target)) {
+          skippedVip += 1;
+        } else {
+          final started = await _resolveAndPlay(target, gen);
+          // 已经被后一次起播取代: 既不继续往后跳(那是给别人跳的), 也不落盘/提示 ——
+          // 播放器、队列与现场此刻都属于新的那一次。
+          if (_superseded(gen)) return;
+          if (started) {
+            reportSkipped();
+            _persist(force: true);
+            return;
+          }
+        }
+        // 跳过只发生在非主动点选的曲目上; 一旦绕到下一首就回到"自动续播"口径
+        allowVip = false;
+        attempts += 1;
+        if (attempts >= queue.items.length) {
+          if (!_disposed) notifyListeners();
+          reportSkipped();
+          return;
+        }
+        final next = backward
+            // 反向: 与页面「上一首」同一口径(引导态顺序后退, 到段首就停)
+            ? (guideOf() == QueueGuide.none
+                  ? queue.previous()
+                  : queue.previousSequential())
+            : queue.next();
+        // 跳过不可播曲目时下标也动了: 面板高亮要跟上, 否则「正在播放」指在别的行
+        queueChanged();
+        if (next == null) return;
+        target = next;
       }
-      final next = backward
-          // 反向: 与页面「上一首」同一口径(引导态顺序后退, 到段首就停)
-          ? (guideOf() == QueueGuide.none
-                ? queue.previous()
-                : queue.previousSequential())
-          : queue.next();
-      // 跳过不可播曲目时下标也动了: 面板高亮要跟上, 否则「正在播放」指在别的行
-      queueChanged();
-      if (next == null) return;
-      target = next;
+    } finally {
+      if (_playLoadingGen == gen) _playLoadingGen = null;
     }
   }
 
@@ -556,7 +597,8 @@ class PlaybackCoordinator extends ChangeNotifier {
     if (_disposed) return;
     _localAudio = intent;
     // 抢代际: 正在取链的那一次必须作废, 否则它晚到会把播放器改成别的曲目
-    _playGen++;
+    final gen = ++_playGen;
+    _playLoadingGen = gen;
     userStopped = false;
     _restoredFromDisk = false;
     // 本地音频不是分页列表: 上一份队列的续页闭包到此失效
@@ -573,13 +615,20 @@ class PlaybackCoordinator extends ChangeNotifier {
         title: intent.title,
         artist: '',
       );
-      if (_disposed) return;
+      if (_disposed || _superseded(gen)) return;
       adoptPlayer(state);
+      _armSettleGuard(
+        trackId: localAudioTrackId,
+        minPositionMs: 0,
+        durationMs: state.durationMs.toInt(),
+      );
     } catch (e) {
-      if (_disposed) return;
+      if (_disposed || _superseded(gen)) return;
       // 原生侧失败(控制器未就绪/数据源报错)必须留痕: 这个入口没有可见的调用栈
       debugPrint('[NCM-PLAYER] 本地音频起播失败(${intent.title}): $e');
       toastError(friendlyError(e));
+    } finally {
+      if (_playLoadingGen == gen) _playLoadingGen = null;
     }
   }
 
@@ -700,9 +749,6 @@ class PlaybackCoordinator extends ChangeNotifier {
   Future<bool> _resolveAndPlay(rust.SongDto song, int gen) async {
     // 没版权的曲目连取链都不用试; 自动续播时静默跳过(点列表才提示, 否则一路弹窗)
     if (!song.playable) return false;
-    // 续播位置的影份: 取出后若 play 抱错要回写(catch 看不到 try 内变量, 故提到 try 外)。
-    int resumeTakenMs = 0;
-    BigInt? resumeTakenId;
     try {
       // 先用预取的直链(有就用, 省掉几百毫秒); 没有才真的去取。
       final level = AppSettings.instance.audioLevel;
@@ -749,16 +795,14 @@ class PlaybackCoordinator extends ChangeNotifier {
       }
       // 播放条上的「试听 mm:ss / 已降级 极高」提示(只读展示, 不参与播放控制)
       publishStreamNote(song.id, note);
-      // 恢复现场的续播位置: 取一次就清(F7: 下次打开按播放要从记住的位置起, 不是 0)。
-      // 取之前先影一份: play 抛错时回写, 别让一次失败把记忆位置静默清掉(审计 P2, 2026-11-23)。
-      // 取的动作安排在最后一次代际守卫之后(见下): 被取代的那一次不能把记忆位置吃掉。
+      // 恢复现场的续播位置: 只对恢复出来的那一首有效; **成功落地才 consume**,
+      // 这样同一首并发两次起播/一次失败重试都还能拿到记忆位置(取走即清会让
+      // 后发起的那次拿到 0 并从开头起播)。
       // 封面是第二个真实 await(命中缓存时是微任务级, 未命中要下载): 期间可能又被点歌
       final artwork = await _artworkFor(song);
       // 代际守卫(上播放器之前): 旧代绝不能把播放器改成自己要播的那首
       if (_superseded(gen)) return false;
-      resumeTakenMs = _resumeAfterPlayMs;
-      resumeTakenId = _resumeAfterPlayTrackId;
-      final resumeMs = _takeResumePositionFor(song.id);
+      final resumeMs = _resumePositionFor(song.id);
       final state = await playback.play(
         trackId: song.id,
         url: url,
@@ -777,11 +821,14 @@ class PlaybackCoordinator extends ChangeNotifier {
       if (_superseded(gen)) return false;
       // 播放真的落地了: 恢复占位态到此结束(失败路径保留它, 别把记忆位置冲掉)
       _restoredFromDisk = false;
+      _consumeResumePosition(song.id, resumeMs);
       adoptPlayer(state);
       // adoptPlayer 会清守卫; 起播后再装上, 等原生 PlayerInfo 追上这份起播快照。
-      _settleTrackId = song.id;
-      _settleMinPositionMs = resumeMs;
-      _settleDurationMs = state.durationMs.toInt();
+      _armSettleGuard(
+        trackId: song.id,
+        minPositionMs: resumeMs,
+        durationMs: state.durationMs.toInt(),
+      );
       // 桌面(Rust)没有起播位置参数 ⇒ 起播后 seek 到同一位置;
       // Android 的起播位置已随 play(positionMs) 交给 ExoPlayer(setMediaItem(item, startMs)),
       // 补 seek 反而可能把已前进几十毫秒的进度回拨 ⇒ Android 分支跳过(审计 P2, 2026-11-23)。
@@ -798,12 +845,9 @@ class PlaybackCoordinator extends ChangeNotifier {
       _prefetchNextTrack();
       return true;
     } catch (e) {
-      // 播放没起来 ⇒ 影份回写, 下次按播放仍从记忆位置续(不能静默丢, 审计 P2)
-      if (resumeTakenId != null && resumeTakenMs > 0) {
-        _resumeAfterPlayMs = resumeTakenMs;
-        _resumeAfterPlayTrackId = resumeTakenId;
-      }
-      if (_disposed) return false;
+      // 播放没起来: 续播位置仍在(只有成功落地才 consume), 下次重试仍从记忆位置续。
+      // 被后一次起播取代的旧代失败也不许弹错(会盖掉新曲的操作反馈)。
+      if (_disposed || _superseded(gen)) return false;
       toastError(friendlyError(e));
       return false;
     }
@@ -817,28 +861,52 @@ class PlaybackCoordinator extends ChangeNotifier {
     if (_restoredFromDisk || _player?.trackId == null) {
       final song = queue.current;
       if (song != null) {
-        // 不在 `_resolveAndPlay` 落地前清 _restoredFromDisk: 取链期间轮询会拿空的
-        // 播放器状态覆盖恢复出来的播放条。清理由 playSong/_resolveAndPlay 负责。
-        // 续播位置不在这里 seek: 统一在 `_resolveAndPlay` 取(`_takeResumePositionFor`),
-        // 这样任何起播路径都吃得到, 不必每处记得再 seek 一次。
-        await playSong(song, explicit: true);
+        // 恢复现场的起播要取链(几百 ms): 连点两次播放不能并发起播两次
+        // (会让两次各自取链、后一次把前一次取代, 还多一轮无谓的原生 play)。
+        if (_resumeStarting) return;
+        _resumeStarting = true;
+        try {
+          // 不在 `_resolveAndPlay` 落地前清 _restoredFromDisk: 取链期间轮询会拿空的
+          // 播放器状态覆盖恢复出来的播放条。清理由 playSong/_resolveAndPlay 负责。
+          // 续播位置不在这里 seek: 统一在 `_resolveAndPlay` 取,
+          // 这样任何起播路径都吃得到, 不必每处记得再 seek 一次。
+          await playSong(song, explicit: true);
+        } finally {
+          _resumeStarting = false;
+        }
         return;
       }
     }
+    if (_toggleBusy) return;
+    final gen = _playGen;
     final playing = _player?.playing ?? false;
-    final state = playing ? await playback.pause() : await playback.resume();
-    if (_disposed) return;
-    adoptPlayer(state);
-    // 状态记忆: 暂停/继续都立刻记一次位置(退出时最多差 5s)
-    _persist(force: true);
+    _toggleBusy = true;
+    try {
+      final state = playing ? await playback.pause() : await playback.resume();
+      // await 期间用户已换歌/起播: 这份旧的暂停/继续回包不能盖掉新状态
+      if (_disposed || _superseded(gen)) return;
+      adoptPlayer(state);
+      // 状态记忆: 暂停/继续都立刻记一次位置(退出时最多差 5s)
+      _persist(force: true);
+    } finally {
+      _toggleBusy = false;
+    }
   }
 
   /// 清空队列后停播(原 `_stopAfterQueueEmpty` 里的 stop 部分)。
   /// 播放后端未就绪时忽略: 队列已经是空, UI 保持一致。
   Future<void> stopPlayback() async {
+    // 停播也抢代际: 清空队列前若还有取链在途, 那份晚到的结果不许把歌又播起来
+    final gen = ++_playGen;
+    _playLoadingGen = null;
+    _resumeAfterPlayMs = 0;
+    _resumeAfterPlayTrackId = null;
+    _restoredFromDisk = false;
     try {
       final state = await playback.stop();
+      if (_disposed || _superseded(gen)) return;
       adoptPlayer(state);
+      _expectStopped = true;
     } catch (_) {}
   }
 
@@ -854,6 +922,15 @@ class PlaybackCoordinator extends ChangeNotifier {
   int _resumeAfterPlayMs = 0;
   BigInt? _resumeAfterPlayTrackId;
 
+  /// 恢复现场的起播在途(连点播放去重)
+  bool _resumeStarting = false;
+
+  /// 暂停/继续命令在途(连点 toggle 去重)
+  bool _toggleBusy = false;
+
+  /// 停止请求刚发出、原生快照还没清空时为 true(防旧曲目被 poll 复活)
+  bool _expectStopped = false;
+
   /// 起播落地后的"等原生确认"守卫: 记住刚起播的曲目/最小位置/时长。
   ///
   /// Android 的 `play` 返回值按请求拼出(立即有起播位置), 而 MediaController 的
@@ -864,14 +941,38 @@ class PlaybackCoordinator extends ChangeNotifier {
   int _settleMinPositionMs = 0;
   int _settleDurationMs = 0;
 
-  /// 取出并清空"恢复现场的续播位置": 只对 [trackId] 这首有效, 其余返回 0。
-  int _takeResumePositionFor(BigInt trackId) {
+  /// 取"恢复现场的续播位置"(不清): 只对 [trackId] 这首有效, 其余返回 0 并清掉
+  /// 过期的记忆(用户另点了别的歌, 以后再回到这首不该沿用旧位置)。
+  int _resumePositionFor(BigInt trackId) {
     final ms = _resumeAfterPlayMs;
     final id = _resumeAfterPlayTrackId;
-    _resumeAfterPlayMs = 0;
-    _resumeAfterPlayTrackId = null;
+    if (id != null && id != trackId) {
+      _resumeAfterPlayMs = 0;
+      _resumeAfterPlayTrackId = null;
+      return 0;
+    }
     if (ms <= 0 || id != trackId) return 0;
     return ms;
+  }
+
+  /// 起播成功落地后清掉已用掉的续播位置(失败/被取代时保留, 重试仍从记忆位置起)。
+  void _consumeResumePosition(BigInt trackId, int ms) {
+    if (ms <= 0) return;
+    if (_resumeAfterPlayTrackId == trackId && _resumeAfterPlayMs == ms) {
+      _resumeAfterPlayMs = 0;
+      _resumeAfterPlayTrackId = null;
+    }
+  }
+
+  /// 装上"等原生确认"守卫(adoptPlayer 会清掉它, 所以起播路径在 adopt 之后调用)
+  void _armSettleGuard({
+    required BigInt trackId,
+    required int minPositionMs,
+    required int durationMs,
+  }) {
+    _settleTrackId = trackId;
+    _settleMinPositionMs = minPositionMs;
+    _settleDurationMs = durationMs;
   }
 
   /// 上次落盘播放现场的时间(节流: 每 5s 最多一次, 避免每 500ms 轮询都写文件)

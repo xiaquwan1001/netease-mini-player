@@ -149,6 +149,9 @@ class _HomePageState extends State<HomePage> {
   double? _dragMs;
   double? _dragMax;
 
+  /// seek 请求序号: 连续拖两次时, 先发起但晚返回的那次响应不许盖掉后一次的结果。
+  int _seekSeq = 0;
+
   // ---- 歌词 ----
   /// 歌词状态机(数据/索引计算/加载/跟随/多选/翻译开关)在拆壳 S2 搬到
   /// [LyricController]; 这里只留最薄的接线与 [_buildLyrics] 渲染。
@@ -1022,6 +1025,8 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _seekTo(double ms) async {
     final target = ms.round();
+    final playGen = _coordinator.playGeneration;
+    final seq = ++_seekSeq;
     // seek 是用户的明确意图: 无论之前是否拖过歌词, seek 后都恢复自动跟随,
     // 否则一次误触/拖动歌词后, 歌词从此不再跟着播放滚动(拖/点进度条都算 seek).
     setState(() {
@@ -1031,7 +1036,9 @@ class _HomePageState extends State<HomePage> {
       _lyric.resumeFollow(notify: false);
     });
     final state = await _playback.seek(BigInt.from(target));
-    if (!mounted) return;
+    if (!mounted || seq != _seekSeq || playGen != _coordinator.playGeneration) {
+      return; // 更晚的 seek 或换歌已发起: 这份旧回包作废
+    }
     _coordinator.adoptPlayer(state);
     _lyric.syncIndex(state, force: true);
     // 如实反馈(P-10 方案 B 的另一半): 排队成功有「已排队→mm:ss」在播放条上,
