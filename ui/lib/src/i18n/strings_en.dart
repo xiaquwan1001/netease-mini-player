@@ -1272,6 +1272,8 @@ const Map<String, String> kEnStrings = <String, String>{
   '「我的」页把云盘/数字专辑/会员/勋章收进「我的资产」；设置页按「账号与内容 / 系统」分组；搜索页排行榜收成一行入口': 'The Mine page groups cloud drive, digital albums, membership and medals under My assets; Settings is split into Account & content and System; the charts block on Search is now a single row entry',
   '歌曲「更多」菜单按「播放与收藏 / 社区 / 跳转 / 更多」分组，常用动作更容易找到': 'The song More menu is grouped into Play & save / Community / Go to / More so common actions are easier to find',
   '修复: 推荐/专辑/艺人/日推等列表的歌曲行重新显示红心，红心变化会实时同步到各页面': 'Fix: song rows in recommendations, albums, artists and daily picks show the heart again, and like changes sync across pages immediately',
+  '修复: Linux 启动后自动恢复上次登录账号，不再因为升级或钥匙串暂不可用而丢登录态': 'Fix: on Linux, your last account is restored automatically after launch, instead of losing the sign-in state after an upgrade or while the keyring is temporarily unavailable',
+  '修复: 登录/切换账号后每日推荐会刷新到当前账号的内容，不再显示旧账号或匿名缓存': 'Fix: after signing in or switching accounts, daily recommendations refresh to the current account instead of showing the old account or anonymous cache',
   '修复: 用户主页打开当前播放队列所属的歌单时，「定位正在播放」正确出现': 'Fix: “Locate playing track” now appears when opening the playlist of the current queue from a user profile',
   '修复: 用户动态卡片进详情点赞后返回，列表里的赞数立即更新': 'Fix: after liking a post in detail and going back, the like count on the list card updates immediately',
   '歌单内搜索在结果较少时给出「继续加载剩余 N 首」，不会再搜不到未加载页里的曲目': 'Searching inside a playlist now offers “Load remaining N songs” when results are short, so tracks on unloaded pages are no longer unreachable',
