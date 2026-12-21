@@ -564,10 +564,11 @@ class SongActionWiring {
       } else {
         await rust.dislikeRecommendSong(songId: song.id);
         // 服务端只排掉"以后"的推荐, 今天那份本地索引里还有它 ⇒ 服务端成功、
-        // 界面却不动。把当天缓存里的这一条也删掉, 再发一次刷新信号让列表
-        // 重新从磁盘读(2026-12-01 用户反馈: 点不感兴趣"失败"其实是旧数据)。
-        final removed = await DailySongsCache.removeSongFromToday(song.id);
-        if (removed) DailyRefresh.bump();
+        // 界面却不动。把当天缓存里的这一条也删掉(按落定后的当前账号分区);
+        // 无论本地是否删到都发刷新信号, 让列表按最新状态重取(2026-12-21:
+        // 缓存缺失/分区错位时以前 removed=false 不刷新, 界面不消行)。
+        await DailySongsCache.removeSongFromToday(song.id);
+        DailyRefresh.bump();
         if (!isMounted()) return;
         toast(trArgs('已减少《{0}》这类推荐', <Object?>[song.name]));
       }

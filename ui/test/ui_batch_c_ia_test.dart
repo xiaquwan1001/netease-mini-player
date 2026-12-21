@@ -271,7 +271,10 @@ void main() {
           info: info(),
           isAndroid: true,
           onLogin: () => logins++,
-          onLogout: () async => logouts++,
+          onLogout: () async {
+            logouts++;
+            return true;
+          },
           loadAccounts: () async => [
             account(1, '小明', active: true),
             account(2, '小红'),

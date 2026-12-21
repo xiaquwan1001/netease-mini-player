@@ -81,6 +81,18 @@ pub fn extract_login_cookie(cookie: &str) -> String {
         .join("; ")
 }
 
+/// cookie 里是否真有登录凭据(非空 MUSIC_U / MUSIC_A)。
+///
+/// `__remember_me=true` 等伴随键由 [merge_device_cookie] 默认补齐, **不能**
+/// 单独算登录: 否则匿名会话的 `extract_login_cookie` 非空, 会把后端 Session
+/// 误写成 `__remember_me=true` 或误删真实凭据 (2026-12-21 实证)。
+pub fn has_login_cookie(cookie: &str) -> bool {
+    cookie
+        .split(';')
+        .filter_map(|pair| pair.trim().split_once('='))
+        .any(|(k, v)| matches!(k.trim(), "MUSIC_U" | "MUSIC_A") && !v.trim().is_empty())
+}
+
 const ACCOUNTS_FILE: &str = "accounts.json";
 
 /// 记住的一个账号: **只存登录凭据**, 设备指纹(deviceId/_ntes_nuid/WNMCID/NMTID)在 identity.json 里共享.
@@ -155,9 +167,13 @@ impl AccountBook {
 // 调用顺序: 短锁取快照 → 锁外这些纯计算 + 落盘 → 短锁 `Core::commit_session`.
 
 /// 把外部拿到的登录凭据(网页/扫码/短信登录)并入会话: 设备指纹保留. 纯内存.
+///
+/// 新登录可能换了账号: 旧 profile 里的 uid/nickname 必须清空,
+/// 否则资料同步完成前 `myUid()`/日推分区会继续指向旧账号 (2026-12-21)。
 pub fn login_session(session: &Session, incoming: &str) -> Session {
     let mut next = session.clone();
     next.cookie = merge_device_cookie(&session.cookie, incoming, &session.device_id);
+    next.profile = None;
     next
 }
 
@@ -285,7 +301,7 @@ impl IdentityStore {
         if let Ok(bytes) = fs::read(self.path()) {
             if let Ok(mut session) = serde_json::from_slice::<Session>(&bytes) {
                 let login = extract_login_cookie(&session.cookie);
-                if !login.is_empty() {
+                if has_login_cookie(&session.cookie) {
                     match creds {
                         Some(c) => match c.put(CredentialKey::Session, &login) {
                             Ok(()) => {
@@ -308,7 +324,7 @@ impl IdentityStore {
         let mut book = self.load_accounts().unwrap_or_default();
         let mut book_dirty = false;
         for a in &mut book.accounts {
-            if a.cookie.is_empty() {
+            if !has_login_cookie(&a.cookie) {
                 continue;
             }
             match creds {
@@ -360,7 +376,7 @@ impl IdentityStore {
     /// identity.json 里的 cookie 是"设备指纹骨架"(迁移后)或旧明文全量(未迁移);
     /// 登录凭据部分从 CredentialStore 回填合并.
     pub fn load_or_create(&self) -> io::Result<Session> {
-        match fs::read(self.path()) {
+        let (mut session, mut dirty, existed) = match fs::read(self.path()) {
             Ok(bytes) => {
                 let mut session: Session = serde_json::from_slice(&bytes)
                     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -369,26 +385,7 @@ impl IdentityStore {
                     session.device_id = new_device_id();
                     dirty = true;
                 }
-                // 从凭据后端回填登录键(后端里没有/读取失败 = 按未登录继续)
-                if let Some(creds) = lock_ignore_poison(&self.creds).as_ref() {
-                    if let Ok(Some(login)) = creds.get(CredentialKey::Session) {
-                        let merged =
-                            merge_device_cookie(&session.cookie, &login, &session.device_id);
-                        if merged != session.cookie {
-                            session.cookie = merged;
-                            dirty = true;
-                        }
-                    }
-                }
-                let normalized = merge_device_cookie(&session.cookie, "", &session.device_id);
-                if normalized != session.cookie {
-                    session.cookie = normalized;
-                    dirty = true;
-                }
-                if dirty {
-                    self.save(&session)?;
-                }
-                Ok(session)
+                (session, dirty, true)
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let device_id = new_device_id();
@@ -397,11 +394,91 @@ impl IdentityStore {
                     device_id,
                     profile: None,
                 };
-                self.save(&session)?;
-                Ok(session)
+                (session, false, false)
             }
-            Err(e) => Err(e),
+            Err(e) => return Err(e),
+        };
+
+        // 解析优先级(2026-12-21 启动丢登录修复):
+        // 1) identity.json 里的明文登录键(旧明文/回退写入)最权威: 后端里即使有
+        //    旧的 Session 也不能覆盖它; 成功后回写后端并写回骨架自愈。
+        // 2) 否则读后端 Session(区分 Ok(None) 与 Err, Err 不删任何凭据)。
+        // 3) Session 都拿不到时回落账号簿 active + Account(uid), 连元数据一起恢复。
+        let inline_login = if has_login_cookie(&session.cookie) {
+            extract_login_cookie(&session.cookie)
+        } else {
+            String::new()
+        };
+        let creds = lock_ignore_poison(&self.creds).clone();
+        let backend_session = creds.as_ref().map(|c| c.get(CredentialKey::Session));
+
+        let mut login: Option<String> = if !inline_login.is_empty() {
+            let stale_or_missing = match &backend_session {
+                Some(Ok(Some(b))) => b != &inline_login,
+                Some(Ok(None)) | None => true,
+                // 后端读取失败: 明文登录键仍可用, 尝试回写(失败就保持明文)
+                Some(Err(_)) => true,
+            };
+            if stale_or_missing {
+                if let Some(c) = creds.as_ref() {
+                    match c.put(CredentialKey::Session, &inline_login) {
+                        // 成功写回后端后让下面 save() 落骨架(清掉明文登录键)
+                        Ok(()) => dirty = true,
+                        Err(_) => self.note_fallback(),
+                    }
+                }
+            } else if matches!(backend_session, Some(Ok(Some(_)))) {
+                // 后端已是同一份凭据: 仍 dirty 一次, 把 identity.json 里的明文
+                // 登录键换成骨架(自愈)。
+                dirty = true;
+            }
+            Some(inline_login)
+        } else {
+            match backend_session {
+                Some(Ok(Some(login))) if has_login_cookie(&login) => Some(login),
+                // Ok(None) 与 Err 都按"暂时拿不到 Session"处理; 绝不删后端凭据。
+                _ => None,
+            }
+        };
+
+        // Session 缺失时才回落账号簿 active + Account(uid); load_accounts 会从
+        // 后端回填 Account(uid) 凭据。正常有 Session 时不额外读一遍账号簿
+        // (每条 Account(uid) 都是一次 keyring get, 启动路径不该多做 N 次阻塞读)。
+        if login.is_none() {
+            let book = self.load_accounts().unwrap_or_default();
+            if let Some(acct) = book.active.and_then(|uid| book.find(uid)) {
+                if has_login_cookie(&acct.cookie) {
+                    login = Some(acct.cookie.clone());
+                    // 只有凭据来源就是 active Account(uid) 时才用它的元数据补
+                    // profile; Session 来源缺 profile 时不借用可能过期的 active。
+                    if session.profile.is_none() {
+                        session.profile = Some(ncm_domain::Profile {
+                            user_id: acct.user_id,
+                            nickname: acct.nickname.clone(),
+                            avatar_url: acct.avatar_url.clone(),
+                            vip: acct.vip,
+                        });
+                        dirty = true;
+                    }
+                }
+            }
         }
+        if let Some(login) = login {
+            let merged = merge_device_cookie(&session.cookie, &login, &session.device_id);
+            if merged != session.cookie {
+                session.cookie = merged;
+                dirty = true;
+            }
+        }
+        let normalized = merge_device_cookie(&session.cookie, "", &session.device_id);
+        if normalized != session.cookie {
+            session.cookie = normalized;
+            dirty = true;
+        }
+        if !existed || dirty {
+            self.save(&session)?;
+        }
+        Ok(session)
     }
 
     /// 读取已保存的账号簿(不存在则空). 文件里 cookie 是骨架(空), 从凭据后端回填.
@@ -415,7 +492,7 @@ impl IdentityStore {
         let creds = lock_ignore_poison(&self.creds);
         if let Some(c) = creds.as_ref() {
             for a in &mut book.accounts {
-                if a.cookie.is_empty() {
+                if !has_login_cookie(&a.cookie) {
                     if let Ok(Some(secret)) = c.get(CredentialKey::Account(a.user_id)) {
                         a.cookie = secret;
                     }
@@ -430,7 +507,7 @@ impl IdentityStore {
         let creds = lock_ignore_poison(&self.creds);
         let mut fallback = false;
         for a in &mut persisted.accounts {
-            if a.cookie.is_empty() {
+            if !has_login_cookie(&a.cookie) {
                 continue;
             }
             match creds.as_ref() {
@@ -464,31 +541,43 @@ impl IdentityStore {
     /// 凭据拆分: 登录键 → CredentialStore; identity.json 只写设备指纹骨架.
     /// 后端不可用/未同意时退回旧明文兼容路径(整包明文落 identity.json),
     /// 保证登录不被策略卡死, 状态由 [credential_status] 上报.
+    ///
+    /// **没有登录键时绝不删除后端已有的 Session 凭据** (只有明确 logout 走
+    /// [save_logout] 才删): 启动初始化/后端读失败时的普通 save 不能把用户凭据
+    /// 误删 (2026-12-21 Linux 升级后不自登根因).
     pub fn save(&self, session: &Session) -> io::Result<()> {
-        let login = extract_login_cookie(&session.cookie);
+        let login = if has_login_cookie(&session.cookie) {
+            extract_login_cookie(&session.cookie)
+        } else {
+            String::new()
+        };
         let creds = lock_ignore_poison(&self.creds);
         match creds.as_ref() {
             Some(c) => {
-                let put_result = if login.is_empty() {
-                    // 登出/无凭据: 顺手把后端里的会话凭据也清掉
-                    c.remove(CredentialKey::Session).map(|_| ())
+                if !login.is_empty() {
+                    match c.put(CredentialKey::Session, &login) {
+                        Ok(()) => {
+                            drop(creds);
+                            let mut skeleton = session.clone();
+                            skeleton.cookie = clear_login_cookie(&session.cookie);
+                            let data = serde_json::to_vec_pretty(&skeleton)
+                                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                            return self.write_private(IDENTITY_FILE, &data);
+                        }
+                        Err(_) => {
+                            drop(creds);
+                            self.note_fallback();
+                            // fallthrough: 旧明文兼容路径
+                        }
+                    }
                 } else {
-                    c.put(CredentialKey::Session, &login)
-                };
-                match put_result {
-                    Ok(()) => {
-                        drop(creds);
-                        let mut skeleton = session.clone();
-                        skeleton.cookie = clear_login_cookie(&session.cookie);
-                        let data = serde_json::to_vec_pretty(&skeleton)
-                            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-                        return self.write_private(IDENTITY_FILE, &data);
-                    }
-                    Err(_) => {
-                        drop(creds);
-                        self.note_fallback();
-                        // fallthrough: 旧明文兼容路径
-                    }
+                    // 没有登录键: 不碰后端凭据, 只写不含登录键的骨架
+                    drop(creds);
+                    let mut skeleton = session.clone();
+                    skeleton.cookie = clear_login_cookie(&session.cookie);
+                    let data = serde_json::to_vec_pretty(&skeleton)
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                    return self.write_private(IDENTITY_FILE, &data);
                 }
             }
             None => {
@@ -500,6 +589,26 @@ impl IdentityStore {
             }
         }
         let data = serde_json::to_vec_pretty(session)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        self.write_private(IDENTITY_FILE, &data)
+    }
+
+    /// 明确退出登录: 落盘无登录态骨架并删除后端 Session 凭据.
+    ///
+    /// 与普通 [save] 分开: 只有用户退出这条路径允许删凭据, 避免初始化/读失败误删。
+    pub fn save_logout(&self, session: &Session) -> io::Result<()> {
+        let mut skeleton = session.clone();
+        skeleton.cookie = clear_login_cookie(&session.cookie);
+        let creds = lock_ignore_poison(&self.creds);
+        let remove_result = creds.as_ref().map(|c| c.remove(CredentialKey::Session));
+        drop(creds);
+        if let Some(Err(e)) = remove_result {
+            // 删除后端凭据失败时不能只写无登录骨架: 否则下次解锁读到旧 Session
+            // 会被重新自动登录。上抛错误让 UI 提示重试, 本地状态保持不变。
+            // 不改 cred_status(后端仍可用, 并未走明文回退)。
+            return Err(e.into_io());
+        }
+        let data = serde_json::to_vec_pretty(&skeleton)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         self.write_private(IDENTITY_FILE, &data)
     }
@@ -971,6 +1080,313 @@ mod tests {
             store.credential_status(),
             CredentialStatus::PlaintextFallback { .. }
         ));
+    }
+
+    // ---------------- 启动恢复/防误删回归(2026-12-21) ----------------
+
+    struct FakeStore {
+        inner: Mutex<std::collections::BTreeMap<String, String>>,
+        get_err: bool,
+        put_err: bool,
+        remove_err: bool,
+        removed: Mutex<Vec<String>>,
+    }
+
+    impl FakeStore {
+        fn new() -> Self {
+            Self {
+                inner: Mutex::new(std::collections::BTreeMap::new()),
+                get_err: false,
+                put_err: false,
+                remove_err: false,
+                removed: Mutex::new(Vec::new()),
+            }
+        }
+        fn with_get_err(mut self) -> Self {
+            self.get_err = true;
+            self
+        }
+        fn with_remove_err(mut self) -> Self {
+            self.remove_err = true;
+            self
+        }
+        fn seed(&self, key: CredentialKey, value: &str) {
+            lock_ignore_poison(&self.inner).insert(key.id(), value.to_string());
+        }
+        fn value(&self, key: CredentialKey) -> Option<String> {
+            lock_ignore_poison(&self.inner).get(&key.id()).cloned()
+        }
+    }
+
+    impl CredentialStore for FakeStore {
+        fn put(
+            &self,
+            key: CredentialKey,
+            secret: &str,
+        ) -> Result<(), crate::credential_store::CredentialError> {
+            if self.put_err {
+                return Err(crate::credential_store::CredentialError::Backend(
+                    "put err".into(),
+                ));
+            }
+            lock_ignore_poison(&self.inner).insert(key.id(), secret.to_string());
+            Ok(())
+        }
+        fn get(
+            &self,
+            key: CredentialKey,
+        ) -> Result<Option<String>, crate::credential_store::CredentialError> {
+            if self.get_err {
+                return Err(crate::credential_store::CredentialError::Unavailable(
+                    "get err".into(),
+                ));
+            }
+            Ok(lock_ignore_poison(&self.inner).get(&key.id()).cloned())
+        }
+        fn remove(
+            &self,
+            key: CredentialKey,
+        ) -> Result<(), crate::credential_store::CredentialError> {
+            lock_ignore_poison(&self.removed).push(key.id());
+            if self.remove_err {
+                return Err(crate::credential_store::CredentialError::Unavailable(
+                    "remove err".into(),
+                ));
+            }
+            lock_ignore_poison(&self.inner).remove(&key.id());
+            Ok(())
+        }
+        fn available(&self) -> Result<(), crate::credential_store::CredentialError> {
+            Ok(())
+        }
+    }
+
+    fn attach_fake(store: &IdentityStore, fake: std::sync::Arc<FakeStore>) {
+        store.set_credential_backend(
+            Some(fake),
+            CredentialStatus::Secure {
+                backend: "fake",
+                migrated: false,
+            },
+        );
+    }
+
+    fn write_identity(dir: &Path, session: &Session) {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(
+            dir.join(IDENTITY_FILE),
+            serde_json::to_vec_pretty(session).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn identity_missing_restores_backend_session() {
+        let dir = tmpdir("restore-session");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = std::sync::Arc::new(FakeStore::new());
+        fake.seed(CredentialKey::Session, "MUSIC_U=secret; __csrf=1");
+        attach_fake(&store, fake.clone());
+
+        let loaded = store.load_or_create().unwrap();
+        assert!(
+            loaded.is_logged_in(),
+            "identity.json 缺失时也必须从后端恢复登录"
+        );
+        assert!(
+            loaded.cookie.contains("MUSIC_U=secret"),
+            "{}",
+            loaded.cookie
+        );
+        let stored = fake.value(CredentialKey::Session).unwrap_or_default();
+        assert!(stored.contains("MUSIC_U=secret"), "{stored}");
+        assert!(stored.contains("__csrf=1"), "{stored}");
+        assert!(
+            lock_ignore_poison(&fake.removed).is_empty(),
+            "初始化不得删除凭据"
+        );
+    }
+
+    #[test]
+    fn missing_session_falls_back_to_active_account_with_metadata() {
+        let dir = tmpdir("restore-account");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = std::sync::Arc::new(FakeStore::new());
+        // 账号簿骨架: active=42, 元数据在文件, 凭据在 Account(42)
+        let mut book = AccountBook::default();
+        book.upsert(StoredAccount {
+            user_id: 42,
+            nickname: "小明".into(),
+            avatar_url: Some("http://avatar".into()),
+            vip: true,
+            cookie: String::new(),
+        });
+        store.save_accounts(&book).unwrap();
+        fake.seed(CredentialKey::Account(42), "MUSIC_U=acct42; __csrf=a");
+        attach_fake(&store, fake.clone());
+        let anon = Session {
+            cookie: merge_device_cookie("", "", "DEV"),
+            device_id: "DEV".into(),
+            profile: None,
+        };
+        write_identity(&dir, &anon);
+
+        let loaded = store.load_or_create().unwrap();
+        assert!(loaded.is_logged_in());
+        assert!(
+            loaded.cookie.contains("MUSIC_U=acct42"),
+            "{}",
+            loaded.cookie
+        );
+        let profile = loaded.profile.expect("应从 active 账号恢复资料元数据");
+        assert_eq!(profile.user_id, 42);
+        assert_eq!(profile.nickname, "小明");
+        assert_eq!(profile.avatar_url.as_deref(), Some("http://avatar"));
+        assert!(profile.vip);
+    }
+
+    #[test]
+    fn backend_read_error_never_deletes_credentials() {
+        let dir = tmpdir("read-err");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = std::sync::Arc::new(FakeStore::new().with_get_err());
+        fake.seed(CredentialKey::Session, "MUSIC_U=keep; __csrf=1");
+        attach_fake(&store, fake.clone());
+        let anon = Session {
+            cookie: merge_device_cookie("", "", "DEV"),
+            device_id: "DEV".into(),
+            profile: None,
+        };
+        write_identity(&dir, &anon);
+
+        let loaded = store.load_or_create().unwrap();
+        assert!(!loaded.is_logged_in(), "后端读错时本次按未登录");
+        assert_eq!(
+            fake.value(CredentialKey::Session).as_deref(),
+            Some("MUSIC_U=keep; __csrf=1")
+        );
+
+        // 普通 save(无登录键)也不得调用 remove 删掉已有凭据
+        store.save(&loaded).unwrap();
+        assert_eq!(
+            fake.value(CredentialKey::Session).as_deref(),
+            Some("MUSIC_U=keep; __csrf=1")
+        );
+        assert!(
+            lock_ignore_poison(&fake.removed).is_empty(),
+            "普通 save 不得删凭据"
+        );
+    }
+
+    #[test]
+    fn plaintext_login_wins_over_stale_backend_and_self_heals() {
+        let dir = tmpdir("inline-wins");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = std::sync::Arc::new(FakeStore::new());
+        fake.seed(CredentialKey::Session, "MUSIC_U=old_backend");
+        attach_fake(&store, fake.clone());
+        // 明文回退写入的 identity.json 带较新的登录键
+        let plaintext = Session {
+            cookie: "MUSIC_U=fresh_plain; __csrf=p; deviceId=DEV".into(),
+            device_id: "DEV".into(),
+            profile: None,
+        };
+        write_identity(&dir, &plaintext);
+
+        let loaded = store.load_or_create().unwrap();
+        assert!(
+            loaded.cookie.contains("MUSIC_U=fresh_plain"),
+            "{}",
+            loaded.cookie
+        );
+        assert!(!loaded.cookie.contains("old_backend"), "{}", loaded.cookie);
+        let stored = fake.value(CredentialKey::Session).unwrap_or_default();
+        assert!(stored.contains("MUSIC_U=fresh_plain"), "{stored}");
+        assert!(!stored.contains("old_backend"), "{stored}");
+        // 自愈后 identity.json 变骨架, 不再明文存登录键
+        let raw = fs::read_to_string(store.path()).unwrap();
+        assert!(!raw.contains("fresh_plain"), "{raw}");
+
+        // 再次加载仍是新账号
+        let again = store.load_or_create().unwrap();
+        assert!(again.cookie.contains("MUSIC_U=fresh_plain"));
+        assert!(!again.cookie.contains("old_backend"));
+    }
+
+    #[test]
+    fn logout_is_the_only_path_that_removes_session_credential() {
+        let dir = tmpdir("logout-only");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = std::sync::Arc::new(FakeStore::new());
+        fake.seed(CredentialKey::Session, "MUSIC_U=secret");
+        attach_fake(&store, fake.clone());
+
+        let mut session = store.load_or_create().unwrap();
+        assert!(session.is_logged_in());
+        assert!(!lock_ignore_poison(&fake.removed).contains(&"session".to_string()));
+
+        session.profile = Some(ncm_domain::Profile {
+            user_id: 7,
+            nickname: "A".into(),
+            avatar_url: None,
+            vip: false,
+        });
+        let login = login_session(&session, "MUSIC_U=new; __csrf=2");
+        assert!(
+            login.profile.is_none(),
+            "新登录必须清空旧 profile, 避免分区指向旧账号"
+        );
+
+        let out = logout_session(&login);
+        store.save_logout(&out).unwrap();
+        assert_eq!(
+            fake.value(CredentialKey::Session),
+            None,
+            "明确退出才删 Session 凭据"
+        );
+        assert!(lock_ignore_poison(&fake.removed).contains(&"session".to_string()));
+    }
+
+    #[test]
+    fn load_accounts_backfills_when_file_cookie_is_only_remember_me() {
+        let dir = tmpdir("accounts-backfill");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = std::sync::Arc::new(FakeStore::new());
+        fake.seed(CredentialKey::Account(7), "MUSIC_U=real7");
+        attach_fake(&store, fake);
+        let mut book = AccountBook::default();
+        book.upsert(StoredAccount {
+            user_id: 7,
+            nickname: "A".into(),
+            avatar_url: None,
+            vip: false,
+            // 旧版可能把仅伴随键的非空 cookie 写进账号簿
+            cookie: "__remember_me=true".into(),
+        });
+        let data = serde_json::to_vec_pretty(&book).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(ACCOUNTS_FILE), data).unwrap();
+        let loaded = store.load_accounts().unwrap();
+        assert_eq!(loaded.find(7).unwrap().cookie, "MUSIC_U=real7");
+    }
+
+    #[test]
+    fn logout_remove_failure_keeps_login_state_instead_of_silent_resurrection() {
+        let dir = tmpdir("logout-remove-err");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = std::sync::Arc::new(FakeStore::new().with_remove_err());
+        fake.seed(CredentialKey::Session, "MUSIC_U=secret");
+        attach_fake(&store, fake.clone());
+        let session = store.load_or_create().unwrap();
+        assert!(session.is_logged_in());
+        let before = fs::read_to_string(store.path()).unwrap();
+
+        let out = logout_session(&session);
+        assert!(store.save_logout(&out).is_err(), "删后端失败应上抛 UI");
+        // 本地骨架不应被写成已登出, 否则下次解锁会从后端旧 Session 复活登录态。
+        assert_eq!(fs::read_to_string(store.path()).unwrap(), before);
+        let stored = fake.value(CredentialKey::Session).unwrap_or_default();
+        assert!(stored.contains("MUSIC_U=secret"), "{stored}");
     }
 
     #[test]

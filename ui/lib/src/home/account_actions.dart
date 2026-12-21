@@ -163,6 +163,11 @@ class AccountActions extends ChangeNotifier {
   int get accountEpoch => _accountEpoch;
   int _accountEpoch = 0;
 
+  /// 会话异步守卫代际: 账号提交成功那一刻立刻 +1, 用来作废旧账号在飞的
+  /// syncAccount/refreshInfo/loadLiked/歌单回包; 与 UI 重挂载的 [accountEpoch]
+  /// 分开(UI 换代按「身份落定后才重挂载」放到最后, 但异步守卫必须立刻失效旧回包)。
+  int _sessionGeneration = 0;
+
   /// 红心拉取的请求序号(同一代账号内也按「最新发起优先」丢弃旧回包)。
   int _likedSeq = 0;
 
@@ -173,8 +178,19 @@ class AccountActions extends ChangeNotifier {
   /// 守卫丢弃(见 loadLiked / syncAccount / resolveLikedPlaylistId)。
   void bumpAccountEpoch() {
     _accountEpoch += 1;
+    _sessionGeneration += 1;
     _likedPlaylistId = null;
     notifyListeners();
+  }
+
+  /// 立刻作废旧会话在飞的异步回包(不触发 UI 重挂载/不 bump 日推)。
+  ///
+  /// 用于 login/switch/logout 刚提交成功、profile 还在同步的落定窗口: 旧账号的
+  /// `syncAccount` 若此时回 auth 错, 不能把刚切换/登录的新账号登出并删凭据。
+  void _invalidateInFlightSession() {
+    _sessionGeneration += 1;
+    _likedSeq += 1;
+    _likedPlaylistId = null;
   }
 
   // ---------------- 浏览态写入口(全部单写于此) ----------------
@@ -251,11 +267,14 @@ class AccountActions extends ChangeNotifier {
       await showLoginSheet(
         contextOf(),
         onLoggedIn: () async {
-          // 登录成功 = 换了一代身份: 让旧会话在飞的 syncAccount/loadLiked 回包
-          // 作废, 否则旧账号的 auth 错可能把刚登录的新账号登出。
-          bumpAccountEpoch();
+          // 登录成功 = 一次身份落定(2026-12-21): 先同步 profile/uid, 再刷新
+          // 页面态, 最后只换代一次 + 通知日推重取。顺序反了会在 profile 未落定时
+          // 按旧 uid/匿名分区命中旧缓存(登录后日推不刷新/账号错位)。
+          _invalidateInFlightSession();
           await syncAccount();
           await refreshInfo();
+          bumpAccountEpoch();
+          DailyRefresh.bump();
         },
         openWebLogin: () =>
             PlatformBridge.openUrl('https://music.163.com/#/login'),
@@ -269,14 +288,18 @@ class AccountActions extends ChangeNotifier {
         toastError(tr('未获取到登录态'));
         return;
       }
+      // 提交前先作废旧会话在飞回包(旧账号 auth 错不能把新登录踢下线)。
+      _invalidateInFlightSession();
       final ok = await auth.commitCookie(cookie);
       if (ok) {
-        // 同上: 登录成功换代, 旧会话在飞的账号域回包作废。
-        bumpAccountEpoch();
-        // 记住这个账号(昵称/uid) 并设为当前账号, 下次可直接切换
+        // 同上: 先落定新账号资料(记住 uid/昵称) → 刷新页面态 → 最后换代 + 日推刷新。
         await syncAccount();
+        await refreshInfo();
+        bumpAccountEpoch();
+        DailyRefresh.bump();
+      } else {
+        await refreshInfo();
       }
-      await refreshInfo();
       if (!isMounted()) return;
       toast(ok ? tr('登录成功, 账号已记住') : tr('cookie 里没有 MUSIC_U, 登录未生效'));
     } catch (e) {
@@ -303,22 +326,29 @@ class AccountActions extends ChangeNotifier {
       },
       // 隐私: 退出登录 + 删掉本机所有账号凭据(设备指纹保留).
       onPurgeLocal: () async {
-        await auth.logout();
-        for (final account in await rust.accounts()) {
-          await rust.accountRemove(userId: account.userId);
-        }
-        // 隐私动作一并清掉日推缓存(所有账号 + 匿名), 不留推荐痕迹。
-        final dir = infoOf()?.dataDir;
-        if (dir != null && dir.isNotEmpty) {
-          await DailySongsCache.purgeAll(dataDir: dir);
-          // 已经打开的推荐页/历史日推还挂着清掉之前的清单: 发一次刷新信号让它们重取
-          // (缓存已关或账号已变, 重取不会把旧数据读回来)。
+        _invalidateInFlightSession();
+        try {
+          await auth.logout();
+          for (final account in await rust.accounts()) {
+            await rust.accountRemove(userId: account.userId);
+          }
+          // 隐私动作一并清掉日推缓存(所有账号 + 匿名), 不留推荐痕迹。
+          final dir = infoOf()?.dataDir;
+          if (dir != null && dir.isNotEmpty) {
+            await DailySongsCache.purgeAll(dataDir: dir);
+          }
+          await refreshInfo();
+          // 身份落定后统一换代 + 让已打开的推荐页/历史日推重取(缓存已清, 不会读回旧数据)。
           DailyRefresh.bump();
           bumpAccountEpoch();
+          if (isMounted()) toast(tr('已清除本机登录凭据'));
+          return true;
+        } catch (e) {
+          if (isMounted()) {
+            toastError(trArgs('退出登录失败: {0}', <Object?>[friendlyError(e)]));
+          }
+          return false;
         }
-        await refreshInfo();
-        if (!isMounted()) return;
-        toast(tr('已清除本机登录凭据'));
       },
     );
   }
@@ -326,6 +356,8 @@ class AccountActions extends ChangeNotifier {
   /// 切换/重新登录账号(未登录时点账号簿里的一行也走这里).
   /// 返回是否真的切成功, 账号页据此把登录态翻成"已登录"。
   Future<bool> switchAccount(rust.AccountDto account) async {
+    // 切号动作一开始就作废旧账号在飞回包(含下面 resolveAccountKey 前的窗口)。
+    _invalidateInFlightSession();
     final name = account.nickname.isEmpty
         ? account.userId.toString()
         : account.nickname;
@@ -336,13 +368,20 @@ class AccountActions extends ChangeNotifier {
       // 切到同一个账号(重复点同一行)什么都不用做: 不用清缓存, 也不用重挂载页面。
       final changed =
           previousKey != DailySongsCache.accountKeyFor(account.userId);
+      if (ok) {
+        // 先让 profile/uid 落定, 再刷新页面态; 最后才换代 + 通知日推重取。
+        await syncAccount();
+        await refreshInfo();
+      } else {
+        await refreshInfo();
+      }
       if (ok && changed) {
         unawaited(purgeDailyCache(previousKey));
+        // 推荐页/我的页的 key 只看登录态/会员(两个账号都登录时它不变), 旧数据会
+        // 留在树上: 换一代身份让这些页面重挂载, 按**新账号**重取。
+        bumpAccountEpoch();
+        DailyRefresh.bump();
       }
-      // 推荐页/我的页的 key 只看登录态/会员(两个账号都登录时它不变), 旧数据会
-      // 留在树上: 换一代身份让这些页面重挂载, 按**新账号**重取。
-      if (ok && changed) bumpAccountEpoch();
-      await refreshInfo();
       if (!isMounted()) return ok;
       toast(ok ? trArgs('已切换到 {0}', <Object?>[name]) : tr('这个账号没存过凭据, 请重新登录'));
       return ok;
@@ -355,12 +394,12 @@ class AccountActions extends ChangeNotifier {
 
   /// refresh init 信息(登录态/设备 id/会员状态)
   Future<void> refreshInfo() async {
-    final epoch = accountEpoch;
+    final gen = _sessionGeneration;
     try {
       final dir = await dataDirOf();
       final info = await rust.init(dataDir: dir);
       // 旧代 refreshInfo 晚到不能把新账号的登录态快照盖回去。
-      if (epoch != accountEpoch) return;
+      if (gen != _sessionGeneration) return;
       if (isMounted()) setInfo(info);
       // 登录/登出/切号都汇到 refreshInfo, 在这里统一 drain Keystore 桥的 pending
       unawaited(credentialSync.drainPending());
@@ -381,26 +420,34 @@ class AccountActions extends ChangeNotifier {
   /// 拷了数据目录). 只有服务端明确回 auth 错才清登录态 —— 网络/风控失败不动, 免得
   /// 一次网络抖动就把人踢下线.
   Future<void> syncAccount() async {
-    final epoch = accountEpoch;
+    final gen = _sessionGeneration;
     try {
       await rust.accountSyncActive();
     } catch (e) {
       // 结构化错误直接看 kind(FfiError.auth); 不再靠文本前缀 contains
       if (errorKind(e) != 'auth') return;
-      // 校验期间已切号/登出/重新登录(代际变了): 这个 auth 错属于旧账号,
+      // 校验期间已切号/登出/重新登录(会话代际变了): 这个 auth 错属于旧账号,
       // 不能把新登录的账号登出。
-      if (epoch != accountEpoch) return;
+      if (gen != _sessionGeneration) return;
       try {
+        // 先失效旧回包并记住自己的新代际: await logout 期间若用户又切号/登录,
+        // 续体不能覆盖新会话或弹陈旧 toast / 多 bump 一次。
+        _invalidateInFlightSession();
+        final nextGen = _sessionGeneration;
         await rust.logout();
-        bumpAccountEpoch();
+        if (nextGen != _sessionGeneration) return;
         await refreshInfo();
+        bumpAccountEpoch();
+        DailyRefresh.bump();
         toast(tr('登录状态已失效, 请重新登录'));
       } catch (_) {}
     }
   }
 
   /// 退出登录; thenLogin=true 表示切换账号(退出后立刻再开授权页)
-  Future<void> logout({bool thenLogin = false}) async {
+  Future<bool> logout({bool thenLogin = false}) async {
+    // 登出动作一开始就作废旧账号在飞回包(含 resolveAccountKey 前的窗口)。
+    _invalidateInFlightSession();
     try {
       // 同 switchAccount: 先抓上一个账号的缓存键, 登出后 session 里就查不到了。
       final previousKey = await DailySongsCache.resolveAccountKey();
@@ -409,26 +456,31 @@ class AccountActions extends ChangeNotifier {
       if (previousKey != DailySongsCache.anonymousKey) {
         unawaited(purgeDailyCache(previousKey));
       }
-      // 同上: 登出后 loggedIn 通常会变 false 从而重挂载, 但登录态刷新失败时 key
-      // 不变 —— 换一代身份兜底, 免得匿名态看到上一个账号的日推/歌单。
-      bumpAccountEpoch();
       await refreshInfo();
-      if (!isMounted()) return;
+      // 登录态落定后统一换代 + 通知日推重取: 登出后 loggedIn 通常会变 false
+      // 从而重挂载, 但刷新失败时 key 不变 —— 换代兜底, 日推按新身份(匿名)重取。
+      bumpAccountEpoch();
+      DailyRefresh.bump();
+      if (!isMounted()) return true;
       toast(thenLogin ? tr('已退出, 请登录另一个账号') : tr('已退出登录(账号仍留在账号簿)'));
       if (thenLogin) await login();
+      return true;
     } catch (e) {
-      if (!isMounted()) return;
+      if (!isMounted()) return false;
       toastError(trArgs('退出登录失败: {0}', <Object?>[friendlyError(e)]));
+      return false;
     }
   }
 
   /// 拉一次"我喜欢的音乐"的 id 集合. 失败不影响播放, 只是红心状态未知。
   Future<void> loadLiked() async {
-    final epoch = accountEpoch;
+    final gen = _sessionGeneration;
     final seq = ++_likedSeq;
     try {
       final ids = await retryNetwork(rust.likedIds);
-      if (!isMounted() || epoch != accountEpoch || seq != _likedSeq) return;
+      if (!isMounted() || gen != _sessionGeneration || seq != _likedSeq) {
+        return;
+      }
       setLiked(ids.toSet());
     } catch (_) {}
   }
@@ -517,11 +569,11 @@ class AccountActions extends ChangeNotifier {
   /// 解析"我喜欢的音乐"歌单 id(缓存). 失败静默: 只是"定位正在播放"少一个依据.
   Future<void> resolveLikedPlaylistId() async {
     if (_likedPlaylistId != null) return;
-    final epoch = accountEpoch;
+    final gen = _sessionGeneration;
     try {
       final pls = await rust.myPlaylists();
       // 回包晚到且账号已换代: 这个 id 属于旧账号, 丢弃。
-      if (epoch != accountEpoch) return;
+      if (gen != _sessionGeneration) return;
       for (final p in pls) {
         if (p.special) {
           if (isMounted()) {
@@ -542,12 +594,12 @@ class AccountActions extends ChangeNotifier {
       toast(tr('登录后才能查看我喜欢的音乐'));
       return;
     }
-    final epoch = accountEpoch;
+    final gen = _sessionGeneration;
     setSearchBusy(true);
     try {
       final pls = await retryNetwork(rust.myPlaylists);
       // 旧代回包不得写 _likedPlaylistId 也不得用旧账号歌单打开详情。
-      if (!isMounted() || epoch != accountEpoch) return;
+      if (!isMounted() || gen != _sessionGeneration) return;
       rust.Playlist? found;
       for (final p in pls) {
         if (p.special) {

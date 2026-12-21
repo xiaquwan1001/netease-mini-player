@@ -486,7 +486,7 @@ Widget _accountPage() => AccountPage(
   info: _info(),
   isAndroid: false,
   onLogin: () {},
-  onLogout: () async {},
+  onLogout: () async => true,
   loadAccounts: () async => <rust.AccountDto>[
     _account(1822714196, '下去玩', active: true, vip: true),
     _account(90001, '小号'),

@@ -24,7 +24,7 @@ Future<void> showAccountPage(
   required rust.InitInfo? info,
   required bool isAndroid,
   required VoidCallback onLogin,
-  required Future<void> Function() onLogout,
+  required Future<bool> Function() onLogout,
 
   /// 测试注入: 账号簿
   Future<List<rust.AccountDto>> Function()? loadAccounts,
@@ -38,7 +38,7 @@ Future<void> showAccountPage(
 
   /// 清除本机全部登录凭据(退出登录 + 忘掉账号簿里所有账号).
   /// 不传则不显示该入口(测试/无凭据时保持页面简洁).
-  Future<void> Function()? onPurgeLocal,
+  Future<bool> Function()? onPurgeLocal,
 }) {
   return Navigator.of(context).push<void>(
     MaterialPageRoute<void>(
@@ -72,11 +72,11 @@ class AccountPage extends StatefulWidget {
   final rust.InitInfo? info;
   final bool isAndroid;
   final VoidCallback onLogin;
-  final Future<void> Function() onLogout;
+  final Future<bool> Function() onLogout;
   final Future<List<rust.AccountDto>> Function()? loadAccounts;
   final Future<bool> Function(rust.AccountDto account)? onSwitchAccount;
   final Future<void> Function(rust.AccountDto account)? onRemoveAccount;
-  final Future<void> Function()? onPurgeLocal;
+  final Future<bool> Function()? onPurgeLocal;
 
   @override
   State<AccountPage> createState() => _AccountPageState();
@@ -153,8 +153,8 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   Future<void> _logout() async {
-    await widget.onLogout();
-    if (!mounted) return;
+    final ok = await widget.onLogout();
+    if (!ok || !mounted) return;
     setState(() => _loggedIn = false);
   }
 
@@ -188,9 +188,9 @@ class _AccountPageState extends State<AccountPage> {
     if (confirmed != true) return;
     final handler = widget.onPurgeLocal;
     if (handler != null) {
-      await handler();
+      if (!await handler()) return;
     } else {
-      if (_loggedIn) await widget.onLogout();
+      if (_loggedIn && !await widget.onLogout()) return;
       for (final a in List<rust.AccountDto>.of(_accounts)) {
         await rust.accountRemove(userId: a.userId);
       }

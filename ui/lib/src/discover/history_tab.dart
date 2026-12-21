@@ -83,6 +83,24 @@ class HistoryTabState extends State<HistoryTab>
   @override
   bool get wantKeepAlive => true;
 
+  @override
+  void initState() {
+    super.initState();
+    DailyRefresh.tick.addListener(_onDailyRefresh);
+  }
+
+  @override
+  void dispose() {
+    DailyRefresh.tick.removeListener(_onDailyRefresh);
+    super.dispose();
+  }
+
+  /// 账号变化/跨天/清缓存信号: 若正开着某一天的二级页, 退回日期列表,
+  /// 让日期列表按新身份重取(否则会继续展示旧账号那天的快照曲目)。
+  void _onDailyRefresh() {
+    if (mounted && _selected != null) _closeDay();
+  }
+
   void _openDay(_HistoryEntry entry) => setState(() => _selected = entry);
 
   void _closeDay() => setState(() => _selected = null);
@@ -277,6 +295,7 @@ class _HistoryDayView extends StatelessWidget {
     if (!entry.remote) return _content(context, const <rust.SongDto>[]);
     return AsyncView<List<rust.SongDto>>(
       load: () => loadSongs(entry.date),
+      refreshOn: DailyRefresh.tick,
       emptyText: tr('这一天没有记录'),
       loadingBuilder: (_) => const LoadingView(),
       // 空态也要保留头部(返回日期列表 + 当天标题), 所以不用统一空态而是 emptyBuilder

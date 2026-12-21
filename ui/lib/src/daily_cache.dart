@@ -448,38 +448,45 @@ class DailySongsCache {
   // 账号维度(身份解析 / 清理)
   // ---------------------------------------------------------------------------
 
+  /// 已登录但 profile 尚未落定时的隔离分区键。
+  /// 此时不能回落旧 active(会串到上一个账号), 也不能当匿名(会命中匿名缓存)。
+  static const String loggedInUnsettledKey = 'logged-in-unsettled';
+
   /// 当前账号的缓存分区键: `uid-<uid>`, 未登录或查不到时 [anonymousKey]。
   ///
   /// 身份来源都不触网(纯本地状态), 按可信度排:
   /// 1. `rust.myUid()`: 会话里的 profile, 登录/切号时立刻刷新, 最准;
-  /// 2. 账号簿里的 `active` 标记: 离线冷启动、profile 还没同步时兜底
+  /// 2. 已登录但 profile 未落定: 用 [loggedInUnsettledKey] 隔离, 不误读旧
+  ///    active 账号也不误判匿名 (2026-12-21 reviewer P2);
+  /// 3. 账号簿里的 `active` 标记: 离线冷启动、profile 还没同步时兜底
   ///    (账号簿是持久化的, 重启后仍然知道当前是哪个账号);
-  /// 3. 都没有 ⇒ 匿名(匿名日推与任何登录账号的数据分开)。
+  /// 4. 都没有 ⇒ 匿名(匿名日推与任何登录账号的数据分开)。
   static Future<String> resolveAccountKey() async {
-    return accountKeyFor(await _currentUid());
+    try {
+      final uid = await rust.myUid();
+      if (uid > BigInt.zero) return accountKeyFor(uid);
+    } catch (_) {
+      // FFI 还没初始化/引擎异常: 继续回落, 不把异常抛给推荐页。
+    }
+    try {
+      if (rust.loggedIn()) return loggedInUnsettledKey;
+    } catch (_) {
+      // 同上: 拿不到登录态判据就继续用账号簿兜底。
+    }
+    try {
+      for (final account in await rust.accounts()) {
+        if (account.active) return accountKeyFor(account.userId);
+      }
+    } catch (_) {
+      // 同上: 查不到就当未登录。
+    }
+    return anonymousKey;
   }
 
   /// 账号键的格式定义(`uid-<uid>` / [anonymousKey])。
   /// 需要判断"是不是同一个账号"时用它, 不要在调用方自己拼字符串。
   static String accountKeyFor(BigInt uid) =>
       uid > BigInt.zero ? 'uid-$uid' : anonymousKey;
-
-  static Future<BigInt> _currentUid() async {
-    try {
-      final uid = await rust.myUid();
-      if (uid > BigInt.zero) return uid;
-    } catch (_) {
-      // FFI 还没初始化/引擎异常: 回落到账号簿, 不把异常抛给推荐页。
-    }
-    try {
-      for (final account in await rust.accounts()) {
-        if (account.active) return account.userId;
-      }
-    } catch (_) {
-      // 同上: 查不到就当未登录。
-    }
-    return BigInt.zero;
-  }
 
   /// 删除指定账号的日推缓存目录(连同里面的 `last-cleanup` 标记)。
   ///

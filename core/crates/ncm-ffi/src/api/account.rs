@@ -147,7 +147,7 @@ pub fn logout() -> Result<bool, FfiError> {
     let next = ncm_service::identity::logout_session(&session);
     let mut book = store.load_accounts().map_err(FfiError::from)?;
     book.clear_active();
-    store.save(&next).map_err(FfiError::from)?;
+    store.save_logout(&next).map_err(FfiError::from)?;
     store.save_accounts(&book).map_err(FfiError::from)?;
     let mut guard = core()?.lock().map_err(FfiError::from)?;
     guard.commit_session(next);

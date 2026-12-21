@@ -40,7 +40,7 @@ void main() {
           info: info(loggedIn: false),
           isAndroid: false,
           onLogin: () {},
-          onLogout: () async {},
+          onLogout: () async => true,
           loadAccounts: () async => [account(1822714196, '下去玩', active: true)],
         ),
       ),
@@ -65,7 +65,7 @@ void main() {
           info: info(loggedIn: true),
           isAndroid: false,
           onLogin: () {},
-          onLogout: () async {},
+          onLogout: () async => true,
           loadAccounts: () async => [account(1, '小明', active: true)],
         ),
       ),
@@ -87,7 +87,7 @@ void main() {
           info: info(loggedIn: false),
           isAndroid: false,
           onLogin: () {},
-          onLogout: () async {},
+          onLogout: () async => true,
           loadAccounts: () async => [account(1822714196, '下去玩', active: true)],
           onSwitchAccount: (a) async {
             switched = a;
@@ -115,7 +115,7 @@ void main() {
           info: info(loggedIn: true),
           isAndroid: true,
           onLogin: () {},
-          onLogout: () async {},
+          onLogout: () async => true,
           loadAccounts: () async => [account(1, '小明', active: true)],
         ),
       ),
@@ -133,7 +133,7 @@ void main() {
           info: info(loggedIn: false),
           isAndroid: false,
           onLogin: () {},
-          onLogout: () async {},
+          onLogout: () async => true,
           loadAccounts: () async => const [],
         ),
       ),
@@ -150,9 +150,12 @@ void main() {
           info: info(loggedIn: true),
           isAndroid: false,
           onLogin: () {},
-          onLogout: () async {},
+          onLogout: () async => true,
           loadAccounts: () async => [account(1, '小明', active: true)],
-          onPurgeLocal: () async => purged++,
+          onPurgeLocal: () async {
+            purged++;
+            return true;
+          },
         ),
       ),
     );
@@ -181,11 +184,11 @@ void main() {
         info: info(loggedIn: true),
         isAndroid: false,
         onLogin: () {},
-        onLogout: () async {},
+        onLogout: () async => true,
         loadAccounts: () async => [
           account(1, '一个昵称特别特别长用于窄屏回归测试的账号', active: true),
         ],
-        onPurgeLocal: () async {},
+        onPurgeLocal: () async => true,
       ),
     );
     await tester.pumpAndSettle();

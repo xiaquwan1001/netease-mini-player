@@ -9,6 +9,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/daily_cache.dart' show DailyCacheDay;
+import 'package:minincm/src/daily_refresh.dart' show DailyRefresh;
 import 'package:minincm/src/discover/history_tab.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 
@@ -97,5 +98,24 @@ void main() {
     await tester.tap(find.text('2026-12-07'));
     await tester.pumpAndSettle();
     expect(find.text('缓存 3 首'), findsOneWidget);
+  });
+
+  testWidgets('某天二级页打开时账号/日推信号变化: 退回日期列表重取', (tester) async {
+    addTearDown(DailyRefresh.stop);
+    await tester.pumpWidget(
+      _tab(
+        dates: const ['2026-12-06'],
+        loadSongs: (_) async => [fakeSong(id: 1, name: '旧账号歌')],
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2026-12-06'));
+    await tester.pumpAndSettle();
+    expect(find.text('2026-12-06 的日推'), findsOneWidget);
+
+    DailyRefresh.bump();
+    await tester.pumpAndSettle();
+    expect(find.text('2026-12-06 的日推'), findsNothing);
+    expect(find.text('2026-12-06'), findsOneWidget, reason: '退回日期列表按新身份重取');
   });
 }

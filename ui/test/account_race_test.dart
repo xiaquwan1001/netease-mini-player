@@ -251,7 +251,7 @@ void main() {
       await pumpEventQueue();
       expect(api.likedCalls, 1, reason: 'A 已发出');
 
-      // 切到账号 B: 换代 → refreshInfo → 新代 loadLiked(B 在飞)
+      // 切到账号 B: 先 syncAccount → refreshInfo(新代 loadLiked 在飞) → 最后换代
       final switching = h.actions.switchAccount(
         rust.AccountDto(
           userId: BigInt.two,
@@ -261,13 +261,14 @@ void main() {
         ),
       );
       await pumpEventQueue();
-      expect(h.actions.accountEpoch, 1);
       expect(api.likedCalls, 2, reason: '刷新登录态后按新账号重取红心');
+      expect(h.actions.accountEpoch, 0, reason: '身份落定(refreshInfo)完成前不换代');
 
       // B 先回
       cB.complete(_uids([22]));
       await switching;
       await pumpEventQueue();
+      expect(h.actions.accountEpoch, 1);
       expect(h.liked, {BigInt.from(22)});
       expect(h.setLikedCalls, 1);
 
@@ -312,6 +313,59 @@ void main() {
       expect(api.logoutCalls, 0, reason: '旧代 auth 错不得把刚切好的新账号登出');
       expect(h.errors, isEmpty);
       expect(h.toasts, isNot(contains('登录状态已失效, 请重新登录')));
+    });
+
+    test('旧账号 sync 的 auth 错在新切号 sync 仍在飞时返回: 不得登出新账号', () async {
+      // reviewer P0 回归(2026-12-21): 落定窗口内 epoch 还没 bump, 但旧回包
+      // 必须靠会话代际立刻失效, 否则旧 auth 错会把刚切的 B 登出并删凭据。
+      h.info = h.infoValue();
+      final cOld = Completer<rust.AccountDto>();
+      api.syncActiveQueue.add(cOld);
+
+      final oldSync = h.actions.syncAccount();
+      await pumpEventQueue();
+      expect(api.syncActiveCalls, 1);
+
+      // 切换 B 的 profile 同步也在飞(尚未完成)
+      final cNew = Completer<rust.AccountDto>();
+      api.syncActiveQueue.add(cNew);
+      final switching = h.actions.switchAccount(
+        rust.AccountDto(
+          userId: BigInt.two,
+          nickname: 'B',
+          active: false,
+          vip: false,
+        ),
+      );
+      await pumpEventQueue();
+      expect(api.syncActiveCalls, 2);
+      expect(h.actions.accountEpoch, 0, reason: 'profile 未落定前不换代');
+
+      // 旧账号 A 的 auth 错此时返回
+      cOld.completeError(
+        rust.FfiError(kind: 'auth', retryable: false, detail: 'token expired'),
+      );
+      await oldSync;
+      await pumpEventQueue();
+
+      expect(api.logoutCalls, 0, reason: '落定窗口内旧 auth 错不得登出新账号');
+      expect(h.toasts, isEmpty);
+      expect(api.currentUid, BigInt.two);
+
+      // 新账号 B 的同步随后完成
+      cNew.complete(
+        rust.AccountDto(
+          userId: BigInt.two,
+          nickname: 'B',
+          active: true,
+          vip: false,
+        ),
+      );
+      await switching;
+      await pumpEventQueue();
+      expect(h.actions.accountEpoch, 1);
+      expect(api.logoutCalls, 0);
+      expect(h.toasts, ['已切换到 B']);
     });
 
     test('同一代 auth 错仍正常登出(守卫不误伤)', () async {
