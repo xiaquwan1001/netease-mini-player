@@ -177,7 +177,7 @@ jobs:
         working-directory: ui
         run: flutter pub get
 
-      # 正式签名: 在仓库 Secrets 里配置(见 docs/android-signing.md)
+      # 正式签名: 固定 keystore, 在仓库 Secrets 里配置
       # 注意: secrets 上下文不能用在 `if:` 里(workflow 会解析失败), 只能经 env 传入后在 shell 里判断。
       - name: Release keystore
         env:

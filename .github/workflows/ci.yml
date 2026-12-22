@@ -232,7 +232,7 @@ jobs:
       - name: build debug APKs (split per ABI)
         working-directory: ui
         # 过 tools/android-bindgen-env.sh: 插件宿主的 rquickjs 在 Android 目标用构建期 bindgen,
-        # 需要 NDK sysroot + libclang(见 docs/audit/2026-11-21-plugin-android-crosscompile.md).
+        # 需要 NDK sysroot + libclang(见 tools/android-bindgen-env.sh 头注释).
         run: |
           ../tools/android-bindgen-env.sh bash -c '
             set -euo pipefail

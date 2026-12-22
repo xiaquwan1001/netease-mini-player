@@ -12,7 +12,7 @@ bash tools/build-linux.sh    # Linux bundle
 bash tools/build-android.sh  # Android debug APK(按 ABI 分包: x86_64 = 模拟器, arm64-v8a = 真机)
 ```
 
-细节见 `docs/archive/architecture-restart.md` 与 `docs/testing.md`。
+细节见 [`docs/README.md`](docs/README.md) 与 [`tools/ci-gates.sh`](tools/ci-gates.sh)。
 
 ## 提 PR 前请自测
 

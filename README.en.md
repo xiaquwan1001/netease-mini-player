@@ -80,6 +80,37 @@ lyrics and a QR code pointing at the official song page (`music.163.com/song?id=
 
 <img src="docs/images/share-card.png" alt="Share card" width="360">
 
+### Desktop and more live screenshots
+
+Desktop (wide layout):
+
+<img src="docs/images/showcase/desktop-recommend.jpg" alt="Desktop recommend page" width="100%">
+
+Live phone screenshots (full set of 21 files with page mapping: [`docs/images/showcase/`](docs/images/showcase/README.md)):
+
+<table>
+<tr>
+<td width="33%"><img src="docs/images/showcase/recommend-daily.jpg" alt="Daily picks"></td>
+<td width="33%"><img src="docs/images/showcase/song-detail.jpg" alt="Song detail"></td>
+<td width="33%"><img src="docs/images/showcase/settings-plugins.jpg" alt="Plugin settings"></td>
+</tr>
+<tr>
+<td align="center">Recommend · Daily picks</td>
+<td align="center">Song detail (lyrics)</td>
+<td align="center">Settings · Plugins</td>
+</tr>
+<tr>
+<td width="33%"><img src="docs/images/showcase/search-playlist-square.jpg" alt="Playlist square"></td>
+<td width="33%"><img src="docs/images/showcase/profile.jpg" alt="Profile"></td>
+<td width="33%"><img src="docs/images/showcase/settings-appearance.jpg" alt="Appearance settings"></td>
+</tr>
+<tr>
+<td align="center">Search · Playlist square</td>
+<td align="center">Profile</td>
+<td align="center">Settings · Appearance</td>
+</tr>
+</table>
+
 ## Features
 
 | Area | What works |
@@ -163,33 +194,26 @@ cargo run -p ncm-cli -- lyric 186016
 
 ## Build & test gates
 
-The **definitions and current numbers** for every gate live only in the header of [`docs/PROGRESS.md`](docs/PROGRESS.md) (gate baseline table); API coverage is recomputed on demand with `bash tools/api-coverage.sh`. All gate commands are implemented once in `tools/ci-gates.sh` (`bash tools/ci-gates.sh list`).
+All gate commands are implemented once in [`tools/ci-gates.sh`](tools/ci-gates.sh) (`bash tools/ci-gates.sh list`); API coverage is recomputed on demand with `bash tools/api-coverage.sh`.
 
 ## Roadmap (the only source of truth for the version is `ui/pubspec.yaml`; the published line is on [Releases](https://github.com/xiaquwan1001/netease-mini-player/releases/latest))
 
 | Stage | Content | Status |
 |---|---|---|
 | M0 | Rust workspace layering, provider abstraction, headless CLI | done |
-| Protocol | vendored port + prune (12k -> 4k LOC); coverage is recomputed on demand — see [`docs/api-coverage.md`](docs/api-coverage.md) (`bash tools/api-coverage.sh`) | done |
+| Protocol | vendored port + prune (12k -> 4k LOC); coverage is recomputed on demand with `bash tools/api-coverage.sh` | done |
 | Shell | Flutter Android/Linux/Windows, FRB 2.13 bridge, all builds (Windows via CI) | done |
 | Playback | Media3 (Android) / rodio (Linux ALSA · Windows WASAPI), loudness, AutoEQ, cache | done |
 | UI | 5-tab IA, recommend/search/follows/mine/settings, one-row player bar, song detail, share card | done |
 | Real-device checks | listening items (EQ clipping / fade feel / loudness A/B / hardware decoding) and MV playback passed on a real device on 2026-11-10 | done |
-| TODO | visual review pass, post-install smoke (deb / keyring), L-sized features (listen together / audio recognition; the cloud drive itself is done, chunked upload needs a real-client capture) — see [`docs/remaining-batches.md`](docs/remaining-batches.md) §11 | planned |
+| TODO | visual review pass, post-install smoke (deb / keyring), L-sized features (listen together / audio recognition; the cloud drive itself is done, chunked upload needs a real-client capture) | planned |
 
-See `docs/PROGRESS.md` (Chinese) for the per-batch evidence.
+## Docs
 
-## Docs (mostly Chinese)
+See [`docs/README.md`](docs/README.md) for the public documentation and asset index, and [`docs/images/showcase/`](docs/images/showcase/README.md) for the live screenshot gallery. Internal development materials are kept out of this public repository.
 
-| Doc | Content |
+| Path | Content |
 |---|---|
-| [`docs/README.md`](docs/README.md) | **documentation index** (one line per file, with status) |
-| [`docs/PROGRESS.md`](docs/PROGRESS.md) | progress log: version timeline + per-batch evidence (Chinese) |
-| [`docs/archive/architecture-restart.md`](docs/archive/architecture-restart.md) | architecture decisions, plugin boundaries (archived) |
-| [`docs/archive/ui-song-detail-share.md`](docs/archive/ui-song-detail-share.md) | player bar merge / song detail / share card & channel contract |
-| [`docs/testing.md`](docs/testing.md) | multi-platform testing: daily self-test flow (semantics-driven) + gotchas; desktop pre-release 31-item smoke checklist |
-| [`docs/archive/api-channel.md`](docs/archive/api-channel.md) | API channel (interface / interface3) measurements (archived) |
-| [`docs/remaining-batches.md`](docs/remaining-batches.md) | backlog & batching plan (latest in §11) |
 | [`packaging/`](packaging/) | deb / AppImage / Windows installer scripts |
 | [`tools/devui/`](tools/devui/README.md) | headless emulator automation helpers |
 

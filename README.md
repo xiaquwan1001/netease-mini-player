@@ -77,6 +77,37 @@ Rust core(协议/身份/缓存/播放) + Flutter UI(一份代码跑三端) + 平
 
 <img src="docs/images/share-card.png" alt="分享卡片" width="360">
 
+### 桌面端与更多实时截图
+
+桌面端宽屏:
+
+<img src="docs/images/showcase/desktop-recommend.jpg" alt="桌面端推荐页" width="100%">
+
+手机端实时运行样例(完整 21 张的清单与对应页面见 [`docs/images/showcase/`](docs/images/showcase/README.md)):
+
+<table>
+<tr>
+<td width="33%"><img src="docs/images/showcase/recommend-daily.jpg" alt="每日推荐"></td>
+<td width="33%"><img src="docs/images/showcase/song-detail.jpg" alt="歌曲详情"></td>
+<td width="33%"><img src="docs/images/showcase/settings-plugins.jpg" alt="插件设置"></td>
+</tr>
+<tr>
+<td align="center">推荐 · 每日推荐</td>
+<td align="center">歌曲详情（歌词页）</td>
+<td align="center">设置 · 插件</td>
+</tr>
+<tr>
+<td width="33%"><img src="docs/images/showcase/search-playlist-square.jpg" alt="歌单广场"></td>
+<td width="33%"><img src="docs/images/showcase/profile.jpg" alt="个人主页"></td>
+<td width="33%"><img src="docs/images/showcase/settings-appearance.jpg" alt="外观设置"></td>
+</tr>
+<tr>
+<td align="center">搜索 · 歌单广场</td>
+<td align="center">个人主页</td>
+<td align="center">设置 · 外观</td>
+</tr>
+</table>
+
 ## 功能一览
 
 | 分组 | 已实现 |
@@ -96,7 +127,7 @@ Rust core(协议/身份/缓存/播放) + Flutter UI(一份代码跑三端) + 平
 | 可扩展性 | 音源插件宿主切片 1(`ncm-plugin`:rquickjs 宿主 + lx 兼容层 + 沙箱预算),仅在 crate 内落地——未注册路由、不进 `ncm_ffi`/APK |
 | 音质 | 响度均衡(EBU R128 + ReplayGain 2.0)、AutoEQ 曲线导入(PK·LS·HS)、淡入淡出、硬解/软解、封面清晰度三档 |
 
-> 会员/签到/评论等写操作均只做经实测验证的子集, 支付与兑换明确不做(「明确不做」清单见 `docs/archive/remaining-batches-2026-11-26.md` §11.D)。
+> 会员/签到/评论等写操作均只做经实测验证的子集, 支付与兑换明确不做。
 
 ## 架构
 
@@ -195,7 +226,7 @@ cargo run -p ncm-cli -- lyric 186016
 
 ## 测试与门禁
 
-各道门的**口径与现值**只在 [`docs/PROGRESS.md`](docs/PROGRESS.md) 头部维护(门禁基线表, 含每道门的口径与最近实测); 接口覆盖现值用 `bash tools/api-coverage.sh` 现算。
+各道门的**口径与实现**集中在 [`tools/ci-gates.sh`](tools/ci-gates.sh)(`bash tools/ci-gates.sh list` 看全部子命令); 接口覆盖现值用 `bash tools/api-coverage.sh` 现算。
 
 这些命令**只在 `tools/ci-gates.sh` 里实现一次**(`bash tools/ci-gates.sh list` 看全部子命令):
 本地 `tools/ci.sh`、GitHub `.github/workflows/ci.yml` 的 rust/flutter 两个 job、`.github/workflows/release.yml` 的 verify job
@@ -206,24 +237,16 @@ cargo run -p ncm-cli -- lyric 186016
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | M0 | Rust workspace 分层、Provider 抽象、headless CLI | ✅ |
-| 协议 | vendor 移植 + 裁剪(LOC 12k → 4k);接口覆盖情况见 [`docs/api-coverage.md`](docs/api-coverage.md)(由 `bash tools/api-coverage.sh` 现算) | ✅ |
+| 协议 | vendor 移植 + 裁剪(LOC 12k → 4k);接口覆盖情况由 `bash tools/api-coverage.sh` 现算 | ✅ |
 | 三端壳 | Flutter Android/Linux/Windows、FRB 2.13 桥、三端构建链路(Windows 走 CI) | ✅ |
 | 播放 | Media3(Android)/ rodio(Linux ALSA · Windows WASAPI)、响度均衡、AutoEQ、缓存 | ✅ |
 | UI | 五栏 IA、推荐/搜索/关注/我的/设置、播放条一行、歌曲详情页、分享卡片 | ✅ |
 | 真机验收 | 听感项(EQ 削波 / 淡入手感 / 响度均衡 A/B / 硬解)与 MV 播放均已于 2026-11-10 在真机通过 | ✅ |
-| 待办 | 视觉人工过目、打包后冒烟(deb/keyring)、L 级立项(一起听/听歌识曲; 云盘主体已落地, 分片上传待真机抓包补齐) —— 清单见 [`docs/remaining-batches.md`](docs/remaining-batches.md) **§11** | ⏳ |
-
-进度明细与每批验收证据见 `docs/PROGRESS.md`。
+| 待办 | 视觉人工过目、打包后冒烟(deb/keyring)、L 级立项(一起听/听歌识曲; 云盘主体已落地, 分片上传待真机抓包补齐) | ⏳ |
 
 ## 文档
 
-全部文档的索引、归档规则与目录留痕只看 [`docs/README.md`](docs/README.md)(唯一入口)。常看的三个:
-
-| 文档 | 内容 |
-|---|---|
-| [`docs/PROGRESS.md`](docs/PROGRESS.md) | 进度总账: 门禁基线(唯一权威口径) + 版本时间线 + 按日期批次 |
-| [`docs/remaining-batches.md`](docs/remaining-batches.md) | **待办与派发: §11 = 8 条活项, §2 = 并行矩阵/七步/工单模板** |
-| [`docs/testing.md`](docs/testing.md) | 三端测试指南: 日常自测流程 + 发布前桌面 31 条冒烟清单 |
+公开文档与素材索引见 [`docs/README.md`](docs/README.md); 实时运行截图合集见 [`docs/images/showcase/`](docs/images/showcase/README.md)。内部开发生产资料不随公开仓分发。
 
 ## 许可
 

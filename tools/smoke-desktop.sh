@@ -231,7 +231,7 @@ do_report() {
   do_run 2>&1 || true
   echo "\`\`\`"
   echo
-  echo "人工段见 docs/testing.md「下篇: 桌面端发布前冒烟清单」(31 条), 逐条 ✅/❌/N/A 后贴回。"
+  echo "人工段按桌面端发布前冒烟清单逐条 ✅/❌/N/A 后贴回(清单在内部开发资料中维护)。"
 }
 
 parse_args "$@"
