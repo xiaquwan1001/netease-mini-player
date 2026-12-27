@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 
 import 'platform_is.dart' show isAndroidPlatform;
 import 'rust/api_all.dart' as rust;
+import 'web_cookie.dart';
 import 'i18n/i18n.dart';
 
 /// 登录门面: 平台差异只出现在这一层。
@@ -29,20 +30,19 @@ class Auth {
     return _channel.invokeMethod<String>('loginWeb');
   }
 
-  /// 把网页登录拿到的 cookie 与设备指纹合并后落盘(device_id 永久复用)
-  Future<bool> commitCookie(String cookie) =>
-      rust.loginWithCookie(cookie: cookie);
+  /// 把网页登录拿到的 cookie 与设备指纹合并后落盘(device_id 永久复用).
+  /// 成功即把 Rust 当前会话投影到 Android WebView(登录成功后 WEBVIEW 跟账号一致).
+  Future<bool> commitCookie(String cookie) async {
+    final ok = await rust.loginWithCookie(cookie: cookie);
+    if (ok) await WebCookieProjector.sync();
+    return ok;
+  }
 
-  /// 退出登录(换账号用): 清 Rust 侧登录凭据 + 清 WebView cookie,
-  /// 但**保留设备指纹**(deviceId/_ntes_nuid/WNMCID/NMTID 不变 = 还是同一台设备)。
+  /// 退出登录(换账号用): 清 Rust 侧登录凭据, 再把 WebView 投影同步成"未登录"
+  /// (只删登录键); **保留设备指纹**(deviceId/_ntes_nuid/WNMCID/NMTID 不变).
   Future<bool> logout() async {
-    if (isAndroid) {
-      try {
-        await _channel.invokeMethod<bool>('clearCookies');
-      } catch (_) {
-        // 清不干净也不阻塞退出, 下次打开登录页最多是旧账号已登录态
-      }
-    }
-    return rust.logout();
+    final ok = await rust.logout();
+    await WebCookieProjector.sync();
+    return ok;
   }
 }

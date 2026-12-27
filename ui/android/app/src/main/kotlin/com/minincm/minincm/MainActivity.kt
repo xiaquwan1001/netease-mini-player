@@ -170,11 +170,25 @@ class MainActivity : FlutterActivity() {
                         )
                     }
                 }
-                // 退出/切换账号时必须清掉 WebView 的 cookie, 否则再开登录页会以旧账号自动登录
+                // 问题 1: WebView 只是 Rust 会话的投影。Dart 在登录/切号/登出/开活动页前
+                // 调 projectCookies(cookie=session_web_cookie() 或 null):
+                // 先只清登录键, 有会话则逐条注入 music.163.com 并 flush。
+                "projectCookies" -> {
+                    val cookie = (call.arguments as? Map<*, *>)?.get("cookie") as? String
+                    try {
+                        CookieProjector.apply(CookieManager.getInstance(), cookie)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("project_error", e.message, null)
+                    }
+                }
+                // 兼容旧调用: 只删登录键、保留设备指纹/remember-me, 不再 removeAllCookies
                 "clearCookies" -> {
-                    CookieManager.getInstance().removeAllCookies { removed ->
-                        CookieManager.getInstance().flush()
-                        result.success(removed)
+                    try {
+                        CookieProjector.apply(CookieManager.getInstance(), null)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("project_error", e.message, null)
                     }
                 }
                 else -> result.notImplemented()

@@ -5,6 +5,7 @@ import '../net_retry.dart';
 import '../rust/api_all.dart' as rust;
 import '../section_header.dart';
 import '../song_tile.dart' show VipBadge;
+import '../web_cookie.dart' show WebCookieProjector;
 import 'settings_tiles.dart';
 import '../i18n/i18n.dart';
 
@@ -123,6 +124,7 @@ class _AccountPageState extends State<AccountPage> {
         ok = await handler(account);
       } else {
         ok = await rust.accountSwitch(userId: account.userId);
+        if (ok) await WebCookieProjector.sync();
       }
     } catch (_) {
       // 上层已 toast; 这里只保证 UI 不卡

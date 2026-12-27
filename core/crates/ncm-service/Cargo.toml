@@ -19,6 +19,9 @@ tokio = { workspace = true, features = ["sync", "time", "fs"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "blocking"] }
 # 云盘上传要按秒传/查重协议给上游算文件 md5(没有现成 digest 链)
 md-5 = "0.10"
+# Android 凭据单文件后端(AES-256-GCM; 主密钥由 Android Keystore 包住).
+# 纯 Rust、四端可编: 单测在 Linux 跑同一份实现. 版本与 Cargo.lock 缓存一致.
+aes-gcm = "0.10"
 # 插件宿主接缝(plugins::ReqwestTransport 实现 ncm-plugin 的 Transport)。
 # 依赖方向 service -> plugin; plugin 只依赖 domain/provider, 无环。
 # 四端同一份实现(2026-11-21 起 Android 也编插件宿主: ncm-plugin 对 Android 目标用构建期

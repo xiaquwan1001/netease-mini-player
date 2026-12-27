@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'platform_is.dart' show isAndroidPlatform;
+import 'web_cookie.dart' show WebCookieProjector;
 import 'i18n/i18n.dart';
 
 /// 网易云 CDN 要求的 Referer。缺了它直链会 403, 图片与音频一样。
@@ -71,6 +72,9 @@ class PlatformBridge {
   }) async {
     if (url.isEmpty) return;
     if (isAndroidPlatform) {
+      // 打开活动页前先投影当前会话(强制, 因为登录页取消会清掉 WebView 登录键但不改
+      // Rust 的 auth_epoch); 页面看到的账号 == Rust 当前会话.
+      await WebCookieProjector.sync(force: true);
       await _channel.invokeMethod<void>('openWebPage', {
         'url': url,
         'title': title,

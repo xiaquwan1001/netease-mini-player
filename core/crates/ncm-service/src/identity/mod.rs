@@ -6,6 +6,7 @@
 pub use self::account::*;
 
 pub(crate) mod account;
+pub mod credential_android;
 pub(crate) mod credential_channel;
 #[cfg(target_os = "linux")]
 pub(crate) mod credential_keyring;
