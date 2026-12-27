@@ -10,6 +10,10 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '修复: 分享图片后的「已保存到 …」提示不再被分享面板遮挡': 'Fix: the “Saved to …” toast after sharing an image is no longer covered by the share sheet',
+  '分享面板的「分享」按钮在桌面端（Linux/Windows）改为把图片复制到系统剪贴板': 'The Share button in the share sheet now copies the image to the system clipboard on desktop (Linux/Windows)',
+  '设置里可以自定义图片默认保存目录（包括分享图、看大图保存、截图），留空恢复默认': 'You can now set a custom default folder for saved images (shared images, saving full-size artwork, screenshots) in Settings; leave it empty to restore the default',
+  '修复: Android「我的」页快速上下滑动时专辑/播客等区块不再反复消失重载': 'Fix: on Android, albums, podcasts and other sections on the Mine page no longer disappear and reload while scrolling up and down quickly',
   '安卓端可以被设为音频文件的默认打开方式: 在文件管理器/其它 App 里选「打开方式」就能用本应用播放, 也可以设为默认': 'On Android the app can now be chosen as the default handler for audio files: pick it under "Open with" in a file manager or another app, and you can make it the default',
   '修: 从本地构建或测试包升级到官方安装包时, 系统把新包当成「更老的版本」而拒绝安装 —— 现在两条构建链的版本号口径一致了': 'Fix: upgrading from a local/CI build to the official release could be rejected as a downgrade — both build paths now use the same version code scheme',
   '英文界面补齐: 首启「集成到应用菜单」弹窗正文、列表空态、消息中心评论页标题等之前会夹中文的地方现在都是英文': 'English coverage completed: the first-run "Add to the application menu?" dialog body, list empty states and the comment page title no longer fall back to Chinese',
