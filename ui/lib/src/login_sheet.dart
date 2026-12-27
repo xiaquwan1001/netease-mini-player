@@ -672,7 +672,9 @@ class LoginSheetState extends State<LoginSheet> {
         ),
         const SizedBox(height: 8),
         Text(
-          tr('Linux 可安装 libwebkit2gtk-4.1-0, Windows 需安装 Microsoft Edge WebView2 Runtime。'),
+          tr(
+            'Linux 可安装 libwebkit2gtk-4.1-0, Windows 需安装 Microsoft Edge WebView2 Runtime。',
+          ),
           style: hint,
         ),
       ];
