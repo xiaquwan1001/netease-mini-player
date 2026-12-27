@@ -18,6 +18,8 @@
 
 namespace {
 
+#ifdef NCM_HAVE_WEBVIEW2
+
 constexpr wchar_t kLoginUrl[] = L"https://y.music.163.com/m/login";
 // 与 Android LoginActivity 同口径: 必须移动 UA 才会进官方移动授权页.
 constexpr wchar_t kMobileUserAgent[] =
@@ -26,8 +28,6 @@ constexpr wchar_t kMobileUserAgent[] =
 constexpr UINT_PTR kPollTimerId = 1;
 constexpr UINT kPollIntervalMs = 1500;
 constexpr wchar_t kWindowClass[] = L"MiniNCMWebView2Host";
-
-#ifdef NCM_HAVE_WEBVIEW2
 
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;

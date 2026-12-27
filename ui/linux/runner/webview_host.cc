@@ -11,6 +11,8 @@
 
 namespace {
 
+#ifdef NCM_HAVE_WEBKIT2GTK
+
 constexpr const char* kLoginUrl = "https://y.music.163.com/m/login";
 // 与 Android LoginActivity 同口径: 必须用移动 UA 才会进官方移动授权页(桌面 UA
 // 的 SPA 二级页加载不出来).
@@ -18,8 +20,6 @@ constexpr const char* kMobileUserAgent =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
 constexpr guint kLoginPollIntervalMs = 1500;
-
-#ifdef NCM_HAVE_WEBKIT2GTK
 
 /// 运行期 dlopen 的 WebKitGTK 4.1 / libsoup 3 函数表.
 ///
