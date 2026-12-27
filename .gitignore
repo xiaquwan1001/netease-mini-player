@@ -19,7 +19,7 @@ screenshots/
 # 发布产物(本地打包, 不入库)
 dist/
 
-# 本地工作区(.pi: 记忆/技能/计划/fabric 缓存, 属个人资产, 不进公开仓库)
+# 本地工作区(.pi: 仅 pi 运行态数据/fabric 缓存; 计划/提示/技能已迁可见路径, 不进公开仓库)
 .pi/
 
 # AI 开发手册(私有资料; 本地为指向 .pi/AGENTS.md 的符号链接, 不进公开仓库)
@@ -42,3 +42,7 @@ __pycache__/
 
 # 本地构建/测试日志(tools/build-*.sh 的 tee 输出)
 logs/
+
+# lane 快照与临时笔记(不入库, AGENTS.md: 别往里提交)
+ncm-wt/
+
