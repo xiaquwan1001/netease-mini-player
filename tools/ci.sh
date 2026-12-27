@@ -57,6 +57,9 @@ bash tools/ci-gates.sh icons
 echo "== 静态不变量门 (static 遮蔽 / maximize 位置 / split-per-abi 口径, 只读≈1s)"
 bash tools/ci-gates.sh static-invariants
 
+echo "== i18n-live 门 (界面文案不许被顶层/static final 缓存, 切语言要跟着变, 只读≈1s)"
+bash tools/ci-gates.sh i18n-live
+
 echo "== dart 格式 + analyze"
 bash tools/ci-gates.sh dart-format
 bash tools/ci-gates.sh dart-analyze

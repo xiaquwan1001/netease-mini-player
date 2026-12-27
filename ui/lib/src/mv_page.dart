@@ -93,7 +93,7 @@ class _MvPageState extends State<MvPage> with WidgetsBindingObserver {
   AppLifecycleState? _lastLifecycle;
 
   /// 返回后的提示(默认口径是"不自动恢复歌曲", 见 [mvReturnPlan])
-  static final String _mvReturnHint = tr('歌曲已暂停(MV 播放时不会叠音), 要接着听请点底部播放条的播放键');
+  static String get _mvReturnHint => tr('歌曲已暂停(MV 播放时不会叠音), 要接着听请点底部播放条的播放键');
 
   @override
   void initState() {

@@ -22,7 +22,7 @@ typedef RankingLoader = Future<List<rust.PlayRankEntryDto>> Function(
 );
 
 /// 统计区间: 传 "all" / "week" 给 Rust 侧(见 ncm_provider::RankingPeriod)
-final rankingPeriods = <(String, String)>[
+List<(String, String)> get rankingPeriods => <(String, String)>[
   ('all', tr('总排行')),
   ('week', tr('当周')),
 ];

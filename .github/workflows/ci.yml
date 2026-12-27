@@ -94,6 +94,10 @@ jobs:
       # ③ 每条 flutter build apk 都带 --split-per-abi/--target-platform(versionCode 偏移分叉)。
       - name: 静态不变量门 (static 遮蔽 / maximize 位置 / split-per-abi 口径)
         run: bash tools/ci-gates.sh static-invariants
+      # i18n-live 门(2026-12-08 两次同型回归 5d97879/1588adf): 顶层/static final 只惰性
+      # 求值一次, 初始化器里调 tr() 会把首次访问时的语言钉死(切英文后下拉/公告不刷新)。
+      - name: i18n-live 门 (界面文案不许被顶层/static final 缓存)
+        run: bash tools/ci-gates.sh i18n-live
       # 应用图标复现门(2026-12-02): 三端图标 + Android 自适应图标的 XML 都是
       # tools/gen-icon.py 的产物, 手改 PNG/XML 必须红。CI 用 --check-pixels:
       # runner 的 zlib/Pillow 与本机不一致时字节可能不同, 但图形一致就不算漂移。
