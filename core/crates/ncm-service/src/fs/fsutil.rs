@@ -25,6 +25,7 @@
 //! | `credential_policy.json` | `credential_store.rs` CredentialPolicy | 明文回退同意标记 + 迁移标记, 0600 |
 //! | `credentials.json` | `credential_store.rs` FileStore | 0600 明文凭据后端(需用户同意) |
 //! | `credentials.dpapi` | `credential_store.rs` DpapiStore(仅 Windows) | DPAPI 密文二进制 |
+//! | `credentials.android` | `credential_android.rs` AndroidFileStore(仅 Android) | 主密钥 AES-256-GCM 单文件密文 |
 //! | `loudness.json` | `loudness_store.rs` LoudnessStore | 每曲响度测量缓存 |
 //! | `ttml/` | `ttml_source.rs` | `<id>.ttml` 逐字歌词正文, `<id>.none` "无数据"标记 |
 //!
@@ -51,9 +52,10 @@
 //! [`resolve_desktop_data_dir`] 做**一次性迁移**(见该函数的纪律说明)。
 //! `$NCM_DATA_DIR` 是显式指定, 永远不参与迁移; Android 走平台通道传私有目录, 同理不参与。
 //!
-//! 不在 dataDir 下的相关落盘(易混, 记一笔): Android Keystore 密文在
-//! `filesDir/cred/<key>.bin`(Kotlin 侧写); 边下边播的 Media3 缓存走
-//! `cacheDir/audio`(见 PlaybackService, 与 `dataDir/audio` 不共享);
+//! 不在 dataDir 下的相关落盘(易混, 记一笔): Android Keystore 包住的主密钥在
+//! `filesDir/cred/master.key`; 旧版每键密文 `filesDir/cred/<key>.bin` 只作一次性
+//! 迁移源(合并进 `credentials.android` 后由 Kotlin clearLegacy 删除); 边下边播的
+//! Media3 缓存走 `cacheDir/audio`(见 PlaybackService, 与 `dataDir/audio` 不共享);
 //! 图片另存在 `~/Pictures/MiniNCM`(image_io.dart).
 
 use std::io;

@@ -17,6 +17,7 @@ import '../release_notes.dart';
 import '../rust/api_all.dart' as rust;
 import '../song_actions.dart';
 import '../toast.dart' show showToast;
+import '../web_cookie.dart' show WebCookieProjector;
 import '../update_checker.dart';
 import '../update_dialog.dart';
 import 'account_actions.dart';
@@ -108,13 +109,17 @@ class HomeStartup {
   Future<void> bootstrap() async {
     try {
       final dir = await playback.dataDir();
-      // Android Keystore 凭据桥: 先 restore(幂等, 非 Android/不可用则跳过)再开 Core,
-      // 否则 Core::open 选不到后端(见 docs/android-keystore-wiring-design.md).
-      await credentialSync.ensureRestored();
+      // Android 凭据后端: 主路径用 Keystore 主密钥激活 Rust 单文件加密后端并迁移
+      // 旧 filesDir/cred/*.bin; 主密钥不可用时回退旧通道桥(此时才需要 drain).
+      await credentialSync.ensureBackendReady(dir);
       final info = await rust.init(dataDir: dir);
       await AppSettings.instance.load(info.dataDir);
-      // 登录期可能产生 pending, 启动点落一次 Keystore
-      unawaited(credentialSync.drainPending());
+      // 旧通道桥兜底路径才需要启动点 drain; 主路径已由 Rust 同步落盘.
+      if (credentialSync.usesLegacyBackend) {
+        unawaited(credentialSync.drainPending());
+      }
+      // 启动后把 Rust 当前会话投影到 Android WebView(只清/注入登录键).
+      await WebCookieProjector.sync();
       // 首帧后 3s 后台静默检查更新(节流/开关在 update_checker 内, 失败静默)
       unawaited(runStartupUpdateCheck(AppSettings.instance));
       // 更新后首次启动: 已装上的这个版本有什么新特性(每个版本只弹一次)。

@@ -11,6 +11,7 @@ import '../keystore.dart' show credentialSync;
 import '../login_sheet.dart' show showLoginSheet;
 import '../net_retry.dart' show errorKind, friendlyError, retryNetwork;
 import '../platform.dart' show PlatformBridge;
+import '../web_cookie.dart' show WebCookieProjector;
 import '../rust/api_all.dart' as rust;
 import '../settings_account_page.dart' show showAccountPage;
 import '../song_actions.dart' show SongActionSource;
@@ -365,6 +366,8 @@ class AccountActions extends ChangeNotifier {
       // 切号前先记下**上一个账号**的缓存键: accountSwitch 之后就变成新账号了。
       final previousKey = await DailySongsCache.resolveAccountKey();
       final ok = await rust.accountSwitch(userId: account.userId);
+      // 切号后把 Rust 当前会话投影到 WebView(年度报告等活动页立即用新账号).
+      if (ok) await WebCookieProjector.sync();
       // 切到同一个账号(重复点同一行)什么都不用做: 不用清缓存, 也不用重挂载页面。
       final changed =
           previousKey != DailySongsCache.accountKeyFor(account.userId);
@@ -401,8 +404,11 @@ class AccountActions extends ChangeNotifier {
       // 旧代 refreshInfo 晚到不能把新账号的登录态快照盖回去。
       if (gen != _sessionGeneration) return;
       if (isMounted()) setInfo(info);
-      // 登录/登出/切号都汇到 refreshInfo, 在这里统一 drain Keystore 桥的 pending
-      unawaited(credentialSync.drainPending());
+      // 只有旧 Keystore 通道桥兜底路径才需要 drain; 主路径(主密钥单文件后端)
+      // 已由 Rust 同步落盘, 不再经过 Dart 异步 hop.
+      if (credentialSync.usesLegacyBackend) {
+        unawaited(credentialSync.drainPending());
+      }
       rebuildActionsHost();
       if (info.loggedIn) {
         await loadLiked();
@@ -436,6 +442,7 @@ class AccountActions extends ChangeNotifier {
         final nextGen = _sessionGeneration;
         await rust.logout();
         if (nextGen != _sessionGeneration) return;
+        await WebCookieProjector.sync();
         await refreshInfo();
         bumpAccountEpoch();
         DailyRefresh.bump();

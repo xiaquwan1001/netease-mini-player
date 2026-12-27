@@ -93,6 +93,55 @@ pub fn has_login_cookie(cookie: &str) -> bool {
         .any(|(k, v)| matches!(k.trim(), "MUSIC_U" | "MUSIC_A") && !v.trim().is_empty())
 }
 
+/// 仅 eapi/客户端身份参数, 不属于 music.163.com 网页 cookie.
+///
+/// `merge_device_cookie` 为了让 vendor 请求形态自洽会写这几个键; 把它们塞进
+/// WebView 没有意义(网页不认), 还会暴露客户端形态。其余键(登录凭据、设备指纹
+/// `_ntes_*`/`NMTID`/`WNMCID`、`__remember_me` 等)都是网页域可见的 cookie.
+const WEB_INAPPLICABLE_KEYS: &[&str] = &["os", "appver", "osver", "channel", "deviceId"];
+
+/// 当前会话投影到 music.163.com WebView 的 cookie 串.
+///
+/// 未登录(`has_login_cookie` 为假)返回 None —— 调用方据此只清 WebView 登录键.
+/// 已登录返回合并了设备指纹的会话 cookie, 但去掉仅适用于 eapi 的客户端形态参数.
+pub fn web_cookie_for_session(session: &Session) -> Option<String> {
+    if !session.is_logged_in() || !has_login_cookie(&session.cookie) {
+        return None;
+    }
+    let out = session
+        .cookie
+        .split(';')
+        .map(str::trim)
+        .filter(|pair| !pair.is_empty())
+        .filter(|pair| {
+            let key = pair.split('=').next().unwrap_or("").trim();
+            !WEB_INAPPLICABLE_KEYS.contains(&key)
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// 登录态代际: 登录/登出/切号/导入 cookie 时单调 +1(进程内).
+///
+/// UI/WebView 投影按它判断"Rust 会话是否又变过", 避免每次操作都重复投影;
+/// 进程重启后 Dart 侧缓存为空, 会强制投影一次, 因此不需要跨进程持久化.
+static AUTH_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 当前登录态代际.
+pub fn auth_epoch() -> u64 {
+    AUTH_EPOCH.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// 记一次登录态变更(登录成功/退出/切号/导入 cookie), 返回新代际.
+pub fn bump_auth_epoch() -> u64 {
+    AUTH_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+}
+
 const ACCOUNTS_FILE: &str = "accounts.json";
 
 /// 记住的一个账号: **只存登录凭据**, 设备指纹(deviceId/_ntes_nuid/WNMCID/NMTID)在 identity.json 里共享.
@@ -1406,5 +1455,49 @@ mod tests {
             let mode = fs::metadata(store.path()).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
         }
+    }
+    #[test]
+    fn web_cookie_keeps_web_keys_and_drops_eapi_only_params() {
+        let session = Session {
+            cookie: "MUSIC_U=u; __csrf=c; MUSIC_A=a; JSESSIONID-WYYY=j; __remember_me=true; _ntes_nuid=n; NMTID=t; WNMCID=w; os=android; appver=9.1; osver=14; channel=xiaomi; deviceId=DEV".into(),
+            device_id: "DEV".into(),
+            profile: None,
+        };
+        let web = web_cookie_for_session(&session).expect("已登录应返回 cookie");
+        for kept in [
+            "MUSIC_U=u",
+            "__csrf=c",
+            "MUSIC_A=a",
+            "JSESSIONID-WYYY=j",
+            "__remember_me=true",
+            "_ntes_nuid=n",
+            "NMTID=t",
+            "WNMCID=w",
+        ] {
+            assert!(web.contains(kept), "{kept} 丢了: {web}");
+        }
+        for dropped in ["os=", "appver=", "osver=", "channel=", "deviceId="] {
+            assert!(!web.contains(dropped), "{dropped} 不该进网页 cookie: {web}");
+        }
+    }
+
+    #[test]
+    fn web_cookie_is_none_when_not_logged_in() {
+        let session = Session {
+            cookie: "deviceId=DEV; _ntes_nuid=n; __remember_me=true; os=android".into(),
+            device_id: "DEV".into(),
+            profile: None,
+        };
+        assert_eq!(web_cookie_for_session(&session), None);
+    }
+
+    #[test]
+    fn auth_epoch_bumps_monotonically() {
+        let before = auth_epoch();
+        let next = bump_auth_epoch();
+        assert!(next > before, "bump 必须单调递增: {before} -> {next}");
+        assert!(auth_epoch() >= next);
+        let next2 = bump_auth_epoch();
+        assert!(next2 > next);
     }
 }

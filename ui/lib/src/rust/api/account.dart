@@ -108,6 +108,22 @@ Future<CredentialStatusDto> credentialStatus() =>
 Future<void> credentialRestore({required List<CredentialEntryDto> entries}) =>
     RustLib.instance.api.crateApiAccountCredentialRestore(entries: entries);
 
+/// Android 启动时、rust.init 之前调用(问题 1 根治): 把 Android Keystore 包住的
+/// 32 字节主密钥(64 位十六进制)与旧 `filesDir/cred/*.bin` 解密出来的条目交给
+/// Rust, 激活单文件 AES-256-GCM 后端并完成一次性合并.
+///
+/// 返回 true = 旧条目已合并落盘, Dart 可让 Kotlin 删除旧 `.bin` 文件.
+/// 失败时 Dart 回退旧的 `credential_restore` 通道桥(见 keystore.dart).
+Future<bool> credentialAndroidActivate({
+  required String dataDir,
+  required String masterKey,
+  required List<CredentialEntryDto> legacyEntries,
+}) => RustLib.instance.api.crateApiAccountCredentialAndroidActivate(
+  dataDir: dataDir,
+  masterKey: masterKey,
+  legacyEntries: legacyEntries,
+);
+
 /// Dart drain: 拉走(并清空)待落 Keystore 的操作. 同 key 只剩最终态.
 /// 拉取失败 = 丢该条凭据(下次启动重登), 不影响本会话内存态.
 Future<List<CredentialOpDto>> credentialPendingWrites() =>
@@ -144,6 +160,16 @@ Future<PhoneLoginResult> loginSmsVerify({
 /// 纯内存判据(不联网), 因此标 sync: UI 可以在 initState/首帧直接读,
 /// 不必为"要不要显示登录后可见"先转一圈异步。
 bool loggedIn() => RustLib.instance.api.crateApiAccountLoggedIn();
+
+/// 当前会话投影到 music.163.com WebView 的 cookie 串(合并了设备指纹).
+///
+/// 未登录返回 None. 只包含 music.163.com 网页适用的键(eapi 专属的
+/// `os/appver/osver/channel/deviceId` 已剔除). WebView 只是它的投影.
+Future<String?> sessionWebCookie() =>
+    RustLib.instance.api.crateApiAccountSessionWebCookie();
+
+/// 当前登录态代际: 登录/登出/切号/导入 cookie 时单调 +1.
+Future<BigInt> authEpoch() => RustLib.instance.api.crateApiAccountAuthEpoch();
 
 /// 已记住的账号列表(只含凭据, 指纹共享)
 Future<List<AccountDto>> accounts() =>

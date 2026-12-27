@@ -92,8 +92,10 @@ pub trait CredentialStore: Send + Sync {
 /// 后端名(写进策略文件, 便于以后换后端时识别旧数据是谁写的)
 pub const BACKEND_FILE: &str = "file";
 pub const BACKEND_DPAPI: &str = "dpapi";
-/// Android Keystore 经 Dart 通道桥接(credential_channel::ChannelStore)
+/// Android Keystore 经 Dart 通道桥接(旧 credential_channel::ChannelStore, 降级路径)
 pub const BACKEND_KEYSTORE: &str = "android-keystore";
+/// Android 主密钥 + Rust 单文件加密后端(credential_android::AndroidFileStore)
+pub const BACKEND_KEYSTORE_FILE: &str = "android-keystore-file";
 pub const BACKEND_SECRET_SERVICE: &str = "secret-service";
 
 // ---------------- 策略文件(同意标记 + 迁移标记) ----------------
@@ -299,7 +301,19 @@ pub fn open_backend(dir: &Path) -> (Option<Arc<dyn CredentialStore>>, Credential
     }
     #[cfg(target_os = "android")]
     {
-        // P1: Dart 启动时已探测 Keystore 并 credential_restore 激活桥.
+        // 问题 1 根治: Dart 启动时把 Keystore 包住的主密钥(与旧每键条目)交给
+        // credential_android::activate, Rust 同步写单文件密文, 不经 Dart 异步 hop.
+        if let Some(store) = super::credential_android::activated_backend() {
+            let policy = CredentialPolicy::load(dir);
+            return (
+                Some(store),
+                CredentialStatus::Secure {
+                    backend: BACKEND_KEYSTORE_FILE,
+                    migrated: policy.migrated,
+                },
+            );
+        }
+        // 降级路径: 主密钥不可用时仍可用旧的 Keystore 通道桥(credential_restore).
         // 未激活(Keystore 不可用/通道缺) → 与其它平台一样走同意门,
         // 绝不新增明文落盘路径.
         if let Some(store) = super::credential_channel::channel_backend() {

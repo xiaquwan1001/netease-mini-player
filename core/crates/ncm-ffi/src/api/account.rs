@@ -151,7 +151,12 @@ pub fn logout() -> Result<bool, FfiError> {
     store.save_accounts(&book).map_err(FfiError::from)?;
     let mut guard = core()?.lock().map_err(FfiError::from)?;
     guard.commit_session(next);
-    Ok(!guard.session.is_logged_in())
+    let logged_out = !guard.session.is_logged_in();
+    drop(guard);
+    if logged_out {
+        ncm_service::identity::bump_auth_epoch();
+    }
+    Ok(logged_out)
 }
 
 // ---------------- 多账号(账号簿) ----------------
@@ -300,6 +305,7 @@ pub async fn login_qr_check(
     if let Some(cookie) = outcome.cookie.as_deref() {
         let next = ncm_service::identity::login_session(&session_snapshot()?, cookie);
         ncm_service::persist_session(core()?, next).map_err(FfiError::from)?;
+        ncm_service::identity::bump_auth_epoch();
     }
     // 凭据到此为止: 只把元数据交给 Dart
     Ok(outcome.check)
@@ -370,6 +376,29 @@ pub fn credential_restore(entries: Vec<CredentialEntryDto>) -> Result<(), FfiErr
     Ok(())
 }
 
+/// Android 启动时、rust.init 之前调用(问题 1 根治): 把 Android Keystore 包住的
+/// 32 字节主密钥(64 位十六进制)与旧 `filesDir/cred/*.bin` 解密出来的条目交给
+/// Rust, 激活单文件 AES-256-GCM 后端并完成一次性合并.
+///
+/// 返回 true = 旧条目已合并落盘, Dart 可让 Kotlin 删除旧 `.bin` 文件.
+/// 失败时 Dart 回退旧的 `credential_restore` 通道桥(见 keystore.dart).
+pub fn credential_android_activate(
+    data_dir: String,
+    master_key: String,
+    legacy_entries: Vec<CredentialEntryDto>,
+) -> Result<bool, FfiError> {
+    let legacy: Vec<(String, String)> = legacy_entries
+        .into_iter()
+        .map(|e| (e.key, e.value))
+        .collect();
+    ncm_service::identity::credential_android::activate(
+        std::path::Path::new(&data_dir),
+        &master_key,
+        legacy,
+    )
+    .map_err(|e| FfiError::internal(e.to_string()))
+}
+
 /// Dart drain: 拉走(并清空)待落 Keystore 的操作. 同 key 只剩最终态.
 /// 拉取失败 = 丢该条凭据(下次启动重登), 不影响本会话内存态.
 pub fn credential_pending_writes() -> Result<Vec<CredentialOpDto>, FfiError> {
@@ -416,6 +445,7 @@ pub async fn login_sms_verify(
         .map_err(FfiError::from)?;
     let next = ncm_service::identity::login_session(&session_snapshot()?, &outcome.cookie);
     ncm_service::persist_session(core()?, next).map_err(FfiError::from)?;
+    ncm_service::identity::bump_auth_epoch();
     Ok(outcome.result)
 }
 
@@ -430,6 +460,20 @@ pub async fn login_sms_verify(
 pub fn logged_in() -> Result<bool, FfiError> {
     let guard = core()?.lock().map_err(FfiError::from)?;
     Ok(guard.session.is_logged_in())
+}
+
+/// 当前会话投影到 music.163.com WebView 的 cookie 串(合并了设备指纹).
+///
+/// 未登录返回 None. 只包含 music.163.com 网页适用的键(eapi 专属的
+/// `os/appver/osver/channel/deviceId` 已剔除). WebView 只是它的投影.
+pub fn session_web_cookie() -> Result<Option<String>, FfiError> {
+    let session = session_snapshot()?;
+    Ok(ncm_service::identity::web_cookie_for_session(&session))
+}
+
+/// 当前登录态代际: 登录/登出/切号/导入 cookie 时单调 +1.
+pub fn auth_epoch() -> Result<u64, FfiError> {
+    Ok(ncm_service::identity::auth_epoch())
 }
 
 /// 已记住的账号列表(只含凭据, 指纹共享)
@@ -477,6 +521,7 @@ pub async fn account_switch(user_id: u64) -> Result<bool, FfiError> {
     store.save(&next).map_err(FfiError::from)?;
     store.save_accounts(&book).map_err(FfiError::from)?;
     core()?.lock().map_err(FfiError::from)?.commit_session(next);
+    ncm_service::identity::bump_auth_epoch();
     // 切完顺手同步一次昵称/头像(失败不影响切换)
     let _ = account_sync_active().await;
     Ok(true)
@@ -513,11 +558,15 @@ pub fn login_with_cookie(cookie: String) -> Result<bool, FfiError> {
     let next = ncm_service::identity::login_session(&session_snapshot()?, incoming);
     // 落盘(钥匙串 put, 无超时)在锁外; 成功后短锁只提交内存态
     ncm_service::persist_session(core()?, next).map_err(FfiError::from)?;
-    Ok(core()?
+    let logged_in = core()?
         .lock()
         .map_err(FfiError::from)?
         .session
-        .is_logged_in())
+        .is_logged_in();
+    if logged_in {
+        ncm_service::identity::bump_auth_epoch();
+    }
+    Ok(logged_in)
 }
 
 // 登录 cookie 判据(原在 api.rs 末尾, 按域归到登录): 这次拿到的 cookie 里真有 MUSIC_U 才算登录。

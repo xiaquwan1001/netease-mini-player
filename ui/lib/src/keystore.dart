@@ -6,8 +6,12 @@ import 'rust/api_all.dart' as rust;
 /// Android Keystore 凭据后端的 Dart 封装(通道层).
 ///
 /// 原生侧见 `ui/android/app/src/main/kotlin/**/KeystoreChannel.kt`:
-/// AES-256-GCM 密钥(alias `minincm-cred-v1`)加密后落到 `filesDir/cred/<key>.bin`.
-/// Rust identity 侧已由 Dart CredentialSync 接线(启动 restore / 登录切号 drain).
+/// - 问题 1 主路径: `masterKey()` 返回 Keystore 包住的 32 字节主密钥(64 位 hex),
+///   Rust 用它同步加解密单文件 `<dataDir>/credentials.android`;
+/// - 旧数据: `list()/get()` 仍可读旧 `filesDir/cred/<key>.bin`, `clearLegacy()`
+///   在 Rust 合并落盘成功后删除它们;
+/// - Rust identity 侧已由 Dart CredentialSync 接线(启动主密钥激活 / 迁移,
+///   主路径不再需要 drainPending 异步 hop).
 ///
 /// 平台差异: 非 Android 上 `available()` 恒为 false, `put()` 返回 false,
 /// 绝不在非 Android 平台偷偷写明文; 上层据此决定回退方案.
@@ -23,6 +27,30 @@ class KeystoreChannel {
     if (!isAndroidPlatform) return false;
     try {
       return await _channel.invokeMethod<bool>('available') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Keystore 包住的 32 字节主密钥(64 位十六进制); 不可用/异常返回 null.
+  Future<String?> masterKey() async {
+    if (!isAndroidPlatform) return null;
+    try {
+      return await _channel.invokeMethod<String>('masterKey');
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// 删除旧每键凭据文件(filesDir/cred/*.bin); 返回是否成功.
+  Future<bool> clearLegacy() async {
+    if (!isAndroidPlatform) return false;
+    try {
+      return await _channel.invokeMethod<bool>('clearLegacy') ?? false;
     } on PlatformException {
       return false;
     } on MissingPluginException {
@@ -87,17 +115,25 @@ class KeystoreChannel {
 
 /// ---------------- lane p1: Rust 桥接(restore / pending drain) ----------------
 
-/// 启动 restore + 关键点 drain 的编排层.
+/// 启动凭据后端编排(问题 1):
 ///
-/// Rust 侧(credential_channel::ChannelStore)是内存权威; 这里的职责:
-/// - 启动时(rust.init 之前)把 Keystore 现存条目灌给 Rust([ensureRestored]);
-/// - 登录/登出/切号后把 Rust 的 pending 落进 Keystore([drainPending]).
-/// 设计见 docs/android-keystore-wiring-design.md.
+/// 主路径(Android Keystore 可用): 取主密钥 + 旧每键条目 → 调
+/// `rust.credentialAndroidActivate(dataDir, masterKey, legacy)` 激活 Rust 单文件
+/// AES-256-GCM 后端并合并迁移; 返回 true(旧条目已合并)时让 Kotlin 删旧 `.bin`.
+/// 之后 Rust 每次 `persist_session`/`save_accounts` 都同步落盘, **不经 Dart**,
+/// 没有 drainPending 丢失窗口.
+///
+/// 降级路径(主密钥拿不到/FFI 不可用): 保留旧 Keystore 通道桥(restore + drain),
+/// 由 [usesLegacyBackend] 标记; 主要是升级失败时的兜底.
 ///
 /// rust 调用点做成可注入, 单测不碰 FFI。
 class CredentialSync {
-  CredentialSync({KeystoreChannel? keystore, this.restore, this.fetchPending})
-    : _keystore = keystore ?? KeystoreChannel();
+  CredentialSync({
+    KeystoreChannel? keystore,
+    this.restore,
+    this.fetchPending,
+    this.activate,
+  }) : _keystore = keystore ?? KeystoreChannel();
 
   final KeystoreChannel _keystore;
 
@@ -105,24 +141,64 @@ class CredentialSync {
   final Future<void> Function(List<CredEntry> entries)? restore;
   final Future<List<CredOp>> Function()? fetchPending;
 
-  /// Android 启动序: available → list → 逐条 get → restore(幂等).
+  /// 测试注入点: 不传则走 rust.credentialAndroidActivate.
+  final Future<bool> Function(
+    String dataDir,
+    String masterKey,
+    List<CredEntry> legacy,
+  )?
+  activate;
+
+  bool _legacyBackend = false;
+
+  /// 当前是否回退到旧 Keystore 通道桥(只有它为 true 时才需要 drainPending).
+  bool get usesLegacyBackend => _legacyBackend;
+
+  /// Android 启动序(主路径): masterKey → 读旧 *.bin → Rust activate/迁移 →
+  /// 成功后清旧文件. 不可用/失败时回退 [ensureRestored](旧通道桥).
+  Future<void> ensureBackendReady(String? dataDir) async {
+    if (!isAndroidPlatform) return;
+    if (dataDir != null && dataDir.isNotEmpty) {
+      try {
+        final key = await _keystore.masterKey();
+        if (key != null && key.isNotEmpty) {
+          final legacy = await _readLegacyEntries();
+          final migrated = await _activateImpl(dataDir, key, legacy);
+          if (migrated) {
+            await _keystore.clearLegacy();
+          }
+          _legacyBackend = false;
+          return;
+        }
+      } catch (_) {
+        // 主路径失败: 走下面的旧桥兜底
+      }
+    }
+    await ensureRestored();
+  }
+
+  /// Android 启动序(旧桥兜底): available → list → 逐条 get → restore(幂等).
   /// 任何一步不可用都安静跳过 —— Rust 侧会走既有同意门, 不阻塞启动.
   Future<void> ensureRestored() async {
+    _legacyBackend = true;
     if (!await _keystore.available()) return;
     try {
-      final keys = await _keystore.list();
-      final entries = <CredEntry>[];
-      for (final key in keys) {
-        final value = await _keystore.get(key);
-        if (value != null) entries.add(CredEntry(key, value));
-      }
-      await _restoreImpl(entries);
+      await _restoreImpl(await _readLegacyEntries());
     } catch (_) {
       // restore 失败 = 当未登录启动, 与"清数据"语义一致
     }
   }
 
-  /// 拉 Rust pending 并落 Keystore; 单条失败丢弃(=该凭据下次重登).
+  Future<List<CredEntry>> _readLegacyEntries() async {
+    final entries = <CredEntry>[];
+    for (final key in await _keystore.list()) {
+      final value = await _keystore.get(key);
+      if (value != null) entries.add(CredEntry(key, value));
+    }
+    return entries;
+  }
+
+  /// 拉 Rust pending 并落 Keystore(仅旧桥兜底路径); 单条失败丢弃(=该凭据下次重登).
   /// 返回成功落盘的条数(测试/排障用).
   Future<int> drainPending() async {
     List<CredOp> ops;
@@ -146,6 +222,22 @@ class CredentialSync {
     if (handler != null) return handler(entries);
     return rust.credentialRestore(
       entries: entries
+          .map((e) => rust.CredentialEntryDto(key: e.key, value: e.value))
+          .toList(),
+    );
+  }
+
+  Future<bool> _activateImpl(
+    String dataDir,
+    String masterKey,
+    List<CredEntry> legacy,
+  ) {
+    final handler = activate;
+    if (handler != null) return handler(dataDir, masterKey, legacy);
+    return rust.credentialAndroidActivate(
+      dataDir: dataDir,
+      masterKey: masterKey,
+      legacyEntries: legacy
           .map((e) => rust.CredentialEntryDto(key: e.key, value: e.value))
           .toList(),
     );
