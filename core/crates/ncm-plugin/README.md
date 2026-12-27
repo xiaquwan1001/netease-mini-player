@@ -13,9 +13,8 @@
 > (键 = **插件 id**, 不是 `Provider::id()`, 原因见该文件头注释)。
 > **门禁**: `ncm-service` 现在依赖本 crate, 所以 `tools/ci-gates.sh` 的 rust-lint / rust-test
 > **按 workspace 全量跑**它(不再 `--exclude`, 独立门 `rust-plugin` 已删除 —— 同一口径只留一份)。
-> 接线条件见 docs/remaining-batches.md §11.C。
-> 设计边界见 [`docs/archive/architecture-restart.md`](../../../docs/archive/architecture-restart.md)
-> 「插件化三层」「插件契约 v1 草案」「M5 插件」; 那里的 `platform/` 目录与 mpv 已作废, 以仓库现状为准。
+> 接线条件(§11.C)与设计边界(「插件化三层」「插件契约 v1 草案」「M5 插件」)的原始记录已迁私有仓;
+> 记录里提到的 `platform/` 目录与 mpv 已作废, 以仓库现状为准。
 
 实现分层:
 
@@ -302,7 +301,7 @@ cargo test -p ncm-plugin --manifest-path core/Cargo.toml --offline
   `null` 直链 -> `notFound`;
 - **Android 设备侧冒烟**: `examples/android_smoke.rs`(独立二进制, 不起 App 不联网)—— 在模拟器/真机上跑一遍
   「装载 + `request` 适配 + 回调式 `lx.request` + `setTimeout` / 死循环 interrupt 超时 / 32MB 内存炸弹」,
-  末行 `SMOKE_PASS`。构建/推送命令见 `docs/audit/2026-11-21-plugin-android-crosscompile.md` §3.5 与 `notes-build.md`。
+  末行 `SMOKE_PASS`。构建/推送命令见私有仓的 Android 交叉编译审计记录 §3.5 与构建笔记(均已迁私有仓)。
 - JS fixture 在 `tests/fixtures/`(music_url / search / storage / budget / escape / md5 / loop / memory_bomb /
   lx_request_event / lx_lyric / lx_lyric_plain / lx_lyric_empty / lx_timer / lx_timer_hang)。
 
@@ -329,7 +328,7 @@ cargo test -p ncm-plugin --manifest-path core/Cargo.toml --offline
 | 5 | ~~**持久化 storage**~~ | ✅ 切片 2 第一步已落: `FileStorage`(0600 / 原子替换 / 坏文件当空); 目录由宿主传入, 接线路由仍待做 |
 | 6 | ~~**`songUrl` 上下文补齐**~~ | ✅ 切片 3 已落: `ncm_provider::SongUrlMeta`(`name/singer/album_name/album_id/interval/song_mid`)+ `SongUrlRequest::with_meta`; `ncm-ffi::song_url` 增加四个可选参数(`name/singer/album_name/interval`), Dart 三个取链点(`playback_coordinator` 预取与播放、`song_action_wiring` 下载)从 `SongDto` 带上真实字段; 内置 provider 不看这些字段 |
 | 7 | **FFI / 注册路由** | ✅ 切片 2 第四步已落 `ncm-service::plugins::PluginRegistry`(按插件 id 索引, 扫描/刷新/启停/失败隔离); ✅ 切片 2 第五步已接进 **Rust 侧 Core**: `plugins::host::PluginHost` 由 `Core::open` 构造, 暴露 `plugin_status/summaries/failures/rejected/ids/provider/enable/disable/rescan/set_enabled/set_root`, 错误一律 `ProviderError{kind,retryable,detail}`(唯一翻译点 `host::to_provider_error`), **缺省不扫描**(`<data_dir>/plugin_host.json` 的 `enabled` 缺省 false, 理由见 `host.rs` 头注释); ✅ 切片 2 第六步已导出到 `ncm-ffi`(`api/plugin.rs`: 8 个函数 + `PluginStatusDto`/`PluginSummaryDto`/`PluginFailureDto`/`PluginRejectedDto`/`PluginRescanDto`, 错误仍只经 `ProviderError -> FfiError` 一条口径, Android 目标返回空视图/`unsupported` 且编译通过); **仍缺**: Flutter 管理页, 以及路由层在产品链路优先用插件 provider(`ScriptProvider::id()` 恒为 `"script"`, 直接塞 `ncm_provider::ProviderRegistry` 会静默丢第二个插件) |
-| 8 | ~~**双端一致性**~~ | ✅ **2026-11-21 已接线**: Android 目标改 `rquickjs` 的 `bindgen` 特性(`ncm-plugin/Cargo.toml` 按 target 分段, 桌面仍吃预生成 bindings) + 新增 `tools/android-bindgen-env.sh`(NDK sysroot/libclang/CC/AR 注入) + `ncm-service` 撤 `cfg(not(android))` + `ncm-ffi` 撤平台分支(两端同一份实现) + CI/gradle 入口全接线。历史评估: 桌面(PC)侧全绿; **Android 已实测可行(2026-11-21, 未接线)**: `rquickjs-sys` 0.12.2/0.14.0 都不带 `*-linux-android` 预生成 bindings(`include!` 直接报缺文件), 但开 `bindgen` 特性 + `BINDGEN_EXTRA_CLANG_ARGS_<target>`(NDK sysroot) 后四个 quickjs `.c` 编过、`ncm-plugin` 副本 17.7s 链出 `aarch64-linux-android`/`x86_64-linux-android`, 真机(ELS-AN00/API31)跑通 eval·promise 泵·interrupt·32MB 内存炸弹。代价 ≈ +300KB/ABI + 构建机装 libclang。触发条件(三条全中)与四方案对比见 [`docs/audit/2026-11-21-plugin-android-crosscompile.md`](../../../docs/audit/2026-11-21-plugin-android-crosscompile.md) |
+| 8 | ~~**双端一致性**~~ | ✅ **2026-11-21 已接线**: Android 目标改 `rquickjs` 的 `bindgen` 特性(`ncm-plugin/Cargo.toml` 按 target 分段, 桌面仍吃预生成 bindings) + 新增 `tools/android-bindgen-env.sh`(NDK sysroot/libclang/CC/AR 注入) + `ncm-service` 撤 `cfg(not(android))` + `ncm-ffi` 撤平台分支(两端同一份实现) + CI/gradle 入口全接线。历史评估: 桌面(PC)侧全绿; **Android 已实测可行(2026-11-21, 未接线)**: `rquickjs-sys` 0.12.2/0.14.0 都不带 `*-linux-android` 预生成 bindings(`include!` 直接报缺文件), 但开 `bindgen` 特性 + `BINDGEN_EXTRA_CLANG_ARGS_<target>`(NDK sysroot) 后四个 quickjs `.c` 编过、`ncm-plugin` 副本 17.7s 链出 `aarch64-linux-android`/`x86_64-linux-android`, 真机(ELS-AN00/API31)跑通 eval·promise 泵·interrupt·32MB 内存炸弹。代价 ≈ +300KB/ABI + 构建机装 libclang。触发条件(三条全中)与四方案对比见私有仓的 Android 交叉编译审计记录(已迁私有仓) |
 | 9 | ~~**日志通道到 UI**~~ | ✅ 切片 3 已落(拉取式, 不做订阅/回放): `Provider::take_logs()` 默认空方法 + `ScriptProvider` 覆盖(取走语义) → `PluginHost::take_logs()` 按插件 id 分组 → FFI `plugin_logs()`(`Vec<PluginLogDto{id, lines}>`, Android 空视图) → 插件页「日志」段 `拉取日志` 按钮(在飞换行内 spinner, 与其它写入口共用 `_busy` 闸门, **不后台轮询**)。用例: service `take_logs_groups_by_plugin_and_drains`(装载期 `lx.log` 也在内 + 二次拉空) + Dart `plugin_page_test` 日志段一例 |
 | 10 | ~~**歌词能力**~~ | ✅ 2026-11-21: `LyricProvider::lyric` 真实现 —— 走与 `songUrl` 同一条 request 事件通路(`action:'lyric'`), 解析 `{lyric,tlyric}` / 纯字符串 / 空 payload(⇒ `unsupported` 回落内置) → `ncm_domain::Lyric`(`lrc` = 原文, `translated` = tlyric); `request` 注册同时声明 `Capability::Lyric`; 清单 `lxEvents` 接受 `lyric`。**逐字歌词(`rlyric/lxlyric`)** 仍不做(`word_lyric` 走 trait 默认 unsupported) |
 | 11 | **运行期进程外隔离** | 二期: 进程/沙箱子进程; 本切片只有线程内 QuickJS 沙箱 |
@@ -341,13 +340,13 @@ cargo test -p ncm-plugin --manifest-path core/Cargo.toml --offline
 
 以下是**我们没在本仓验证过**、因此只能按「已知信息 + 明确标注」处理的地方:
 
-1. **`search` 事件在 LX 上游的调用形状**: `docs/archive/lx-plugin.md` §7 记录 Melodia 沙箱
+1. **`search` 事件在 LX 上游的调用形状**: 私有仓的 LX 插件调研记录 §7 记录 Melodia 沙箱(已迁私有仓)
    「只有 `musicUrl` 动作; 搜索/歌词走宿主自己的实现」——即上游 LX 的 `search` 契约未在本仓核实。
    本 crate 的 `{keywords, limit, offset}` -> `Song[] | {songs,...}` 是**本主机 v1 自定义形状**,
    与社区脚本的 `lx.on('search', (keyword, page, limit) => ...)` 之类写法可能不一致, 接入前要拿真实脚本对表。
 2. **`musicUrl` 的位置参数**沿用 Melodia 源码读出的 `(source, musicInfo, quality)`
    (`resolveMusicUrl`); v1 的 `musicUrl` 事件仍传 `"script"`, 只有 `request` 适配路径会按
-   `inited.sources` 给真实代号(`wy` 优先)。实测依据: `docs/audit/2026-11-21-lx-script-compat.md`。
+   `inited.sources` 给真实代号(`wy` 优先)。实测依据: 私有仓的 LX 脚本兼容审计记录(已迁私有仓)。
 3. **`lx.utils.crypto`**: 上游只有 `md5`(Melodia 实测), 本 crate 也只实现 md5;
    `aesEncrypt / rsaEncrypt / randomBytes / zlib` 的上游语义未验证, 暂不提供;
    `lx.utils.buffer` + 全局 `btoa/atob` 已按社区脚本实测用法补齐(切片 3)。
