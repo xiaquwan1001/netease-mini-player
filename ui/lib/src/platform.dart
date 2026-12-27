@@ -23,7 +23,14 @@ const String kMusic163Referer = 'https://music.163.com/';
 ///
 /// 这不是公开 API: 页面是官方 H5 活动页, 登录态靠 `MUSIC_U` cookie 调
 /// `/api/activity/summary/annual/*` 私有接口; 每年活动页路径会变, 届时改这里。
-const String kAnnualReportUrl = 'https://music.163.com/st/annual-reports2025/';
+///
+/// 直接进 `/report` 路由而不是活动首页: 首页的「点击开启」按钮按 UA 是否含
+/// `NeteaseMusic/` 判断"在官方 App 内", 第三方 WebView(Android WebView /
+/// WebKitGTK / WebView2)会被它当成浏览器, 只跳 `orpheus://` 引导下载官方 App
+/// (实测 1B301/1B103)。`/report` 页本身只依赖 `MUSIC_U` cookie 拉数据,
+/// 已由 `WebCookieProjector` / 桌面原生宿主投影了当前会话。
+const String kAnnualReportUrl =
+    'https://music.163.com/st/annual-reports2025/report?annualResult=true';
 
 /// 平台能力桥: 打开外部链接 / 下载到系统下载目录.
 /// Android 走 `ncm/open` 通道(DownloadManager 免存储权限);
