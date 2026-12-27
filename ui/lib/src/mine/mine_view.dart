@@ -322,103 +322,117 @@ class _MineViewState extends State<MineView> {
           contentPadding: kCardRowPadding,
           horizontalTitleGap: kRowTitleGap,
         ),
-        child: ListView(
+        // 非惰性整页滚动(不用 ListView): 本页是固定少数几个区块(资料卡/我喜欢/
+        // 歌单/专辑/播客/最近听过/排行/资产), 高度各不相同且异步到达。ListView 按
+        // 已构建子项的平均高度估算未构建子项, 快甩时 maxScrollExtent 会先按估算值
+        // (实测 1749)跑到某处再塌到真实值(1101) → 位置被纠偏、区块被回收重挂载,
+        // keepAlive 的首帧通知还没落下就 dispose 了, 于是每次重挂载重新取数、闪回
+        // 加载态(我的页上下抽搐回归)。这里一次性构建整页区块: 滚动区总高第一次
+        // 量准后不再变, 滚动期间区块不卸载, 已加载的专辑/播客/歌单/我喜欢/最近/
+        // 排行不消失不重拉; 横向 CoverRow 仍是懒构建(只建屏幕上可见的封面卡),
+        // 不会额外拉取全部封面, 内存/图片缓存口径不变。
+        child: SingleChildScrollView(
           // 底部 = 呼吸量 + 还没被底部条吃掉的手势区(见 listBottomPadding)
           padding: kPageInsets.copyWith(bottom: listBottomPadding(context)),
-          children: [
-            ProfileHeader(
-              detail: _headerDetail,
-              fallbackNickname: widget.loggedIn ? tr('我的账号') : null,
-              loggedIn: widget.loggedIn,
-              onTap: widget.loggedIn ? widget.onOpenAccounts : widget.onLogin,
-              onTapFollows: widget.loggedIn
-                  ? () => _openFollowList(widget.onOpenFollows)
-                  : null,
-              onTapFolloweds: widget.loggedIn
-                  ? () => _openFollowList(widget.onOpenFolloweds)
-                  : null,
-              // 简介并进昵称下方(用户反馈 6): 行内「编辑简介」, 不再单独一个区块
-              onEditSignature: widget.loggedIn ? _editSignature : null,
-            ),
-            if (widget.loggedIn) ...[
-              const SizedBox(height: kCardGap),
-              // 需求 1/2: 「我的」页与「其他用户主页」统一结构 ——
-              // 简介(空也给文案 + 编辑入口) / 跳到自己对外的主页形态。
-              // 用户反馈 15: 动态并进「我的主页」的「动态」tab, 这里不再单列预览区块;
-              // 入口因此升格成整行主按钮(见 [_SelfPageEntry])。
-              _SelfPageEntry(
-                key: ValueKey('mine-self-page-$_dataGeneration'),
-                enabled: _profile != null,
-                onOpen: () => _openSelfPage(),
+          child: Column(
+            // ListView 的 sliver 会给每个子项紧贴满宽; 这里显式 stretch 保持同一
+            // 布局口径(否则未显式撑宽的区块会按内容宽度居中)。
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ProfileHeader(
+                detail: _headerDetail,
+                fallbackNickname: widget.loggedIn ? tr('我的账号') : null,
+                loggedIn: widget.loggedIn,
+                onTap: widget.loggedIn ? widget.onOpenAccounts : widget.onLogin,
+                onTapFollows: widget.loggedIn
+                    ? () => _openFollowList(widget.onOpenFollows)
+                    : null,
+                onTapFolloweds: widget.loggedIn
+                    ? () => _openFollowList(widget.onOpenFolloweds)
+                    : null,
+                // 简介并进昵称下方(用户反馈 6): 行内「编辑简介」, 不再单独一个区块
+                onEditSignature: widget.loggedIn ? _editSignature : null,
               ),
-            ],
-            if (widget.onOpenMessages != null) ...[
-              const SizedBox(height: kCardGap),
-              MessageEntryCard(
-                // 下拉刷新换 key 重挂载 ⇒ 未读数跟着重取(与同页其它区块同一机制)
-                key: ValueKey('mine-msg-$_dataGeneration'),
-                onOpen: widget.onOpenMessages!,
-                load: widget.loadMessageCounts,
+              if (widget.loggedIn) ...[
+                const SizedBox(height: kCardGap),
+                // 需求 1/2: 「我的」页与「其他用户主页」统一结构 ——
+                // 简介(空也给文案 + 编辑入口) / 跳到自己对外的主页形态。
+                // 用户反馈 15: 动态并进「我的主页」的「动态」tab, 这里不再单列预览区块;
+                // 入口因此升格成整行主按钮(见 [_SelfPageEntry])。
+                _SelfPageEntry(
+                  key: ValueKey('mine-self-page-$_dataGeneration'),
+                  enabled: _profile != null,
+                  onOpen: () => _openSelfPage(),
+                ),
+              ],
+              if (widget.onOpenMessages != null) ...[
+                const SizedBox(height: kCardGap),
+                MessageEntryCard(
+                  // 下拉刷新换 key 重挂载 ⇒ 未读数跟着重取(与同页其它区块同一机制)
+                  key: ValueKey('mine-msg-$_dataGeneration'),
+                  onOpen: widget.onOpenMessages!,
+                  load: widget.loadMessageCounts,
+                ),
+              ],
+              const SizedBox(height: kSectionGap),
+              _LikedSection(
+                key: ValueKey('mine-liked-$_dataGeneration'),
+                load: _liked,
+                likedPlaylistId: widget.likedPlaylistId,
+                onOpenAll: widget.onOpenLiked,
               ),
-            ],
-            const SizedBox(height: kSectionGap),
-            _LikedSection(
-              key: ValueKey('mine-liked-$_dataGeneration'),
-              load: _liked,
-              likedPlaylistId: widget.likedPlaylistId,
-              onOpenAll: widget.onOpenLiked,
-            ),
-            const SizedBox(height: kSectionGap),
-            _PlaylistsSection(
-              key: ValueKey('mine-playlists-$_dataGeneration'),
-              load: _playlists,
-              onOpen: widget.onOpenPlaylist,
-              onOpenAll: () => showMyPlaylistsPage(
-                context,
+              const SizedBox(height: kSectionGap),
+              _PlaylistsSection(
+                key: ValueKey('mine-playlists-$_dataGeneration'),
                 load: _playlists,
                 onOpen: widget.onOpenPlaylist,
+                onOpenAll: () => showMyPlaylistsPage(
+                  context,
+                  load: _playlists,
+                  onOpen: widget.onOpenPlaylist,
+                ),
               ),
-            ),
-            const SizedBox(height: kSectionGap),
-            _AlbumPodcastSections(
-              key: ValueKey('mine-album-podcast-$_dataGeneration'),
-              loadAlbums: _albums,
-              loadPodcasts: _podcasts,
-              onOpenAlbum: widget.onOpenAlbum,
-              onOpenPodcast: widget.onOpenPodcast,
-              onOpenAllAlbums: () => showMyAlbumsPage(
-                context,
-                load: _albums,
-                onOpen: widget.onOpenAlbum,
-              ),
-              onOpenAllPodcasts: () => showMyPodcastsPage(
-                context,
-                load: _podcasts,
-                onOpen: widget.onOpenPodcast,
-              ),
-            ),
-            const SizedBox(height: kSectionGap),
-            _RecentSection(
-              key: ValueKey('mine-recent-$_dataGeneration'),
-              load: _loadRecent,
-              onOpenAll: widget.onOpenRecent,
-            ),
-            const SizedBox(height: kSectionGap),
-            _RankingSection(
-              key: ValueKey('mine-ranking-$_dataGeneration'),
-              load: widget.loadRanking,
-              onOpenAll: () =>
-                  showPlayRanking(context, load: widget.loadRanking),
-            ),
-            if (assetTiles.isNotEmpty) ...[
               const SizedBox(height: kSectionGap),
-              // 审计 P7: 四张账号资产卡原先与内容区块平级堆叠, 首屏被资产吃掉。
-              // 现在压成 2×2 图标格并降到页面末尾 —— 入口/文案/回调都不变,
-              // 只是不再与「我喜欢/收藏」抢首屏。
-              SectionTitle(tr('我的资产'), icon: Icons.inventory_2_outlined),
-              _AssetGrid(tiles: assetTiles),
+              _AlbumPodcastSections(
+                key: ValueKey('mine-album-podcast-$_dataGeneration'),
+                loadAlbums: _albums,
+                loadPodcasts: _podcasts,
+                onOpenAlbum: widget.onOpenAlbum,
+                onOpenPodcast: widget.onOpenPodcast,
+                onOpenAllAlbums: () => showMyAlbumsPage(
+                  context,
+                  load: _albums,
+                  onOpen: widget.onOpenAlbum,
+                ),
+                onOpenAllPodcasts: () => showMyPodcastsPage(
+                  context,
+                  load: _podcasts,
+                  onOpen: widget.onOpenPodcast,
+                ),
+              ),
+              const SizedBox(height: kSectionGap),
+              _RecentSection(
+                key: ValueKey('mine-recent-$_dataGeneration'),
+                load: _loadRecent,
+                onOpenAll: widget.onOpenRecent,
+              ),
+              const SizedBox(height: kSectionGap),
+              _RankingSection(
+                key: ValueKey('mine-ranking-$_dataGeneration'),
+                load: widget.loadRanking,
+                onOpenAll: () =>
+                    showPlayRanking(context, load: widget.loadRanking),
+              ),
+              if (assetTiles.isNotEmpty) ...[
+                const SizedBox(height: kSectionGap),
+                // 审计 P7: 四张账号资产卡原先与内容区块平级堆叠, 首屏被资产吃掉。
+                // 现在压成 2×2 图标格并降到页面末尾 —— 入口/文案/回调都不变,
+                // 只是不再与「我喜欢/收藏」抢首屏。
+                SectionTitle(tr('我的资产'), icon: Icons.inventory_2_outlined),
+                _AssetGrid(tiles: assetTiles),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
