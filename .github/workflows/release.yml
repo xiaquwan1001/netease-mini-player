@@ -8,55 +8,56 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   # 发布门: tag 之前必须先在**同一 commit**上跑过测试, 否则打 tag 就能把红的代码发出去。
   # (CI 的 ci.yml 只在 main push / PR 上跑, tag 上的 release 与它是两条独立流水线。)
-  verify:
-    name: Tests gate before release
+  #
+  # 2026-12-27: verify 原来是一个把 rust/flutter/android 所有门串行塞进去的大 job
+  # (耗时 ≈ 各门之和, 且 build 要等它整个跑完)。按 ci.yml 的三条腿拆成并行 job,
+  # 耗时变成 max(三条腿), 门禁口径一字未改(仍全部走 tools/ci-gates.sh)。
+  verify-rust:
+    name: Tests gate — Rust
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-      # Android JVM 单测(:app:testDebugUnitTest)要 JDK21 + Android SDK 的 platform/build-tools。
-      # 命令仍由 tools/ci-gates.sh 实现, 这里只准备工具链。
-      # NDK 28.2 + libclang 是 2026-11-21 起必须的: android-unit/android-lint 会触发 cargokit
-      # 编 Android 目标, 而插件宿主的 rquickjs 走构建期 bindgen(见 ncm-plugin/Cargo.toml target 段)。
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Android SDK components (platform 36 + build-tools + NDK 28.2)
-        run: |
-          SDKMANAGER=$(command -v sdkmanager || ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | tail -1)
-          echo "sdkmanager=$SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.0.0" > /dev/null
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
-
-      # bindgen 要 libclang(build-time 依赖, 不进产物)。
-      - name: Install libclang (bindgen for rquickjs on Android)
-        run: |
-          bash tools/apt-install.sh clang libclang-dev
-      # 版本号解析唯一实现: tools/ci-gates.sh(workflow 里不再 sed pubspec)
-      - name: Tag / pubspec 版本一致性
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: bash tools/ci-gates.sh check-version "$GITHUB_REF_NAME"
       - name: System deps (alsa for cpal)
         # 走带重试的包装: runner 偶发 DNS 解析失败会让 apt 直接红(2026-11-11 实测)
         run: bash tools/apt-install.sh libasound2-dev libdbus-1-dev pkg-config
-      # golden(视觉回归)靠 FontLoader 读系统 CJK 字体, 缺了整组 skip(= 没测)。
-      # 发版门不许比 CI 弱 ⇒ 与 ci.yml 一样先装字体(审计 P-13)。
-      - name: System deps (fonts-noto-cjk, golden 视觉基准需要)
-        run: bash tools/apt-install.sh fonts-noto-cjk
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
+          key: release-verify-rust
+      # 以下门与 ci.yml 的 rust job 一一对应(同一脚本):
+      - name: cargo fmt --check + clippy (-D warnings)
+        run: bash tools/ci-gates.sh rust-lint
+      - name: cargo test (workspace, vendor 联网 smoke 排除)
+        run: bash tools/ci-gates.sh rust-test
+
+  verify-flutter:
+    name: Tests gate — Flutter
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      # 版本号解析唯一实现: tools/ci-gates.sh(workflow 里不再 sed pubspec)
+      - name: Tag / pubspec 版本一致性
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: bash tools/ci-gates.sh check-version "$GITHUB_REF_NAME"
+      # golden(视觉回归)靠 FontLoader 读系统 CJK 字体, 缺了整组 skip(= 没测)。
+      # 发版门不许比 CI 弱 ⇒ 与 ci.yml 一样先装字体(审计 P-13)。
+      - name: System deps (fonts-noto-cjk, golden 视觉基准需要)
+        run: bash tools/apt-install.sh fonts-noto-cjk
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -65,23 +66,7 @@ jobs:
       - name: pub get
         working-directory: ui
         run: flutter pub get
-      # Gradle 依赖缓存: verify job 以前没有任何 Gradle 缓存, 每次都要现下 AGP/Kotlin 插件,
-      # 任何一次 Google Maven 抖动就整个 Release 失败(2026-11-26 v0.41.6/v0.41.7 实锤,
-      # 同一时刻有缓存的 CI android job 反而绿)。这里只缓存, 不改门禁口径。
-      - uses: actions/cache@v5
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-verify-${{ runner.os }}-${{ hashFiles('ui/android/**/*.gradle*', 'ui/android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: gradle-verify-${{ runner.os }}-
-      # 以下门与 ci.yml 的 rust / flutter 两个 job 一一对应(同一脚本):
-      # 发版门以前少了 fmt/clippy/token 门, 且测试用 --exclude-tags 'network || golden'
-      # 把 golden 也排掉了 —— 等于发出去的包比 main 上测过的少一层(审计 P-13/P-14)。
-      - name: cargo fmt --check + clippy (-D warnings)
-        run: bash tools/ci-gates.sh rust-lint
-      - name: cargo test (workspace, vendor 联网 smoke 排除)
-        run: bash tools/ci-gates.sh rust-test
+      # 以下门与 ci.yml 的 flutter job 一一对应(同一脚本):
       - name: dart format --check
         run: bash tools/ci-gates.sh dart-format
       - name: analyze (dart analyze)
@@ -120,6 +105,49 @@ jobs:
       # 唯一测试入口: 只排 network, **含 golden**(与 ci.yml / tools/ci.sh 同口径)
       - name: widget/unit tests + golden (offline)
         run: bash tools/ci-gates.sh flutter-test
+
+  verify-android:
+    name: Tests gate — Android JVM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      # Android JVM 单测(:app:testDebugUnitTest)要 JDK21 + Android SDK 的 platform/build-tools。
+      # 命令仍由 tools/ci-gates.sh 实现, 这里只准备工具链。
+      # NDK 28.2 + libclang 是 2026-11-21 起必须的: android-unit/android-lint 会触发 cargokit
+      # 编 Android 目标, 而插件宿主的 rquickjs 走构建期 bindgen(见 ncm-plugin/Cargo.toml target 段)。
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Android SDK components (platform 36 + build-tools + NDK 28.2)
+        run: |
+          SDKMANAGER=$(command -v sdkmanager || ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | tail -1)
+          echo "sdkmanager=$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      # bindgen 要 libclang(build-time 依赖, 不进产物)。
+      - name: Install libclang (bindgen for rquickjs on Android)
+        run: |
+          bash tools/apt-install.sh clang libclang-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.5.0 已满足)
+          cache: true
+      - name: pub get
+        working-directory: ui
+        run: flutter pub get
+      # Gradle 依赖缓存: 避免每次发版现下 AGP/Kotlin 插件(2026-11-26 v0.41.6/v0.41.7 实锤,
+      # 同一时刻有缓存的 CI android job 反而绿)。这里只缓存, 不改门禁口径。
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-release-verify-${{ runner.os }}-${{ hashFiles('ui/android/**/*.gradle*', 'ui/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-release-verify-${{ runner.os }}-
       # 发版门加上 Android JVM 单测(三端共享 EQ fixture 的 Kotlin 解析): 以前发出去的
       # APK 从没跑过它(审计 P-14)。
       - name: Android JVM 单测 (:app:testDebugUnitTest)
@@ -129,12 +157,12 @@ jobs:
       - name: Android lintDebug (阻塞门)
         run: bash tools/ci-gates.sh android-lint
 
-  # ---- Android(arm64) + Linux(x64) ----
-  build:
-    name: Build Android + Linux assets
+  # ---- Android(arm64) ----
+  build-android:
+    name: Build Android APK (arm64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    needs: [verify]
+    timeout-minutes: 45
+    needs: [verify-rust, verify-flutter, verify-android]
     steps:
       - uses: actions/checkout@v5
 
@@ -154,12 +182,9 @@ jobs:
           "$SDKMANAGER" "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.0.0" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
-      - name: System deps (Linux build + alsa for cpal)
-        # 一行写完: YAML 普通标量会把行尾 \\ 折叠成 " \\ ", bash 解析出带前导空格的
-        # " libasound2-dev" 参数 ⇒ apt 报 'Unable to locate package  libasound2-dev'
-        # (2026-11-12 定位: 双空格就是这个 bug 的指纹)。
-        # libclang-dev: Android 目标构建期 bindgen 的必需依赖(clang 包本身不带 libclang.so)。
-        run: bash tools/apt-install.sh clang libclang-dev cmake ninja-build pkg-config libgtk-3-dev libasound2-dev libdbus-1-dev liblzma-dev libstdc++-12-dev
+      # libclang-dev: Android 目标构建期 bindgen 的必需依赖(clang 包本身不带 libclang.so)。
+      - name: System deps (libclang for Android bindgen)
+        run: bash tools/apt-install.sh clang libclang-dev
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -168,6 +193,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
+          key: android-release
 
       - uses: subosito/flutter-action@v2
         with:
@@ -204,6 +230,18 @@ jobs:
       # Maven Central 429 缓解(只加 GCS 镜像 + 重试次数; 不改 settings.gradle.kts 的仓库顺序)
       - name: Gradle Maven Central mirror (rate-limit mitigation)
         run: bash tools/ci-gradle-mirror.sh install
+
+      # Gradle 依赖缓存(2026-12-27): 原来只有 verify 有, 真正编 release APK 的这个 job
+      # 每次发版都从零下 AGP/Kotlin 插件。与 verify-android 共用 restore 前缀。
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-release-build-${{ runner.os }}-${{ hashFiles('ui/android/**/*.gradle*', 'ui/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-release-build-${{ runner.os }}-
+            gradle-release-verify-${{ runner.os }}-
 
       - name: Build Android APK (arm64, release)
         working-directory: ui
@@ -260,6 +298,53 @@ jobs:
             echo "正式签名 OK"
           fi
 
+      - name: Package APK
+        run: |
+          VERSION=$(bash tools/ci-gates.sh version)
+          mkdir -p dist
+          cp ui/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/MiniNCM-${VERSION}-android-arm64.apk"
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: assets-android
+          path: dist/*
+
+  # ---- Linux(x64) ----
+  # 2026-12-27: 原来 Android 与 Linux x64 串在同一个 build job 里, 两者互不依赖却要
+  # 排 20+ 分钟; 拆成独立并行 job。
+  build-linux-x64:
+    name: Build Linux x64 assets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    needs: [verify-rust, verify-flutter, verify-android]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: System deps (Linux build + alsa for cpal)
+        # 一行写完: YAML 普通标量会把行尾 \\ 折叠成 " \\ ", bash 解析出带前导空格的
+        # " libasound2-dev" 参数 ⇒ apt 报 'Unable to locate package  libasound2-dev'
+        # (2026-11-12 定位: 双空格就是这个 bug 的指纹)。
+        run: bash tools/apt-install.sh clang libclang-dev cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libasound2-dev libdbus-1-dev liblzma-dev libstdc++-12-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: linux-x64-release
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1   # 固定版本: 与本地/其它 workflow 保持一致, 避免 runner 的 stable 继续漂(3.50.1 要求 Gradle>=9.3.1, 本项目 Gradle 9.5.0 已满足)
+          cache: true
+
+      - name: pub get
+        working-directory: ui
+        run: flutter pub get
+
       - name: Build Linux bundle (release)
         working-directory: ui
         run: flutter build linux --release
@@ -277,26 +362,29 @@ jobs:
             exit 1
           fi
           echo "GLib 符号基线 OK: runner 只用 <= 2.72 的 GLib 符号"
-
-      # 版本号解析唯一实现(tools/ci-gates.sh); tar.gz 打包唯一实现(build-tarball.sh,
-      # 以前 release.yml/.gitlab-ci.yml 各内联一份 tar, 文档还引用了不存在的脚本, 见审计 P-16)
-      - name: Package
+      # 内嵌 WebView 宿主是**可选构建依赖**(pkg-config webkit2gtk-4.1): 构建机没装
+      # libwebkit2gtk-4.1-dev 时 CMake 会编成 stub, 产物运行期恒报缺 WebView 组件
+      # (2026-12-27 v0.54.2 实锤: 用户明明装了 libwebkit2gtk-4.1-0)。这里硬校验。
+      - name: Verify WebKitGTK webview compiled in
         run: |
-          VERSION=$(bash tools/ci-gates.sh version)
+          BUNDLE=ui/build/linux/x64/release/bundle
+          grep -aq 'libwebkit2gtk-4.1.so.0' "$BUNDLE/minincm" || {
+            echo "::error::minincm 未编入 WebKitGTK WebView(缺 libwebkit2gtk-4.1-dev?)"; exit 1; }
+          echo "WebKitGTK dlopen 已编入 OK"
+
+      # tar.gz 打包唯一实现(build-tarball.sh, 以前 release.yml/.gitlab-ci.yml 各内联一份
+      # tar, 文档还引用了不存在的脚本, 见审计 P-16)
+      - name: Package Linux x64 (tar.gz + deb + AppImage)
+        run: |
           mkdir -p dist
-          cp ui/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/MiniNCM-${VERSION}-android-arm64.apk"
           bash packaging/linux/build-tarball.sh dist
-
-      # 桌面分发: deb(apt 安装) + AppImage(免安装单文件)。同一套脚本本地也能跑, 见 packaging/linux/。
-      - name: Package Linux (deb + AppImage)
-        run: |
           bash packaging/linux/build-deb.sh "$PWD/dist"
           bash packaging/linux/build-appimage.sh "$PWD/dist"
           ls -lh dist
 
       - uses: actions/upload-artifact@v6
         with:
-          name: assets-android-linux
+          name: assets-linux-x64
           path: dist/*
 
   # ---- Linux(arm64) ----
@@ -307,7 +395,7 @@ jobs:
     name: Build Linux arm64 assets
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
-    needs: [verify]
+    needs: [verify-rust, verify-flutter, verify-android]
     steps:
       - uses: actions/checkout@v5
 
@@ -316,7 +404,7 @@ jobs:
         # " libasound2-dev" 参数 ⇒ apt 报 'Unable to locate package  libasound2-dev'
         # (2026-11-12 定位: 双空格就是这个 bug 的指纹)。
         # libclang-dev: Android 目标构建期 bindgen 的必需依赖(clang 包本身不带 libclang.so)。
-        run: bash tools/apt-install.sh clang libclang-dev cmake ninja-build pkg-config libgtk-3-dev libasound2-dev libdbus-1-dev liblzma-dev libstdc++-12-dev
+        run: bash tools/apt-install.sh clang libclang-dev cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libasound2-dev libdbus-1-dev liblzma-dev libstdc++-12-dev
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -331,15 +419,25 @@ jobs:
       #    architecture: arm64"
       # (显式 flutter-version 也一样, 见 v0.4.0/v0.5.0 两次 Release 实测),
       # 改为从官方 git 源直装并预拉 linux 引擎产物。
+      # 加缓存(2026-12-27): 否则每次 release 都重新 clone + precache ~几分钟。
+      - name: Cache Flutter (arm64)
+        id: flutter-cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/flutter
+          key: flutter-3.50.1-linux-arm64-${{ runner.os }}
       - name: Install Flutter 3.50.1 (arm64)
+        if: steps.flutter-cache.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 -b 3.50.1 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
-          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Add Flutter to PATH
+        run: echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - name: Flutter precache (linux)
+        if: steps.flutter-cache.outputs.cache-hit != 'true'
         run: |
-          flutter --version
-          flutter config --no-analytics >/dev/null
-          flutter precache --linux
+          "$RUNNER_TEMP/flutter/bin/flutter" --version
+          "$RUNNER_TEMP/flutter/bin/flutter" config --no-analytics >/dev/null
+          "$RUNNER_TEMP/flutter/bin/flutter" precache --linux
 
       - name: pub get
         working-directory: ui
@@ -360,6 +458,9 @@ jobs:
             exit 1
           fi
           echo "arm64 产物与 GLib 基线 OK"
+          grep -aq 'libwebkit2gtk-4.1.so.0' "$BUNDLE/minincm" || {
+            echo "::error::minincm 未编入 WebKitGTK WebView(缺 libwebkit2gtk-4.1-dev?)"; exit 1; }
+          echo "WebKitGTK dlopen 已编入 OK"
 
       # 脚本按主机架构推断 bundle 路径(这里就是 arm64), 不用手写 tar 参数
       - name: Package (tar.gz + deb)
@@ -380,7 +481,7 @@ jobs:
     name: Build Windows x64 asset
     runs-on: windows-latest
     timeout-minutes: 60
-    needs: [verify]
+    needs: [verify-rust, verify-flutter, verify-android]
     steps:
       - uses: actions/checkout@v5
 
@@ -391,6 +492,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
+          key: windows-release
 
       # 不用 subosito/flutter-action: GitHub 2026-12-12 起把 windows-latest 换成
       # `windows-2025-vs2026` 镜像, 里面**没有 unzip** ⇒ flutter-action 的 setup.sh
@@ -428,7 +530,7 @@ jobs:
         run: flutter build windows --release
 
       # 版本号解析走同一实现(git-bash 在 windows-latest 上自带); 不再在 pwsh 里二次
-      # 手抄 pubspec 正则 —— tag 与 pubspec 的一致性已由 verify job 的 check-version 保证
+      # 手抄 pubspec 正则 —— tag 与 pubspec 的一致性已由 verify 的 check-version 保证
       - name: Resolve version
         shell: bash
         run: echo "APP_VER=$(bash tools/ci-gates.sh version)" >> "$GITHUB_ENV"
@@ -483,7 +585,7 @@ jobs:
     name: Publish release
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    needs: [build, build-windows, build-linux-arm64]
+    needs: [build-android, build-linux-x64, build-windows, build-linux-arm64]
     if: startsWith(github.ref, 'refs/tags/')
     steps:
       - uses: actions/download-artifact@v7
