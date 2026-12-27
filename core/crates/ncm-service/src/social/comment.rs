@@ -1,6 +1,7 @@
 //! 评论域: 评论列表/热门/楼层/回复/点赞/分享.
 
 use super::*;
+use ncm_api_rs::Query;
 
 impl NeteaseProvider {
     /// 评论点赞: vendor 用 (type,id) 拼 threadId, 这里反解 threadId
@@ -229,16 +230,17 @@ impl NeteaseProvider {
                 ProviderError::unsupported(format!("comments_new: 无法识别的 threadId {thread_id}"))
             })?;
             let (client, domain, ua, cookie) = self.snapshot();
-            let page_no = page.max(1);
-            let mut q = make_query(&cookie, &domain, &ua)
-                .param("type", resource_type)
-                .param("id", &id.to_string())
-                .param("limit", &limit.to_string())
-                .param("page", &page_no.to_string())
-                .param("sortType", &(sort + 1).to_string());
-            if cursor > 0 {
-                q = q.param("cursor", &cursor.to_string());
-            }
+            let q = build_comments_new_query(
+                &cookie,
+                &domain,
+                &ua,
+                resource_type,
+                id,
+                limit,
+                page,
+                cursor,
+                sort,
+            );
             let resp = client.comment_new(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
             let mut page = parse_comments_new(&resp.body)?;
@@ -529,4 +531,63 @@ pub(crate) fn parse_comment_stats(body: &Value, thread_id: &str) -> ProviderResu
             .and_then(Value::as_bool)
             .unwrap_or(false),
     })
+}
+
+/// 构造新版评论端点(eapi)的查询参数 —— 抽成纯函数, 让「档位→sortType」与
+/// 「cursor 不截断 / 第一页不带」这两条口径可单测(2026-12-12 回归: 老端点的
+/// sortType 被服务端忽略, UI 的「全部/热门/时间」切换曾因此完全不生效)。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_comments_new_query(
+    cookie: &str,
+    domain: &Option<String>,
+    ua: &Option<String>,
+    resource_type: &str,
+    id: u64,
+    limit: u32,
+    page: u32,
+    cursor: u64,
+    sort: u32,
+) -> Query {
+    let page_no = page.max(1);
+    let mut q = make_query(cookie, domain, ua)
+        .param("type", resource_type)
+        .param("id", &id.to_string())
+        .param("limit", &limit.to_string())
+        .param("page", &page_no.to_string())
+        .param("sortType", &(sort + 1).to_string());
+    if cursor > 0 {
+        q = q.param("cursor", &cursor.to_string());
+    }
+    q
+}
+
+#[cfg(test)]
+mod query_tests {
+    use super::*;
+
+    #[test]
+    fn comments_new_query_maps_sort_heat_and_time_to_sort_type() {
+        // UI 档位 1=热度 → sortType=2; 2=时间 → sortType=3(见函数文档)
+        let heat = build_comments_new_query("", &None, &None, "1", 186016, 20, 1, 0, 1);
+        assert_eq!(heat.get("sortType"), Some("2"));
+        let latest = build_comments_new_query("", &None, &None, "1", 186016, 20, 1, 0, 2);
+        assert_eq!(latest.get("sortType"), Some("3"));
+        assert_eq!(latest.get("type"), Some("1"));
+        assert_eq!(latest.get("id"), Some("186016"));
+        assert_eq!(latest.get("limit"), Some("20"));
+        assert_eq!(latest.get("page"), Some("1"));
+    }
+
+    #[test]
+    fn comments_new_query_clamps_page_and_keeps_13_digit_cursor() {
+        let first = build_comments_new_query("", &None, &None, "1", 1, 20, 0, 0, 2);
+        assert_eq!(first.get("page"), Some("1"), "page 从 1 起, 0 兜底成 1");
+        assert_eq!(first.get("cursor"), None, "第一页不带 cursor");
+
+        // 13 位毫秒时间戳必须原样透传(不许 u32 截断)
+        let cursor = 1_618_057_027_143u64;
+        let second = build_comments_new_query("", &None, &None, "1", 1, 20, 3, cursor, 2);
+        assert_eq!(second.get("page"), Some("3"));
+        assert_eq!(second.get("cursor"), Some("1618057027143"));
+    }
 }
