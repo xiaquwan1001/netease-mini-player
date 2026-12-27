@@ -503,8 +503,8 @@ void main() {
     expect(find.text('我的主页'), findsOneWidget);
   });
 
-  // ── 审计 P7: 四张资产卡收进「我的资产」2×2 格子 ──────────────────
-  testWidgets('我的资产: 4 个资产入口仍在且可点, 消息未读数仍在', (tester) async {
+  // ── 审计 P7: 资产卡收进「我的资产」2×2 格子(含年度听歌报告入口) ──────
+  testWidgets('我的资产: 资产入口仍在且可点(含年度听歌报告), 消息未读数仍在', (tester) async {
     setTallView(tester);
     var vip = 0;
     var medals = 0;
@@ -542,7 +542,7 @@ void main() {
       scrollable: scrollable,
     );
     expect(find.text('我的资产'), findsOneWidget);
-    for (final label in const ['黑胶会员', '音乐云盘', '数字专辑(只读)', '等级与勋章']) {
+    for (final label in const ['黑胶会员', '年度听歌报告', '音乐云盘', '数字专辑(只读)', '等级与勋章']) {
       expect(find.text(label), findsOneWidget, reason: label);
       final ink = find
           .ancestor(of: find.text(label), matching: find.byType(InkWell))

@@ -68,6 +68,14 @@
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
             android:theme="@style/LoginTheme" />
 
+        <!-- 只读网页容器(年度听歌报告等官方 H5 活动页); 旋转/分屏不重建, 保留页面状态 -->
+        <activity
+            android:name=".WebPageActivity"
+            android:exported="false"
+            android:label="年度听歌报告"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+            android:theme="@style/LoginTheme" />
+
         <service
             android:name=".PlaybackService"
             android:exported="true"

@@ -13,6 +13,7 @@ import '../layout.dart';
 import '../messages_page.dart';
 import 'my_collections_page.dart';
 import '../net_retry.dart';
+import '../platform.dart' show PlatformBridge, kAnnualReportUrl;
 import '../playback_bridge.dart';
 import '../profile_header.dart';
 import '../ranking_view.dart';
@@ -266,6 +267,19 @@ class _MineViewState extends State<MineView> {
           subtitle: tr('每日签到 / 任务 / 成长值'),
           onTap: widget.onOpenVip!,
         ),
+      // 年度听歌报告是官方 H5 活动页(非公开 API): Android 用内嵌 WebView
+      // 共享登录 cookie, 桌面端退回系统浏览器打开。
+      _AssetTile(
+        icon: Icons.insights_outlined,
+        title: tr('年度听歌报告'),
+        subtitle: tr('年度总结 · 官方活动页'),
+        onTap: () => unawaited(
+          PlatformBridge.openWebPage(
+            url: kAnnualReportUrl,
+            title: tr('年度听歌报告'),
+          ),
+        ),
+      ),
       if (widget.loggedIn)
         _AssetTile(
           icon: Icons.cloud_outlined,

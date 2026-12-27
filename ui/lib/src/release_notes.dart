@@ -13,6 +13,9 @@ import 'i18n/i18n.dart';
 ///
 /// 发版时在这里加一条即可; 没有条目的版本不显示公告(不是每个 patch 都值得说)。
 Map<String, List<String>> get kReleaseHighlights => <String, List<String>>{
+  'v0.53.0': <String>[
+    tr('「我的资产」新增「年度听歌报告」入口: Android 在应用内打开官方年度报告页并共享登录态, 桌面端用系统浏览器打开'),
+  ],
   'v0.52.0': <String>[
     tr('修复: 分享图片后的「已保存到 …」提示不再被分享面板遮挡'),
     tr('分享面板的「分享」按钮在桌面端（Linux/Windows）改为把图片复制到系统剪贴板'),

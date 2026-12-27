@@ -229,6 +229,25 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
+                // 只读网页容器: 共享 WebView CookieManager 里的 MUSIC_U,
+                // 用于官方年度听歌报告等 H5 活动页(不是公开 API)。
+                "openWebPage" -> {
+                    val url = args?.get("url") as? String
+                    val title = args?.get("title") as? String ?: "年度听歌报告"
+                    if (url.isNullOrBlank()) {
+                        result.error("bad_args", "url missing", null)
+                    } else {
+                        try {
+                            val intent = Intent(this, WebPageActivity::class.java)
+                                .putExtra(WebPageActivity.EXTRA_URL, url)
+                                .putExtra(WebPageActivity.EXTRA_TITLE, title)
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("open_error", e.message, null)
+                        }
+                    }
+                }
                 "download" -> {
                     val url = args?.get("url") as? String
                     val filename = (args?.get("filename") as? String) ?: "download.mp3"

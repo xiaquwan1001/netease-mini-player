@@ -17,6 +17,12 @@ import 'i18n/i18n.dart';
 /// - Rust: `core/crates/ncm-service/src/cache.rs` 的 `DOWNLOAD_REFERER`。
 const String kMusic163Referer = 'https://music.163.com/';
 
+/// 官方年度听歌报告活动页(2025 版)。
+///
+/// 这不是公开 API: 页面是官方 H5 活动页, 登录态靠 `MUSIC_U` cookie 调
+/// `/api/activity/summary/annual/*` 私有接口; 每年活动页路径会变, 届时改这里。
+const String kAnnualReportUrl = 'https://music.163.com/st/annual-reports2025/';
+
 /// 平台能力桥: 打开外部链接 / 下载到系统下载目录.
 /// Android 走 `ncm/open` 通道(DownloadManager 免存储权限);
 /// Linux 用系统 xdg-open / curl 落到 ~/Downloads;
@@ -51,6 +57,27 @@ class PlatformBridge {
       return;
     }
     await Process.run('xdg-open', [url]);
+  }
+
+  /// 在应用内只读 WebView 打开网页(Android); 桌面端没有内嵌 WebView 宿主,
+  /// 退回系统浏览器打开同一 URL.
+  ///
+  /// 目前用于官方年度听歌报告 H5: Android 与登录页共享 CookieManager 里的
+  /// `MUSIC_U`, 页面能直接识别当前账号; 桌面端浏览器没有 App 的登录 cookie,
+  /// 可能需要在网页里重新登录。
+  static Future<void> openWebPage({
+    required String url,
+    required String title,
+  }) async {
+    if (url.isEmpty) return;
+    if (isAndroidPlatform) {
+      await _channel.invokeMethod<void>('openWebPage', {
+        'url': url,
+        'title': title,
+      });
+      return;
+    }
+    await openUrl(url);
   }
 
   /// 下载文件. 返回保存位置(Android 返回下载任务 id 的说明文案在调用方拼).
