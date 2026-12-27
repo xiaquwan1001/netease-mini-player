@@ -230,12 +230,105 @@ void main() {
     expect(find.text('最常听'), findsNothing);
   });
 
+  // 我的页抽搐回归: 旧实现用 ListView 懒构建区块, 滚动区总高按已构建子项估算 ——
+  // 快甩时估算值先虚高再塌到真实值(实测 1749 -> 1101), 位置被纠偏、区块被回收重挂载,
+  // keepAlive 首帧通知未落下就 dispose, 于是每次重新取数并闪回加载态(专辑/播客/最近
+  // 听过等元素消失又出现)。改成整页一次性构建后, 总高稳定且各区块只取数一次。
+  testWidgets('快速甩动到底再回顶: 区块不重挂载/不重拉, 内容总高不抖', (tester) async {
+    tester.view.devicePixelRatio = 4.8;
+    tester.view.physicalSize = const Size(1440, 3168);
+    addTearDown(tester.view.reset);
+    final loads = <String, int>{};
+    void bump(String key) => loads[key] = (loads[key] ?? 0) + 1;
+    final albums = [
+      for (var i = 0; i < 12; i++)
+        rust.AlbumItem(
+          id: BigInt.from(100 + i),
+          name: '专辑$i',
+          coverUrl: null,
+          artist: '艺人',
+          trackCount: BigInt.from(3),
+        ),
+    ];
+    final podcasts = [
+      for (var i = 0; i < 12; i++) fakeRadio(id: 200 + i, name: '播客$i'),
+    ];
+    await tester.pumpWidget(
+      host(
+        MineView(
+          loggedIn: true,
+          onLogin: () {},
+          onOpenAccounts: () {},
+          onOpenPlaylist: (_) {},
+          onOpenPodcast: (_) {},
+          onOpenAlbum: (_) {},
+          onOpenRecent: () {},
+          onOpenFollows: () async {},
+          onOpenFolloweds: () async {},
+          onOpenLiked: () {},
+          loadProfile: () async => profileDetail(),
+          loadLiked: () async {
+            bump('liked');
+            return [fakeSong(id: 1, name: '喜欢的歌')];
+          },
+          loadPlaylists: () async {
+            bump('playlists');
+            return [fakePlaylist(id: 2, name: '收藏歌单', trackCount: 5)];
+          },
+          loadAlbums: () async {
+            bump('albums');
+            return albums;
+          },
+          loadPodcasts: () async {
+            bump('podcasts');
+            return podcasts;
+          },
+          loadRecent: () async {
+            bump('recent');
+            return [fakeSong(id: 6, name: '最近听的歌')];
+          },
+          loadRanking: (_) async {
+            bump('ranking');
+            return const [];
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    final contentMax = position.maxScrollExtent;
+
+    // 单次大幅位移 = 快甩(会触发旧 ListView 的估算塌缩/位置纠偏)
+    await tester.dragFrom(const Offset(150, 330), const Offset(0, -2000));
+    await tester.pumpAndSettle();
+    expect(position.pixels, position.maxScrollExtent, reason: '应停在真实底部');
+    expect(position.maxScrollExtent, contentMax, reason: '滚动区总高不能随估算/回收变化');
+
+    await tester.dragFrom(const Offset(150, 330), const Offset(0, 3000));
+    await tester.pumpAndSettle();
+    expect(position.pixels, 0);
+    expect(position.maxScrollExtent, contentMax);
+    expect(loads, {
+      'liked': 1,
+      'playlists': 1,
+      'albums': 1,
+      'podcasts': 1,
+      'recent': 1,
+      'ranking': 1,
+    }, reason: '各区块只取数一次: 滚动不重挂载、不闪回加载态');
+    expect(find.text('专辑0'), findsWidgets);
+    expect(find.text('播客0'), findsWidgets);
+  });
+
   testWidgets('收藏专辑默认在收藏播客前; 播客最近交互后换到前面', (tester) async {
     await tester.pumpWidget(host(buildMine(loggedIn: true)));
     await tester.pumpAndSettle();
 
     // 两个区块在页面下半部分, 滚到它们同时可见
-    await tester.drag(find.byType(ListView).first, const Offset(0, -1400));
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -1400));
     await tester.pumpAndSettle();
 
     expect(

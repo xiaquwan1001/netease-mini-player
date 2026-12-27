@@ -139,9 +139,9 @@ void main() {
     expect(likedLoads, 1);
 
     // 滚到下方让"我喜欢的音乐"离开视口(旧实现会 dispose + 重新 initState)
-    await tester.drag(find.byType(ListView).first, const Offset(0, -2000));
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -2000));
     await tester.pumpAndSettle();
-    await tester.drag(find.byType(ListView).first, const Offset(0, 2000));
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 2000));
     await tester.pumpAndSettle();
 
     expect(find.text('喜欢的歌'), findsOneWidget);
