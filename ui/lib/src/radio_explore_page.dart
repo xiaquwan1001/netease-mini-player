@@ -393,7 +393,7 @@ class _ToplistTabs extends StatelessWidget {
   final VoidCallback onRetry;
   final OnOpenRadio onOpenRadio;
 
-  static final _kinds = [
+  static List<(String, String)> get _kinds => <(String, String)>[
     ('hot', tr('热门')),
     ('new', tr('新晋')),
     ('pay', tr('付费')),

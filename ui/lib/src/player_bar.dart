@@ -187,7 +187,7 @@ final Map<PlayMode, IconData> playModeIcons = {
   PlayMode.shuffle: Icons.shuffle,
 };
 
-final Map<PlayMode, String> playModeLabels = {
+Map<PlayMode, String> get playModeLabels => <PlayMode, String>{
   PlayMode.repeatAll: tr('列表循环'),
   PlayMode.repeatOne: tr('单曲循环'),
   PlayMode.sequence: tr('顺序播放'),

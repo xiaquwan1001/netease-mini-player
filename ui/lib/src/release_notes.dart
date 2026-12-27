@@ -12,7 +12,7 @@ import 'i18n/i18n.dart';
 /// - 更新后首次启动弹窗: 只列当前版本这一条(见 `home/startup.dart`)。
 ///
 /// 发版时在这里加一条即可; 没有条目的版本不显示公告(不是每个 patch 都值得说)。
-final Map<String, List<String>> kReleaseHighlights = <String, List<String>>{
+Map<String, List<String>> get kReleaseHighlights => <String, List<String>>{
   'v0.51.5': <String>[
     tr('修复: Linux 启动后自动恢复上次登录账号，不再因为升级或钥匙串暂不可用而丢登录态'),
     tr('修复: 登录/切换账号后每日推荐会刷新到当前账号的内容，不再显示旧账号或匿名缓存'),

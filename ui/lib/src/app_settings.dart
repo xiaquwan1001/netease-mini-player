@@ -717,8 +717,9 @@ class AppSettings extends ChangeNotifier {
     _ => tr('默认: 优先 AMLL TTML 逐字(人工审核库), 缺失再用网易云 yrc'),
   };
 
-  // 注意: double 作 key 不能用 map(Dart 常量 map 的 key 必须原始相等语义)
-  static final loudnessTargets = <double, String>{
+  /// 响度目标选项文字。getter 而不是 `static final`: `tr()` 要按访问时的语言取表,
+  /// 否则首次访问就把当时的语言钉死(切到英文后不生效)。
+  static Map<double, String> get loudnessTargets => <double, String>{
     -23.0: tr('-23 LUFS(广播)'),
     -18.0: '-18 LUFS',
     -16.0: tr('-16 LUFS(推荐)'),
@@ -755,7 +756,8 @@ class AppSettings extends ChangeNotifier {
     _saving = null;
   }
 
-  static final audioLevels = <String, String>{
+  /// 音质档位选项文字。getter 而不是 `static final`, 理由同上(切语言要跟着变)。
+  static Map<String, String> get audioLevels => <String, String>{
     'standard': tr('标准'),
     'higher': tr('较高'),
     'exhigh': tr('极高'),

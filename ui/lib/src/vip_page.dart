@@ -285,7 +285,7 @@ class _SignBar extends StatelessWidget {
   final VoidCallback? onSign;
   final bool busy;
 
-  static final weekLabels = [
+  static List<String> get weekLabels => <String>[
     tr('一'),
     tr('二'),
     tr('三'),

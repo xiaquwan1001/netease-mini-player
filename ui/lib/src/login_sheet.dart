@@ -671,7 +671,7 @@ class LoginSheetState extends State<LoginSheet> {
   }
 
   /// 「怎么获取?」的步骤(编号, 文案). 只写实现支持的路径, 不写"大概这样"。
-  static final List<(String, String)> _cookieHelpSteps = [
+  static List<(String, String)> get _cookieHelpSteps => <(String, String)>[
     (
       '1',
       tr(

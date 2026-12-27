@@ -26,6 +26,8 @@
 #   tools/ci-gates.sh static-invariants    # tools/check-static-invariants.sh(三条只读 grep 级判据:
 #                                          # R1 static 遮蔽 / R2 maximize 只在 first_frame_cb /
 #                                          # R3 split-per-abi 口径; 每类都只在"对的机器"上才暴露, 只读≈1s)
+#   tools/ci-gates.sh i18n-live            # tools/check-i18n-live.py(界面文案不许被顶层/static final
+#                                          # 缓存 tr()/trArgs(): 切语言后文案必须跟着变; 只读≈1s)
 #   tools/ci-gates.sh docs                 # tools/check-docs.sh(docs/** 与根 *.md 的相对链接死链 + docs 根索引覆盖)
 #   tools/ci-gates.sh golden-line          # tools/golden-line.py check(最优线: 接线完整性 + 回归棘轮; 只读≈2s)
 #   tools/ci-gates.sh flutter-test         # flutter test --exclude-tags network(**含 golden**)
@@ -174,6 +176,16 @@ cmd_static_invariants() {
   bash "$ROOT/tools/check-static-invariants.sh"
 }
 
+# i18n-live 门(回归考古: i18n 切语言不生效, 2026-12-08 两次同型事故 5d97879 / 1588adf):
+# tr()/trArgs() 查的是进程级可变语言; 顶层 final 与 static final 只惰性求值一次, 会把
+# 首次访问时的语言钉到进程结束(切英文后分享水印/设置下拉/更新公告/榜单周期等仍是旧语言)。
+# 判据: 顶层 final / static final 的初始化语句(含多行集合与 ${…} 插值)不许调 tr()/trArgs();
+# 只读源码(排除生成代码 ui/lib/src/rust/), Python 标准库秒级, 与 i18n_coverage_test 互补。
+cmd_i18n_live() {
+  echo "+ python3 tools/check-i18n-live.py"
+  python3 "$ROOT/tools/check-i18n-live.py" "$@"
+}
+
 # 文档门: docs/**/*.md + 仓库根所有 *.md 的相对链接死链, 以及 docs/ 根文件的索引覆盖
 # (docs/archive/** 只查链接不查索引)。存量豁免只走 tools/docs-gate-allowlist.txt(理由必填)。
 cmd_docs() {
@@ -318,6 +330,7 @@ cmd_verify() {
   cmd_sheet_entry
   cmd_global_slots
   cmd_static_invariants
+  cmd_i18n_live
   cmd_docs
   cmd_flutter_test
   cmd_android_unit
@@ -352,6 +365,7 @@ case "$sub" in
   sheet-entry)   cmd_sheet_entry ;;
   global-slots)  cmd_global_slots ;;
   static-invariants) cmd_static_invariants ;;
+  i18n-live)     cmd_i18n_live ;;
   docs|doc)      cmd_docs ;;
   flutter-test)  cmd_flutter_test "$@" ;;
   android-unit)  cmd_android_unit ;;
