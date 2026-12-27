@@ -136,6 +136,13 @@ Future<PhoneLoginResult> loginSmsVerify({
   countryCode: countryCode,
 );
 
+/// 当前会话在 music.163.com 域的 cookie(已合并设备指纹), 供桌面内嵌 WebView 投影登录态.
+///
+/// 未登录返回 `None`; WebView 打开年度报告 H5 前由 Dart 取值并注入其 cookie 仓库。
+/// 与 cred-sync lane 约定的同名 FFI 保持同一签名, 合并时直接去重。
+Future<String?> sessionWebCookie() =>
+    RustLib.instance.api.crateApiAccountSessionWebCookie();
+
 /// 当前会话是否已登录(装了 MUSIC_U)。
 ///
 /// 给「上游对未登录和空数据都回 200 + 空列表」的场景用(如他人常听排行:
