@@ -791,8 +791,6 @@ const Map<String, String> kEnStrings = <String, String>{
   '标准': 'Standard',
   '桌面端没有内嵌视频播放能力, 将用系统默认播放器/浏览器打开 MV 直链。': 'Desktop has no built-in video playback, so the MV direct URL will open in your default player or browser.',
   '桌面端用官方扫码登录': 'Desktop signs in with the official QR code',
-  '桌面端走扫码登录(loginQrCreate), 不用 WebView':
-      'Desktop uses QR sign-in (loginQrCreate) instead of a WebView',
   '检查更新': 'Check for updates',
   '检查更新失败, 请检查网络后重试':
       'Failed to check for updates; check your network and try again',
@@ -1301,4 +1299,14 @@ const Map<String, String> kEnStrings = <String, String>{
   '年度听歌报告': 'Annual Listening Report',
   '年度总结 · 官方活动页': 'Year in review · Official event page',
   '「我的资产」新增「年度听歌报告」入口: Android 在应用内打开官方年度报告页并共享登录态, 桌面端用系统浏览器打开': 'My Assets now includes an Annual Listening Report entry: on Android it opens the official report page in-app with your signed-in session, and on desktop it opens in your system browser',
+  '登录网易云音乐': 'Sign in to NetEase Cloud Music',
+  '当前平台不支持内嵌网页登录': 'This platform does not support in-app web login',
+  '当前系统缺少 WebView 组件(WebKitGTK / WebView2), 无法在应用内打开官方登录页; 请改用「扫码登录」或「导入 Cookie」。':
+      'This system is missing a WebView component (WebKitGTK / WebView2), so the official login page cannot be opened in-app; please use QR code login or Import Cookie instead.',
+  'Linux 可安装 libwebkit2gtk-4.1-0, Windows 需安装 Microsoft Edge WebView2 Runtime。':
+      'On Linux install libwebkit2gtk-4.1-0; on Windows install the Microsoft Edge WebView2 Runtime.',
+  '在应用内打开官方移动端授权页, 支持手机号 + 短信验证码与安全验证; 登录态会在成功后直接写入本机 Rust 会话(不保存密码)。':
+      'Opens the official mobile authorization page in-app, supporting phone + SMS verification and security checks; after success the session is written directly into the local Rust session (no password is stored).',
+  '等待登录完成…': 'Waiting for login to finish…',
+  '网页登录': 'Web login',
 };

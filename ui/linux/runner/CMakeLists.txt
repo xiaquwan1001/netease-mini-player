@@ -9,6 +9,7 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
+  "webview_host.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -24,3 +25,9 @@ target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
+
+# WebKitGTK 4.1: 只编入类型/头文件, **不链接**库(运行期 dlopen 见 webview_host.cc).
+if(WEBKIT2GTK_FOUND)
+  target_compile_definitions(${BINARY_NAME} PRIVATE NCM_HAVE_WEBKIT2GTK=1)
+  target_include_directories(${BINARY_NAME} PRIVATE ${WEBKIT2GTK_INCLUDE_DIRS})
+endif()

@@ -407,6 +407,10 @@ jobs:
           tar.exe -xf $zip -C $env:RUNNER_TEMP
           "$env:RUNNER_TEMP\flutter\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
+      - name: Fetch WebView2 SDK (pinned NuGet package)
+        shell: pwsh
+        run: pwsh -File tools/fetch-webview2-sdk.ps1
+
       - name: Enable Windows desktop + pub get
         working-directory: ui
         run: |

@@ -261,9 +261,13 @@ class AccountActions extends ChangeNotifier {
   Future<void> openVip() => showVipPage(contextOf(), onLogin: login);
 
   Future<void> login() async {
-    // 桌面端: 官方网页登录的**扫码通道**(纯 Rust, 不依赖 WebView/系统 cookie).
-    // 之前桌面端只能 ncm login-cookie, 等于把登录这一步踢给命令行, 体验断档.
+    // 桌面端: 官方网页登录的**扫码通道**(纯 Rust, 零风控) + 内嵌官方登录页
+    // (Linux WebKitGTK / Windows WebView2, 支持短信验证码与易盾交互).
+    // 本机缺 WebView 依赖时原生探测返回 false, 登录弹层里「网页登录」页签
+    // 显示降级文案并引导扫码/导入 Cookie.
     if (!auth.isAndroid) {
+      final webViewAvailable = await auth.webViewAvailable();
+      if (!isMounted()) return;
       await showLoginSheet(
         contextOf(),
         onLoggedIn: () async {
@@ -276,6 +280,8 @@ class AccountActions extends ChangeNotifier {
           bumpAccountEpoch();
           DailyRefresh.bump();
         },
+        webLogin: auth.loginWeb,
+        webLoginAvailable: webViewAvailable,
         openWebLogin: () =>
             PlatformBridge.openUrl('https://music.163.com/#/login'),
       );

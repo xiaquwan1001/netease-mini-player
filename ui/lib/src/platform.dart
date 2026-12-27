@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'platform_is.dart' show isAndroidPlatform;
+import 'rust/api_all.dart' as rust;
 import 'i18n/i18n.dart';
 
 /// 网易云 CDN 要求的 Referer。缺了它直链会 403, 图片与音频一样。
@@ -59,12 +60,13 @@ class PlatformBridge {
     await Process.run('xdg-open', [url]);
   }
 
-  /// 在应用内只读 WebView 打开网页(Android); 桌面端没有内嵌 WebView 宿主,
-  /// 退回系统浏览器打开同一 URL.
+  /// 在应用内 WebView 打开网页(Android / 桌面), 打开前把 Rust 当前会话 cookie
+  /// 投影进 WebView 的 cookie 仓库, 页面能直接识别当前账号。
   ///
   /// 目前用于官方年度听歌报告 H5: Android 与登录页共享 CookieManager 里的
-  /// `MUSIC_U`, 页面能直接识别当前账号; 桌面端浏览器没有 App 的登录 cookie,
-  /// 可能需要在网页里重新登录。
+  /// `MUSIC_U`; 桌面端由原生 runner(WebKitGTK / WebView2)承接, 注入
+  /// `rust.sessionWebCookie()` 返回的当前会话 cookie(含设备指纹)。
+  /// 桌面缺 WebView 依赖时原生返回 false, 这里降级为系统浏览器打开同一 URL。
   static Future<void> openWebPage({
     required String url,
     required String title,
@@ -76,6 +78,29 @@ class PlatformBridge {
         'title': title,
       });
       return;
+    }
+    if (kIsWeb) {
+      await openUrl(url);
+      return;
+    }
+    String? cookie;
+    try {
+      cookie = await rust.sessionWebCookie();
+    } catch (_) {
+      // 未初始化/取不到会话: 仍尝试打开页面(WebView 里是未登录态)
+      cookie = null;
+    }
+    try {
+      final opened = await _channel.invokeMethod<bool>('openWebPage', {
+        'url': url,
+        'title': title,
+        'cookie': cookie,
+      });
+      if (opened == true) return;
+    } on MissingPluginException {
+      // 旧版 runner 没有桌面 WebView 通道: 走系统浏览器
+    } on PlatformException {
+      // 原生打开失败: 走系统浏览器, 不让用户卡住
     }
     await openUrl(url);
   }

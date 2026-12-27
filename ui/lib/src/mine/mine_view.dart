@@ -267,8 +267,8 @@ class _MineViewState extends State<MineView> {
           subtitle: tr('每日签到 / 任务 / 成长值'),
           onTap: widget.onOpenVip!,
         ),
-      // 年度听歌报告是官方 H5 活动页(非公开 API): Android 用内嵌 WebView
-      // 共享登录 cookie, 桌面端退回系统浏览器打开。
+      // 年度听歌报告是官方 H5 活动页(非公开 API): Android / 桌面内嵌 WebView
+      // 打开前注入 Rust 当前会话 cookie; 桌面缺 WebView 依赖时退回系统浏览器。
       _AssetTile(
         icon: Icons.insights_outlined,
         title: tr('年度听歌报告'),

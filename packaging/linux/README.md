@@ -91,6 +91,23 @@ ARCH=arm64 BUNDLE=/path/to/arm64/bundle bash packaging/linux/build-deb.sh dist
 - 构建期**零依赖**: CMake 不 `pkg_check_modules(ayatana...)`, 没装
   `libayatana-appindicator3-dev` 的 CI 机器也能编出带托盘功能的二进制。
 
+## WebView(登录页 / 年度报告 H5)运行期依赖
+
+桌面内嵌 WebView 宿主(Linux WebKitGTK 4.1)同时承接**官方移动授权页登录**
+(短信验证码/易盾交互)与**年度报告 H5**(打开前注入 Rust 当前会话 cookie):
+
+- **deb**: `Recommends: libwebkit2gtk-4.1-0`(apt 默认会装)。runner 运行期
+  `dlopen` libwebkit2gtk-4.1.so.0 + libsoup-3.0.so.0, **不硬链接**; 缺库照常启动,
+  登录弹层「网页登录」页签显示降级文案, 只能用扫码 / 导入 Cookie。
+- **AppImage / tar.gz**: 不 bundle WebKitGTK, 用宿主系统的库; 缺则同上降级。
+- **构建期**: `ui/linux/CMakeLists.txt` 用 `pkg_check_modules(... QUIET webkit2gtk-4.1)`
+  可选探测; 没装 `libwebkit2gtk-4.1-dev` 的机器照样能 `flutter build linux`
+  (只是编成 stub, 运行期恒不可用)。要启用得装 dev 包:
+
+```bash
+apt install libwebkit2gtk-4.1-dev
+```
+
 ## AppImage
 
 ```bash

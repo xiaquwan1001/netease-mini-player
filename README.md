@@ -196,7 +196,13 @@ bash packaging/linux/build-appimage.sh   # → dist/MiniNCM-<ver>-linux-x86_64.A
 Windows 桌面版**只能在 Windows 上构建**(Flutter 桌面端不支持交叉编译),因此没有本地脚本;
 由 [`.github/workflows/windows.yml`](.github/workflows/windows.yml) 在 `windows-latest` 上产出
 `MiniNCM-<version>-windows-x64.zip`(已验证约 17 MB)。在 Windows 上手工构建则是:
-`flutter config --enable-windows-desktop` → `flutter build windows --release`(cargokit 会自动编 Rust 侧 `ncm_ffi`)。
+`flutter config --enable-windows-desktop` → `flutter build windows --release`(cargokit 会自动编 Rust 侧 `ncm_ffi`);
+内嵌 WebView(WebView2)所需的 SDK 用 `pwsh -File tools/fetch-webview2-sdk.ps1` 拉取并设 `WEBVIEW2_SDK_DIR`
+(不设也能构建, 只是登录降级为扫码/导入 Cookie)。
+
+**桌面内嵌 WebView 依赖**: Linux 运行期需要 `libwebkit2gtk-4.1-0`(deb 已放 `Recommends`),
+Windows 运行期需要 Microsoft Edge WebView2 Runtime(Win11/多数 Win10 自带)。缺依赖时应用照常启动,
+登录弹层「网页登录」页签会明示降级文案并引导改用扫码/导入 Cookie; 年度报告 H5 退回系统浏览器打开。
 
 ### 发布产物(每次打 tag 由 Release 流水线产出)
 
