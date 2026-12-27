@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import 'app_sheet.dart';
+import 'clipboard_image.dart';
 import 'cover_art.dart';
 import 'image_io.dart';
 import 'net_retry.dart';
@@ -20,7 +21,8 @@ import 'i18n/i18n.dart';
 ///
 /// 设计的几个硬约束:
 /// - **不引平台插件**: Android 走自建 `ncm/share` 通道(FileProvider + ACTION_SEND),
-///   Linux 直接落盘到 ~/Pictures/MiniNCM(桌面没有系统分享面板, 落盘即"分享").
+///   Linux/Windows 点击分享 = 把分享图写入系统剪贴板(图片数据); 保存按钮才落盘
+///   到图片保存目录(设置可改, 默认 ~/Pictures/MiniNCM).
 /// - 卡片是普通 Flutter widget, 在面板里**先给用户预览**, 再用 RepaintBoundary
 ///   截图导出 PNG —— 预览与导出的像素一致, 不维护第二套排版代码.
 /// - 二维码指向官方网页(https://music.163.com/song?id=...) —— 扫码即达,
@@ -51,18 +53,19 @@ List<String> shareableLyricLines(
   return out;
 }
 
-/// 平台分享桥. Android: `ncm/share` 通道; 其它平台: 写文件.
+/// 平台分享桥. Android: `ncm/share` 通道; 桌面: 把图片写入系统剪贴板.
 ///
 /// 「保存字节到图库/图片目录」已抽到 [saveImageBytes](见 `image_io.dart`),
 /// 因为看大图的"保存原图"也要用, 而 `song_share.dart` 依赖 `cover_art.dart`(反向依赖会成环).
 class SongShare {
   static const MethodChannel _channel = MethodChannel('ncm/share');
 
-  /// 把 PNG 交给系统分享面板. 返回给用户看的提示文案.
+  /// 把 PNG 交给系统分享面板(Android)或复制到系统剪贴板(桌面). 返回提示文案.
   static Future<String> shareImage(
     Uint8List png, {
     required String filename,
     String text = '',
+    @visibleForTesting Future<void> Function(Uint8List png)? copyImage,
   }) async {
     if (isAndroidPlatform) {
       await _channel.invokeMethod<bool>('shareImage', {
@@ -72,12 +75,12 @@ class SongShare {
       });
       return tr('已打开系统分享');
     }
-    final path = await saveImage(png, filename: filename);
-    return trArgs('已保存到 {0}', <Object?>[path]);
+    await (copyImage ?? copyImageToClipboard)(png);
+    return tr('图片已复制到剪贴板');
   }
 
-  /// 保存 PNG. Android 落系统图库(MiniNCM/), 桌面落 ~/Pictures/MiniNCM.
-  /// 返回保存位置(给提示文案用).
+  /// 保存 PNG. Android 落系统图库(MiniNCM/), 桌面落设置里的图片保存目录
+  /// (默认 ~/Pictures/MiniNCM). 返回保存位置(给提示文案用).
   static Future<String> saveImage(Uint8List png, {required String filename}) =>
       saveImageBytes(png, filename: filename);
 }
@@ -313,6 +316,7 @@ class _SongShareSheet extends StatefulWidget {
 
 class _SongShareSheetState extends State<_SongShareSheet> {
   final GlobalKey _boundary = GlobalKey();
+  final SheetToastController _toast = SheetToastController();
   bool _busy = false;
 
   /// 「纯文字卡片」: 开 = 卡片不画封面. 只在本面板生命周期内有效(不持久化).
@@ -333,18 +337,22 @@ class _SongShareSheetState extends State<_SongShareSheet> {
   Future<void> _run(Future<String> Function() action) async {
     if (_busy) return;
     setState(() => _busy = true);
+    // 面板还在就画在面板内(根 messenger 的 SnackBar 会被 bottom sheet 裁掉),
+    // 面板被关掉则退回根 messenger。两者都在 await 前取好。
     final messenger = ScaffoldMessenger.maybeOf(context);
+    void notify(String message, {bool isError = false}) {
+      if (mounted) {
+        _toast.show(message, isError: isError);
+      } else if (messenger != null) {
+        showToastWith(messenger, message, isError: isError);
+      }
+    }
+
     try {
       final msg = await action();
-      if (messenger != null) showToastWith(messenger, msg);
+      notify(msg);
     } catch (e) {
-      if (messenger != null) {
-        showToastWith(
-          messenger,
-          trArgs('分享失败: {0}', <Object?>[describeError(e)]),
-          isError: true,
-        );
-      }
+      notify(trArgs('分享失败: {0}', <Object?>[describeError(e)]), isError: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -361,120 +369,123 @@ class _SongShareSheetState extends State<_SongShareSheet> {
     final actionTextStyle = Theme.of(context).textTheme.labelLarge
         ?.copyWith(fontSize: 13);
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SheetHeader(title: tr('分享歌曲')),
-            Flexible(
-              child: SingleChildScrollView(
-                // 卡片宽度跟着面板走: 300dp 窄屏上按面板宽缩, 宽屏封顶 340
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final width = constraints.maxWidth.isFinite
-                        ? (constraints.maxWidth - 4).clamp(240.0, 340.0)
-                        : 340.0;
-                    return Center(
-                      child: RepaintBoundary(
-                        key: _boundary,
-                        child: SongShareCard(
-                          song: widget.song,
-                          lyricLines: widget.lyricLines,
-                          width: width,
-                          showCover: !_textOnly,
+      child: SheetToastHost(
+        controller: _toast,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SheetHeader(title: tr('分享歌曲')),
+              Flexible(
+                child: SingleChildScrollView(
+                  // 卡片宽度跟着面板走: 300dp 窄屏上按面板宽缩, 宽屏封顶 340
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final width = constraints.maxWidth.isFinite
+                          ? (constraints.maxWidth - 4).clamp(240.0, 340.0)
+                          : 340.0;
+                      return Center(
+                        child: RepaintBoundary(
+                          key: _boundary,
+                          child: SongShareCard(
+                            song: widget.song,
+                            lyricLines: widget.lyricLines,
+                            width: width,
+                            showCover: !_textOnly,
+                          ),
                         ),
-                      ),
-                    );
-                  },
+                      );
+                    },
+                  ),
                 ),
               ),
-            ),
-            // 封面是分享图里最占高的一块; 不要封面时能多留出整屏预览空间
-            SwitchListTile(
-              value: _textOnly,
-              onChanged: (v) => setState(() => _textOnly = v),
-              dense: true,
-              visualDensity: VisualDensity.compact,
-              contentPadding: EdgeInsets.zero,
-              secondary: const Icon(Icons.text_fields, size: 18),
-              title: Text(tr('纯文字卡片'), style: actionTextStyle),
-            ),
-            const SizedBox(height: 8),
-            // 分享 / 保存 / 复制链接 同一行三等分(旧版复制链接单独占一行,
-            // 固定把预览图挤小了): 统一紧凑尺寸, 整块高 ≤ 56dp.
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      padding: _actionPadding,
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 18,
-                      textStyle: actionTextStyle,
+              // 封面是分享图里最占高的一块; 不要封面时能多留出整屏预览空间
+              SwitchListTile(
+                value: _textOnly,
+                onChanged: (v) => setState(() => _textOnly = v),
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                contentPadding: EdgeInsets.zero,
+                secondary: const Icon(Icons.text_fields, size: 18),
+                title: Text(tr('纯文字卡片'), style: actionTextStyle),
+              ),
+              const SizedBox(height: 8),
+              // 分享 / 保存 / 复制链接 同一行三等分(旧版复制链接单独占一行,
+              // 固定把预览图挤小了): 统一紧凑尺寸, 整块高 ≤ 56dp.
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        padding: _actionPadding,
+                        visualDensity: VisualDensity.compact,
+                        iconSize: 18,
+                        textStyle: actionTextStyle,
+                      ),
+                      onPressed: _busy
+                          ? null
+                          : () => _run(() async {
+                              final png = await _png();
+                              if (png == null) return tr('生成图片失败');
+                              return SongShare.shareImage(
+                                png,
+                                filename: _filename,
+                                text:
+                                    '${widget.song.artist} - ${widget.song.name}',
+                              );
+                            }),
+                      icon: const Icon(Icons.share),
+                      label: Text(tr('分享')),
                     ),
-                    onPressed: _busy
-                        ? null
-                        : () => _run(() async {
-                            final png = await _png();
-                            if (png == null) return tr('生成图片失败');
-                            return SongShare.shareImage(
-                              png,
-                              filename: _filename,
-                              text:
-                                  '${widget.song.artist} - ${widget.song.name}',
-                            );
-                          }),
-                    icon: const Icon(Icons.share),
-                    label: Text(tr('分享')),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      padding: _actionPadding,
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 18,
-                      textStyle: actionTextStyle,
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: _actionPadding,
+                        visualDensity: VisualDensity.compact,
+                        iconSize: 18,
+                        textStyle: actionTextStyle,
+                      ),
+                      onPressed: _busy
+                          ? null
+                          : () => _run(() async {
+                              final png = await _png();
+                              if (png == null) return tr('生成图片失败');
+                              final path = await SongShare.saveImage(
+                                png,
+                                filename: _filename,
+                              );
+                              return trArgs('已保存到 {0}', <Object?>[path]);
+                            }),
+                      icon: const Icon(Icons.download_outlined),
+                      label: Text(tr('保存')),
                     ),
-                    onPressed: _busy
-                        ? null
-                        : () => _run(() async {
-                            final png = await _png();
-                            if (png == null) return tr('生成图片失败');
-                            final path = await SongShare.saveImage(
-                              png,
-                              filename: _filename,
-                            );
-                            return trArgs('已保存到 {0}', <Object?>[path]);
-                          }),
-                    icon: const Icon(Icons.download_outlined),
-                    label: Text(tr('保存')),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      padding: _actionPadding,
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 18,
-                      textStyle: actionTextStyle,
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: _actionPadding,
+                        visualDensity: VisualDensity.compact,
+                        iconSize: 18,
+                        textStyle: actionTextStyle,
+                      ),
+                      onPressed: () {
+                        Clipboard.setData(
+                          ClipboardData(text: songShareUrl(widget.song.id)),
+                        );
+                        _toast.show(tr('已复制分享链接'));
+                      },
+                      icon: const Icon(Icons.link),
+                      label: Text(tr('复制链接')),
                     ),
-                    onPressed: () {
-                      Clipboard.setData(
-                        ClipboardData(text: songShareUrl(widget.song.id)),
-                      );
-                      showToast(context, tr('已复制分享链接'));
-                    },
-                    icon: const Icon(Icons.link),
-                    label: Text(tr('复制链接')),
                   ),
-                ),
-              ],
-            ),
-          ],
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

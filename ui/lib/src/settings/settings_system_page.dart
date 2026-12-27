@@ -4,6 +4,8 @@ import 'package:flutter/services.dart' show MethodChannel;
 import '../app_settings.dart';
 import '../app_sheet.dart';
 import '../desktop_shell.dart';
+import '../file_pick.dart' show pickDirectory;
+import '../image_io.dart' show defaultImageSaveDir;
 import '../platform_is.dart' show isAndroidPlatform;
 import '../section_header.dart';
 import '../toast.dart';
@@ -48,6 +50,12 @@ class SystemSettingsPage extends StatelessWidget {
           ),
           const SizedBox(height: 16),
         ],
+        SectionTitle(tr('图片保存'), icon: Icons.folder_outlined),
+        Card(
+          margin: EdgeInsets.zero,
+          child: _ImageSaveDirTile(settings: settings),
+        ),
+        const SizedBox(height: 16),
         // 通知权限只在 Android 有运行时开关(且 13+ 才需要允许); 其它平台没有
         // 「通知被拒绝」这个状态, 不给假行。
         if (isAndroidPlatform) ...[
@@ -259,6 +267,67 @@ class _CloseBehaviorTile extends StatelessWidget {
           },
         );
       },
+    );
+  }
+}
+
+/// 「图片默认保存目录」设置项: 桌面端可选目录/恢复默认, Android 只读说明.
+///
+/// 对话目录选用能力复用 [pickDirectory](zenity/kdialog/PowerShell), 不引插件.
+/// Android 始终走 MediaStore(见 image_io.dart), 不给假开关。
+class _ImageSaveDirTile extends StatelessWidget {
+  const _ImageSaveDirTile({required this.settings});
+
+  final AppSettings settings;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isAndroidPlatform) {
+      return ListTile(
+        key: const ValueKey('imageSaveDirTile'),
+        leading: const Icon(Icons.folder_outlined),
+        title: Text(tr('图片默认保存目录')),
+        subtitle: Text(tr('Android 上图片始终保存到系统图库, 不支持自定义目录')),
+      );
+    }
+    final configured = settings.imageSaveDir;
+    final shown = configured.isEmpty
+        ? trArgs('默认目录: {0}', <Object?>[defaultImageSaveDir()])
+        : configured;
+    return SettingsCustomTile(
+      key: const ValueKey('imageSaveDirTile'),
+      icon: Icons.folder_outlined,
+      title: tr('图片默认保存目录'),
+      subtitle: shown,
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton.icon(
+            key: const ValueKey('imageSaveDirPick'),
+            onPressed: () async {
+              final picked = await pickDirectory(title: tr('选择图片保存目录'));
+              if (picked == null || picked.trim().isEmpty) return;
+              await settings.update(imageSaveDir: picked);
+              if (!context.mounted) return;
+              showToast(context, tr('已更新图片保存目录'));
+            },
+            icon: const Icon(Icons.folder_open, size: 18),
+            label: Text(tr('选择目录')),
+          ),
+          TextButton(
+            key: const ValueKey('imageSaveDirReset'),
+            onPressed: configured.isEmpty
+                ? null
+                : () async {
+                    await settings.update(imageSaveDir: '');
+                    if (!context.mounted) return;
+                    showToast(context, tr('已恢复为默认保存目录'));
+                  },
+            child: Text(tr('恢复默认')),
+          ),
+        ],
+      ),
     );
   }
 }

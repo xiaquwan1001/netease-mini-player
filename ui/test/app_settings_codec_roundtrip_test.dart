@@ -52,6 +52,7 @@ const expectedKeys = <String>{
   'librarySearchPlayAction',
   // 平台/窗口
   'closeBehavior',
+  'imageSaveDir',
   // 自动更新
   'updateCheckInterval',
   'lastUpdateCheckMs',
@@ -96,6 +97,7 @@ void resetToDefaults() {
   s.lyricTranslation = true;
   s.lyricSourcePreference = 'amll';
   s.closeBehavior = CloseBehavior.quit;
+  s.imageSaveDir = '';
   s.librarySearchPlayAction = LibrarySearchPlayAction.fullList;
   s.updateCheckInterval = UpdateCheckInterval.daily;
   s.lastUpdateCheckMs = null;
@@ -168,6 +170,7 @@ void main() {
     s.lyricTranslation = false;
     s.lyricSourcePreference = 'netease';
     s.closeBehavior = CloseBehavior.minimizeToTray;
+    s.imageSaveDir = '/data/Pictures/Custom';
     s.librarySearchPlayAction = LibrarySearchPlayAction.appendCurrent;
     s.updateCheckInterval = UpdateCheckInterval.weekly;
     s.lastUpdateCheckMs = 1700000000000;
@@ -213,6 +216,7 @@ void main() {
     expect(s.lyricTranslation, isFalse);
     expect(s.lyricSourcePreference, 'netease');
     expect(s.closeBehavior, CloseBehavior.minimizeToTray);
+    expect(s.imageSaveDir, '/data/Pictures/Custom');
     expect(s.librarySearchPlayAction, LibrarySearchPlayAction.appendCurrent);
     expect(s.updateCheckInterval, UpdateCheckInterval.weekly);
     expect(s.lastUpdateCheckMs, 1700000000000);
@@ -238,6 +242,8 @@ void main() {
     expect(AppSettings.instance.gridColumns, 3);
     expect(AppSettings.instance.updateCheckInterval, UpdateCheckInterval.daily);
     expect(AppSettings.instance.closeBehavior, CloseBehavior.quit);
+    // 图片保存目录: 老配置缺字段 ⇒ 空串(桌面回落 ~/Pictures/MiniNCM)
+    expect(AppSettings.instance.imageSaveDir, '');
     // 详情面偏好: 老配置没有这个字段 ⇒ 默认歌词(不迁移、不报错)
     expect(AppSettings.instance.detailFace, 'lyrics');
     // 2026-11-20: 旧配置里可能还留着已删除的 customQuickAction 字段 ⇒ 安全忽略

@@ -9,7 +9,7 @@ import 'rust/api_all.dart' as rust;
 import 'share_qr.dart';
 import 'sheet_header.dart';
 import 'song_share.dart' show SongShare, capturePng;
-import 'toast.dart' show showToast, showToastWith;
+import 'toast.dart' show SheetToastController, SheetToastHost, showToastWith;
 import 'i18n/i18n.dart';
 
 /// 动态 / 评论的分享卡片与分享面板.
@@ -18,7 +18,7 @@ import 'i18n/i18n.dart';
 /// - 卡片是普通 widget, 面板里先预览, 再由 RepaintBoundary 截图导出 PNG
 ///   (预览与导出像素一致, 不维护第二套排版);
 /// - 平台差异只在 `SongShare.shareImage / saveImage`(Android 走自建 `ncm/share`
-///   通道, 桌面落盘到 ~/Pictures/MiniNCM), 这里不碰平台插件;
+///   通道, 桌面分享 = 写系统剪贴板、保存 = 落图片保存目录), 这里不碰平台插件;
 /// - 「添加应用水印」开关默认关: 打开后卡片右下角画一行「轻音 MiniNCM」,
 ///   因为它在截图边界内, 导出的 PNG 里自然带上, 不需要二次合成。
 
@@ -405,6 +405,7 @@ class _ShareSheetFrame extends StatelessWidget {
   const _ShareSheetFrame({
     required this.title,
     required this.boundary,
+    required this.toastController,
     required this.cardBuilder,
     this.middle = const [],
     this.toggles = const [],
@@ -414,6 +415,7 @@ class _ShareSheetFrame extends StatelessWidget {
 
   final String title;
   final GlobalKey boundary;
+  final SheetToastController toastController;
 
   /// 按面板可用宽度构建卡片(窄屏按面板宽缩, 宽屏封顶 340)
   final Widget Function(double width) cardBuilder;
@@ -427,43 +429,49 @@ class _ShareSheetFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SheetHeader(title: title),
-            Flexible(
-              child: SingleChildScrollView(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final width = constraints.maxWidth.isFinite
-                        ? (constraints.maxWidth - 4).clamp(240.0, 340.0)
-                        : 340.0;
-                    return Center(
-                      child: RepaintBoundary(
-                        key: boundary,
-                        child: cardBuilder(width),
-                      ),
-                    );
-                  },
+      child: SheetToastHost(
+        controller: toastController,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SheetHeader(title: title),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final width = constraints.maxWidth.isFinite
+                          ? (constraints.maxWidth - 4).clamp(240.0, 340.0)
+                          : 340.0;
+                      return Center(
+                        child: RepaintBoundary(
+                          key: boundary,
+                          child: cardBuilder(width),
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
-            ),
-            ...middle,
-            ...toggles,
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                for (var i = 0; i < primaryActions.length; i++) ...[
-                  if (i > 0) SizedBox(width: 10),
-                  Expanded(child: primaryActions[i]),
+              ...middle,
+              ...toggles,
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  for (var i = 0; i < primaryActions.length; i++) ...[
+                    if (i > 0) SizedBox(width: 10),
+                    Expanded(child: primaryActions[i]),
+                  ],
                 ],
-              ],
-            ),
-            if (secondaryActions.isNotEmpty)
-              Wrap(alignment: WrapAlignment.center, children: secondaryActions),
-          ],
+              ),
+              if (secondaryActions.isNotEmpty)
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  children: secondaryActions,
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -530,6 +538,7 @@ class FeedShareSheet extends StatefulWidget {
 
 class _FeedShareSheetState extends State<FeedShareSheet> {
   final GlobalKey _boundary = GlobalKey();
+  final SheetToastController _toast = SheetToastController();
   bool _busy = false;
   bool _watermark = false;
   bool _showQr = true;
@@ -542,17 +551,19 @@ class _FeedShareSheetState extends State<FeedShareSheet> {
     if (_busy) return;
     setState(() => _busy = true);
     final messenger = ScaffoldMessenger.maybeOf(context);
+    void notify(String message, {bool isError = false}) {
+      if (mounted) {
+        _toast.show(message, isError: isError);
+      } else if (messenger != null) {
+        showToastWith(messenger, message, isError: isError);
+      }
+    }
+
     try {
       final msg = await action();
-      if (messenger != null) showToastWith(messenger, msg);
+      notify(msg);
     } catch (e) {
-      if (messenger != null) {
-        showToastWith(
-          messenger,
-          trArgs('分享失败: {0}', <Object?>[describeError(e)]),
-          isError: true,
-        );
-      }
+      notify(trArgs('分享失败: {0}', <Object?>[describeError(e)]), isError: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -577,7 +588,7 @@ class _FeedShareSheetState extends State<FeedShareSheet> {
 
   void _copyLink() {
     Clipboard.setData(ClipboardData(text: feedShareUrl(widget.event.id)));
-    showToast(context, tr('链接已复制'));
+    _toast.show(tr('链接已复制'));
   }
 
   @override
@@ -585,6 +596,7 @@ class _FeedShareSheetState extends State<FeedShareSheet> {
     return _ShareSheetFrame(
       title: tr('分享动态'),
       boundary: _boundary,
+      toastController: _toast,
       cardBuilder: (width) => FeedShareCard(
         event: widget.event,
         width: width,
@@ -655,6 +667,7 @@ class FeedForwardSheet extends StatefulWidget {
 
 class _FeedForwardSheetState extends State<FeedForwardSheet> {
   final GlobalKey _boundary = GlobalKey();
+  final SheetToastController _toast = SheetToastController();
   final TextEditingController _controller = TextEditingController();
   bool _busy = false;
   bool _watermark = false;
@@ -717,31 +730,53 @@ class _FeedForwardSheetState extends State<FeedForwardSheet> {
   }
 
   Future<void> _shareImage() async {
-    // messenger 在 await 之前取: 截图是异步的, 之后 context 可能已失效
+    // messenger/controller 在 await 之前取: 截图是异步的, 之后 context 可能已失效
     final messenger = ScaffoldMessenger.maybeOf(context);
-    final png = await capturePng(_boundary, pixelRatio: 2);
-    if (png == null) return;
-    final msg = await SongShare.shareImage(
-      png,
-      filename: _filename,
-      text: _controller.text.trim(),
-    );
-    if (messenger != null) showToastWith(messenger, msg);
+    void notify(String message, {bool isError = false}) {
+      if (mounted) {
+        _toast.show(message, isError: isError);
+      } else if (messenger != null) {
+        showToastWith(messenger, message, isError: isError);
+      }
+    }
+
+    try {
+      final png = await capturePng(_boundary, pixelRatio: 2);
+      if (png == null) return;
+      final msg = await SongShare.shareImage(
+        png,
+        filename: _filename,
+        text: _controller.text.trim(),
+      );
+      notify(msg);
+    } catch (e) {
+      notify(trArgs('分享失败: {0}', <Object?>[describeError(e)]), isError: true);
+    }
   }
 
   Future<void> _saveImage() async {
     final messenger = ScaffoldMessenger.maybeOf(context);
-    final png = await capturePng(_boundary, pixelRatio: 2);
-    if (png == null) return;
-    final path = await SongShare.saveImage(png, filename: _filename);
-    if (messenger != null) {
-      showToastWith(messenger, trArgs('已保存到 {0}', <Object?>[path]));
+    void notify(String message, {bool isError = false}) {
+      if (mounted) {
+        _toast.show(message, isError: isError);
+      } else if (messenger != null) {
+        showToastWith(messenger, message, isError: isError);
+      }
+    }
+
+    try {
+      final png = await capturePng(_boundary, pixelRatio: 2);
+      if (png == null) return;
+      final path = await SongShare.saveImage(png, filename: _filename);
+      notify(trArgs('已保存到 {0}', <Object?>[path]));
+    } catch (e) {
+      notify(trArgs('保存失败: {0}', <Object?>[describeError(e)]), isError: true);
     }
   }
 
   void _copyLink() {
     Clipboard.setData(ClipboardData(text: feedShareUrl(widget.event.id)));
-    showToast(context, tr('链接已复制'));
+    _toast.show(tr('链接已复制'));
   }
 
   @override
@@ -750,6 +785,7 @@ class _FeedForwardSheetState extends State<FeedForwardSheet> {
     return _ShareSheetFrame(
       title: tr('转发动态'),
       boundary: _boundary,
+      toastController: _toast,
       cardBuilder: (width) => FeedShareCard(
         event: widget.event,
         width: width,
@@ -838,6 +874,7 @@ class CommentShareSheet extends StatefulWidget {
 
 class _CommentShareSheetState extends State<CommentShareSheet> {
   final GlobalKey _boundary = GlobalKey();
+  final SheetToastController _toast = SheetToastController();
   bool _busy = false;
   bool _watermark = false;
 
@@ -849,17 +886,19 @@ class _CommentShareSheetState extends State<CommentShareSheet> {
     if (_busy) return;
     setState(() => _busy = true);
     final messenger = ScaffoldMessenger.maybeOf(context);
+    void notify(String message, {bool isError = false}) {
+      if (mounted) {
+        _toast.show(message, isError: isError);
+      } else if (messenger != null) {
+        showToastWith(messenger, message, isError: isError);
+      }
+    }
+
     try {
       final msg = await action();
-      if (messenger != null) showToastWith(messenger, msg);
+      notify(msg);
     } catch (e) {
-      if (messenger != null) {
-        showToastWith(
-          messenger,
-          trArgs('分享失败: {0}', <Object?>[describeError(e)]),
-          isError: true,
-        );
-      }
+      notify(trArgs('分享失败: {0}', <Object?>[describeError(e)]), isError: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -876,7 +915,7 @@ class _CommentShareSheetState extends State<CommentShareSheet> {
         ),
       ),
     );
-    showToast(context, tr('评论已复制'));
+    _toast.show(tr('评论已复制'));
   }
 
   @override
@@ -884,6 +923,7 @@ class _CommentShareSheetState extends State<CommentShareSheet> {
     return _ShareSheetFrame(
       title: tr('分享评论'),
       boundary: _boundary,
+      toastController: _toast,
       cardBuilder: (width) => CommentShareCard(
         comment: widget.comment,
         sourceTitle: widget.sourceTitle,

@@ -103,7 +103,7 @@ enum AppSettingsDomain {
   /// 搜索与列表: 切换清空/热搜榜/日推缓存天数/歌单内点歌行为
   search,
 
-  /// 平台与窗口: 关闭按钮行为
+  /// 平台与窗口: 关闭按钮行为/图片保存目录
   platform,
 
   /// 自动更新: 检查频率与节流/跳过记录
@@ -161,6 +161,7 @@ class AppSettingsSnapshot {
     this.lyricTranslation = true,
     this.lyricSourcePreference = 'amll',
     this.closeBehavior = CloseBehavior.quit,
+    this.imageSaveDir = '',
     this.librarySearchPlayAction = LibrarySearchPlayAction.fullList,
     this.updateCheckInterval = UpdateCheckInterval.daily,
     this.lastUpdateCheckMs,
@@ -205,6 +206,10 @@ class AppSettingsSnapshot {
   final bool lyricTranslation;
   final String lyricSourcePreference;
   final CloseBehavior closeBehavior;
+
+  /// 图片/分享图/截图保存目录; 空串 = 桌面默认 `~/Pictures/MiniNCM`。
+  /// Android 始终走 MediaStore, 不读这个字段(见 image_io.dart)。
+  final String imageSaveDir;
   final LibrarySearchPlayAction librarySearchPlayAction;
   final UpdateCheckInterval updateCheckInterval;
   final int? lastUpdateCheckMs;
@@ -252,6 +257,7 @@ class AppSettingsSnapshot {
     bool? lyricTranslation,
     String? lyricSourcePreference,
     CloseBehavior? closeBehavior,
+    String? imageSaveDir,
     LibrarySearchPlayAction? librarySearchPlayAction,
     UpdateCheckInterval? updateCheckInterval,
     Object? lastUpdateCheckMs = _notPassed,
@@ -297,6 +303,7 @@ class AppSettingsSnapshot {
       lyricSourcePreference:
           lyricSourcePreference ?? this.lyricSourcePreference,
       closeBehavior: closeBehavior ?? this.closeBehavior,
+      imageSaveDir: imageSaveDir ?? this.imageSaveDir,
       librarySearchPlayAction:
           librarySearchPlayAction ?? this.librarySearchPlayAction,
       updateCheckInterval: updateCheckInterval ?? this.updateCheckInterval,
@@ -352,7 +359,8 @@ class AppSettingsSnapshot {
         librarySearchPlayAction != other.librarySearchPlayAction) {
       changed.add(AppSettingsDomain.search);
     }
-    if (closeBehavior != other.closeBehavior) {
+    if (closeBehavior != other.closeBehavior ||
+        imageSaveDir != other.imageSaveDir) {
       changed.add(AppSettingsDomain.platform);
     }
     if (updateCheckInterval != other.updateCheckInterval ||
@@ -682,6 +690,13 @@ class AppSettings extends ChangeNotifier {
   set closeBehavior(CloseBehavior value) =>
       _update(_snapshot.copyWith(closeBehavior: value));
 
+  /// 图片/分享图/截图默认保存目录(空串 = 桌面默认 `~/Pictures/MiniNCM`)。
+  ///
+  /// Android 由 MediaStore 管, 不读这里; 桌面写入前会 `trim`, 空白视为未设置。
+  String get imageSaveDir => _snapshot.imageSaveDir;
+  set imageSaveDir(String value) =>
+      _update(_snapshot.copyWith(imageSaveDir: value.trim()));
+
   /// settings.json 结构版本(用于一次性迁移旧默认值)。
   static final int settingsSchemaVersion = 2;
 
@@ -848,6 +863,7 @@ class AppSettings extends ChangeNotifier {
     UpdateCheckInterval? updateCheckInterval,
     LibrarySearchPlayAction? librarySearchPlayAction,
     CloseBehavior? closeBehavior,
+    String? imageSaveDir,
   }) async {
     // 一次 update() 可能改多个域: 批量窗口保证只发一次通知(域集合是并集)。
     _beginBatch();
@@ -885,6 +901,7 @@ class AppSettings extends ChangeNotifier {
         updateCheckInterval: updateCheckInterval,
         librarySearchPlayAction: librarySearchPlayAction,
         closeBehavior: closeBehavior,
+        imageSaveDir: imageSaveDir,
       );
     } finally {
       _endBatch();
@@ -926,8 +943,10 @@ class AppSettings extends ChangeNotifier {
     UpdateCheckInterval? updateCheckInterval,
     LibrarySearchPlayAction? librarySearchPlayAction,
     CloseBehavior? closeBehavior,
+    String? imageSaveDir,
   }) {
     if (closeBehavior != null) this.closeBehavior = closeBehavior;
+    if (imageSaveDir != null) this.imageSaveDir = imageSaveDir;
     if (librarySearchPlayAction != null) {
       this.librarySearchPlayAction = librarySearchPlayAction;
     }

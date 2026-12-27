@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/cover_art.dart';
+import 'package:minincm/src/platform_is.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/share_qr.dart';
 import 'package:minincm/src/song_share.dart';
@@ -104,6 +105,45 @@ void main() {
 
   test('kShareMaxLyricLines 是卡片与选中集合共用的唯一上限', () {
     expect(kShareMaxLyricLines, 12);
+  });
+
+  test('桌面分享: 图片本身交给系统剪贴板, 不再改写为落盘', () async {
+    final png = Uint8List.fromList(const [0x89, 0x50, 0x4e, 0x47]);
+    Uint8List? copied;
+    final msg = await SongShare.shareImage(
+      png,
+      filename: 'share.png',
+      text: '周杰伦 - 晴天',
+      copyImage: (bytes) async => copied = bytes,
+    );
+    expect(copied, png);
+    expect(msg, '图片已复制到剪贴板');
+  });
+
+  testWidgets('Android 分享: 仍走 ncm/share 系统分享通道', (tester) async {
+    debugForceAndroid = true;
+    addTearDown(() => debugForceAndroid = false);
+    const channel = MethodChannel('ncm/share');
+    final calls = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final png = Uint8List.fromList(const [0x89, 0x50, 0x4e, 0x47]);
+    final msg = await SongShare.shareImage(
+      png,
+      filename: 'share.png',
+      text: '周杰伦 - 晴天',
+    );
+
+    expect(msg, '已打开系统分享');
+    expect(calls.single.method, 'shareImage');
+    expect((calls.single.arguments as Map)['filename'], 'share.png');
+    expect((calls.single.arguments as Map)['text'], '周杰伦 - 晴天');
   });
 
   group('SongShareCard', () {

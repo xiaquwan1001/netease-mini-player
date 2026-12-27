@@ -40,6 +40,42 @@ Future<String?> pickAudioFile() async {
   return null;
 }
 
+/// 选一个本地目录, 返回**绝对路径**(取消/不支持时 null)。
+///
+/// - Linux: 依次尝试 zenity / kdialog(与 [pickAudioFile] 同一份能力);
+/// - Windows: PowerShell 的 System.Windows.Forms.FolderBrowserDialog;
+/// - Android/Web: 返回 null(Android 图片固定走 MediaStore, 不支持自定义目录)。
+Future<String?> pickDirectory({required String title}) async {
+  if (kIsWeb) return null;
+  if (Platform.isAndroid) return null;
+  if (Platform.isLinux) {
+    final zenity = await _tryRun('zenity', [
+      '--file-selection',
+      '--directory',
+      if (title.isNotEmpty) '--title=$title',
+    ]);
+    if (zenity != null) return zenity;
+    return _tryRun('kdialog', [
+      '--getexistingdirectory',
+      '.',
+      if (title.isNotEmpty) ...['--title', title],
+    ]);
+  }
+  if (Platform.isWindows) {
+    final safeTitle = title.replaceAll("'", "''");
+    return _tryRun('powershell', [
+      '-NoProfile',
+      '-STA',
+      '-Command',
+      "Add-Type -AssemblyName System.Windows.Forms; "
+          "\$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+          "if ('$safeTitle' -ne '') { \$d.Description = '$safeTitle' }; "
+          "if (\$d.ShowDialog() -eq 'OK') { Write-Output \$d.SelectedPath }",
+    ]);
+  }
+  return null;
+}
+
 /// 跑一个系统对话框命令, 成功返回非空 stdout(第一行), 失败/取消返回 null。
 Future<String?> _tryRun(String exe, List<String> args) async {
   try {

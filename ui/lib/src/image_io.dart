@@ -2,19 +2,41 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import 'app_settings.dart';
 import 'platform_is.dart' show usesDefaultTargetPlatformAndroid;
 import 'i18n/i18n.dart';
 
 /// 把图片字节保存到系统图库/图片目录, 返回保存位置(给用户看的文案用).
 ///
 /// - Android: 走自建 `ncm/share` 通道的 `saveImage`(Kotlin 侧 MediaStore, 落到 Pictures/MiniNCM)
-/// - 桌面: Linux `~/Pictures/MiniNCM`, Windows `%USERPROFILE%\\Pictures\\MiniNCM`
+/// - 桌面: 优先用设置里的 [AppSettings.imageSaveDir], 未设置时回落到
+///   Linux `~/Pictures/MiniNCM` / Windows `%USERPROFILE%\\Pictures\\MiniNCM`
 ///
 /// 单独成文件是**为了避免循环依赖**: `cover_art.dart`(看大图要保存)不能 import
 /// `song_share.dart`(后者 import 了 cover_art).
 const MethodChannel _shareChannel = MethodChannel('ncm/share');
 
-/// 是否走 Android 的 MediaStore 通道(而不是桌面直接写文件)。
+/// 桌面默认图片保存目录(未设置自定义目录时使用).
+///
+/// 纯函数, 参数可注入便于单测(不读真实 HOME).
+String defaultImageSaveDir({Map<String, String>? env, bool? windows}) {
+  final e = env ?? Platform.environment;
+  final win = windows ?? Platform.isWindows;
+  final home = win ? (e['USERPROFILE'] ?? '.') : (e['HOME'] ?? '.');
+  return win ? '$home\\Pictures\\MiniNCM' : '$home/Pictures/MiniNCM';
+}
+
+/// 实际使用的桌面图片保存目录: 自定义目录优先(去空白后非空), 否则默认.
+String resolveImageSaveDir({
+  String? configured,
+  Map<String, String>? env,
+  bool? windows,
+}) {
+  final custom = (configured ?? '').trim();
+  return custom.isEmpty
+      ? defaultImageSaveDir(env: env, windows: windows)
+      : custom;
+}
 
 Future<String> saveImageBytes(
   Uint8List bytes, {
@@ -30,14 +52,11 @@ Future<String> saveImageBytes(
     });
     return saved ?? tr('系统图库');
   }
-  final env = Platform.environment;
-  final home = Platform.isWindows
-      ? (env['USERPROFILE'] ?? '.')
-      : (env['HOME'] ?? '.');
   final dir = Directory(
-    Platform.isWindows ? '$home\\Pictures\\MiniNCM' : '$home/Pictures/MiniNCM',
+    resolveImageSaveDir(configured: AppSettings.instance.imageSaveDir),
   );
   await dir.create(recursive: true);
+  // 桌面各平台都接受 `/` 作为路径分隔符; 保持既有 `dir/filename` 拼接口径.
   final path = '${dir.path}/$filename';
   await File(path).writeAsBytes(bytes, flush: true);
   return path;

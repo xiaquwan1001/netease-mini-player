@@ -140,6 +140,8 @@ extension _AppSettingsJsonCodec on AppSettings {
   void _applyPlatformJson(Map<dynamic, dynamic> raw) {
     // 缺字段/未知值一律回落"直接退出"(不改变旧用户预期)
     closeBehavior = CloseBehaviorX.fromId(raw['closeBehavior']);
+    final saveDir = raw['imageSaveDir'];
+    if (saveDir is String) imageSaveDir = saveDir;
   }
 
   /// 自动更新检查: 频率 + 节流/跳过记录(兼容旧版布尔开关 true→每天)。
@@ -240,6 +242,7 @@ extension _AppSettingsJsonCodec on AppSettings {
     'librarySearchPlayAction': librarySearchPlayAction.name,
     // ---- 平台/窗口 ----
     'closeBehavior': closeBehavior.id,
+    'imageSaveDir': imageSaveDir,
     // ---- 自动更新 ----
     'updateCheckInterval': updateCheckInterval.name,
     'lastUpdateCheckMs': lastUpdateCheckMs,

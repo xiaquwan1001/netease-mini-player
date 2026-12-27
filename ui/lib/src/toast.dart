@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'i18n/i18n.dart';
@@ -70,6 +72,125 @@ void showToastWith(
             : null,
       ),
     );
+}
+
+/// 面板内提示的控制器: 由 [SheetToastHost] 创建, 面板动作回调可在 await 前
+/// 取出它, await 之后直接 [show] —— 不依赖 context/messenger 是否还活着。
+class SheetToastController {
+  _SheetToastHostState? _state;
+
+  void show(String message, {bool isError = false}) =>
+      _state?.show(message, isError: isError);
+}
+
+/// 可变高底部面板的提示宿主(不改变面板高度).
+///
+/// 为什么不能直接用根 `ScaffoldMessenger`: 模态 bottom sheet 盖在页面之上, 根
+/// messenger 的 SnackBar 画在**面板底下的页面**里, 被面板裁掉(用户 2026-12-26
+/// 截图: 「已保存到 …」只露出两侧)。SheetMessenger 需要定高容器才能用, 而
+/// 分享面板按内容收缩; 这里用 `Stack` 在面板内容上方叠一条悬浮提示, 不改几何。
+class SheetToastHost extends StatefulWidget {
+  const SheetToastHost({super.key, required this.child, this.controller});
+
+  final Widget child;
+
+  /// 可选外部控制器: 面板 State 需要在自己的回调里直接提示时传进来
+  /// (State.context 在 SheetToastHost 之上, 取不到内层 scope).
+  final SheetToastController? controller;
+
+  /// 取出面板内提示控制器; 调用点不在 [SheetToastHost] 内时返回 null.
+  static SheetToastController? maybeControllerOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_SheetToastScope>()?.controller;
+
+  @override
+  State<SheetToastHost> createState() => _SheetToastHostState();
+}
+
+class _SheetToastHostState extends State<SheetToastHost> {
+  late final SheetToastController _controller =
+      widget.controller ?? SheetToastController();
+  String? _message;
+  bool _isError = false;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller._state = this;
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _controller._state = null;
+    super.dispose();
+  }
+
+  void show(String message, {bool isError = false}) {
+    if (!mounted) return;
+    _timer?.cancel();
+    setState(() {
+      _message = message;
+      _isError = isError;
+    });
+    _timer = Timer(kToastDuration, () {
+      if (mounted) setState(() => _message = null);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return _SheetToastScope(
+      controller: _controller,
+      child: Stack(
+        alignment: Alignment.bottomCenter,
+        children: [
+          widget.child,
+          if (_message != null)
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 12,
+              // 纯展示层: 不拦截底部动作按钮的点击
+              child: IgnorePointer(
+                child: Material(
+                  key: const ValueKey('sheet-toast'),
+                  elevation: 6,
+                  borderRadius: BorderRadius.circular(8),
+                  color: _isError ? scheme.error : scheme.inverseSurface,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    child: Text(
+                      _message!,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: _isError
+                            ? scheme.onError
+                            : scheme.onInverseSurface,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SheetToastScope extends InheritedWidget {
+  const _SheetToastScope({required this.controller, required super.child});
+
+  final SheetToastController controller;
+
+  @override
+  bool updateShouldNotify(_SheetToastScope oldWidget) =>
+      !identical(controller, oldWidget.controller);
 }
 
 /// 可撤销操作的横条: 默认 5 秒, 期间点「撤销」执行 [onUndo].
