@@ -11,8 +11,7 @@
 #ifdef NCM_HAVE_WEBVIEW2
 #pragma warning(push, 0)
 #include <WebView2.h>
-#include <wrl/client.h>
-#include <wrl/implements.h>
+#include <wrl.h>
 #pragma warning(pop)
 #endif
 
