@@ -66,6 +66,8 @@ class LoginSheet extends StatefulWidget {
     this.pollInterval = const Duration(seconds: 2),
     this.resendCooldownSeconds = 60,
     this.openWebLogin,
+    this.webLogin,
+    this.webLoginAvailable = true,
   });
 
   /// 申请二维码(默认 rust.loginQrCreate)
@@ -104,6 +106,16 @@ class LoginSheet extends StatefulWidget {
   /// 用系统浏览器打开官方登录页(可空: 测试/无实现时不显示按钮)
   final Future<void> Function()? openWebLogin;
 
+  /// 在应用内官方移动端授权页登录并返回 cookie(可空: 不显示「网页登录」页签).
+  ///
+  /// 桌面端(Linux WebKitGTK / Windows WebView2)注入 [Auth.loginWeb];
+  /// 返回 null 表示用户放弃或没拿到登录态。
+  final Future<String?> Function()? webLogin;
+
+  /// 平台内嵌 WebView 是否可用; false 时「网页登录」页签显示降级文案
+  /// (引导改用扫码 / 导入 Cookie), 不静默失败。
+  final bool webLoginAvailable;
+
   @override
   State<LoginSheet> createState() => LoginSheetState();
 }
@@ -130,6 +142,7 @@ class LoginSheetState extends State<LoginSheet> {
   final _codeCtrl = TextEditingController();
   bool _sending = false;
   bool _verifying = false;
+  bool _webBusy = false;
   int _cooldown = 0;
   Timer? _cooldownTimer;
 
@@ -331,6 +344,39 @@ class LoginSheetState extends State<LoginSheet> {
     }
   }
 
+  Future<void> _startWebLogin() async {
+    final login = widget.webLogin;
+    if (login == null) return;
+    setState(() {
+      _webBusy = true;
+      _error = null;
+    });
+    try {
+      final cookie = await login();
+      if (!mounted) return;
+      if (cookie == null || cookie.trim().isEmpty) {
+        // 用户关闭登录页 = 放弃, 不是错误
+        setState(() => _webBusy = false);
+        return;
+      }
+      final commit = widget.commitCookie ?? rust.loginWithCookie;
+      final ok = await commit(cookie);
+      if (!mounted) return;
+      setState(() => _webBusy = false);
+      if (!ok) {
+        setState(() => _error = tr('cookie 里没有 MUSIC_U, 登录未生效'));
+        return;
+      }
+      await _finishLogin();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _webBusy = false;
+        _error = trArgs('登录失败: {0}', <Object?>[describeError(e)]);
+      });
+    }
+  }
+
   Future<void> _importCookie() async {
     final text = _cookieCtrl.text.trim();
     if (text.isEmpty) {
@@ -401,6 +447,8 @@ class LoginSheetState extends State<LoginSheet> {
                 segments: [
                   ButtonSegment(value: 0, label: Text(tr('扫码登录'))),
                   ButtonSegment(value: 1, label: Text(tr('手机号登录'))),
+                  if (widget.webLogin != null)
+                    ButtonSegment(value: 3, label: Text(tr('网页登录'))),
                   ButtonSegment(value: 2, label: Text(tr('导入 Cookie'))),
                 ],
                 selected: {_tab},
@@ -412,6 +460,8 @@ class LoginSheetState extends State<LoginSheet> {
                 ..._qrTab(theme)
               else if (_tab == 1)
                 ..._phoneTab(theme)
+              else if (_tab == 3)
+                ..._webTab(theme)
               else
                 ..._cookieTab(theme),
               if (_error != null) ...[
@@ -602,6 +652,50 @@ class LoginSheetState extends State<LoginSheet> {
     ];
   }
 
+  /// 内嵌官方网页登录页(桌面端 Linux WebKitGTK / Windows WebView2).
+  ///
+  /// 缺 WebView 依赖时不能静默失败: 明示本机不可用并引导扫码 / 导入 Cookie.
+  List<Widget> _webTab(ThemeData theme) {
+    final hint = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    if (!widget.webLoginAvailable) {
+      return [
+        Text(
+          tr(
+            '当前系统缺少 WebView 组件(WebKitGTK / WebView2), 无法在应用内打开官方登录页; '
+            '请改用「扫码登录」或「导入 Cookie」。',
+          ),
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.error,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          tr('Linux 可安装 libwebkit2gtk-4.1-0, Windows 需安装 Microsoft Edge WebView2 Runtime。'),
+          style: hint,
+        ),
+      ];
+    }
+    return [
+      Text(
+        tr(
+          '在应用内打开官方移动端授权页, 支持手机号 + 短信验证码与安全验证; '
+          '登录态会在成功后直接写入本机 Rust 会话(不保存密码)。',
+        ),
+        style: hint,
+      ),
+      const SizedBox(height: 12),
+      FilledButton.icon(
+        onPressed: _webBusy ? null : _startWebLogin,
+        icon: _webBusy
+            ? LoadingView.inline(size: 18)
+            : const Icon(Icons.open_in_browser),
+        label: Text(_webBusy ? tr('等待登录完成…') : tr('打开官方登录页')),
+      ),
+    ];
+  }
+
   /// 导入 Cookie 页.
   ///
   /// #6(2026-11-21): 以前只有一句 helperText(「浏览器登录 music.163.com 后, F12 →
@@ -725,6 +819,8 @@ Future<bool> showLoginSheet(
   Future<bool> Function(String cookie)? commitCookie,
   Future<void> Function()? onLoggedIn,
   Future<void> Function()? openWebLogin,
+  Future<String?> Function()? webLogin,
+  bool webLoginAvailable = true,
   Duration pollInterval = const Duration(seconds: 2),
   int resendCooldownSeconds = 60,
 }) async {
@@ -740,6 +836,8 @@ Future<bool> showLoginSheet(
       commitCookie: commitCookie,
       onLoggedIn: onLoggedIn,
       openWebLogin: openWebLogin,
+      webLogin: webLogin,
+      webLoginAvailable: webLoginAvailable,
       pollInterval: pollInterval,
       resendCooldownSeconds: resendCooldownSeconds,
     ),

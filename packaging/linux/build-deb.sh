@@ -159,10 +159,14 @@ chmod 0755 "$PKG/DEBIAN/postinst"
 
 # 依赖: Flutter Linux 桌面壳 + 音频(ALSA) + 压缩解码 + D-Bus(secret-service 凭据后端, keyring)
 #
-# libayatana-appindicator3-1 放在 Recommends 而不是 Depends: runner 是**运行期 dlopen**
-# 它的(见 ui/linux/runner/my_application.cc), 没有它应用照常启动, 只是"关闭到托盘"
-# 降级为"最小化到任务栏"。放 Depends 会让没有该库的发行版装不上, 放 Recommends 时
-# apt 默认仍会装上(→ 托盘可用), 卸载也只是降级。
+# libayatana-appindicator3-1 与 libwebkit2gtk-4.1-0 都放在 Recommends 而不是 Depends:
+# runner 是**运行期 dlopen** 它们的(见 ui/linux/runner/my_application.cc 与
+# webview_host.cc), 没有它们应用照常启动:
+#   - 缺 libayatana-appindicator3-1: "关闭到托盘"降级为"最小化到任务栏";
+#   - 缺 libwebkit2gtk-4.1-0: 桌面内嵌登录页/年度报告 H5 不可用, 登录降级为
+#     扫码/导入 Cookie(UI 有明示文案)。
+# 放 Depends 会让没有这些库的发行版装不上; 放 Recommends 时 apt 默认仍会装上,
+# 卸载也只是降级。
 INSTALLED_KB=$(du -sk --apparent-size "$PKG" | cut -f1)
 cat > "$PKG/DEBIAN/control" <<CONTROL
 Package: ${PKGNAME}
@@ -171,7 +175,7 @@ Section: sound
 Priority: optional
 Architecture: ${ARCH}
 Depends: libgtk-3-0, libasound2, libdbus-1-3, libstdc++6, libc6 (>= 2.31)
-Recommends: libnotify4, libayatana-appindicator3-1
+Recommends: libnotify4, libayatana-appindicator3-1, libwebkit2gtk-4.1-0
 Installed-Size: ${INSTALLED_KB}
 Maintainer: ${MAINTAINER}
 Homepage: https://github.com/xiaquwan1001/netease-mini-player
@@ -180,7 +184,8 @@ Description: 轻音 MiniNCM - 网易云音乐第三方客户端
  播放引擎为纯 Rust(rodio/CPAL + symphonia), 不依赖 mpv/MPRIS.
 CONTROL
 
-# 依赖里补 libwebkit 之类是不需要的: 桌面端没有 WebView(登录走官方扫码通道).
+# 注意: libwebkit2gtk-4.1-0 在 Recommends(运行期 dlopen, 缺了降级扫码/导入 Cookie),
+# 不要把 webkit 塞进包内或 Depends.
 
 mkdir -p "$OUT"
 OUTFILE="$OUT/${PKGNAME}_${VER}_${ARCH}.deb"

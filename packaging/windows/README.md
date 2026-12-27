@@ -21,3 +21,30 @@ Windows 安装包(Inno Setup)资产目录。
   `LanguageName=简体中文` / `LanguageID=$0804` / `LanguageCodePage=936`。
 - **更新方法**: 换新 issrc tag 重新下载同名文件覆盖,并更新本节记录。
   本地 Windows 编译若无该文件,手动拷入 `<Inno Setup>\Languages\` 即可。
+
+## WebView2(内嵌登录页 / 年度报告 H5)
+
+Windows runner 的 `ncm/auth`、`ncm/open` 通道由 WebView2 承接(官方移动授权页登录
+与年度报告 H5, 打开前注入 Rust 当前会话 cookie):
+
+- **运行期**: 需要系统自带/安装的 **Microsoft Edge WebView2 Runtime**(Win11 与
+  多数 Win10 已自带)。启动时 `GetAvailableCoreWebView2BrowserVersionString` 探测;
+  缺 Runtime 时 `webViewAvailable=false`, 登录弹层「网页登录」页签明示降级文案,
+  只能扫码 / 导入 Cookie, 不静默失败。
+- **构建期(可选)**: 需要官方 WebView2 SDK(NuGet 包 `Microsoft.Web.WebView2`)。
+  `ui/windows/runner/CMakeLists.txt` 读环境变量 `WEBVIEW2_SDK_DIR`; 找到
+  `build/native/include/WebView2.h` 才编入实现并静态链接
+  `build/native/x64/WebView2LoaderStatic.lib`(不用随包带 WebView2Loader.dll)。
+  没设置该变量仍能构建, 只是编译成 stub(所有 Windows 机降级)。
+
+本地 Windows 构建:
+
+```powershell
+pwsh -File tools/fetch-webview2-sdk.ps1 -Destination C:\webview2-sdk
+$env:WEBVIEW2_SDK_DIR = 'C:\webview2-sdk'
+cd ui; flutter build windows --release
+```
+
+`.github/workflows/windows.yml` 与 `release.yml` 的 `windows-latest` 腿会自动跑
+`tools/fetch-webview2-sdk.ps1`(固定版本 `Microsoft.Web.WebView2 1.0.2903.40`)。
+若 CI 日志出现 `WebView2 SDK found ...` 即表示真实现已编入。

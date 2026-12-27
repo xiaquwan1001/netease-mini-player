@@ -8,6 +8,7 @@
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
+#include "webview_host.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -15,6 +16,8 @@ struct _MyApplication {
   // ---- 关闭行为(退出 / 隐藏到托盘), 见下面 "Linux 关闭行为" 一节 ----
   GtkWindow* window;                 // 主窗口(隐藏/恢复都靠它; 退出时置 nullptr)
   FlMethodChannel* desktop_channel;  // ncm/desktop_shell: 与 Dart 交换关闭行为/托盘可用性
+  FlMethodChannel* auth_channel;     // ncm/auth: 桌面内嵌官方登录页(WebKitGTK)
+  FlMethodChannel* open_channel;     // ncm/open: 桌面内嵌 H5 活动页(年度报告等)
   struct _AppIndicator* indicator;   // 托盘图标(dlopen 出来的 AppIndicator, 可能为 nullptr)
   GtkWidget* tray_menu;              // 托盘菜单(自持一份引用, dispose 时销毁)
   gboolean close_to_tray;            // 当前设置: TRUE = 点关闭隐藏到托盘
@@ -563,6 +566,83 @@ FlValue* tray_status_value(MyApplication* self) {
   return map;
 }
 
+// 与 Dart 约定的通道名(见 ui/lib/src/auth.dart / platform.dart)。
+constexpr const char* kAuthChannelName = "ncm/auth";
+constexpr const char* kOpenChannelName = "ncm/open";
+
+/// 从通道参数 map 里读一个字符串(缺字段/类型不对一律 nullptr).
+const gchar* map_string_arg(FlValue* args, const char* key) {
+  if (args == nullptr || fl_value_get_type(args) != FL_VALUE_TYPE_MAP) {
+    return nullptr;
+  }
+  FlValue* value = fl_value_lookup_string(args, key);
+  if (value == nullptr || fl_value_get_type(value) != FL_VALUE_TYPE_STRING) {
+    return nullptr;
+  }
+  const gchar* text = fl_value_get_string(value);
+  return text != nullptr && text[0] != '\0' ? text : nullptr;
+}
+
+/// ncm/auth: 内嵌官方登录页(webViewAvailable / loginWeb).
+///
+/// 缺 WebKitGTK 时 webViewAvailable 返回 false, UI 显示降级文案; loginWeb 若被直接
+/// 调用则回 webview_unavailable, 不静默失败。
+void auth_channel_on_method_call(FlMethodChannel* /*channel*/,
+                                 FlMethodCall* method_call, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  const gchar* method = fl_method_call_get_name(method_call);
+  if (g_strcmp0(method, "webViewAvailable") == 0) {
+    FlValue* value = fl_value_new_bool(webview_host_available());
+    fl_method_call_respond_success(method_call, value, nullptr);
+    fl_value_unref(value);
+    return;
+  }
+  if (g_strcmp0(method, "loginWeb") == 0) {
+    if (!webview_host_available()) {
+      fl_method_call_respond_error(method_call, "webview_unavailable",
+                                   "系统缺少 WebKitGTK WebView 组件", nullptr,
+                                   nullptr);
+      return;
+    }
+    FlValue* args = fl_method_call_get_args(method_call);
+    const gchar* title = map_string_arg(args, "title");
+    if (!webview_host_open_login(self->window,
+                                 title != nullptr ? title : "MiniNCM",
+                                 method_call)) {
+      fl_method_call_respond_error(method_call, "login_busy",
+                                   "登录页已经打开了", nullptr, nullptr);
+    }
+    return;
+  }
+  fl_method_call_respond_not_implemented(method_call, nullptr);
+}
+
+/// ncm/open: 桌面内嵌只读 H5 宿主(openWebPage: 注入 Rust 当前会话 cookie 后加载).
+///
+/// 返回值语义: true = 已用内嵌 WebView 打开; false = 本机缺 WebView/正忙, Dart 据此
+/// 降级到系统浏览器。参数缺 url 时也回 false(不崩)。
+void open_channel_on_method_call(FlMethodChannel* /*channel*/,
+                                 FlMethodCall* method_call, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  const gchar* method = fl_method_call_get_name(method_call);
+  if (g_strcmp0(method, "openWebPage") == 0) {
+    FlValue* args = fl_method_call_get_args(method_call);
+    const gchar* url = map_string_arg(args, "url");
+    const gchar* title = map_string_arg(args, "title");
+    const gchar* cookie = map_string_arg(args, "cookie");
+    gboolean opened = FALSE;
+    if (url != nullptr && webview_host_available()) {
+      opened = webview_host_open_page(
+          self->window, title != nullptr ? title : "MiniNCM", url, cookie);
+    }
+    FlValue* value = fl_value_new_bool(opened);
+    fl_method_call_respond_success(method_call, value, nullptr);
+    fl_value_unref(value);
+    return;
+  }
+  fl_method_call_respond_not_implemented(method_call, nullptr);
+}
+
 /// ncm/desktop_shell 的方法实现(Dart → 原生)。
 void desktop_channel_on_method_call(FlMethodChannel* /*channel*/,
                                     FlMethodCall* method_call,
@@ -814,6 +894,27 @@ static void my_application_activate(GApplication* application) {
     fl_method_channel_set_method_call_handler(
         self->desktop_channel, desktop_channel_on_method_call, self, nullptr);
   }
+  {
+    // 桌面内嵌 WebView: 登录页(ncm/auth)与年度报告 H5(ncm/open)共用 WebKitGTK 宿主.
+    g_message("webview: 启动探测 WebKitGTK=%s",
+              webview_host_available() ? "有" : "无(缺依赖时登录降级为扫码/导入 Cookie)");
+    FlBinaryMessenger* messenger =
+        fl_engine_get_binary_messenger(fl_view_get_engine(view));
+    {
+      g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+      self->auth_channel = fl_method_channel_new(messenger, kAuthChannelName,
+                                                 FL_METHOD_CODEC(codec));
+      fl_method_channel_set_method_call_handler(
+          self->auth_channel, auth_channel_on_method_call, self, nullptr);
+    }
+    {
+      g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+      self->open_channel = fl_method_channel_new(messenger, kOpenChannelName,
+                                                 FL_METHOD_CODEC(codec));
+      fl_method_channel_set_method_call_handler(
+          self->open_channel, open_channel_on_method_call, self, nullptr);
+    }
+  }
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -865,6 +966,16 @@ static void my_application_dispose(GObject* object) {
     fl_method_channel_set_method_call_handler(self->desktop_channel, nullptr,
                                               nullptr, nullptr);
     g_clear_object(&self->desktop_channel);
+  }
+  if (self->auth_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->auth_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->auth_channel);
+  }
+  if (self->open_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->open_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->open_channel);
   }
   if (self->indicator != nullptr) {
     AppIndicatorApi& api = appindicator_api();

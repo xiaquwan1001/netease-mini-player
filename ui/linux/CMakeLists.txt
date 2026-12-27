@@ -75,6 +75,17 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0)
 
+# WebKitGTK 4.1(桌面内嵌登录页 / 年度报告 H5 宿主)是**可选构建依赖**:
+# 只用来拿头文件与 ABI 类型, 运行期由 runner 里 dlopen libwebkit2gtk-4.1.so.0 +
+# libsoup-3.0.so.0 调用(缺库时仍能启动并降级为扫码/导入 Cookie).
+# 没装 libwebkit2gtk-4.1-dev 的机器照样能 `flutter build linux`.
+pkg_check_modules(WEBKIT2GTK QUIET webkit2gtk-4.1)
+if(WEBKIT2GTK_FOUND)
+  message(STATUS "WebKitGTK 4.1 found (${WEBKIT2GTK_VERSION}): in-app WebView host enabled (runtime dlopen)")
+else()
+  message(STATUS "WebKitGTK 4.1 not found: in-app WebView host disabled; desktop login falls back to QR / cookie import")
+endif()
+
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 

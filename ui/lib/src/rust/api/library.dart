@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `pick_song_by_id`, `playlist_song_page_dto`
+// These functions are ignored because they are not marked as `pub`: `liked_songs_of`, `pick_song_by_id`, `playlist_song_page_dto`
 
 /// "我喜欢的音乐"里的曲目 id(红心状态的唯一真相)
 Future<Uint64List> likedIds() => RustLib.instance.api.crateApiLibraryLikedIds();
@@ -61,6 +61,11 @@ Future<PlaylistSongPageDto> likedSongsPage({
 );
 
 /// "我喜欢的音乐"曲目详情(按收藏时间从新到旧)
+///
+/// 回落语义与 [`liked_songs_page`] 对齐(`Provider::liked_songs_page` 的默认实现):
+/// **只有**有序结果为空集时才回落 likelist 顺序; 有序查询的其它错误(网络/风控/鉴权)
+/// 原样上抛, 不再吞成空集(否则真实错因会被 likelist 的结果或错误盖住)。
+/// 老 provider 没有有序能力(`unsupported`)时仍回落 likelist 顺序。
 Future<List<SongDto>> likedSongs() =>
     RustLib.instance.api.crateApiLibraryLikedSongs();
 

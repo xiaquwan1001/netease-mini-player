@@ -1,0 +1,479 @@
+#include "webview_host.h"
+
+#include <dlfcn.h>
+
+#include <cstring>
+
+#ifdef NCM_HAVE_WEBKIT2GTK
+#include <libsoup/soup.h>
+#include <webkit2/webkit2.h>
+#endif
+
+namespace {
+
+constexpr const char* kLoginUrl = "https://y.music.163.com/m/login";
+// 与 Android LoginActivity 同口径: 必须用移动 UA 才会进官方移动授权页(桌面 UA
+// 的 SPA 二级页加载不出来).
+constexpr const char* kMobileUserAgent =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
+constexpr guint kLoginPollIntervalMs = 1500;
+
+#ifdef NCM_HAVE_WEBKIT2GTK
+
+/// 运行期 dlopen 的 WebKitGTK 4.1 / libsoup 3 函数表.
+///
+/// 为什么不用条件链接: 条件链接只在构建期生效, 产物一旦链上 libwebkit2gtk
+/// 在没装该库的机器上会直接 "error while loading shared libraries"(连降级都不行).
+/// 所以构建期只用 pkg-config 拿头文件/类型, 运行期再 dlsym 真函数.
+struct WebKitApi {
+  decltype(&webkit_web_context_new_ephemeral) context_new_ephemeral = nullptr;
+  decltype(&webkit_web_context_get_cookie_manager) context_get_cookie_manager =
+      nullptr;
+  decltype(&webkit_web_view_new_with_context) web_view_new_with_context =
+      nullptr;
+  decltype(&webkit_web_view_get_settings) web_view_get_settings = nullptr;
+  decltype(&webkit_web_view_load_uri) web_view_load_uri = nullptr;
+  decltype(&webkit_settings_set_enable_javascript)
+      settings_set_enable_javascript = nullptr;
+  decltype(&webkit_settings_set_auto_load_images) settings_set_auto_load_images =
+      nullptr;
+  decltype(&webkit_settings_set_enable_html5_local_storage)
+      settings_set_enable_html5_local_storage = nullptr;
+  decltype(&webkit_settings_set_user_agent) settings_set_user_agent = nullptr;
+  decltype(&webkit_cookie_manager_get_cookies) cookie_manager_get_cookies =
+      nullptr;
+  decltype(&webkit_cookie_manager_get_cookies_finish)
+      cookie_manager_get_cookies_finish = nullptr;
+  decltype(&webkit_cookie_manager_add_cookie) cookie_manager_add_cookie =
+      nullptr;
+  decltype(&webkit_cookie_manager_add_cookie_finish)
+      cookie_manager_add_cookie_finish = nullptr;
+  decltype(&soup_cookie_new) cookie_new = nullptr;
+  decltype(&soup_cookie_set_secure) cookie_set_secure = nullptr;
+  decltype(&soup_cookie_set_http_only) cookie_set_http_only = nullptr;
+  decltype(&soup_cookie_free) cookie_free = nullptr;
+  decltype(&soup_cookie_get_name) cookie_get_name = nullptr;
+  decltype(&soup_cookie_get_value) cookie_get_value = nullptr;
+
+  bool ready() const {
+    return context_new_ephemeral != nullptr &&
+           context_get_cookie_manager != nullptr &&
+           web_view_new_with_context != nullptr &&
+           web_view_get_settings != nullptr && web_view_load_uri != nullptr &&
+           settings_set_enable_javascript != nullptr &&
+           settings_set_auto_load_images != nullptr &&
+           settings_set_enable_html5_local_storage != nullptr &&
+           settings_set_user_agent != nullptr &&
+           cookie_manager_get_cookies != nullptr &&
+           cookie_manager_get_cookies_finish != nullptr &&
+           cookie_manager_add_cookie != nullptr &&
+           cookie_manager_add_cookie_finish != nullptr &&
+           cookie_new != nullptr && cookie_set_secure != nullptr &&
+           cookie_set_http_only != nullptr && cookie_free != nullptr &&
+           cookie_get_name != nullptr && cookie_get_value != nullptr;
+  }
+};
+
+template <typename T>
+void load_symbol(void* handle, const char* name, T* out) {
+  *out = reinterpret_cast<T>(dlsym(handle, name));
+}
+
+WebKitApi& webkit_api() {
+  static WebKitApi api = [] {
+    WebKitApi loaded;
+    void* webkit =
+        dlopen("libwebkit2gtk-4.1.so.0", RTLD_LAZY | RTLD_LOCAL);
+    void* soup = dlopen("libsoup-3.0.so.0", RTLD_LAZY | RTLD_LOCAL);
+    if (webkit == nullptr || soup == nullptr) {
+      g_message("webview: 缺 libwebkit2gtk-4.1.so.0 或 libsoup-3.0.so.0, 内嵌 WebView 不可用");
+      if (webkit != nullptr) dlclose(webkit);
+      if (soup != nullptr) dlclose(soup);
+      return loaded;
+    }
+    load_symbol(webkit, "webkit_web_context_new_ephemeral",
+                &loaded.context_new_ephemeral);
+    load_symbol(webkit, "webkit_web_context_get_cookie_manager",
+                &loaded.context_get_cookie_manager);
+    load_symbol(webkit, "webkit_web_view_new_with_context",
+                &loaded.web_view_new_with_context);
+    load_symbol(webkit, "webkit_web_view_get_settings",
+                &loaded.web_view_get_settings);
+    load_symbol(webkit, "webkit_web_view_load_uri",
+                &loaded.web_view_load_uri);
+    load_symbol(webkit, "webkit_settings_set_enable_javascript",
+                &loaded.settings_set_enable_javascript);
+    load_symbol(webkit, "webkit_settings_set_auto_load_images",
+                &loaded.settings_set_auto_load_images);
+    load_symbol(webkit, "webkit_settings_set_enable_html5_local_storage",
+                &loaded.settings_set_enable_html5_local_storage);
+    load_symbol(webkit, "webkit_settings_set_user_agent",
+                &loaded.settings_set_user_agent);
+    load_symbol(webkit, "webkit_cookie_manager_get_cookies",
+                &loaded.cookie_manager_get_cookies);
+    load_symbol(webkit, "webkit_cookie_manager_get_cookies_finish",
+                &loaded.cookie_manager_get_cookies_finish);
+    load_symbol(webkit, "webkit_cookie_manager_add_cookie",
+                &loaded.cookie_manager_add_cookie);
+    load_symbol(webkit, "webkit_cookie_manager_add_cookie_finish",
+                &loaded.cookie_manager_add_cookie_finish);
+    load_symbol(soup, "soup_cookie_new", &loaded.cookie_new);
+    load_symbol(soup, "soup_cookie_set_secure", &loaded.cookie_set_secure);
+    load_symbol(soup, "soup_cookie_set_http_only",
+                &loaded.cookie_set_http_only);
+    load_symbol(soup, "soup_cookie_free", &loaded.cookie_free);
+    load_symbol(soup, "soup_cookie_get_name", &loaded.cookie_get_name);
+    load_symbol(soup, "soup_cookie_get_value", &loaded.cookie_get_value);
+    if (!loaded.ready()) {
+      g_message("webview: WebKitGTK/libsoup 符号不完整, 内嵌 WebView 不可用");
+      dlclose(webkit);
+      dlclose(soup);
+      return WebKitApi();
+    }
+    return loaded;
+  }();
+  return api;
+}
+
+/// 一次 WebView 模态窗会话. 显式引用计数: GTK 窗口销毁后异步 cookie 回调仍可能
+/// 晚到, 回调持有 ref, 最后一个 ref 释放时才 unref WebKitWebContext.
+struct WebViewSession {
+  int refs = 1;
+  gboolean disposed = FALSE;
+  gboolean login_mode = FALSE;
+  gboolean responded = FALSE;
+  gboolean poll_inflight = FALSE;
+  guint pending_queries = 0;
+  guint pending_adds = 0;
+  guint poll_id = 0;
+  GtkWindow* window = nullptr;
+  GtkWindow* parent = nullptr;
+  WebKitWebView* webview = nullptr;
+  WebKitWebContext* context = nullptr;
+  WebKitCookieManager* cookie_manager = nullptr;
+  FlMethodCall* call = nullptr;
+  gchar* load_url = nullptr;
+  gchar* inject_cookie = nullptr;
+  GString* collected = nullptr;
+};
+
+WebViewSession* g_active_session = nullptr;
+
+WebViewSession* session_ref(WebViewSession* session) {
+  session->refs++;
+  return session;
+}
+
+void session_unref(WebViewSession* session) {
+  session->refs--;
+  if (session->refs > 0) return;
+  if (session->poll_id != 0) {
+    g_source_remove(session->poll_id);
+    session->poll_id = 0;
+  }
+  if (session->call != nullptr) g_clear_object(&session->call);
+  if (session->context != nullptr) g_clear_object(&session->context);
+  if (session->collected != nullptr) g_string_free(session->collected, TRUE);
+  g_free(session->load_url);
+  g_free(session->inject_cookie);
+  g_free(session);
+}
+
+void respond_login(WebViewSession* session, const gchar* cookie) {
+  if (session->responded || session->call == nullptr) return;
+  session->responded = TRUE;
+  FlValue* value =
+      cookie != nullptr && cookie[0] != '\0' ? fl_value_new_string(cookie)
+                                             : nullptr;
+  fl_method_call_respond_success(session->call, value, nullptr);
+  if (value != nullptr) fl_value_unref(value);
+  g_clear_object(&session->call);
+}
+
+gboolean cookie_has_music_u(const gchar* cookie) {
+  if (cookie == nullptr) return FALSE;
+  const gchar* p = cookie;
+  while ((p = strstr(p, "MUSIC_U=")) != nullptr) {
+    const gchar* v = p + strlen("MUSIC_U=");
+    if (*v != '\0' && *v != ';') return TRUE;
+    p = v;
+  }
+  return FALSE;
+}
+
+void on_window_destroy(GtkWidget* /*widget*/, gpointer user_data) {
+  WebViewSession* session = static_cast<WebViewSession*>(user_data);
+  session->disposed = TRUE;
+  session->window = nullptr;
+  session->webview = nullptr;
+  if (session->poll_id != 0) {
+    g_source_remove(session->poll_id);
+    session->poll_id = 0;
+  }
+  if (g_active_session == session) g_active_session = nullptr;
+  if (session->login_mode) respond_login(session, nullptr);
+  if (session->call != nullptr) g_clear_object(&session->call);
+  // context 的 unref 留给 session_unref: 晚到的异步 cookie 回调还要用它.
+  session_unref(session);
+}
+
+void load_page(WebViewSession* session) {
+  if (session->disposed || session->webview == nullptr) return;
+  WebKitApi& api = webkit_api();
+  api.web_view_load_uri(session->webview, session->load_url);
+}
+
+void on_get_cookies(GObject* source, GAsyncResult* result,
+                    gpointer user_data) {
+  WebViewSession* session = static_cast<WebViewSession*>(user_data);
+  WebKitApi& api = webkit_api();
+  GError* error = nullptr;
+  // 不通过 WEBKIT_COOKIE_MANAGER 宏强转: 宏里会引用 webkit_cookie_manager_get_type,
+  // 而我们是运行期 dlopen, 不链接 libwebkit2gtk.
+  GList* cookies = api.cookie_manager_get_cookies_finish(
+      reinterpret_cast<WebKitCookieManager*>(source), result, &error);
+  if (error != nullptr) {
+    g_message("webview: 读取 cookie 失败: %s", error->message);
+    g_clear_error(&error);
+  }
+  if (!session->disposed && session->collected != nullptr) {
+    for (GList* item = cookies; item != nullptr; item = item->next) {
+      SoupCookie* cookie = static_cast<SoupCookie*>(item->data);
+      const gchar* name = api.cookie_get_name(cookie);
+      const gchar* value = api.cookie_get_value(cookie);
+      if (name != nullptr && value != nullptr && name[0] != '\0' &&
+          value[0] != '\0') {
+        if (session->collected->len > 0) {
+          g_string_append(session->collected, "; ");
+        }
+        g_string_append_printf(session->collected, "%s=%s", name, value);
+      }
+      api.cookie_free(cookie);
+    }
+  } else if (cookies != nullptr) {
+    for (GList* item = cookies; item != nullptr; item = item->next) {
+      api.cookie_free(static_cast<SoupCookie*>(item->data));
+    }
+  }
+  if (cookies != nullptr) g_list_free(cookies);
+  if (session->pending_queries > 0) session->pending_queries--;
+  if (!session->disposed && session->pending_queries == 0) {
+    session->poll_inflight = FALSE;
+    if (session->login_mode && session->collected != nullptr &&
+        cookie_has_music_u(session->collected->str)) {
+      gchar* cookie = g_strdup(session->collected->str);
+      respond_login(session, cookie);
+      g_free(cookie);
+      if (session->poll_id != 0) {
+        g_source_remove(session->poll_id);
+        session->poll_id = 0;
+      }
+      if (session->window != nullptr) {
+        gtk_widget_destroy(GTK_WIDGET(session->window));
+      }
+    }
+  }
+  session_unref(session);
+}
+
+void poll_cookies(WebViewSession* session) {
+  if (session->disposed || session->poll_inflight ||
+      session->cookie_manager == nullptr) {
+    return;
+  }
+  session->poll_inflight = TRUE;
+  session->pending_queries = 0;
+  if (session->collected != nullptr) g_string_truncate(session->collected, 0);
+  WebKitApi& api = webkit_api();
+  // MUSIC_U 可能落在 .music.163.com 或 .163.com, 两个域都取并合并去重.
+  const char* uris[] = {"https://music.163.com", "https://163.com"};
+  for (const char* uri : uris) {
+    session->pending_queries++;
+    api.cookie_manager_get_cookies(session->cookie_manager, uri, nullptr,
+                                   on_get_cookies, session_ref(session));
+  }
+}
+
+gboolean login_poll_cb(gpointer data) {
+  WebViewSession* session = static_cast<WebViewSession*>(data);
+  if (session->disposed) {
+    session->poll_id = 0;
+    return G_SOURCE_REMOVE;
+  }
+  poll_cookies(session);
+  if (session->window == nullptr) {
+    session->poll_id = 0;
+    return G_SOURCE_REMOVE;
+  }
+  return G_SOURCE_CONTINUE;
+}
+
+struct AddCookieCtx {
+  WebViewSession* session;
+  SoupCookie* cookie;
+};
+
+void on_cookie_added(GObject* source, GAsyncResult* result,
+                     gpointer user_data) {
+  AddCookieCtx* ctx = static_cast<AddCookieCtx*>(user_data);
+  WebViewSession* session = ctx->session;
+  WebKitApi& api = webkit_api();
+  GError* error = nullptr;
+  api.cookie_manager_add_cookie_finish(
+      reinterpret_cast<WebKitCookieManager*>(source), result, &error);
+  if (error != nullptr) {
+    g_message("webview: 注入 cookie 失败: %s", error->message);
+    g_clear_error(&error);
+  }
+  if (ctx->cookie != nullptr) api.cookie_free(ctx->cookie);
+  g_free(ctx);
+  if (session->pending_adds > 0) session->pending_adds--;
+  if (!session->disposed && session->pending_adds == 0) {
+    load_page(session);
+  }
+  session_unref(session);
+}
+
+/// 把 Rust 会话 cookie 字符串("k=v; k2=v2")逐条写入 ephemeral WebView 的 cookie 仓库.
+/// 先清空(ephemeral 上下文本身为空) 再逐条 add; 全部完成后才 loadUri.
+void inject_cookies_and_load(WebViewSession* session) {
+  WebKitApi& api = webkit_api();
+  const gchar* raw = session->inject_cookie;
+  if (raw == nullptr || raw[0] == '\0') {
+    load_page(session);
+    return;
+  }
+  gchar** pairs = g_strsplit(raw, ";", -1);
+  for (gchar** item = pairs; item != nullptr && *item != nullptr; ++item) {
+    gchar* pair = g_strstrip(*item);
+    if (pair[0] == '\0') continue;
+    gchar* eq = strchr(pair, '=');
+    if (eq == nullptr) continue;
+    *eq = '\0';
+    gchar* name = g_strstrip(pair);
+    gchar* value = g_strstrip(eq + 1);
+    if (name[0] == '\0' || value[0] == '\0') continue;
+    SoupCookie* cookie = api.cookie_new(
+        name, value, ".music.163.com", "/",
+        static_cast<int>(SOUP_COOKIE_MAX_AGE_ONE_YEAR));
+    if (cookie == nullptr) continue;
+    api.cookie_set_secure(cookie, TRUE);
+    api.cookie_set_http_only(cookie, FALSE);
+    AddCookieCtx* ctx = g_new0(AddCookieCtx, 1);
+    ctx->session = session_ref(session);
+    ctx->cookie = cookie;
+    session->pending_adds++;
+    api.cookie_manager_add_cookie(session->cookie_manager, cookie, nullptr,
+                                  on_cookie_added, ctx);
+  }
+  g_strfreev(pairs);
+  if (session->pending_adds == 0) load_page(session);
+}
+
+WebViewSession* open_webview_window(GtkWindow* parent, const gchar* title,
+                                    gboolean login_mode, const gchar* url,
+                                    const gchar* cookie, FlMethodCall* call) {
+  WebKitApi& api = webkit_api();
+  if (!api.ready()) return nullptr;
+  if (g_active_session != nullptr) return nullptr;
+  WebKitWebContext* context = api.context_new_ephemeral();
+  if (context == nullptr) return nullptr;
+  GtkWidget* web_view_widget = api.web_view_new_with_context(context);
+  if (web_view_widget == nullptr) {
+    g_object_unref(context);
+    return nullptr;
+  }
+  WebKitWebView* webview = reinterpret_cast<WebKitWebView*>(web_view_widget);
+  WebKitSettings* settings = api.web_view_get_settings(webview);
+  if (settings != nullptr) {
+    api.settings_set_enable_javascript(settings, TRUE);
+    api.settings_set_auto_load_images(settings, TRUE);
+    api.settings_set_enable_html5_local_storage(settings, TRUE);
+    api.settings_set_user_agent(settings, kMobileUserAgent);
+  }
+  GtkWidget* window_widget = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+  GtkWindow* window = GTK_WINDOW(window_widget);
+  gtk_window_set_title(window, title != nullptr ? title : "MiniNCM");
+  if (parent != nullptr) gtk_window_set_transient_for(window, parent);
+  gtk_window_set_modal(window, TRUE);
+  gtk_window_set_default_size(window, 480, 780);
+  GtkHeaderBar* header = GTK_HEADER_BAR(gtk_header_bar_new());
+  gtk_header_bar_set_title(header, title != nullptr ? title : "MiniNCM");
+  gtk_header_bar_set_show_close_button(header, TRUE);
+  gtk_window_set_titlebar(window, GTK_WIDGET(header));
+  gtk_widget_show(GTK_WIDGET(header));
+  gtk_container_add(GTK_CONTAINER(window), web_view_widget);
+  gtk_widget_show(web_view_widget);
+
+  WebViewSession* session = g_new0(WebViewSession, 1);
+  session->login_mode = login_mode;
+  session->window = window;
+  session->parent = parent;
+  session->webview = webview;
+  session->context = context;  // 接管上面的 ref
+  session->cookie_manager = api.context_get_cookie_manager(context);
+  session->call = call != nullptr ? FL_METHOD_CALL(g_object_ref(call)) : nullptr;
+  session->load_url = g_strdup(login_mode ? kLoginUrl : url);
+  session->inject_cookie = g_strdup(cookie);
+  session->collected = g_string_new(nullptr);
+  g_signal_connect(window_widget, "destroy", G_CALLBACK(on_window_destroy),
+                   session);
+  g_active_session = session;
+  gtk_widget_show(window_widget);
+  gtk_window_present(window);
+  if (login_mode) {
+    load_page(session);
+    session->poll_id =
+        g_timeout_add(kLoginPollIntervalMs, login_poll_cb, session);
+  } else {
+    inject_cookies_and_load(session);
+  }
+  return session;
+}
+
+#endif  // NCM_HAVE_WEBKIT2GTK
+
+}  // namespace
+
+gboolean webview_host_available() {
+#ifdef NCM_HAVE_WEBKIT2GTK
+  return webkit_api().ready() ? TRUE : FALSE;
+#else
+  return FALSE;
+#endif
+}
+
+gboolean webview_host_open_login(GtkWindow* parent, const gchar* title,
+                                 FlMethodCall* method_call) {
+#ifdef NCM_HAVE_WEBKIT2GTK
+  if (g_active_session != nullptr) return FALSE;
+  return open_webview_window(parent, title, TRUE, nullptr, nullptr,
+                             method_call) != nullptr
+             ? TRUE
+             : FALSE;
+#else
+  (void)parent;
+  (void)title;
+  (void)method_call;
+  return FALSE;
+#endif
+}
+
+gboolean webview_host_open_page(GtkWindow* parent, const gchar* title,
+                                const gchar* url, const gchar* cookie) {
+#ifdef NCM_HAVE_WEBKIT2GTK
+  if (url == nullptr || url[0] == '\0') return FALSE;
+  if (g_active_session != nullptr) return FALSE;
+  return open_webview_window(parent, title, FALSE, url, cookie, nullptr) !=
+                 nullptr
+             ? TRUE
+             : FALSE;
+#else
+  (void)parent;
+  (void)title;
+  (void)url;
+  (void)cookie;
+  return FALSE;
+#endif
+}

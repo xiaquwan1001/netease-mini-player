@@ -182,6 +182,13 @@ Windows desktop **must be built on Windows** (Flutter desktop does not cross-com
 script: [`.github/workflows/windows.yml`](.github/workflows/windows.yml) produces
 `MiniNCM-<version>-windows-x64.zip` (~17 MB, verified) on `windows-latest`. Locally on Windows:
 `flutter config --enable-windows-desktop` then `flutter build windows --release` (cargokit builds the Rust `ncm_ffi`).
+The optional WebView2 SDK is fetched with `pwsh -File tools/fetch-webview2-sdk.ps1` and exposed via
+`WEBVIEW2_SDK_DIR` (without it the build still succeeds, with desktop WebView login falling back to QR / cookie).
+
+**Desktop in-app WebView dependency**: Linux needs `libwebkit2gtk-4.1-0` at runtime (already in the deb
+`Recommends`); Windows needs the Microsoft Edge WebView2 Runtime (preinstalled on Win11 / most Win10).
+When missing, the app still starts: the Web login tab shows an explicit fallback message pointing to
+QR code / cookie import, and the annual report H5 falls back to the system browser.
 
 Headless verification (no UI):
 
