@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""生成三端应用图标(Android mipmap / Windows .ico / Linux+Windows 打包 PNG)。
+"""生成 Android、Linux、Windows、iOS 和 macOS 的应用图标。
 
-为什么不用 Flutter 默认 logo
-    ui/ 里从未跑过 flutter_launcher_icons(全仓无该依赖、无 pubspec 配置),
-    所以 res/mipmap-*/ic_launcher.png、ui/windows/runner/resources/app_icon.ico、
-    packaging/{linux,windows}/minincm.png 一直是 `flutter create` 的默认蓝色
-    无人机标。本脚本一次性把 7 处产物换成项目自己的音乐标。
+Apple 图标
+    macOS 和其他桌面端共用留白圆角图标。iOS 由系统裁圆角, 输出满幅渐变的 RGB PNG,
+    不带 alpha。两套 AppIcon.appiconset 的槽位和图片同源生成, 防止漏掉尺寸或设备类型。
 
 图形来源与许可(重要)
     图形是本次**原创几何**: 圆角方形底 + 八分音符(双符头 + 双符干 + 斜符梁),
@@ -56,7 +54,7 @@ Android 自适应图标(API 26+)
 用法
     python3 tools/gen-icon.py            # = --write: 生成并写全部产物
     python3 tools/gen-icon.py --check    # 只比对, 不写盘; 有差异退 1
-    python3 tools/gen-icon.py --only android,linux
+    python3 tools/gen-icon.py --only ios,macos
     python3 tools/gen-icon.py --dry-run  # 只打印清单与哈希, 不写盘
     python3 tools/gen-icon.py --out /tmp/icons   # 试跑到别处, 不碰仓库产物
 """
@@ -66,6 +64,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
+import json
 import sys
 from pathlib import Path
 
@@ -106,11 +105,21 @@ BEAM_PAD = 1.10  # 符梁在两根符干外侧各探出的余量(倍符干宽): 
 # 音符的**基准形状**, 真正落笔前整体乘 NOTE_SCALE, 缩放基准 = 音符外接框中心(由
 # _note_bbox() 从形状常量算出, 不手抄数字) —— 所以音符不会在画布里漂移, 只是变小。
 # 底色圆角方块(ICON_SCALE / CORNER_R)与四周留白**不跟着变**: 缩小的是「音符 vs 画布」
-# 的比例, 不是整个图标。三条产物(legacy / 自适应前景 / 桌面)共用 _draw_note, 一起生效。
+# 的比例, 不是整个图标。所有平台共用 _draw_note, 一起生效。
 NOTE_SCALE = 0.90
 
 ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
 ANDROID_DENSITY = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
+
+# Xcode 的槽位按设备、点数和倍率定义; 多个槽位可引用同一张 PNG。
+APPLE_SLOTS = {
+    "ios": {
+        "iphone": {20: (2, 3), 29: (1, 2, 3), 40: (2, 3), 60: (2, 3)},
+        "ipad": {20: (1, 2), 29: (1, 2), 40: (1, 2), 76: (1, 2), 83.5: (2,)},
+        "ios-marketing": {1024: (1,)},
+    },
+    "macos": {"mac": {pt: (1, 2) for pt in (16, 32, 128, 256, 512)}},
+}
 
 # --- Android 自适应图标(API 26+) -------------------------------------------
 # legacy PNG 的「留白 + 大圆角」**不套用到自适应图标**: 自适应图标的外观形状归 launcher
@@ -277,6 +286,13 @@ def _draw_note(d: ImageDraw.ImageDraw, px: int) -> None:
         )
 
 
+def render_square(px: int) -> Image.Image:
+    """满幅 RGB 图形: iOS 直接使用, 其他平台继续加圆角与留白。"""
+    art = _gradient(px)
+    _draw_note(ImageDraw.Draw(art), px)
+    return art.resize((px, px), Image.LANCZOS)
+
+
 def render(px: int, *, opaque_corner: bool) -> Image.Image:
     """画一个 px×px 的图标。
 
@@ -290,10 +306,7 @@ def render(px: int, *, opaque_corner: bool) -> Image.Image:
     # 贴到透明大画布 —— 不缩放整张位图, 所以小尺寸下的笔画粗细仍由 STEM_W 等常量
     # 直接决定(不会出现「留白版线条更细」的漂移)。
     inner = max(8, int(round(px * ICON_SCALE)))
-    art = _gradient(inner)
-    _draw_note(ImageDraw.Draw(art), inner)
-
-    body = art.resize((inner, inner), Image.LANCZOS).convert("RGBA")
+    body = render_square(inner).convert("RGBA")
     mask = _rounded_rect_mask(inner).resize((inner, inner), Image.LANCZOS)
     if opaque_corner:
         mask = mask.point(lambda a: 255 if a >= 128 else 0)
@@ -356,8 +369,29 @@ def _ico_bytes(sizes: list[int]) -> bytes:
     return data
 
 
+def _apple_targets(platform: str) -> list[dict]:
+    """从必需槽位生成清单, 不依赖磁盘上可能缺项的 Contents.json。"""
+    root = REPO_ROOT / "ui" / platform / "Runner/Assets.xcassets/AppIcon.appiconset"
+    images = []
+    files = {}
+    for idiom, sizes in APPLE_SLOTS[platform].items():
+        for pt, scales in sizes.items():
+            size = f"{pt}x{pt}"
+            for scale in scales:
+                px = int(pt * scale)  # iPad Pro: 83.5pt @2x = 167px
+                name = (f"Icon-App-{size}@{scale}x.png" if platform == "ios"
+                        else f"app_icon_{px}.png")
+                images.append({"size": size, "idiom": idiom, "filename": name, "scale": f"{scale}x"})
+                files[name] = px
+    catalog = {"images": images, "info": {"version": 1, "author": "xcode"}}
+    text = json.dumps(catalog, indent=2, separators=(",", " : ")) + "\n"
+    out = [{"path": root / "Contents.json", "kind": platform, "px": None, "text": text}]
+    out.extend({"path": root / name, "kind": platform, "px": px} for name, px in files.items())
+    return out
+
+
 def targets() -> list[dict]:
-    """产物清单: path / kind(android|desktop|ico) / px(ico 为 None, 见 ICO_SIZES)。"""
+    """产物清单: path / kind / px(ICO 与文本为 None)。"""
     out = [{"path": RES / f"mipmap-{d}" / "ic_launcher.png", "kind": "android", "px": px} for d, px in ANDROID_DENSITY.items()]
     out.append({"path": REPO_ROOT / "packaging/linux/minincm.png", "kind": "desktop", "px": 256})
     out.append({"path": REPO_ROOT / "packaging/windows/minincm.png", "kind": "desktop", "px": 256})
@@ -370,29 +404,32 @@ def targets() -> list[dict]:
                 "text": ADAPTIVE_ICON_XML})
     out.append({"path": RES / "drawable" / "ic_launcher_background.xml", "kind": "xml", "px": None,
                 "text": BACKGROUND_XML})
+    for platform in APPLE_SLOTS:
+        out.extend(_apple_targets(platform))
     return out
 
 
-GROUPS = ("android", "linux", "windows")
+GROUPS = ("android", "linux", "windows", *APPLE_SLOTS)
 GROUP_OF = {"android": "android", "android_fg": "android", "xml": "android",
-            "desktop": "linux", "ico": "windows"}
+            "desktop": "linux", "ico": "windows", **{p: p for p in APPLE_SLOTS}}
 
 
 def _same_pixels(a: bytes, b: bytes) -> bool:
     """两份产物文件是否"图形相同": 尺寸一致 + 解码后像素逐点一致。
 
-    只覆盖 PNG/ICO; 其它类型(本脚本的 XML)走字节比对, 不进这里。
+    只覆盖 PNG/ICO; XML 和 JSON 走字节比对。
     """
-    import io as _io
-
     try:
-        ia = Image.open(_io.BytesIO(a))
-        ib = Image.open(_io.BytesIO(b))
+        ia = Image.open(io.BytesIO(a))
+        ib = Image.open(io.BytesIO(b))
     except Exception:
         return False
     if ia.size != ib.size:
         return False
     if (ia.format or "") != (ib.format or ""):
+        return False
+    # iOS 期望 RGB: 即使 alpha 全为 255 或 tRNS 指向未用颜色, 也不能放行。
+    if ib.mode == "RGB" and (ia.mode != "RGB" or "transparency" in ia.info):
         return False
     if ia.format == "ICO":
         sa = {s for s in ia.info.get("sizes", ())}
@@ -411,15 +448,17 @@ def _atoms(t: dict) -> list[tuple[Path, bytes]]:
     """一个 target 展开成 (路径, 字节); --check 与 --write 共用同一条生成路径。"""
     if t["kind"] == "ico":
         return [(t["path"], _ico_bytes(ICO_SIZES))]
-    if t["kind"] == "xml":
+    if "text" in t:
         return [(t["path"], t["text"].encode("utf-8"))]
+    if t["kind"] == "ios":
+        return [(t["path"], _png_bytes(render_square(t["px"])))]
     if t["kind"] == "android_fg":
         return [(t["path"], _png_bytes(render_foreground(t["px"])))]
     return [(t["path"], _png_bytes(render(t["px"], opaque_corner=t["kind"] == "android")))]
 
 
 def main(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(description="生成三端应用图标(原创几何音乐标)。")
+    ap = argparse.ArgumentParser(description="生成五端应用图标(原创几何音乐标)。")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--write", action="store_true", help="生成并写全部产物(默认)")
     mode.add_argument("--check", action="store_true", help="内存重生成后与磁盘逐字节比对, 不一致退 1")
@@ -429,7 +468,7 @@ def main(argv: list[str]) -> int:
         help="CI 口径: 只比尺寸与解码后的像素(编码层 zlib 差异不算漂移), 不一致退 1",
     )
     ap.add_argument("--only", default=",".join(GROUPS), help=f"逗号分隔子集(默认全部): {','.join(GROUPS)}")
-    ap.add_argument("--out", default=None, help="改写到该目录下的同构路径, 不碰仓库产物")
+    ap.add_argument("--out", default=None, help="在该目录下的同构路径生成或校验, 不碰仓库产物")
     ap.add_argument("--dry-run", action="store_true", help="只打印清单与哈希, 不写盘")
     args = ap.parse_args(argv)
 
@@ -447,25 +486,26 @@ def main(argv: list[str]) -> int:
     for t in ts:
         for path, data in _atoms(t):
             rel = path.relative_to(REPO_ROOT)
-            shown = str(out_root / rel) if out_root else str(rel)
+            dest = out_root / rel if out_root else path
+            shown = str(dest if out_root else rel)
             digest = hashlib.sha256(data).hexdigest()[:12]
             if dry:
                 print(f"[dry-run] {shown}  {len(data):>7} B  sha256:{digest}")
                 continue
             if checking:
-                if not path.exists():
+                if not dest.is_file():
                     print(f"MISSING  {shown}")
-                    bad += 1 if pixel_mode else 0
-                elif path.read_bytes() == data:
+                    bad += 1
+                    continue
+                actual = dest.read_bytes()
+                if actual == data:
                     print(f"OK       {shown}  {len(data):>7} B  sha256:{digest}")
-                elif pixel_mode and _same_pixels(path.read_bytes(), data):
-                    # 字节不同但图形一致: 只可能是编码器(zlib/Pillow)差异, 记为 INFO
+                elif pixel_mode and "text" not in t and _same_pixels(actual, data):
                     print(f"OK*      {shown}  像素一致/字节不同(编码器差异)  {len(data):>7} B")
                 else:
-                    print(f"DIFF     {shown}  磁盘 {path.stat().st_size} B / 期望 {len(data)} B")
+                    print(f"DIFF     {shown}  磁盘 {len(actual)} B / 期望 {len(data)} B")
                     bad += 1
                 continue
-            dest = out_root / rel if out_root else path
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
             print(f"WROTE    {shown}  {len(data):>7} B  sha256:{digest}")
