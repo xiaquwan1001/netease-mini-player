@@ -1,0 +1,20 @@
+# Flutter-related
+**/Flutter/ephemeral/
+**/Pods/
+
+# Xcode-related
+**/dgph
+**/xcuserdata/
+**/DerivedData/
+
+# Local Xcode products and signing material
+build/
+*.xcarchive/
+*.ipa
+*.p8
+*.p12
+*.pem
+*.key
+*.cer
+*.mobileprovision
+*.provisionprofile

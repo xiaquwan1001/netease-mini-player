@@ -7,6 +7,10 @@
 //
 // 页面主体在 src/home/home_page.dart; 应用外壳/播放条槽位在 src/app_shell.dart;
 // 纯逻辑分别在各 src/*.dart。新增符号请直接 import 对应文件, 不要往这里堆。
+import 'dart:io' show Platform;
+
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart'
+    show ExternalLibrary;
 import 'package:material_ui/material_ui.dart';
 
 import 'src/app_settings.dart';
@@ -56,7 +60,13 @@ Future<void> main() async {
   // 解码图缓存收紧到 48MiB/400 条(默认 100MiB/1000, 与 16MB 字节池叠出 116MB 峰值;
   // 缓存审计 C3)。只调上限, 不 clear。必须在首帧/任何用图之前。
   applyImageCacheBudget();
-  await RustLib.init();
+  // iOS/macOS link ncm_ffi as a force-loaded static archive from the
+  // rust_builder pod.  There is no dylib for FRB's default loader to open on
+  // those targets, so resolve the symbols from the already-linked process.
+  final externalLibrary = (Platform.isIOS || Platform.isMacOS)
+      ? ExternalLibrary.process(iKnowHowToUseIt: true)
+      : null;
+  await RustLib.init(externalLibrary: externalLibrary);
   // 首帧之前先读设置(缓存审计 P2「启动首帧主题闪」): 以前 `AppSettings.load` 在首页
   // initState 的 bootstrap 里, 于是**第一帧必定用默认主题/档位**渲染, 落盘设置一到位再翻一次
   // —— 深色/OLED/自定义主题的用户每次启动都会看到一下浅色。

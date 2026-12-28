@@ -7,7 +7,7 @@
 //! - P0 Windows: DPAPI([DpapiStore], 绑定 Windows 账户, 近零依赖)
 //! - P1 Android Keystore / P2 Linux secret-service: 只需实现 [CredentialStore]
 //!   trait + 在 [open_backend] 里按 target_os 分派, 不用动 identity.rs/FFI.
-//! - 钥匙串不可用时: 经用户明确同意(credential_policy.json 的 plaintextConsent)
+//! - Apple Keychain 不可用时: Apple 目标禁止明文回退并按未登录处理; 其它平台经用户明确同意(credential_policy.json 的 plaintextConsent)
 //!   才允许退回 0600 明文([FileStore]); 未同意时写入被拒, identity.rs 走旧明文
 //!   兼容路径并上报状态, 不阻塞启动.
 //!
@@ -97,6 +97,8 @@ pub const BACKEND_KEYSTORE: &str = "android-keystore";
 /// Android 主密钥 + Rust 单文件加密后端(credential_android::AndroidFileStore)
 pub const BACKEND_KEYSTORE_FILE: &str = "android-keystore-file";
 pub const BACKEND_SECRET_SERVICE: &str = "secret-service";
+/// Apple Security.framework Keychain backend.
+pub const BACKEND_APPLE_KEYCHAIN: &str = "apple-keychain";
 
 // ---------------- 策略文件(同意标记 + 迁移标记) ----------------
 
@@ -112,6 +114,10 @@ pub struct CredentialPolicy {
     /// 旧明文 → CredentialStore 的一次性迁移是否已完成
     #[serde(default)]
     pub migrated: bool,
+    /// 用户明确注销但 Keychain 删除失败时的持久化 tombstone。它阻止下次启动
+    /// 从仍残留的安全后端自动恢复登录，直到一次新的登录成功清除它。
+    #[serde(default)]
+    pub session_logout_pending: bool,
 }
 
 pub const POLICY_FILE: &str = "credential_policy.json";
@@ -226,6 +232,8 @@ pub enum CredentialStatus {
         backend: &'static str,
         migrated: bool,
     },
+    /// 无法打开 Apple Keychain。Apple 不允许因此退回明文文件。
+    AppleKeychainUnavailable { reason: String },
     /// 用户已同意, 0600 明文后端在用
     PlaintextConsented { migrated: bool },
     /// 无安全后端且未同意: 旧明文原样保留 / 新凭据走旧明文兼容路径, 可上报提示
@@ -236,6 +244,7 @@ impl CredentialStatus {
     pub fn backend_name(&self) -> &str {
         match self {
             CredentialStatus::Secure { backend, .. } => backend,
+            CredentialStatus::AppleKeychainUnavailable { .. } => BACKEND_APPLE_KEYCHAIN,
             CredentialStatus::PlaintextConsented { .. } => BACKEND_FILE,
             CredentialStatus::PlaintextFallback { .. } => "none",
         }
@@ -245,13 +254,31 @@ impl CredentialStatus {
         match self {
             CredentialStatus::Secure { migrated, .. }
             | CredentialStatus::PlaintextConsented { migrated } => *migrated,
-            CredentialStatus::PlaintextFallback { .. } => false,
+            CredentialStatus::AppleKeychainUnavailable { .. }
+            | CredentialStatus::PlaintextFallback { .. } => false,
+        }
+    }
+
+    /// Apple never permits a plaintext fallback. The backend-name check also
+    /// lets injected tests exercise the same policy on Linux.
+    pub fn requires_secure_backend(&self) -> bool {
+        if cfg!(target_vendor = "apple") {
+            return true;
+        }
+        match self {
+            CredentialStatus::AppleKeychainUnavailable { .. } => true,
+            CredentialStatus::Secure { backend, .. } => *backend == BACKEND_APPLE_KEYCHAIN,
+            CredentialStatus::PlaintextConsented { .. }
+            | CredentialStatus::PlaintextFallback { .. } => false,
         }
     }
 
     pub fn note(&self) -> String {
         match self {
             CredentialStatus::Secure { backend, .. } => format!("凭据由 {backend} 保护"),
+            CredentialStatus::AppleKeychainUnavailable { reason } => {
+                format!("Apple Keychain 不可用，已禁止明文登录: {reason}")
+            }
             CredentialStatus::PlaintextConsented { .. } => {
                 "凭据以 0600 明文存放(用户已同意)".to_string()
             }
@@ -327,10 +354,34 @@ pub fn open_backend(dir: &Path) -> (Option<Arc<dyn CredentialStore>>, Credential
             );
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_vendor = "apple")]
     {
-        // P2 Linux: secret-service(keyring crate) 可用即用; 不可用走同意门(语义不变).
-        // 仅 Linux 探测; Windows 走上一个分支, Android 走上一个 cfg 分支(Keystore 桥).
+        let store = super::credential_apple::AppleKeychainStore::new();
+        match store.available() {
+            Ok(()) => {
+                let policy = CredentialPolicy::load(dir);
+                return (
+                    Some(Arc::new(store)),
+                    CredentialStatus::Secure {
+                        backend: BACKEND_APPLE_KEYCHAIN,
+                        migrated: policy.migrated,
+                    },
+                );
+            }
+            Err(e) => {
+                return (
+                    None,
+                    CredentialStatus::AppleKeychainUnavailable {
+                        reason: e.to_string(),
+                    },
+                );
+            }
+        }
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        // P2 Linux: secret-service(keyring crate) 可用即用; 不可用走同意门.
+        // Android 先尝试 Keystore bridges above. Windows 返回于上面的 DPAPI 分支.
         #[cfg(target_os = "linux")]
         {
             let store = crate::credential_keyring::SecretServiceStore::new();
@@ -735,6 +786,7 @@ mod tests {
             plaintext_consent: true,
             backend: "file".into(),
             migrated: true,
+            session_logout_pending: false,
         };
         p.save(&dir).unwrap();
         assert_eq!(CredentialPolicy::load(&dir), p);

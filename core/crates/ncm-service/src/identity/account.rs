@@ -259,6 +259,9 @@ pub fn prepare_switch(
     user_id: u64,
 ) -> Option<(AccountBook, Session)> {
     let account = book.switch(user_id)?;
+    if !has_login_cookie(&account.cookie) {
+        return None;
+    }
     // 设备指纹取自当前会话(与账号无关), 登录凭据换成目标账号的
     let device_only = clear_login_cookie(&session.cookie);
     let cookie = merge_device_cookie(&device_only, &account.cookie, &session.device_id);
@@ -276,7 +279,7 @@ pub fn prepare_switch(
 pub struct IdentityStore {
     dir: PathBuf,
     /// 凭据后端(启动时由 Core::open 经 credential_store::open_backend 注入).
-    /// None = 无后端且未同意明文回退: 读写走旧明文兼容路径, 不阻塞, 状态可上报.
+    /// None = 无可用后端：Apple 禁止明文回退，其它平台保留旧兼容路径。
     creds: Mutex<Option<Arc<dyn CredentialStore>>>,
     /// 最近一次后端选择/迁移/降级的状态(给 FFI credential_status 上报用)
     cred_status: Mutex<CredentialStatus>,
@@ -330,12 +333,17 @@ impl IdentityStore {
     /// 旧明文 → CredentialStore 的一次性迁移(best-effort):
     /// - 后端就绪: 凭据搬进 store, 旧文件**清零但保留骨架**
     ///   (identity.json 只剩设备指纹字段, accounts.json 的 cookie 字段清空、元数据保留), 写迁移标记.
-    /// - 后端不可用/未同意: 保留明文原样, 记录可上报状态, 不阻塞启动.
+    /// - Apple 无论后端状态都清除登录键；仅有伴随键时不迁移、不报错。
+    /// - 其它平台后端不可用/未同意: 保留明文原样, 记录可上报状态, 不阻塞启动.
     ///
     /// 返回是否完成了迁移.
     pub fn migrate_legacy_cleartext(&self) -> io::Result<bool> {
         let mut policy = credential_store::CredentialPolicy::load(&self.dir);
         if policy.migrated {
+            if self.credential_status().requires_secure_backend() {
+                self.scrub_identity_file()?;
+                self.scrub_accounts_file()?;
+            }
             return Ok(false);
         }
         // 注意: 只克隆 Arc, 不能在整个迁移期间持有 self.creds 锁 ——
@@ -343,59 +351,85 @@ impl IdentityStore {
         // 持锁调用会自锁死(2026-11-12 实测: 测试挂在 futex_do_wait)。
         let creds = lock_ignore_poison(&self.creds).clone();
         let creds = creds.as_ref();
+        let secure_required = self.credential_status().requires_secure_backend();
         let mut migrated_any = false;
         let mut failure: Option<String> = None;
 
         // 1) 会话凭据: identity.json 里 cookie 的登录键部分
         if let Ok(bytes) = fs::read(self.path()) {
-            if let Ok(mut session) = serde_json::from_slice::<Session>(&bytes) {
-                let login = extract_login_cookie(&session.cookie);
-                if has_login_cookie(&session.cookie) {
-                    match creds {
-                        Some(c) => match c.put(CredentialKey::Session, &login) {
-                            Ok(()) => {
-                                // 清零留骨架: cookie 只留设备指纹键, device_id/profile 保留
-                                session.cookie = clear_login_cookie(&session.cookie);
-                                self.save_skeleton(&session)?;
-                                migrated_any = true;
-                            }
-                            Err(e) => failure = Some(format!("会话凭据迁移失败: {e}")),
-                        },
-                        None => {
-                            failure = failure.or(Some(self.credential_status().note()));
+            match serde_json::from_slice::<Session>(&bytes) {
+                Ok(mut session) => {
+                    let login = extract_login_cookie(&session.cookie);
+                    if has_login_cookie(&session.cookie) {
+                        match creds {
+                            Some(c) => match c.put(CredentialKey::Session, &login) {
+                                Ok(()) => migrated_any = true,
+                                Err(e) => failure = Some(format!("会话凭据迁移失败: {e}")),
+                            },
+                            None => failure = Some(self.credential_status().note()),
                         }
                     }
+                    // 能登录才写后端；Apple 上伴随键和空值也不能留在明文里。
+                    if migrated_any || (secure_required && !login.is_empty()) {
+                        session.cookie = clear_login_cookie(&session.cookie);
+                        self.save_skeleton(&session)?;
+                    }
+                }
+                Err(error) if secure_required => {
+                    self.scrub_identity_file()?;
+                    failure = Some(format!("会话凭据文件解析失败: {error}"));
+                }
+                Err(error) => {
+                    failure = Some(format!("会话凭据文件解析失败: {error}"));
                 }
             }
         }
 
         // 2) 账号簿凭据: 每条 StoredAccount.cookie
-        let mut book = self.load_accounts().unwrap_or_default();
+        let mut book = match fs::read(self.dir.join(ACCOUNTS_FILE)) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(book) => book,
+                Err(error) if secure_required => {
+                    self.scrub_accounts_file()?;
+                    failure = Some(format!("账号凭据文件解析失败: {error}"));
+                    AccountBook::default()
+                }
+                Err(error) => {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, error));
+                }
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => AccountBook::default(),
+            Err(error) => return Err(error),
+        };
         let mut book_dirty = false;
         for a in &mut book.accounts {
-            if !has_login_cookie(&a.cookie) {
-                continue;
-            }
-            match creds {
-                Some(c) => match c.put(CredentialKey::Account(a.user_id), &a.cookie) {
-                    Ok(()) => {
-                        a.cookie = String::new(); // 骨架保留(uid/nickname/avatar/vip)
-                        book_dirty = true;
-                        migrated_any = true;
+            if has_login_cookie(&a.cookie) {
+                match creds {
+                    Some(c) => match c.put(CredentialKey::Account(a.user_id), &a.cookie) {
+                        Ok(()) => {
+                            a.cookie.clear();
+                            book_dirty = true;
+                            migrated_any = true;
+                        }
+                        Err(e) => {
+                            failure.get_or_insert_with(|| format!("账号凭据迁移失败: {e}"));
+                        }
+                    },
+                    None => {
+                        failure.get_or_insert_with(|| self.credential_status().note());
                     }
-                    Err(e) => failure = failure.or(Some(format!("账号凭据迁移失败: {e}"))),
-                },
-                None => {
-                    failure = failure.or(Some(self.credential_status().note()));
-                    break;
                 }
+            }
+            if secure_required && !a.cookie.is_empty() {
+                a.cookie.clear();
+                book_dirty = true;
             }
         }
         if book_dirty {
             self.write_accounts_skeleton(&book)?;
         }
 
-        if migrated_any {
+        if migrated_any && failure.is_none() {
             policy.migrated = true;
             policy.backend = self.credential_status().backend_name().to_string();
             policy.save(&self.dir)?;
@@ -410,6 +444,10 @@ impl IdentityStore {
                 other => other,
             };
         } else if let Some(reason) = failure {
+            if secure_required {
+                self.note_secure_failure(&reason);
+                return Err(io::Error::other(reason));
+            }
             // 保留明文原样, 只上报 —— 不阻塞启动
             *lock_ignore_poison(&self.cred_status) = CredentialStatus::PlaintextFallback { reason };
         }
@@ -453,48 +491,89 @@ impl IdentityStore {
         //    旧的 Session 也不能覆盖它; 成功后回写后端并写回骨架自愈。
         // 2) 否则读后端 Session(区分 Ok(None) 与 Err, Err 不删任何凭据)。
         // 3) Session 都拿不到时回落账号簿 active + Account(uid), 连元数据一起恢复。
+        let secure_required = self.credential_status().requires_secure_backend();
         let inline_login = if has_login_cookie(&session.cookie) {
             extract_login_cookie(&session.cookie)
         } else {
             String::new()
         };
         let creds = lock_ignore_poison(&self.creds).clone();
-        let backend_session = creds.as_ref().map(|c| c.get(CredentialKey::Session));
-
-        let mut login: Option<String> = if !inline_login.is_empty() {
-            let stale_or_missing = match &backend_session {
-                Some(Ok(Some(b))) => b != &inline_login,
-                Some(Ok(None)) | None => true,
-                // 后端读取失败: 明文登录键仍可用, 尝试回写(失败就保持明文)
-                Some(Err(_)) => true,
-            };
-            if stale_or_missing {
-                if let Some(c) = creds.as_ref() {
-                    match c.put(CredentialKey::Session, &inline_login) {
-                        // 成功写回后端后让下面 save() 落骨架(清掉明文登录键)
-                        Ok(()) => dirty = true,
-                        Err(_) => self.note_fallback(),
-                    }
-                }
-            } else if matches!(backend_session, Some(Ok(Some(_)))) {
-                // 后端已是同一份凭据: 仍 dirty 一次, 把 identity.json 里的明文
-                // 登录键换成骨架(自愈)。
-                dirty = true;
-            }
-            Some(inline_login)
+        let backend_session = if secure_required && self.logout_pending() {
+            // A previous logout could not delete the Keychain item. Do not
+            // resurrect it on restart; the tombstone remains until a new
+            // successful login replaces the item.
+            None
         } else {
+            creds.as_ref().map(|c| c.get(CredentialKey::Session))
+        };
+
+        let mut login: Option<String> = if secure_required {
+            // A legacy inline cookie is never an acceptable source on Apple.
             match backend_session {
-                Some(Ok(Some(login))) if has_login_cookie(&login) => Some(login),
-                // Ok(None) 与 Err 都按"暂时拿不到 Session"处理; 绝不删后端凭据。
-                _ => None,
+                Some(Ok(Some(login))) if has_login_cookie(&login) => {
+                    if !inline_login.is_empty() {
+                        session.cookie = clear_login_cookie(&session.cookie);
+                        dirty = true;
+                    }
+                    Some(login)
+                }
+                Some(Err(e)) => {
+                    if !inline_login.is_empty() {
+                        session.cookie = clear_login_cookie(&session.cookie);
+                        dirty = true;
+                    }
+                    self.note_secure_failure(&format!("Apple Keychain 读取失败: {e}"));
+                    None
+                }
+                _ => {
+                    if !inline_login.is_empty() {
+                        session.cookie = clear_login_cookie(&session.cookie);
+                        dirty = true;
+                    }
+                    if !inline_login.is_empty() {
+                        self.note_secure_failure("Apple Keychain 没有可用的登录凭据");
+                    }
+                    None
+                }
+            }
+        } else {
+            // Linux/Windows/Android compatibility path: an existing inline
+            // cookie remains authoritative and can self-heal into its backend.
+            if !inline_login.is_empty() {
+                let stale_or_missing = match &backend_session {
+                    Some(Ok(Some(b))) => b != &inline_login,
+                    Some(Ok(None)) | None => true,
+                    Some(Err(_)) => true,
+                };
+                if stale_or_missing {
+                    if let Some(c) = creds.as_ref() {
+                        match c.put(CredentialKey::Session, &inline_login) {
+                            Ok(()) => dirty = true,
+                            Err(_) => self.note_fallback(),
+                        }
+                    }
+                } else if matches!(backend_session, Some(Ok(Some(_)))) {
+                    dirty = true;
+                }
+                Some(inline_login)
+            } else {
+                match backend_session {
+                    Some(Ok(Some(login))) if has_login_cookie(&login) => Some(login),
+                    _ => None,
+                }
             }
         };
 
         // Session 缺失时才回落账号簿 active + Account(uid); load_accounts 会从
         // 后端回填 Account(uid) 凭据。正常有 Session 时不额外读一遍账号簿
         // (每条 Account(uid) 都是一次 keyring get, 启动路径不该多做 N 次阻塞读)。
-        if login.is_none() {
-            let book = self.load_accounts().unwrap_or_default();
+        let logout_pending = secure_required && self.logout_pending();
+        if login.is_none() && !logout_pending {
+            let book = match self.load_accounts() {
+                Ok(book) => book,
+                Err(error) if secure_required => return Err(error),
+                Err(_) => AccountBook::default(),
+            };
             if let Some(acct) = book.active.and_then(|uid| book.find(uid)) {
                 if has_login_cookie(&acct.cookie) {
                     login = Some(acct.cookie.clone());
@@ -538,14 +617,46 @@ impl IdentityStore {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(AccountBook::default()),
             Err(e) => return Err(e),
         };
-        let creds = lock_ignore_poison(&self.creds);
-        if let Some(c) = creds.as_ref() {
-            for a in &mut book.accounts {
-                if !has_login_cookie(&a.cookie) {
-                    if let Ok(Some(secret)) = c.get(CredentialKey::Account(a.user_id)) {
-                        a.cookie = secret;
+        let secure_required = self.credential_status().requires_secure_backend();
+        let logout_pending = secure_required && self.logout_pending();
+        let creds = lock_ignore_poison(&self.creds).clone();
+        let mut dirty = false;
+        let mut failure = None;
+        for a in &mut book.accounts {
+            let had_inline = has_login_cookie(&a.cookie);
+            if secure_required && had_inline {
+                // Inline account cookies are legacy plaintext and are never
+                // accepted on Apple, even when Keychain is unavailable.
+                a.cookie.clear();
+                dirty = true;
+            }
+            if !logout_pending && (!had_inline || secure_required) {
+                if let Some(c) = creds.as_ref() {
+                    match c.get(CredentialKey::Account(a.user_id)) {
+                        Ok(Some(secret)) => a.cookie = secret,
+                        Err(e) => failure = failure.or(Some(e.to_string())),
+                        Ok(None) => {}
                     }
                 }
+            }
+        }
+        drop(creds);
+        if dirty {
+            if secure_required {
+                let mut skeleton = book.clone();
+                for account in &mut skeleton.accounts {
+                    account.cookie.clear();
+                }
+                self.write_accounts_skeleton(&skeleton)?;
+            } else {
+                self.write_accounts_skeleton(&book)?;
+            }
+        }
+        if let Some(reason) = failure {
+            if secure_required {
+                let reason = format!("Apple Keychain 读取账号失败: {reason}");
+                self.note_secure_failure(&reason);
+                return Err(io::Error::other(reason));
             }
         }
         Ok(book)
@@ -553,32 +664,115 @@ impl IdentityStore {
 
     pub fn save_accounts(&self, book: &AccountBook) -> io::Result<()> {
         let mut persisted = book.clone();
-        let creds = lock_ignore_poison(&self.creds);
+        let creds = lock_ignore_poison(&self.creds).clone();
+        let secure_required = self.credential_status().requires_secure_backend();
         let mut fallback = false;
+        let mut secure_failure: Option<io::Error> = None;
         for a in &mut persisted.accounts {
-            if !has_login_cookie(&a.cookie) {
-                continue;
+            if has_login_cookie(&a.cookie) {
+                match creds.as_ref() {
+                    Some(c) => match c.put(CredentialKey::Account(a.user_id), &a.cookie) {
+                        Ok(()) => a.cookie.clear(),
+                        Err(e) if secure_required => secure_failure = Some(e.into_io()),
+                        Err(_) => fallback = true,
+                    },
+                    None if secure_required => {
+                        secure_failure = Some(io::Error::other(self.credential_status().note()));
+                    }
+                    None => fallback = true,
+                }
             }
-            match creds.as_ref() {
-                Some(c) => match c.put(CredentialKey::Account(a.user_id), &a.cookie) {
-                    // 凭据进 store, 文件里只留元数据骨架
-                    Ok(()) => a.cookie = String::new(),
-                    Err(_) => fallback = true, // store 不可用: 旧明文兼容路径
-                },
-                None => fallback = true,
+            if secure_required {
+                a.cookie.clear();
             }
         }
         drop(creds);
         if fallback {
-            // 保留完整明文(旧行为), 并上报状态
             self.note_fallback();
         }
-        let data = serde_json::to_vec_pretty(&persisted)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        self.write_private(ACCOUNTS_FILE, &data)
+        self.write_accounts_skeleton(&persisted)?;
+        if secure_required {
+            // 单独保存账号簿也不能把旧会话的登录键留在磁盘上。
+            self.scrub_identity_file()?;
+        }
+        if let Some(error) = secure_failure {
+            self.note_secure_failure(&error.to_string());
+            return Err(error);
+        }
+        Ok(())
     }
 
-    /// 账号簿骨架落盘(迁移路径专用: 凭据已进 store, 文件只写元数据)
+    /// Apple 注销专用：只改账号簿元数据，不读取每个账号的 Keychain 凭据。
+    ///
+    /// 注销不应因为某个已记住账号的 Keychain 条目暂时锁定而无法清除
+    /// Session；凭据仍保留，供用户下次主动切回，但 active 必须立即清空。
+    pub fn clear_active_account_for_logout(&self) -> io::Result<()> {
+        let path = self.dir.join(ACCOUNTS_FILE);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let mut book = match serde_json::from_slice::<AccountBook>(&bytes) {
+            Ok(book) => book,
+            Err(error) => {
+                // 不能安全解析就不能证明文件里没有明文凭据；在 Apple
+                // fail-closed 口径下先替换为合法的空骨架，再继续注销。
+                self.scrub_accounts_file()?;
+                return Err(io::Error::new(io::ErrorKind::InvalidData, error));
+            }
+        };
+        book.clear_active();
+        for account in &mut book.accounts {
+            account.cookie.clear();
+        }
+        self.write_accounts_skeleton(&book)
+    }
+
+    fn scrub_identity_file(&self) -> io::Result<()> {
+        let path = self.path();
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let mut session = match serde_json::from_slice::<Session>(&bytes) {
+            Ok(session) if extract_login_cookie(&session.cookie).is_empty() => return Ok(()),
+            Ok(session) => session,
+            Err(_) => {
+                // A malformed legacy identity cannot be inspected safely. Do
+                // not leave an unredacted blob behind on Apple.
+                let device_id = new_device_id();
+                Session {
+                    cookie: merge_device_cookie("", "", &device_id),
+                    device_id,
+                    profile: None,
+                }
+            }
+        };
+        // merge_device_cookie 也会为新设备补 __remember_me。
+        session.cookie = clear_login_cookie(&session.cookie);
+        self.save_skeleton(&session)
+    }
+
+    fn scrub_accounts_file(&self) -> io::Result<()> {
+        let path = self.dir.join(ACCOUNTS_FILE);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        // A malformed legacy file cannot be safely inspected for cookies.
+        // Replace it with an empty valid book rather than leaving an
+        // unredacted secret behind when Apple is fail-closed.
+        let mut book = serde_json::from_slice::<AccountBook>(&bytes).unwrap_or_default();
+        for account in &mut book.accounts {
+            account.cookie.clear();
+        }
+        self.write_accounts_skeleton(&book)
+    }
+
+    /// 写入已按平台策略处理的账号簿；Apple 调用方必须先清空所有 cookie。
     fn write_accounts_skeleton(&self, book: &AccountBook) -> io::Result<()> {
         let data = serde_json::to_vec_pretty(book)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -588,58 +782,54 @@ impl IdentityStore {
     /// 原子写 + 0600 权限(Linux). 敏感文件不进日志.
     ///
     /// 凭据拆分: 登录键 → CredentialStore; identity.json 只写设备指纹骨架.
-    /// 后端不可用/未同意时退回旧明文兼容路径(整包明文落 identity.json),
+    /// 仅非 Apple 在后端不可用/未同意时退回旧明文兼容路径(整包明文落 identity.json),
     /// 保证登录不被策略卡死, 状态由 [credential_status] 上报.
     ///
     /// **没有登录键时绝不删除后端已有的 Session 凭据** (只有明确 logout 走
     /// [save_logout] 才删): 启动初始化/后端读失败时的普通 save 不能把用户凭据
     /// 误删 (2026-12-21 Linux 升级后不自登根因).
     pub fn save(&self, session: &Session) -> io::Result<()> {
-        let login = if has_login_cookie(&session.cookie) {
-            extract_login_cookie(&session.cookie)
-        } else {
-            String::new()
-        };
+        let secure_required = self.credential_status().requires_secure_backend();
+        let has_login = has_login_cookie(&session.cookie);
         let creds = lock_ignore_poison(&self.creds);
-        match creds.as_ref() {
-            Some(c) => {
-                if !login.is_empty() {
-                    match c.put(CredentialKey::Session, &login) {
-                        Ok(()) => {
-                            drop(creds);
-                            let mut skeleton = session.clone();
-                            skeleton.cookie = clear_login_cookie(&session.cookie);
-                            let data = serde_json::to_vec_pretty(&skeleton)
-                                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-                            return self.write_private(IDENTITY_FILE, &data);
-                        }
-                        Err(_) => {
-                            drop(creds);
-                            self.note_fallback();
-                            // fallthrough: 旧明文兼容路径
-                        }
-                    }
-                } else {
-                    // 没有登录键: 不碰后端凭据, 只写不含登录键的骨架
-                    drop(creds);
-                    let mut skeleton = session.clone();
-                    skeleton.cookie = clear_login_cookie(&session.cookie);
-                    let data = serde_json::to_vec_pretty(&skeleton)
-                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-                    return self.write_private(IDENTITY_FILE, &data);
+        let has_backend = creds.is_some();
+        let result = if has_login {
+            match creds.as_ref() {
+                Some(c) => {
+                    let login = extract_login_cookie(&session.cookie);
+                    c.put(CredentialKey::Session, &login)
+                        .map_err(credential_store::CredentialError::into_io)
                 }
+                None => Err(io::Error::other(self.credential_status().note())),
             }
-            None => {
-                drop(creds);
-                if !login.is_empty() {
-                    self.note_fallback();
-                }
-                // fallthrough: 旧明文兼容路径
+        } else {
+            Ok(())
+        };
+        drop(creds);
+
+        if !secure_required && (!has_backend || result.is_err()) {
+            if has_login {
+                self.note_fallback();
+            }
+            let data = serde_json::to_vec_pretty(session)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            return self.write_private(IDENTITY_FILE, &data);
+        }
+
+        let mut skeleton = session.clone();
+        skeleton.cookie = clear_login_cookie(&session.cookie);
+        self.save_skeleton(&skeleton)?;
+        if secure_required {
+            self.scrub_accounts_file()?;
+            if let Err(error) = result {
+                self.note_secure_failure(&error.to_string());
+                return Err(error);
+            }
+            if has_login {
+                self.set_logout_pending(false)?;
             }
         }
-        let data = serde_json::to_vec_pretty(session)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        self.write_private(IDENTITY_FILE, &data)
+        Ok(())
     }
 
     /// 明确退出登录: 落盘无登录态骨架并删除后端 Session 凭据.
@@ -654,12 +844,36 @@ impl IdentityStore {
         if let Some(Err(e)) = remove_result {
             // 删除后端凭据失败时不能只写无登录骨架: 否则下次解锁读到旧 Session
             // 会被重新自动登录。上抛错误让 UI 提示重试, 本地状态保持不变。
-            // 不改 cred_status(后端仍可用, 并未走明文回退)。
+            // On Apple the old file may be a legacy plaintext file; always
+            // scrub it before returning the failure.
+            if self.credential_status().requires_secure_backend() {
+                let data = serde_json::to_vec_pretty(&skeleton)
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                self.write_private(IDENTITY_FILE, &data)?;
+                self.scrub_accounts_file()?;
+                self.set_logout_pending(true)?;
+                self.note_secure_failure(&e.to_string());
+            }
             return Err(e.into_io());
+        }
+        if remove_result.is_none() && self.credential_status().requires_secure_backend() {
+            let data = serde_json::to_vec_pretty(&skeleton)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            self.write_private(IDENTITY_FILE, &data)?;
+            self.scrub_accounts_file()?;
+            self.set_logout_pending(true)?;
+            let error = io::Error::other(self.credential_status().note());
+            self.note_secure_failure(&error.to_string());
+            return Err(error);
         }
         let data = serde_json::to_vec_pretty(&skeleton)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        self.write_private(IDENTITY_FILE, &data)
+        self.write_private(IDENTITY_FILE, &data)?;
+        if self.credential_status().requires_secure_backend() {
+            self.scrub_accounts_file()?;
+            self.set_logout_pending(false)?;
+        }
+        Ok(())
     }
 
     /// 迁移成功后 identity.json 骨架写回(凭据已搬走)
@@ -667,6 +881,23 @@ impl IdentityStore {
         let data = serde_json::to_vec_pretty(session)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         self.write_private(IDENTITY_FILE, &data)
+    }
+
+    fn logout_pending(&self) -> bool {
+        credential_store::CredentialPolicy::load(&self.dir).session_logout_pending
+    }
+
+    fn set_logout_pending(&self, pending: bool) -> io::Result<()> {
+        let mut policy = credential_store::CredentialPolicy::load(&self.dir);
+        policy.session_logout_pending = pending;
+        policy.save(&self.dir)
+    }
+
+    fn note_secure_failure(&self, reason: &str) {
+        let mut st = lock_ignore_poison(&self.cred_status);
+        *st = CredentialStatus::AppleKeychainUnavailable {
+            reason: reason.to_string(),
+        };
     }
 
     fn note_fallback(&self) {
@@ -1159,6 +1390,10 @@ mod tests {
             self.remove_err = true;
             self
         }
+        fn with_put_err(mut self) -> Self {
+            self.put_err = true;
+            self
+        }
         fn seed(&self, key: CredentialKey, value: &str) {
             lock_ignore_poison(&self.inner).insert(key.id(), value.to_string());
         }
@@ -1215,6 +1450,16 @@ mod tests {
             Some(fake),
             CredentialStatus::Secure {
                 backend: "fake",
+                migrated: false,
+            },
+        );
+    }
+
+    fn attach_apple_fake(store: &IdentityStore, fake: std::sync::Arc<FakeStore>) {
+        store.set_credential_backend(
+            Some(fake),
+            CredentialStatus::Secure {
+                backend: credential_store::BACKEND_APPLE_KEYCHAIN,
                 migrated: false,
             },
         );
@@ -1436,6 +1681,365 @@ mod tests {
         assert_eq!(fs::read_to_string(store.path()).unwrap(), before);
         let stored = fake.value(CredentialKey::Session).unwrap_or_default();
         assert!(stored.contains("MUSIC_U=secret"), "{stored}");
+    }
+
+    // 伪造旧文件，不能借用待测的 save / save_accounts 来准备明文。
+    fn legacy_files(tag: &str, with_login: bool) -> (IdentityStore, Session, AccountBook) {
+        let store = IdentityStore::open(&tmpdir(tag)).unwrap();
+        let companions = "__csrf=c; JSESSIONID-WYYY=j; _iuqxldmzr_=i; __remember_me=true";
+        let mut session = Session {
+            cookie: merge_device_cookie("", companions, "DEV"),
+            device_id: "DEV".into(),
+            profile: None,
+        };
+        let mut book = AccountBook::default();
+        book.upsert(StoredAccount {
+            user_id: 1,
+            nickname: "保留资料".into(),
+            avatar_url: Some("https://avatar".into()),
+            vip: true,
+            cookie: companions.into(),
+        });
+        if with_login {
+            session.cookie.push_str("; MUSIC_U=session");
+            book.upsert(StoredAccount {
+                user_id: 2,
+                cookie: "MUSIC_A=account; __csrf=c".into(),
+                ..Default::default()
+            });
+        }
+        book.upsert(StoredAccount {
+            user_id: 3,
+            cookie: "MUSIC_U=; MUSIC_A= ; __csrf=c".into(),
+            ..Default::default()
+        });
+        write_identity(&store.dir, &session);
+        fs::write(
+            store.dir.join(ACCOUNTS_FILE),
+            serde_json::to_vec(&book).unwrap(),
+        )
+        .unwrap();
+        (store, session, book)
+    }
+
+    fn assert_apple_skeletons(store: &IdentityStore, session: &Session, book: &AccountBook) {
+        let disk: Session = serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
+        assert!(disk.device_id == session.device_id);
+        assert!(extract_login_cookie(&disk.cookie).is_empty());
+        for key in ["deviceId", "_ntes_nuid", "_ntes_nnid", "NMTID", "WNMCID"] {
+            let pair = session
+                .cookie
+                .split("; ")
+                .find(|p| p.starts_with(&format!("{key}=")))
+                .unwrap();
+            assert!(disk.cookie.split("; ").any(|p| p == pair), "{key} changed");
+        }
+        let accounts = fs::read(store.dir.join(ACCOUNTS_FILE)).unwrap();
+        let mut expected = book.clone();
+        for a in &mut expected.accounts {
+            a.cookie.clear();
+        }
+        assert!(
+            serde_json::from_slice::<serde_json::Value>(&accounts).unwrap()
+                == serde_json::to_value(expected).unwrap()
+        );
+    }
+
+    fn no_apple_backend(store: &IdentityStore) {
+        store.set_credential_backend(
+            None,
+            CredentialStatus::AppleKeychainUnavailable {
+                reason: "测试: locked".into(),
+            },
+        );
+    }
+
+    #[test]
+    fn apple_companions_scrubbed_without_credential_writes() {
+        let (store, session, book) = legacy_files("apple-companions", false);
+        let fake = Arc::new(FakeStore::new().with_put_err());
+        fake.seed(CredentialKey::Session, "MUSIC_U=previous");
+        attach_apple_fake(&store, fake.clone());
+        assert!(!store.migrate_legacy_cleartext().unwrap());
+        assert_apple_skeletons(&store, &session, &book);
+        store.save(&session).unwrap();
+        store.save_accounts(&book).unwrap();
+        assert_apple_skeletons(&store, &session, &book);
+        assert!(fake.value(CredentialKey::Session).as_deref() == Some("MUSIC_U=previous"));
+        assert!(!store.credential_status().migrated());
+    }
+
+    #[test]
+    fn apple_migration_scrubs_mixed_accounts_and_keeps_device() {
+        let (store, session, book) = legacy_files("apple-mixed", true);
+        let fake = Arc::new(FakeStore::new());
+        attach_apple_fake(&store, fake.clone());
+        assert!(store.migrate_legacy_cleartext().unwrap());
+        assert_apple_skeletons(&store, &session, &book);
+        assert!(fake.value(CredentialKey::Session) == Some(extract_login_cookie(&session.cookie)));
+        assert!(
+            fake.value(CredentialKey::Account(2)) == Some(book.find(2).unwrap().cookie.clone())
+        );
+        assert!(fake.value(CredentialKey::Account(1)).is_none());
+        assert!(fake.value(CredentialKey::Account(3)).is_none());
+        assert!(store.credential_status().migrated());
+        store.save_accounts(&book).unwrap();
+        assert_apple_skeletons(&store, &session, &book);
+    }
+
+    #[test]
+    fn apple_migration_put_failure_scrubs_mixed_accounts_and_keeps_device() {
+        let (store, session, book) = legacy_files("apple-mixed-failure", true);
+        attach_apple_fake(&store, Arc::new(FakeStore::new().with_put_err()));
+        assert!(store.migrate_legacy_cleartext().is_err());
+        assert_apple_skeletons(&store, &session, &book);
+        assert!(!credential_store::CredentialPolicy::load(&store.dir).migrated);
+        assert!(matches!(
+            store.credential_status(),
+            CredentialStatus::AppleKeychainUnavailable { .. }
+        ));
+    }
+
+    #[test]
+    fn apple_save_put_failure_scrubs_mixed_accounts_and_keeps_device() {
+        let (store, session, book) = legacy_files("apple-save-mixed-failure", true);
+        attach_apple_fake(&store, Arc::new(FakeStore::new().with_put_err()));
+        assert!(store.save_accounts(&book).is_err());
+        assert_apple_skeletons(&store, &session, &book);
+        fs::write(
+            store.dir.join(ACCOUNTS_FILE),
+            serde_json::to_vec(&book).unwrap(),
+        )
+        .unwrap();
+        assert!(store.save(&session).is_err());
+        assert_apple_skeletons(&store, &session, &book);
+    }
+
+    #[test]
+    fn apple_without_backend_scrubs_mixed_accounts_and_keeps_device() {
+        let (store, session, book) = legacy_files("apple-mixed-no-backend", true);
+        no_apple_backend(&store);
+        assert!(store.migrate_legacy_cleartext().is_err());
+        assert_apple_skeletons(&store, &session, &book);
+        assert!(store.save_accounts(&book).is_err());
+        assert_apple_skeletons(&store, &session, &book);
+        assert!(store.save(&session).is_err());
+        assert_apple_skeletons(&store, &session, &book);
+    }
+
+    #[test]
+    fn apple_without_backend_saves_anonymous_skeletons() {
+        let (store, session, book) = legacy_files("apple-anon-no-backend", false);
+        no_apple_backend(&store);
+        store.save(&session).unwrap();
+        assert_apple_skeletons(&store, &session, &book);
+        store.save_accounts(&book).unwrap();
+        assert_apple_skeletons(&store, &session, &book);
+    }
+
+    #[cfg(not(target_vendor = "apple"))]
+    #[test]
+    fn non_apple_put_failure_preserves_legacy_fallback() {
+        let (store, session, book) = legacy_files("non-apple-put-failure", true);
+        attach_fake(&store, Arc::new(FakeStore::new().with_put_err()));
+        assert!(!store.migrate_legacy_cleartext().unwrap());
+        store.save(&session).unwrap();
+        store.save_accounts(&book).unwrap();
+        assert!(matches!(
+            store.credential_status(),
+            CredentialStatus::PlaintextFallback { .. }
+        ));
+        let disk: Session = serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
+        assert!(disk.cookie == session.cookie && disk.device_id == session.device_id);
+        let raw = fs::read(store.dir.join(ACCOUNTS_FILE)).unwrap();
+        assert!(
+            serde_json::from_slice::<serde_json::Value>(&raw).unwrap()
+                == serde_json::to_value(book).unwrap()
+        );
+    }
+
+    #[test]
+    fn apple_fail_closed_put_failure_scrubs_identity_and_accounts() {
+        let dir = tmpdir("apple-put-failure");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = std::sync::Arc::new(FakeStore::new().with_put_err());
+        store.set_credential_backend(
+            Some(fake),
+            CredentialStatus::AppleKeychainUnavailable {
+                reason: "测试: Keychain locked".into(),
+            },
+        );
+        let session = Session {
+            cookie: "MUSIC_U=secret; __csrf=c; deviceId=DEV".into(),
+            device_id: "DEV".into(),
+            profile: None,
+        };
+        assert!(store.save(&session).is_err());
+        let identity = fs::read_to_string(store.path()).unwrap();
+        assert!(!identity.contains("MUSIC_U") && !identity.contains("secret"));
+        assert!(identity.contains("DEV"));
+
+        let mut book = AccountBook::default();
+        book.upsert(StoredAccount {
+            user_id: 9,
+            nickname: "仍保留".into(),
+            avatar_url: None,
+            vip: true,
+            cookie: "MUSIC_U=account-secret".into(),
+        });
+        assert!(store.save_accounts(&book).is_err());
+        let accounts = fs::read_to_string(dir.join(ACCOUNTS_FILE)).unwrap();
+        assert!(!accounts.contains("account-secret") && !accounts.contains("MUSIC_U"));
+        assert!(accounts.contains("仍保留"));
+    }
+
+    #[test]
+    fn apple_fail_closed_remove_failure_scrubs_legacy_identity() {
+        let dir = tmpdir("apple-remove-failure");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = std::sync::Arc::new(FakeStore::new().with_remove_err());
+        fake.seed(CredentialKey::Session, "MUSIC_U=secret; __csrf=1");
+        store.set_credential_backend(
+            Some(fake.clone()),
+            CredentialStatus::AppleKeychainUnavailable {
+                reason: "测试: Keychain locked".into(),
+            },
+        );
+        let legacy = Session {
+            cookie: "MUSIC_U=secret; __csrf=1; deviceId=DEV".into(),
+            device_id: "DEV".into(),
+            profile: None,
+        };
+        write_identity(&dir, &legacy);
+        let mut book = AccountBook::default();
+        book.upsert(StoredAccount {
+            user_id: 5,
+            nickname: "注销后仍保留".into(),
+            avatar_url: None,
+            vip: false,
+            cookie: "MUSIC_U=account-secret".into(),
+        });
+        fs::write(
+            dir.join(ACCOUNTS_FILE),
+            serde_json::to_vec_pretty(&book).unwrap(),
+        )
+        .unwrap();
+        assert!(store.save_logout(&legacy).is_err());
+        let identity = fs::read_to_string(store.path()).unwrap();
+        assert!(!identity.contains("MUSIC_U") && !identity.contains("secret"));
+        assert!(identity.contains("DEV"));
+        let accounts = fs::read_to_string(dir.join(ACCOUNTS_FILE)).unwrap();
+        assert!(!accounts.contains("account-secret") && !accounts.contains("MUSIC_U"));
+        assert!(accounts.contains("注销后仍保留"));
+        assert!(credential_store::CredentialPolicy::load(&dir).session_logout_pending);
+
+        // The failed delete left the backend item in place, but a restart must
+        // honor the tombstone instead of silently restoring that old session.
+        let restarted = IdentityStore::open(&dir).unwrap();
+        attach_apple_fake(&restarted, fake);
+        let restored = restarted.load_or_create().unwrap();
+        assert!(!restored.is_logged_in());
+        assert_eq!(restored.device_id, "DEV");
+    }
+
+    #[test]
+    fn apple_fail_closed_migration_scrubs_all_accounts_without_backend() {
+        let dir = tmpdir("apple-migration-all-accounts");
+        let store = IdentityStore::open(&dir).unwrap();
+        let legacy = Session {
+            cookie: "MUSIC_U=session-secret; deviceId=DEV".into(),
+            device_id: "DEV".into(),
+            profile: None,
+        };
+        write_identity(&dir, &legacy);
+        let mut book = AccountBook::default();
+        for (user_id, secret) in [(1, "account-one-secret"), (2, "account-two-secret")] {
+            book.upsert(StoredAccount {
+                user_id,
+                nickname: format!("账号{user_id}"),
+                avatar_url: None,
+                vip: false,
+                cookie: format!("MUSIC_U={secret}"),
+            });
+        }
+        fs::write(
+            dir.join(ACCOUNTS_FILE),
+            serde_json::to_vec_pretty(&book).unwrap(),
+        )
+        .unwrap();
+        store.set_credential_backend(
+            None,
+            CredentialStatus::AppleKeychainUnavailable {
+                reason: "测试: locked".into(),
+            },
+        );
+
+        assert!(store.migrate_legacy_cleartext().is_err());
+        let identity = fs::read_to_string(store.path()).unwrap();
+        let accounts = fs::read_to_string(dir.join(ACCOUNTS_FILE)).unwrap();
+        assert!(!identity.contains("session-secret") && !identity.contains("MUSIC_U"));
+        assert!(!accounts.contains("account-one-secret") && !accounts.contains("MUSIC_U"));
+        assert!(!accounts.contains("account-two-secret"));
+        assert!(accounts.contains("账号1") && accounts.contains("账号2"));
+        assert!(identity.contains("DEV"));
+    }
+
+    #[test]
+    fn apple_fail_closed_migration_scrubs_files_and_keeps_metadata() {
+        let dir = tmpdir("apple-migration-failure");
+        let store = IdentityStore::open(&dir).unwrap();
+        let legacy = Session {
+            cookie: "MUSIC_U=old-secret; deviceId=DEV".into(),
+            device_id: "DEV".into(),
+            profile: None,
+        };
+        write_identity(&dir, &legacy);
+        let mut book = AccountBook::default();
+        book.upsert(StoredAccount {
+            user_id: 77,
+            nickname: "保留资料".into(),
+            avatar_url: Some("https://avatar".into()),
+            vip: true,
+            cookie: "MUSIC_U=account-secret".into(),
+        });
+        fs::write(
+            dir.join(ACCOUNTS_FILE),
+            serde_json::to_vec_pretty(&book).unwrap(),
+        )
+        .unwrap();
+        store.set_credential_backend(
+            None,
+            CredentialStatus::AppleKeychainUnavailable {
+                reason: "测试: locked".into(),
+            },
+        );
+        assert!(store.migrate_legacy_cleartext().is_err());
+        let identity = fs::read_to_string(store.path()).unwrap();
+        let accounts = fs::read_to_string(dir.join(ACCOUNTS_FILE)).unwrap();
+        assert!(!identity.contains("old-secret") && !identity.contains("MUSIC_U"));
+        assert!(!accounts.contains("account-secret") && !accounts.contains("MUSIC_U"));
+        assert!(identity.contains("DEV"));
+        assert!(accounts.contains("保留资料") && accounts.contains("77"));
+    }
+
+    #[test]
+    fn apple_backend_restart_restores_keychain_cookie_and_device_id() {
+        let dir = tmpdir("apple-restart");
+        let fake = std::sync::Arc::new(FakeStore::new());
+        let first = IdentityStore::open(&dir).unwrap();
+        attach_apple_fake(&first, fake.clone());
+        let mut session = first.load_or_create().unwrap();
+        let device_id = session.device_id.clone();
+        session.cookie = merge_device_cookie(&session.cookie, "MUSIC_U=restart-secret", &device_id);
+        first.save(&session).unwrap();
+        let raw = fs::read_to_string(first.path()).unwrap();
+        assert!(!raw.contains("restart-secret") && raw.contains(&device_id));
+
+        let second = IdentityStore::open(&dir).unwrap();
+        attach_apple_fake(&second, fake);
+        let restored = second.load_or_create().unwrap();
+        assert_eq!(restored.device_id, device_id);
+        assert!(restored.cookie.contains("MUSIC_U=restart-secret"));
     }
 
     #[test]

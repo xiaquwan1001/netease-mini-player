@@ -41,3 +41,8 @@ keyring = { version = "3", features = ["sync-secret-service"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+# Security.framework generic-password API. Apple targets fail closed when this
+# backend cannot probe the user's Keychain; there is no plaintext fallback.
+security-framework = { version = "3.7", default-features = false }

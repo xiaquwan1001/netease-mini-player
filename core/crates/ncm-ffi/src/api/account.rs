@@ -145,10 +145,22 @@ pub async fn lyric(track_id: u64) -> Result<String, FfiError> {
 pub fn logout() -> Result<bool, FfiError> {
     let (store, session) = (store_handle()?, session_snapshot()?);
     let next = ncm_service::identity::logout_session(&session);
-    let mut book = store.load_accounts().map_err(FfiError::from)?;
-    book.clear_active();
+    if store.credential_status().requires_secure_backend() {
+        // Apple logout must not read every remembered account from Keychain:
+        // one locked account item must not block removal of the active Session.
+        // The raw account file is scrubbed and its active marker is cleared.
+        store
+            .clear_active_account_for_logout()
+            .map_err(FfiError::from)?;
+    } else {
+        let mut book = store.load_accounts().map_err(FfiError::from)?;
+        book.clear_active();
+        // Clear account metadata/copies before deleting the active session. If
+        // account cleanup fails, keep the session intact so a failed logout
+        // never leaves an active account that can resurrect on restart.
+        store.save_accounts(&book).map_err(FfiError::from)?;
+    }
     store.save_logout(&next).map_err(FfiError::from)?;
-    store.save_accounts(&book).map_err(FfiError::from)?;
     let mut guard = core()?.lock().map_err(FfiError::from)?;
     guard.commit_session(next);
     let logged_out = !guard.session.is_logged_in();
@@ -228,9 +240,9 @@ pub struct _PhoneLoginResult {
 
 /// 凭据后端状态(设置页展示用). 不含任何凭据内容.
 pub struct CredentialStatusDto {
-    /// secure / plaintext_consented / plaintext_fallback
+    /// secure / apple_keychain_unavailable / plaintext_consented / plaintext_fallback
     pub kind: String,
-    /// dpapi / file / none
+    /// dpapi / apple-keychain / file / none
     pub backend: String,
     /// 旧明文是否已迁移进后端
     pub migrated: bool,
@@ -317,6 +329,7 @@ fn credential_status_dto(
     use ncm_service::credential_store::CredentialStatus as S;
     let kind = match &status {
         S::Secure { .. } => "secure",
+        S::AppleKeychainUnavailable { .. } => "apple_keychain_unavailable",
         S::PlaintextConsented { .. } => "plaintext_consented",
         S::PlaintextFallback { .. } => "plaintext_fallback",
     };
@@ -514,6 +527,11 @@ pub async fn account_switch(user_id: u64) -> Result<bool, FfiError> {
     let session = session_snapshot()?;
     let store = store_handle()?;
     let book = store.load_accounts().map_err(FfiError::from)?;
+    if let Some(account) = book.find(user_id) {
+        if !ncm_service::identity::has_login_cookie(&account.cookie) {
+            return Ok(false);
+        }
+    }
     let Some((book, next)) = ncm_service::identity::prepare_switch(&session, book, user_id) else {
         return Ok(false);
     };
@@ -531,13 +549,23 @@ pub async fn account_switch(user_id: u64) -> Result<bool, FfiError> {
 pub fn account_remove(user_id: u64) -> Result<bool, FfiError> {
     let store = store_handle()?;
     let mut book = store.load_accounts().map_err(FfiError::from)?;
-    let removed = book.remove(user_id);
-    // 凭据后端里的副本一并清掉(失败不阻塞, 下次迁移不会找回它)
-    if let Some(creds) = store.credential_backend() {
-        let _ = creds.remove(ncm_service::credential_store::CredentialKey::Account(
-            user_id,
-        ));
+    // Remove the secure copy before changing the account-book snapshot. Apple
+    // must not report success while a Keychain error can still resurrect it.
+    if store.credential_status().requires_secure_backend() && store.credential_backend().is_none() {
+        return Err(FfiError::from(std::io::Error::other(
+            store.credential_status().note(),
+        )));
     }
+    if let Some(creds) = store.credential_backend() {
+        if let Err(error) = creds.remove(ncm_service::credential_store::CredentialKey::Account(
+            user_id,
+        )) {
+            if store.credential_status().requires_secure_backend() {
+                return Err(FfiError::from(error.into_io()));
+            }
+        }
+    }
+    let removed = book.remove(user_id);
     store.save_accounts(&book).map_err(FfiError::from)?;
     Ok(removed)
 }

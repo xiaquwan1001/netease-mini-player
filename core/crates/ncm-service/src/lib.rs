@@ -129,8 +129,13 @@ impl Core {
     pub fn open(data_dir: &Path) -> std::io::Result<Self> {
         let store = Arc::new(IdentityStore::open(data_dir)?);
         let (creds, status) = credential_store::open_backend(data_dir);
+        let secure_required = status.requires_secure_backend();
         store.set_credential_backend(creds, status);
-        let _ = store.migrate_legacy_cleartext();
+        if secure_required {
+            store.migrate_legacy_cleartext()?;
+        } else {
+            let _ = store.migrate_legacy_cleartext();
+        }
         let session = store.load_or_create()?;
         let netease = Arc::new(NeteaseProvider::new(session.clone()));
         let mut providers = ProviderRegistry::new();
