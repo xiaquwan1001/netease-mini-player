@@ -19,9 +19,7 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 
 /**
  * 只读网页容器(目前用于官方年度听歌报告活动页)。
@@ -151,20 +149,7 @@ class WebPageActivity : ComponentActivity() {
             isAppearanceLightStatusBars = lightChrome
             isAppearanceLightNavigationBars = lightChrome
         }
-        ViewCompat.setOnApplyWindowInsetsListener(root) { _, windowInsets ->
-            val bars = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime(),
-            )
-            header.setPadding(
-                headerStartPadding + bars.left,
-                bars.top,
-                headerEndPadding + bars.right,
-                0,
-            )
-            web.setPadding(bars.left, 0, bars.right, bars.bottom)
-            WindowInsetsCompat.CONSUMED
-        }
-        ViewCompat.requestApplyInsets(root)
+        applyWebInsets(root, header, web, headerStartPadding, headerEndPadding)
 
         webView.loadUrl(url)
     }

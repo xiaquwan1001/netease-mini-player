@@ -19,9 +19,7 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 
 /**
  * 官方网页登录页(移动端授权页).
@@ -153,21 +151,7 @@ class LoginActivity : ComponentActivity() {
         }
         // 顶栏吃 top(状态栏), WebView 区域吃 left/right/bottom(横屏挖孔 / 手势条 /
         // 输入法: 登录页要输手机号和验证码, 键盘弹出时不给 WebView 让位就会挡住输入框)。
-        ViewCompat.setOnApplyWindowInsetsListener(root) { _, windowInsets ->
-            val bars = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime(),
-            )
-            header.setPadding(
-                headerStartPadding + bars.left,
-                bars.top,
-                headerEndPadding + bars.right,
-                0,
-            )
-            web.setPadding(bars.left, 0, bars.right, bars.bottom)
-            // 已经自己吃掉了: 不要再让子 View 吃一遍(WebView 内部不做 insets 处理)
-            WindowInsetsCompat.CONSUMED
-        }
-        ViewCompat.requestApplyInsets(root)
+        applyWebInsets(root, header, web, headerStartPadding, headerEndPadding)
 
         // 登录 cookie 的清理**只在这一处**(P-08): 已登录状态下 WebView 里还留着上一个账号的
         // MUSIC_U, 页面会直接判定"已登录"并原地返回 —— "想加第二个账号却立刻跳回来"的根因.

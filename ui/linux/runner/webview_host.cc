@@ -390,6 +390,71 @@ void inject_cookies_and_load(WebViewSession* session) {
   if (session->pending_adds == 0) load_page(session);
 }
 
+// GTK 默认尺寸指内容区, 不包括标题栏与窗口装饰。用父窗所在显示器的
+// 逻辑工作区而非物理像素; 留出 80px 给标题栏、阴影与窗口管理器边距。
+void size_web_window(GtkWindow* window, GtkWindow* parent) {
+  GdkDisplay* display = gtk_widget_get_display(GTK_WIDGET(window));
+  GdkWindow* anchor = parent ? gtk_widget_get_window(GTK_WIDGET(parent)) : nullptr;
+  GdkMonitor* monitor = anchor ? gdk_display_get_monitor_at_window(display, anchor)
+                               : gdk_display_get_primary_monitor(display);
+  if (!monitor) monitor = gdk_display_get_monitor(display, 0);
+  GdkRectangle area = {0, 0, 800, 600};
+  if (monitor) gdk_monitor_get_workarea(monitor, &area);
+  const int height = CLAMP(area.height - 80, 1, 780);
+  const int width = MIN(MAX(area.width - 48, 1), CLAMP(height * 9 / 16, 280, 440));
+  gtk_window_set_resizable(window, TRUE);
+  gtk_window_set_default_size(window, width, height);
+  gtk_window_set_position(window, GTK_WIN_POS_CENTER_ON_PARENT);
+}
+
+// zoom-level 是 WebKitWebView 的读写属性, 经 GObject 使用以保留可选 dlopen。
+void zoom_web_page(GtkButton* button, gpointer data) {
+  auto* view = GTK_WIDGET(data);
+  int step = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "zoom-step"));
+  double level = 1.0;
+  g_object_get(view, "zoom-level", &level, nullptr);
+  level = step == 0 ? 1.0 : CLAMP(level + step * 0.1, 0.5, 2.0);
+  g_object_set(view, "zoom-level", level, nullptr);
+}
+
+void set_web_titlebar(GtkWindow* window, GtkWidget* view, const gchar* title) {
+  // 用可拖动的紧凑标题栏替代主题默认的高 GtkHeaderBar。标题允许省略,
+  // 即便缩窄窗口也保留缩放、还原与关闭按钮。
+  GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+  gtk_style_context_add_class(gtk_widget_get_style_context(bar), "titlebar");
+  GtkCssProvider* css = gtk_css_provider_new();
+  gtk_css_provider_load_from_data(css,
+      "* { min-height: 26px; min-width: 24px; padding: 1px 4px; margin: 0; }",
+      -1, nullptr);
+  auto compact = [css](GtkWidget* widget) {
+    gtk_style_context_add_provider(gtk_widget_get_style_context(widget),
+                                   GTK_STYLE_PROVIDER(css),
+                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  };
+  compact(bar);
+  GtkWidget* label = gtk_label_new(title);
+  gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+  gtk_box_pack_start(GTK_BOX(bar), label, TRUE, TRUE, 0);
+  const char* labels[] = {"−", "100%", "+"};
+  for (int i = 0; i < 3; ++i) {
+    GtkWidget* button = gtk_button_new_with_label(labels[i]);
+    compact(button);
+    g_object_set_data(G_OBJECT(button), "zoom-step", GINT_TO_POINTER(i - 1));
+    g_signal_connect_object(button, "clicked", G_CALLBACK(zoom_web_page), view,
+                            static_cast<GConnectFlags>(0));
+    gtk_box_pack_start(GTK_BOX(bar), button, FALSE, FALSE, 0);
+  }
+  GtkWidget* close = gtk_button_new_from_icon_name("window-close-symbolic",
+                                                  GTK_ICON_SIZE_MENU);
+  compact(close);
+  g_signal_connect_object(close, "clicked", G_CALLBACK(gtk_window_close), window,
+                          G_CONNECT_SWAPPED);
+  gtk_box_pack_end(GTK_BOX(bar), close, FALSE, FALSE, 0);
+  g_object_unref(css);
+  gtk_window_set_titlebar(window, bar);
+  gtk_widget_show_all(bar);
+}
+
 WebViewSession* open_webview_window(GtkWindow* parent, const gchar* title,
                                     gboolean login_mode, const gchar* url,
                                     const gchar* cookie, FlMethodCall* call) {
@@ -419,12 +484,8 @@ WebViewSession* open_webview_window(GtkWindow* parent, const gchar* title,
     gtk_window_set_destroy_with_parent(window, TRUE);
   }
   gtk_window_set_modal(window, TRUE);
-  gtk_window_set_default_size(window, 480, 780);
-  GtkHeaderBar* header = GTK_HEADER_BAR(gtk_header_bar_new());
-  gtk_header_bar_set_title(header, title != nullptr ? title : "MiniNCM");
-  gtk_header_bar_set_show_close_button(header, TRUE);
-  gtk_window_set_titlebar(window, GTK_WIDGET(header));
-  gtk_widget_show(GTK_WIDGET(header));
+  size_web_window(window, parent);
+  set_web_titlebar(window, web_view_widget, gtk_window_get_title(window));
   gtk_container_add(GTK_CONTAINER(window), web_view_widget);
   gtk_widget_show(web_view_widget);
 

@@ -1,4 +1,5 @@
 // 真实 GTK/WebKit 异步 cookie 回调, 仅替换网络导航。运行: bash tools/test-linux-webview.sh
+#include <initializer_list>
 #include "../runner/webview_host.cc"
 
 namespace {
@@ -29,6 +30,23 @@ int main(int argc, char** argv) {
   auto* login = g_active_session;
   g_assert_cmpint(login->refs, ==, 1);
   g_assert_cmpstr(kLoginUrl, ==, "https://music.163.com/m/login");
+  // Xvfb 1024x600: 旧版固定 780px 高使页面底部的授权框落在屏幕外。
+  g_assert_true(gtk_window_get_resizable(login->window));
+  int width, height;
+  gtk_window_get_size(login->window, &width, &height);
+  GtkWidget* bar = gtk_window_get_titlebar(login->window);
+  int bar_height = gtk_widget_get_allocated_height(bar);
+  g_assert_cmpint(bar_height, <=, 40);
+  g_assert_cmpint(height + bar_height, <=, 600);
+  g_assert_cmpint(width, <, height);
+  GList* controls = gtk_container_get_children(GTK_CONTAINER(bar));
+  double zoom;
+  for (int i : {1, 3, 3, 2}) {
+    gtk_button_clicked(GTK_BUTTON(g_list_nth_data(controls, i)));
+    g_object_get(login->webview, "zoom-level", &zoom, nullptr);
+    if (i == 1) g_assert_cmpfloat(zoom, <, 1.0);
+  }
+  g_assert_cmpfloat(zoom, ==, 1.0);
   // 证书异常不重试; 初始页握手中断仅可切换一次 HTTPS 官方域名。
   GError* error = g_error_new_literal(G_TLS_ERROR, G_TLS_ERROR_BAD_CERTIFICATE, "test");
   auto failed = [&]() {
@@ -46,7 +64,8 @@ int main(int argc, char** argv) {
   poll_cookies(login);
   wait_for_cookies(login);
   g_assert_cmpint(login->refs, ==, 1);
-  gtk_window_close(login->window);
+  gtk_button_clicked(GTK_BUTTON(g_list_last(controls)->data));
+  g_list_free(controls);
   while (g_active_session) g_main_context_iteration(nullptr, TRUE);
   g_assert_true(gtk_widget_get_visible(GTK_WIDGET(parent)));
 
