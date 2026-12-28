@@ -567,8 +567,13 @@ impl IdentityStore {
         // Session 缺失时才回落账号簿 active + Account(uid); load_accounts 会从
         // 后端回填 Account(uid) 凭据。正常有 Session 时不额外读一遍账号簿
         // (每条 Account(uid) 都是一次 keyring get, 启动路径不该多做 N 次阻塞读)。
+        // 注销已清掉 active 后也不要在重启时读取所有记住账号: Apple Keychain
+        // 可能仍锁着, 但这不应阻塞一个明确已注销的匿名启动。
         let logout_pending = secure_required && self.logout_pending();
-        if login.is_none() && !logout_pending {
+        if login.is_none()
+            && !logout_pending
+            && (!secure_required || self.active_account_id_on_disk()?.is_some())
+        {
             let book = match self.load_accounts() {
                 Ok(book) => book,
                 Err(error) if secure_required => return Err(error),
@@ -607,6 +612,16 @@ impl IdentityStore {
             self.save(&session)?;
         }
         Ok(session)
+    }
+
+    fn active_account_id_on_disk(&self) -> io::Result<Option<u64>> {
+        match fs::read(self.dir.join(ACCOUNTS_FILE)) {
+            Ok(bytes) => serde_json::from_slice::<AccountBook>(&bytes)
+                .map(|book| book.active)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// 读取已保存的账号簿(不存在则空). 文件里 cookie 是骨架(空), 从凭据后端回填.

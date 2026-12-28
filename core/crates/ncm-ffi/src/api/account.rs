@@ -144,7 +144,26 @@ pub async fn lyric(track_id: u64) -> Result<String, FfiError> {
 /// 返回 true 表示现在已经不是登录态.
 pub fn logout() -> Result<bool, FfiError> {
     let (store, session) = (store_handle()?, session_snapshot()?);
-    let next = ncm_service::identity::logout_session(&session);
+    let next = logout_store(&store, &session)?;
+    let mut guard = core()?.lock().map_err(FfiError::from)?;
+    guard.commit_session(next);
+    let logged_out = !guard.session.is_logged_in();
+    drop(guard);
+    if logged_out {
+        ncm_service::identity::bump_auth_epoch();
+    }
+    Ok(logged_out)
+}
+
+/// Logout's storage half, kept separate from the global Core commit so the
+/// complete ordering is testable with a synthetic store:
+/// clear the active account marker first, then remove the Session credential,
+/// and only let [`logout`] commit the in-memory session after both writes pass.
+fn logout_store(
+    store: &ncm_service::IdentityStore,
+    session: &ncm_domain::Session,
+) -> Result<ncm_domain::Session, FfiError> {
+    let next = ncm_service::identity::logout_session(session);
     if store.credential_status().requires_secure_backend() {
         // Apple logout must not read every remembered account from Keychain:
         // one locked account item must not block removal of the active Session.
@@ -161,14 +180,7 @@ pub fn logout() -> Result<bool, FfiError> {
         store.save_accounts(&book).map_err(FfiError::from)?;
     }
     store.save_logout(&next).map_err(FfiError::from)?;
-    let mut guard = core()?.lock().map_err(FfiError::from)?;
-    guard.commit_session(next);
-    let logged_out = !guard.session.is_logged_in();
-    drop(guard);
-    if logged_out {
-        ncm_service::identity::bump_auth_epoch();
-    }
-    Ok(logged_out)
+    Ok(next)
 }
 
 // ---------------- 多账号(账号簿) ----------------
@@ -548,6 +560,16 @@ pub async fn account_switch(user_id: u64) -> Result<bool, FfiError> {
 /// 从账号簿移除某个账号(不影响当前登录态, 只是忘掉它的凭据)
 pub fn account_remove(user_id: u64) -> Result<bool, FfiError> {
     let store = store_handle()?;
+    account_remove_from_store(&store, user_id)
+}
+
+/// Storage half of [`account_remove`]. Keeping the backend operation before
+/// the account-book write makes a secure-backend failure visible and leaves a
+/// restartable, self-consistent account snapshot.
+fn account_remove_from_store(
+    store: &ncm_service::IdentityStore,
+    user_id: u64,
+) -> Result<bool, FfiError> {
     let mut book = store.load_accounts().map_err(FfiError::from)?;
     // Remove the secure copy before changing the account-book snapshot. Apple
     // must not report success while a Keychain error can still resurrect it.
@@ -608,6 +630,376 @@ fn cookie_has_music_u(cookie: &str) -> bool {
         pair.strip_prefix("MUSIC_U=")
             .is_some_and(|v| !v.trim().is_empty())
     })
+}
+
+#[cfg(test)]
+mod account_flow_tests {
+    //! These tests exercise the storage half of the exported account calls in
+    //! their production order.  They deliberately use a synthetic credential
+    //! backend: no account or device data leaves the test temp directory.
+
+    use super::{account_remove_from_store, logout_store};
+    use ncm_domain::Session;
+    use ncm_service::credential_store::{
+        CredentialError, CredentialKey, CredentialStatus, CredentialStore,
+    };
+    use ncm_service::{AccountBook, IdentityStore, StoredAccount};
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    struct FakeCredentialStore {
+        values: Mutex<BTreeMap<String, String>>,
+        removed: Mutex<Vec<String>>,
+        gets: Mutex<Vec<String>>,
+        remove_error: bool,
+        get_error: std::sync::atomic::AtomicBool,
+    }
+
+    impl FakeCredentialStore {
+        fn new(remove_error: bool) -> Self {
+            Self {
+                values: Mutex::new(BTreeMap::new()),
+                removed: Mutex::new(Vec::new()),
+                gets: Mutex::new(Vec::new()),
+                remove_error,
+                get_error: std::sync::atomic::AtomicBool::new(false),
+            }
+        }
+
+        fn value(&self, key: CredentialKey) -> Option<String> {
+            self.values.lock().unwrap().get(&key.id()).cloned()
+        }
+
+        fn set_get_error(&self) {
+            self.get_error
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        fn was_removed(&self, key: CredentialKey) -> bool {
+            self.removed.lock().unwrap().contains(&key.id())
+        }
+
+        fn was_read(&self, key: CredentialKey) -> bool {
+            self.gets.lock().unwrap().contains(&key.id())
+        }
+    }
+
+    impl CredentialStore for FakeCredentialStore {
+        fn put(&self, key: CredentialKey, secret: &str) -> Result<(), CredentialError> {
+            self.values.lock().unwrap().insert(key.id(), secret.into());
+            Ok(())
+        }
+
+        fn get(&self, key: CredentialKey) -> Result<Option<String>, CredentialError> {
+            self.gets.lock().unwrap().push(key.id());
+            if self.get_error.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(CredentialError::Unavailable(
+                    "synthetic backend is locked".into(),
+                ));
+            }
+            Ok(self.values.lock().unwrap().get(&key.id()).cloned())
+        }
+
+        fn remove(&self, key: CredentialKey) -> Result<(), CredentialError> {
+            self.removed.lock().unwrap().push(key.id());
+            if self.remove_error {
+                return Err(CredentialError::Unavailable(
+                    "synthetic backend is locked".into(),
+                ));
+            }
+            self.values.lock().unwrap().remove(&key.id());
+            Ok(())
+        }
+
+        fn available(&self) -> Result<(), CredentialError> {
+            Ok(())
+        }
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ncm-ffi-account-{tag}-{unique}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn attach(store: &IdentityStore, backend: Option<Arc<FakeCredentialStore>>, secure: bool) {
+        let status = if secure {
+            CredentialStatus::AppleKeychainUnavailable {
+                reason: "synthetic locked Keychain".into(),
+            }
+        } else {
+            CredentialStatus::Secure {
+                backend: "synthetic",
+                migrated: false,
+            }
+        };
+        store.set_credential_backend(backend.map(|fake| fake as Arc<dyn CredentialStore>), status);
+    }
+
+    fn logged_session(store: &IdentityStore, fake: &Arc<FakeCredentialStore>) -> Session {
+        let session = store.load_or_create().unwrap();
+        let session =
+            ncm_service::identity::login_session(&session, "MUSIC_U=session-secret; __csrf=c");
+        store.save(&session).unwrap();
+        assert!(fake
+            .value(CredentialKey::Session)
+            .as_deref()
+            .is_some_and(|value| value.contains("MUSIC_U=session-secret; __csrf=c")));
+        session
+    }
+
+    fn remembered_book(store: &IdentityStore, user_id: u64) -> AccountBook {
+        let mut book = AccountBook::default();
+        book.upsert(StoredAccount {
+            user_id,
+            nickname: "synthetic account".into(),
+            avatar_url: None,
+            vip: false,
+            cookie: format!("MUSIC_U=account-{user_id}"),
+        });
+        store.save_accounts(&book).unwrap();
+        book
+    }
+
+    fn raw_accounts(store: &IdentityStore) -> String {
+        std::fs::read_to_string(store.path().with_file_name("accounts.json")).unwrap()
+    }
+
+    #[test]
+    fn logout_storage_order_clears_active_then_session_and_restart_stays_logged_out() {
+        let dir = temp_dir("logout-order");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = Arc::new(FakeCredentialStore::new(false));
+        attach(&store, Some(fake.clone()), true);
+        let session = logged_session(&store, &fake);
+        remembered_book(&store, 7);
+        fake.set_get_error();
+        assert!(raw_accounts(&store).contains("\"active\": 7"));
+
+        let next = logout_store(&store, &session).expect("生产注销顺序应成功");
+        assert!(!next.is_logged_in());
+        assert!(
+            !raw_accounts(&store).contains("\"active\""),
+            "active 必须先清掉"
+        );
+        assert!(fake.was_removed(CredentialKey::Session));
+        assert!(
+            fake.value(CredentialKey::Account(7)).is_some(),
+            "注销不应忘掉记住的账号"
+        );
+        assert!(
+            !fake.was_read(CredentialKey::Account(7)),
+            "注销不应因锁定的其它账号而读取 Keychain"
+        );
+
+        let restarted = IdentityStore::open(&dir).unwrap();
+        attach(&restarted, Some(fake), true);
+        let restored = restarted.load_or_create().unwrap();
+        assert!(
+            !restored.is_logged_in(),
+            "注销后的重启不得从无 active 的账号簿恢复身份"
+        );
+        assert_eq!(restored.device_id, session.device_id);
+    }
+
+    #[test]
+    fn logout_storage_remove_failure_is_visible_scrubs_files_and_tombstone_blocks_restart() {
+        let dir = temp_dir("logout-remove-failure");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = Arc::new(FakeCredentialStore::new(true));
+        attach(&store, Some(fake.clone()), true);
+        let session = logged_session(&store, &fake);
+        remembered_book(&store, 8);
+
+        let error = logout_store(&store, &session).expect_err("后端删除失败必须返回错误");
+        assert!(
+            error.detail.contains("synthetic backend is locked"),
+            "{error:?}"
+        );
+        assert!(
+            !raw_accounts(&store).contains("\"active\""),
+            "active 清理结果必须可见"
+        );
+        assert!(!std::fs::read_to_string(store.path())
+            .unwrap()
+            .contains("MUSIC_U"));
+        assert!(!std::fs::read_to_string(dir.join("accounts.json"))
+            .unwrap()
+            .contains("MUSIC_U"));
+        assert!(ncm_service::credential_store::CredentialPolicy::load(&dir).session_logout_pending);
+
+        let restarted = IdentityStore::open(&dir).unwrap();
+        attach(&restarted, Some(fake), true);
+        let restored = restarted.load_or_create().unwrap();
+        assert!(!restored.is_logged_in(), "墓碑必须阻止失败注销后的自动恢复");
+        assert_eq!(restored.device_id, session.device_id);
+    }
+
+    #[test]
+    fn logout_storage_missing_backend_is_visible_and_does_not_restore_on_restart() {
+        let dir = temp_dir("logout-no-backend");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = Arc::new(FakeCredentialStore::new(false));
+        attach(&store, Some(fake.clone()), true);
+        let session = logged_session(&store, &fake);
+        remembered_book(&store, 9);
+        attach(&store, None, true);
+
+        let error = logout_store(&store, &session).expect_err("缺失 Apple 后端必须返回错误");
+        assert!(
+            error.detail.contains("Keychain") || error.detail.contains("后端"),
+            "{error:?}"
+        );
+        assert!(
+            !raw_accounts(&store).contains("\"active\""),
+            "active 清理结果必须可见"
+        );
+        assert!(ncm_service::credential_store::CredentialPolicy::load(&dir).session_logout_pending);
+
+        let restarted = IdentityStore::open(&dir).unwrap();
+        attach(&restarted, None, true);
+        assert!(!restarted.load_or_create().unwrap().is_logged_in());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn logout_storage_clear_active_write_failure_is_visible_and_restart_keeps_login() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("logout-clear-active-write-failure");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = Arc::new(FakeCredentialStore::new(false));
+        attach(&store, Some(fake.clone()), true);
+        let session = logged_session(&store, &fake);
+        remembered_book(&store, 14);
+        let before = raw_accounts(&store);
+
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let result = logout_store(&store, &session);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let error = result.expect_err("clear_active_account_for_logout 写失败必须可见");
+        assert!(!error.detail.is_empty());
+        assert_eq!(raw_accounts(&store), before, "清 active 失败不得改账号簿");
+        assert!(
+            fake.value(CredentialKey::Session).is_some(),
+            "清 active 失败不得继续删除 Session"
+        );
+
+        let restarted = IdentityStore::open(&dir).unwrap();
+        attach(&restarted, Some(fake), true);
+        assert!(
+            restarted.load_or_create().unwrap().is_logged_in(),
+            "重启应保留原登录态"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn logout_storage_account_write_failure_is_visible_and_restart_keeps_login() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("logout-account-write-failure");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = Arc::new(FakeCredentialStore::new(false));
+        attach(&store, Some(fake.clone()), false);
+        let session = logged_session(&store, &fake);
+        remembered_book(&store, 10);
+        let before = raw_accounts(&store);
+
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let result = logout_store(&store, &session);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let error = result.expect_err("账号簿写失败必须在 save_logout 前可见");
+        assert!(!error.detail.is_empty());
+        assert_eq!(raw_accounts(&store), before, "失败不得假清 active");
+        assert!(
+            fake.value(CredentialKey::Session).is_some(),
+            "save_logout 不应被错误地调用"
+        );
+
+        let restarted = IdentityStore::open(&dir).unwrap();
+        attach(&restarted, Some(fake), false);
+        assert!(
+            restarted.load_or_create().unwrap().is_logged_in(),
+            "重启应保留原登录态"
+        );
+    }
+
+    #[test]
+    fn account_remove_storage_remove_failure_is_visible_and_keeps_book_for_restart() {
+        let dir = temp_dir("account-remove-failure");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = Arc::new(FakeCredentialStore::new(true));
+        attach(&store, Some(fake.clone()), true);
+        remembered_book(&store, 11);
+        assert!(raw_accounts(&store).contains("\"active\": 11"));
+
+        let error = account_remove_from_store(&store, 11).expect_err("账号凭据删除失败必须可见");
+        assert!(
+            error.detail.contains("synthetic backend is locked"),
+            "{error:?}"
+        );
+        assert!(raw_accounts(&store).contains("\"active\": 11"));
+        assert!(
+            raw_accounts(&store).contains("\"user_id\": 11"),
+            "失败不得先删账号簿条目"
+        );
+        assert!(fake.value(CredentialKey::Account(11)).is_some());
+
+        let restarted = IdentityStore::open(&dir).unwrap();
+        attach(&restarted, Some(fake), true);
+        assert!(restarted.load_accounts().unwrap().find(11).is_some());
+    }
+
+    #[test]
+    fn account_remove_storage_success_deletes_backend_then_book_entry() {
+        let dir = temp_dir("account-remove-success");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = Arc::new(FakeCredentialStore::new(false));
+        attach(&store, Some(fake.clone()), true);
+        remembered_book(&store, 12);
+
+        assert!(account_remove_from_store(&store, 12).unwrap());
+        assert!(fake.was_removed(CredentialKey::Account(12)));
+        assert!(fake.value(CredentialKey::Account(12)).is_none());
+        assert!(!raw_accounts(&store).contains("\"user_id\": 12"));
+    }
+
+    #[test]
+    fn account_remove_non_apple_keeps_legacy_nonblocking_remove_failure() {
+        let dir = temp_dir("account-remove-non-apple");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = Arc::new(FakeCredentialStore::new(true));
+        attach(&store, Some(fake.clone()), false);
+        remembered_book(&store, 15);
+
+        assert!(account_remove_from_store(&store, 15).unwrap());
+        assert!(!raw_accounts(&store).contains("\"user_id\": 15"));
+        assert!(
+            fake.value(CredentialKey::Account(15)).is_some(),
+            "非 Apple 保持旧语义: 后端删除失败不阻塞账号簿移除"
+        );
+    }
+    #[test]
+    fn account_remove_storage_missing_backend_does_not_fake_delete() {
+        let dir = temp_dir("account-remove-no-backend");
+        let store = IdentityStore::open(&dir).unwrap();
+        let fake = Arc::new(FakeCredentialStore::new(false));
+        attach(&store, Some(fake.clone()), true);
+        remembered_book(&store, 13);
+        attach(&store, None, true);
+        let before = raw_accounts(&store);
+
+        assert!(account_remove_from_store(&store, 13).is_err());
+        assert_eq!(raw_accounts(&store), before);
+        assert!(raw_accounts(&store).contains("\"user_id\": 13"));
+    }
 }
 
 #[cfg(test)]
