@@ -39,6 +39,7 @@ constexpr const char* kReportDesktopUserAgent =
 // iframe 收到后按桌面客户端协议回包；user.isLogin 固定为已登录，
 // 数据本身仍由页面带 MUSIC_U cookie 走 web API 拉取。
 constexpr const char* kReportDesktopBridgeScript = R"JS((function () {
+  if (window !== window.top || location.origin !== 'https://sg.music.163.com') return;
   var proxy = null;
   function ensureParent() {
     if (proxy) return proxy;

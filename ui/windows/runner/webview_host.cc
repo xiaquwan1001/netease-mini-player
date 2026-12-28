@@ -33,44 +33,44 @@ constexpr wchar_t kReportDesktopUserAgent[] =
     L"NeteaseMusicDesktop/3.1.45";
 // 活动页用桌面 UA 后会经 window.parent 请求桌面 jsbridge(user.isLogin /
 // annualReport.saveImage 等), 文档起点注入同源隐藏 iframe 仿桌面协议桥。
-constexpr wchar_t kReportDesktopBridgeScript[] =
-    L"(function () {"
-    L"  var proxy = null;"
-    L"  function ensureParent() {"
-    L"    if (proxy) return proxy;"
-    L"    var host = document.body || document.documentElement;"
-    L"    if (!host) return window;"
-    L"    var frame = document.createElement('iframe');"
-    L"    frame.setAttribute('aria-hidden', 'true');"
-    L"    frame.style.cssText = 'display:none;width:0;height:0;border:0;';"
-    L"    host.appendChild(frame);"
-    L"    proxy = frame.contentWindow;"
-    L"    var doc = proxy.document;"
-    L"    doc.open();"
-    L"    doc.write('<!doctype html><html><body><script>' +"
-    L"      'window.addEventListener("message", function (e) {' +"
-    L"      '  var d;' +"
-    L"      '  try { d = JSON.parse(e.data); } catch (err) { return; }' +"
-    L"      '  if (!d || d.type !== "jsbridge" || !d.isFromMnb) return;' +"
-    L"      '  var result;' +"
-    L"      '  if (d.method === "user.isLogin") result = {code: 200, login: true};' +"
-    L"      '  else if (d.method === "annualReport.saveImage") result = {code: 200, status: "success"};' +"
-    L"      '  else result = {code: 200};' +"
-    L"      '  e.source.postMessage(JSON.stringify({' +"
-    L"      '    type: "jsbridge", isFromMnb: false, seq: d.seq, result: result' +"
-    L"      '  }), "*");' +"
-    L"      '});' +"
-    L"      '</script></body></html>');"
-    L"    doc.close();"
-    L"    return proxy;"
-    L"  }"
-    L"  try {"
-    L"    Object.defineProperty(window, 'parent', {"
-    L"      get: function () { return ensureParent(); },"
-    L"      configurable: true"
-    L"    });"
-    L"  } catch (e) {}"
-    L"})();";
+constexpr wchar_t kReportDesktopBridgeScript[] = LR"JS((function () {
+  if (window !== window.top || location.origin !== 'https://sg.music.163.com') return;
+  var proxy = null;
+  function ensureParent() {
+    if (proxy) return proxy;
+    var host = document.body || document.documentElement;
+    if (!host) return window;
+    var frame = document.createElement('iframe');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.style.cssText = 'display:none;width:0;height:0;border:0;';
+    host.appendChild(frame);
+    proxy = frame.contentWindow;
+    var doc = proxy.document;
+    doc.open();
+    doc.write('<!doctype html><html><body><script>' +
+      'window.addEventListener("message", function (e) {' +
+      '  var d;' +
+      '  try { d = JSON.parse(e.data); } catch (err) { return; }' +
+      '  if (!d || d.type !== "jsbridge" || !d.isFromMnb) return;' +
+      '  var result;' +
+      '  if (d.method === "user.isLogin") result = {code: 200, login: true};' +
+      '  else if (d.method === "annualReport.saveImage") result = {code: 200, status: "success"};' +
+      '  else result = {code: 200};' +
+      '  e.source.postMessage(JSON.stringify({' +
+      '    type: "jsbridge", isFromMnb: false, seq: d.seq, result: result' +
+      '  }), "*");' +
+      '});' +
+      '</script></body></html>');
+    doc.close();
+    return proxy;
+  }
+  try {
+    Object.defineProperty(window, 'parent', {
+      get: function () { return ensureParent(); },
+      configurable: true
+    });
+  } catch (e) {}
+})();)JS";
 constexpr UINT_PTR kPollTimerId = 1;
 constexpr UINT kPollIntervalMs = 1500;
 constexpr wchar_t kWindowClass[] = L"MiniNCMWebView2Host";
@@ -273,16 +273,17 @@ void StartPage(const std::shared_ptr<WebViewState>& state,
       state->cookie_manager->AddOrUpdateCookie(webview_cookie.Get());
     }
   }
-  state->webview->AddScriptToExecuteOnDocumentCreated(
-      kReportDesktopBridgeScript,
+  // 注册异步完成后再导航。若调用本身失败则没有回调，仍打开页面而非白屏。
+  auto handler =
       Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>(
           [state](HRESULT, LPCWSTR) -> HRESULT {
-            if (state != nullptr && state->webview != nullptr) {
-              state->webview->Navigate(state->url.c_str());
-            }
+            if (state->webview) state->webview->Navigate(state->url.c_str());
             return S_OK;
-          })
-          .Get());
+          });
+  if (FAILED(state->webview->AddScriptToExecuteOnDocumentCreated(
+          kReportDesktopBridgeScript, handler.Get()))) {
+    state->webview->Navigate(state->url.c_str());
+  }
 }
 
 void ConfigureController(const std::shared_ptr<WebViewState>& state,

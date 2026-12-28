@@ -26,9 +26,13 @@ internal object ReportWebBridge {
             "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 " +
             "NeteaseMusicDesktop/3.1.45"
 
+    private const val REPORT_ORIGIN = "https://sg.music.163.com"
+
+    // 与 Linux 的 TOP_FRAME 一致；旧 WebView 的 evaluateJavascript 兜底也要校验来源。
     val SCRIPT: String =
         """
         (function () {
+          if (window !== window.top || location.origin !== '$REPORT_ORIGIN') return;
           var proxy = null;
           function ensureParent() {
             if (proxy) return proxy;
@@ -78,7 +82,7 @@ internal object ReportWebBridge {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             return false
         }
-        WebViewCompat.addDocumentStartJavaScript(webView, SCRIPT, setOf("*"))
+        WebViewCompat.addDocumentStartJavaScript(webView, SCRIPT, setOf(REPORT_ORIGIN))
         return true
     }
 }

@@ -16,6 +16,14 @@ class ReportWebBridgeTest {
     }
 
     @Test
+    fun guardsParentOverrideOnSubframesAndUnrelatedOrigins() {
+        val script = ReportWebBridge.SCRIPT
+        val override = script.indexOf("Object.defineProperty(window, 'parent'")
+        assertTrue(script.indexOf("window !== window.top") in 0 until override)
+        assertTrue(script.indexOf("location.origin !== 'https://sg.music.163.com'") in 0 until override)
+    }
+
+    @Test
     fun injectsDesktopJsBridgeForUserAndImageRequests() {
         val script = ReportWebBridge.SCRIPT
         assertTrue(script.contains("'parent'"))
