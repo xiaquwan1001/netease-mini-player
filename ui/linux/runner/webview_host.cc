@@ -13,7 +13,9 @@ namespace {
 
 #ifdef NCM_HAVE_WEBKIT2GTK
 
-constexpr const char* kLoginUrl = "https://y.music.163.com/m/login";
+// 两个域名都承载官方移动登录页, 但 y 域名的 CDN 在部分网络上会中断 TLS 握手。
+constexpr const char* kLoginUrl = "https://music.163.com/m/login";
+constexpr const char* kAlternateLoginUrl = "https://y.music.163.com/m/login";
 // 与 Android LoginActivity 同口径: 必须用移动 UA 才会进官方移动授权页(桌面 UA
 // 的 SPA 二级页加载不出来).
 constexpr const char* kMobileUserAgent =
@@ -144,11 +146,11 @@ struct WebViewSession {
   gboolean login_mode = FALSE;
   gboolean responded = FALSE;
   gboolean poll_inflight = FALSE;
+  gboolean tried_alternate = FALSE;
   guint pending_queries = 0;
   guint pending_adds = 0;
   guint poll_id = 0;
   GtkWindow* window = nullptr;
-  GtkWindow* parent = nullptr;
   WebKitWebView* webview = nullptr;
   WebKitWebContext* context = nullptr;
   WebKitCookieManager* cookie_manager = nullptr;
@@ -177,7 +179,7 @@ void session_unref(WebViewSession* session) {
   if (session->collected != nullptr) g_string_free(session->collected, TRUE);
   g_free(session->load_url);
   g_free(session->inject_cookie);
-  g_free(session);
+  delete session;
 }
 
 void respond_login(WebViewSession* session, const gchar* cookie) {
@@ -205,6 +207,7 @@ gboolean cookie_has_music_u(const gchar* cookie) {
 void on_window_destroy(GtkWidget* /*widget*/, gpointer user_data) {
   WebViewSession* session = static_cast<WebViewSession*>(user_data);
   session->disposed = TRUE;
+  g_signal_handlers_disconnect_by_data(session->webview, session);
   session->window = nullptr;
   session->webview = nullptr;
   if (session->poll_id != 0) {
@@ -216,6 +219,22 @@ void on_window_destroy(GtkWidget* /*widget*/, gpointer user_data) {
   if (session->call != nullptr) g_clear_object(&session->call);
   // context 的 unref 留给 session_unref: 晚到的异步 cookie 回调还要用它.
   session_unref(session);
+}
+
+// 仅在初次导航握手中断时换一次官方入口。不忽略证书错误、不重放登录表单。
+gboolean on_login_load_failed(WebKitWebView* view, WebKitLoadEvent event,
+                              const gchar* uri, GError* error, gpointer data) {
+  auto* session = static_cast<WebViewSession*>(data);
+  if (session->tried_alternate || event != WEBKIT_LOAD_STARTED ||
+      g_strcmp0(uri, kLoginUrl) != 0 ||
+      !(g_error_matches(error, G_TLS_ERROR, G_TLS_ERROR_NOT_TLS) ||
+        g_error_matches(error, G_TLS_ERROR, G_TLS_ERROR_HANDSHAKE) ||
+        g_error_matches(error, G_TLS_ERROR, G_TLS_ERROR_EOF))) {
+    return FALSE;
+  }
+  session->tried_alternate = TRUE;
+  webkit_api().web_view_load_uri(view, kAlternateLoginUrl);
+  return TRUE;
 }
 
 void load_page(WebViewSession* session) {
@@ -395,7 +414,10 @@ WebViewSession* open_webview_window(GtkWindow* parent, const gchar* title,
   GtkWidget* window_widget = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   GtkWindow* window = GTK_WINDOW(window_widget);
   gtk_window_set_title(window, title != nullptr ? title : "MiniNCM");
-  if (parent != nullptr) gtk_window_set_transient_for(window, parent);
+  if (parent != nullptr) {
+    gtk_window_set_transient_for(window, parent);
+    gtk_window_set_destroy_with_parent(window, TRUE);
+  }
   gtk_window_set_modal(window, TRUE);
   gtk_window_set_default_size(window, 480, 780);
   GtkHeaderBar* header = GTK_HEADER_BAR(gtk_header_bar_new());
@@ -406,10 +428,11 @@ WebViewSession* open_webview_window(GtkWindow* parent, const gchar* title,
   gtk_container_add(GTK_CONTAINER(window), web_view_widget);
   gtk_widget_show(web_view_widget);
 
-  WebViewSession* session = g_new0(WebViewSession, 1);
+  // 窗口持有初始的 1 个引用, destroy 时才释放。g_new0 会跳过 C++ 默认
+  // 成员初始化, 导致首轮异步 cookie 回调就把仍在窗口上挂着的 session 释放。
+  auto* session = new WebViewSession();
   session->login_mode = login_mode;
   session->window = window;
-  session->parent = parent;
   session->webview = webview;
   session->context = context;  // 接管上面的 ref
   session->cookie_manager = api.context_get_cookie_manager(context);
@@ -419,6 +442,13 @@ WebViewSession* open_webview_window(GtkWindow* parent, const gchar* title,
   session->collected = g_string_new(nullptr);
   g_signal_connect(window_widget, "destroy", G_CALLBACK(on_window_destroy),
                    session);
+  // window.close() 与标题栏关闭都只销毁子窗, 统一走上面的 destroy 回调。
+  g_signal_connect_object(web_view_widget, "close", G_CALLBACK(gtk_widget_destroy),
+                          window_widget, G_CONNECT_SWAPPED);
+  if (login_mode) {
+    g_signal_connect(web_view_widget, "load-failed",
+                     G_CALLBACK(on_login_load_failed), session);
+  }
   g_active_session = session;
   gtk_widget_show(window_widget);
   gtk_window_present(window);

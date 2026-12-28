@@ -99,6 +99,34 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('关闭网页登录子窗仅取消本次授权，登录弹层仍可再次打开网页', (tester) async {
+    var attempts = 0;
+    await tester.pumpWidget(
+      _host((ctx) {
+        showLoginSheet(
+          ctx,
+          createQr: () async => _key(),
+          checkQr: (_, _) async => _pending(),
+          webLogin: () async {
+            attempts++;
+            return null;
+          },
+          commitCookie: (_) async => fail('取消不应提交登录态'),
+        );
+      }),
+    );
+    await _openSheet(tester);
+    await tester.tap(find.text('网页登录'));
+    await tester.pump(const Duration(milliseconds: 120));
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.text('打开官方登录页'));
+      await tester.pump();
+      expect(find.text('登录网易云账号'), findsOneWidget);
+    }
+    expect(attempts, 2);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('缺 WebView 依赖: 网页登录页签明示降级文案且不给登录按钮', (tester) async {
     await tester.pumpWidget(
       _host((ctx) {

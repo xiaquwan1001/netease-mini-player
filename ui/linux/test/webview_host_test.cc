@@ -1,0 +1,75 @@
+// 真实 GTK/WebKit 异步 cookie 回调, 仅替换网络导航。运行: bash tools/test-linux-webview.sh
+#include "../runner/webview_host.cc"
+
+namespace {
+int navigations = 0;
+void record_navigation(WebKitWebView*, const gchar* uri) {
+  ++navigations;
+  g_assert_cmpstr(uri, ==, navigations == 1 ? kLoginUrl : kAlternateLoginUrl);
+}
+
+void wait_for_cookies(WebViewSession* session) {
+  const gint64 deadline = g_get_monotonic_time() + 10 * G_TIME_SPAN_SECOND;
+  while (session->pending_queries || session->pending_adds) {
+    g_assert_cmpint(g_get_monotonic_time(), <, deadline);
+    g_main_context_iteration(nullptr, FALSE);
+    g_usleep(1000);
+  }
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  gtk_init(&argc, &argv);
+  g_assert_true(webview_host_available());
+  webkit_api().web_view_load_uri = record_navigation;
+  GtkWindow* parent = GTK_WINDOW(gtk_window_new(GTK_WINDOW_TOPLEVEL));
+  gtk_widget_show(GTK_WIDGET(parent));
+
+  g_assert_true(webview_host_open_login(parent, "test", nullptr));
+  auto* login = g_active_session;
+  g_assert_cmpint(login->refs, ==, 1);
+  g_assert_cmpstr(kLoginUrl, ==, "https://music.163.com/m/login");
+  // 证书异常不重试; 初始页握手中断仅可切换一次 HTTPS 官方域名。
+  GError* error = g_error_new_literal(G_TLS_ERROR, G_TLS_ERROR_BAD_CERTIFICATE, "test");
+  auto failed = [&]() {
+    return on_login_load_failed(login->webview, WEBKIT_LOAD_STARTED, kLoginUrl,
+                                error, login);
+  };
+  g_assert_false(failed());
+  error->code = G_TLS_ERROR_NOT_TLS;
+  g_assert_true(failed());
+  g_assert_false(failed());
+  g_assert_cmpint(navigations, ==, 2);
+  g_error_free(error);
+
+  // 首轮轮询结束后仍应由窗口持有, 标题栏关闭只走子窗的 destroy。
+  poll_cookies(login);
+  wait_for_cookies(login);
+  g_assert_cmpint(login->refs, ==, 1);
+  gtk_window_close(login->window);
+  while (g_active_session) g_main_context_iteration(nullptr, TRUE);
+  g_assert_true(gtk_widget_get_visible(GTK_WIDGET(parent)));
+
+  // JS 关闭时仍有查询在飞。额外持有一份引用以检查晚到回调完成后的计数。
+  navigations = 0;
+  g_assert_true(webview_host_open_login(parent, "test", nullptr));
+  login = session_ref(g_active_session);
+  poll_cookies(login);
+  g_signal_emit_by_name(login->webview, "close");
+  g_assert_null(g_active_session);
+  wait_for_cookies(login);
+  g_assert_cmpint(login->refs, ==, 1);
+  session_unref(login);
+  g_assert_true(gtk_widget_get_visible(GTK_WIDGET(parent)));
+
+  // 活动页写入 cookie 中途关闭父窗, 不能在已销毁的子窗上继续导航。
+  g_assert_true(webview_host_open_page(parent, "test", "about:blank", "a=1; b=2"));
+  auto* page = session_ref(g_active_session);
+  gtk_widget_destroy(GTK_WIDGET(parent));
+  g_assert_null(g_active_session);
+  wait_for_cookies(page);
+  g_assert_cmpint(navigations, ==, 1);
+  g_assert_cmpint(page->refs, ==, 1);
+  session_unref(page);
+  return 0;
+}

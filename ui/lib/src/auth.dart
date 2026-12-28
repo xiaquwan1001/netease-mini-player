@@ -46,7 +46,7 @@ class Auth {
   /// 返回 null 表示用户放弃, 或页面自始至终没拿到登录态。
   ///
   /// 桌面端由原生 runner 弹模态子窗(WebKitGTK / WebView2)加载
-  /// `https://y.music.163.com/m/login`(移动 UA), 登录成功判据是 music.163.com
+  /// 官方 /m/login 页面(移动 UA), 登录成功判据是 music.163.com
   /// 域出现 `MUSIC_U`(含 HttpOnly, 经 CookieManager 读取)。
   Future<String?> loginWeb() async {
     if (isAndroid) {
