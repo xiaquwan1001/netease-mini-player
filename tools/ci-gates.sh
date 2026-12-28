@@ -329,13 +329,13 @@ apple_build_target() (
   [ -s "$lib" ] || die "$triple: 本次未生成 $lib"
   run xcrun lipo "$lib" -verify_arch arm64
   # awk 读到 EOF, 避免 grep -q 提前关闭管道导致 pipefail 误报。
-  xcrun nm -gU "$lib" | awk '$NF == "_frb_get_rust_content_hash" { found=1 } END { exit !found }' \
+  "$apple_nm" --extern-only --defined-only "$lib" | awk '$NF == "_frb_get_rust_content_hash" { found=1 } END { exit !found }' \
     || die "$triple: 无法确认 FRB 导出符号"
   echo "PASS apple-ffi: $triple (arm64, FRB)"
 )
 
 cmd_apple_ffi() {
-  if [ "$#" -gt 1 ] || [ "${1---required}" != --required ]; then
+  if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != --required ]; }; then
     die "用法: $0 apple-ffi [--required]"
   fi
   if [ "$(uname -s)" != Darwin ]; then
@@ -344,6 +344,12 @@ cmd_apple_ffi() {
     return 0
   fi
   run ruby tools/check-apple-pods.rb
+  # Xcode nm 的 LLVM 可能早于 rustc, 无法读取 std 归档中的新 bitcode 属性。
+  run rustup component add llvm-tools-preview
+  local host apple_nm
+  host=$(rustc -vV | awk '/^host:/ {print $2}')
+  apple_nm="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-nm"
+  [ -x "$apple_nm" ] || die "找不到 rustc 配套的 llvm-nm"
   apple_build_target aarch64-apple-darwin macosx
   apple_build_target aarch64-apple-ios iphoneos
   apple_build_target aarch64-apple-ios-sim iphonesimulator
