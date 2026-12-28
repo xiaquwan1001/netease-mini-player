@@ -35,6 +35,14 @@ A new Flutter FFI plugin project.
   }
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
+    # Keep the pod target's own link settings aligned with the archive emitted
+    # by Cargokit. The app target also needs the user-target flag below.
     'OTHER_LDFLAGS' => '$(inherited) -force_load "${BUILT_PRODUCTS_DIR}/libncm_ffi.a"',
+  }
+  # CocoaPods does not propagate pod_target_xcconfig linker flags to the app
+  # target. ExternalLibrary.process resolves FRB symbols from Runner, so make
+  # Runner force-load the exact archive produced for this pod configuration.
+  s.user_target_xcconfig = {
+    'OTHER_LDFLAGS' => '$(inherited) -force_load "${PODS_CONFIGURATION_BUILD_DIR}/rust_lib_minincm/libncm_ffi.a"',
   }
 end

@@ -12,7 +12,7 @@ module Pod
   class Spec
     attr_accessor :name, :version, :summary, :description, :homepage, :license,
                   :author, :source, :source_files, :swift_version, :platform,
-                  :script_phase, :pod_target_xcconfig
+                  :script_phase, :pod_target_xcconfig, :user_target_xcconfig
     def self.new
       @current = super
       yield @current
@@ -61,10 +61,15 @@ Dir.mktmpdir do |tmp|
     abort "#{host}: wrong declared archive" unless phase[:output_files].include?(ARCHIVE)
     flags = spec.pod_target_xcconfig.fetch('OTHER_LDFLAGS').gsub('${BUILT_PRODUCTS_DIR}', 'Build Products')
     expected = ['-force_load', "Build Products/#{File.basename(ARCHIVE)}"]
-    abort "#{host}: wrong linker archive" unless Shellwords.split(flags).each_cons(2).include?(expected)
+    abort "#{host}: wrong pod linker archive" unless Shellwords.split(flags).each_cons(2).include?(expected)
+    user_flags = spec.user_target_xcconfig.fetch('OTHER_LDFLAGS').
+      gsub('${PODS_CONFIGURATION_BUILD_DIR}', 'Build Products')
+    expected_user = ['-force_load', "Build Products/#{PLUGIN}/#{File.basename(ARCHIVE)}"]
+    abort "#{host}: wrong user linker archive" unless Shellwords.split(user_flags).each_cons(2).include?(expected_user)
 
     pods = File.join(repo, sdk, 'Pods')
-    products = File.join(repo, sdk, 'Build Products')
+    configuration_products = File.join(repo, sdk, 'Build Products')
+    products = File.join(configuration_products, PLUGIN)
     link = File.join(repo, sdk, '.symlinks/plugins', PLUGIN)
     sdkroot = File.join(repo, "#{sdk}.sdk")
     FileUtils.mkdir_p([pods, products, sdkroot, File.dirname(link), File.join(builder, host)])
@@ -73,6 +78,7 @@ Dir.mktmpdir do |tmp|
       'PATH' => ENV.fetch('PATH'), 'PLATFORM_NAME' => sdk, 'ARCHS' => 'arm64',
       'SDKROOT' => sdkroot, 'CONFIGURATION' => 'Debug',
       'PODS_TARGET_SRCROOT' => File.join(link, host), 'PODS_ROOT' => pods, 'SRCROOT' => pods,
+      'PODS_CONFIGURATION_BUILD_DIR' => configuration_products,
       'TARGET_TEMP_DIR' => tmp, 'OBJROOT' => tmp, 'BUILT_PRODUCTS_DIR' => products,
       'EXECUTABLE_PATH' => PLUGIN, 'EXPECTED_MANIFEST' => File.realpath(MANIFEST),
       'EXPECTED_ARCHIVE' => File.basename(ARCHIVE), 'LOG_MARKER' => 'do-not-dump-the-build-environment'
