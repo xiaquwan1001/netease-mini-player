@@ -4,6 +4,7 @@ import 'adaptive_text.dart';
 import 'async_view.dart';
 import 'cover_art.dart';
 import 'layout.dart';
+import 'nav_autohide.dart' show AutoHideHeader;
 import 'now_playing.dart';
 import 'net_retry.dart';
 import 'paged_list_view.dart';
@@ -159,46 +160,39 @@ class _PlayRankingViewState extends State<PlayRankingView>
   Widget build(BuildContext context) {
     super.build(context);
     if (!widget.compact) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildControls(),
-          Expanded(
-            child: PagedListView<rust.PlayRankEntryDto>(
-              key: ValueKey(_period),
-              loader: _pagedLoader,
-              refreshable: false,
-              emptyBuilder: (context, _) => EmptyView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                title: _emptyText,
-              ),
-              itemBuilder: (context, e, i, items) {
-                final playable = [
-                  for (final e in items)
-                    if (e.song.playable) e.song,
-                ];
-                return _RankRow(
-                  rank: i + 1,
-                  entry: e,
-                  onTap: e.song.playable
-                      ? () {
-                          final index = playable.indexWhere(
-                            (s) => s.id == e.song.id,
-                          );
-                          PlaybackBridge.instance.playSongs(
-                            playable,
-                            index < 0 ? 0 : index,
-                          );
-                        }
-                      : null,
-                );
-              },
-            ),
+      return AutoHideHeader(
+        resetKey: _period,
+        header: _buildControls(),
+        child: PagedListView<rust.PlayRankEntryDto>(
+          key: ValueKey(_period),
+          loader: _pagedLoader,
+          refreshable: false,
+          emptyBuilder: (context, _) => EmptyView(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            title: _emptyText,
           ),
-        ],
+          itemBuilder: (context, e, i, items) {
+            final playable = [
+              for (final e in items)
+                if (e.song.playable) e.song,
+            ];
+            return _RankRow(
+              rank: i + 1,
+              entry: e,
+              onTap: e.song.playable
+                  ? () {
+                      final index = playable.indexWhere(
+                        (s) => s.id == e.song.id,
+                      );
+                      PlaybackBridge.instance.playSongs(
+                        playable,
+                        index < 0 ? 0 : index,
+                      );
+                    }
+                  : null,
+            );
+          },
+        ),
       );
     }
     return Column(

@@ -21,6 +21,7 @@ import '../layout.dart'
         avatarTileRowExtentFor,
         kPagePadding,
         smallLabelLineHeightFor;
+import '../nav_autohide.dart' show AutoHideHeader;
 import '../net_retry.dart';
 import '../rust/api_all.dart' as rust;
 import '../toast.dart' show showToast;
@@ -617,104 +618,101 @@ class _FeedViewState extends State<FeedView> {
     final artistLoading = artistMode && _artistLoading && _artistEvents.isEmpty;
     final artistFailed =
         artistMode && _artistError != null && _artistEvents.isEmpty;
-    return Column(
-      children: [
-        // 放几个由横条自己的 LayoutBuilder 按实宽算(visibleAuthorCountFor),
-        // 这里把**全部**作者交下去: 宽屏能多放, 窄屏仍可横滑。
-        // 选中艺人可能不在关注流这一页里(ta 最近的动态是老的), 用
-        // [_barAuthors] 把他钉在横条上, 否则"全部"会被误标成选中。
-        _ArtistFilterBar(
-          authors: _barAuthors,
-          totalAuthors: authors.length,
-          selected: _authorFilter,
-          onSelected: _selectAuthor,
-          onOpenAll: _openAllArtists,
-        ),
-        // 分页: 下拉刷新只重取最新页并与历史按 id 合并; 滚动到底(末尾 footer
-        // 被构建时)再按最后一条的 time_ms 拉更早一页。艺人模式用自己的游标。
-        Expanded(
-          // 桌面(鼠标/触控板)没有手指下拉: 滚轮到顶继续上滚也算一次刷新,
-          // 冷却期内只算一次(见 [WheelRefreshable])。
-          child: WheelRefreshable(
-            onRefresh: _refresh,
-            child: RefreshIndicator(
-              onRefresh: _refresh,
-              child: artistLoading
-                  ? ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      children: const [
-                        Padding(
-                          padding: EdgeInsets.symmetric(vertical: 48),
-                          child: LoadingView(),
-                        ),
-                      ],
-                    )
-                  : artistFailed
-                  ? ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 24,
-                            vertical: 32,
-                          ),
-                          child: InlineError(
-                            message: _artistError!,
-                            onRetry: _retryArtist,
-                          ),
-                        ),
-                      ],
-                    )
-                  : events.isEmpty
-                  ? ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 64),
-                          child: EmptyView(
-                            padding: EdgeInsets.zero,
-                            title: _authorFilter == null
-                                ? tr('还没有动态')
-                                : tr('ta 最近没有动态'),
-                          ),
-                        ),
-                      ],
-                    )
-                  : ListView.builder(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      // 水平 = kPagePadding, 与顶部横条同一口径(左右边缘共线)
-                      padding: const EdgeInsets.fromLTRB(
-                        kPagePadding,
-                        4,
-                        kPagePadding,
-                        24,
-                      ),
-                      // 末尾多一格 footer: 懒构建的 ListView 只在滚到底时构建它,
-                      // footer 的 initState 就是"滚动到底加载更早"的触发器。
-                      itemCount: events.length + (_hasMoreFooter ? 1 : 0),
-                      itemBuilder: (context, i) {
-                        if (i >= events.length) {
-                          return _LoadOlderFooter(
-                            busy: artistMode
-                                ? _artistLoadingMore
-                                : _loadingMore,
-                            error: artistMode ? _artistOlderError : _olderError,
-                            onLoad: artistMode ? _loadArtistOlder : _loadOlder,
-                          );
-                        }
-                        return _FeedCard(
-                          event: events[i],
-                          onOpenUrl: widget.onOpenUrl,
-                          onOpenChanged: _replace,
-                          onLike: () => _toggleLike(events[i]),
-                          forwardEvent: widget.forwardEvent,
-                        );
-                      },
+    return AutoHideHeader(
+      resetKey: _authorFilter,
+      // 放几个由横条自己的 LayoutBuilder 按实宽算(visibleAuthorCountFor),
+      // 这里把**全部**作者交下去: 宽屏能多放, 窄屏仍可横滑。
+      // 选中艺人可能不在关注流这一页里(ta 最近的动态是老的), 用
+      // [_barAuthors] 把他钉在横条上, 否则"全部"会被误标成选中。
+      header: _ArtistFilterBar(
+        authors: _barAuthors,
+        totalAuthors: authors.length,
+        selected: _authorFilter,
+        onSelected: _selectAuthor,
+        onOpenAll: _openAllArtists,
+      ),
+      // 分页: 下拉刷新只重取最新页并与历史按 id 合并; 滚动到底(末尾 footer
+      // 被构建时)再按最后一条的 time_ms 拉更早一页。艺人模式用自己的游标。
+      // 桌面(鼠标/触控板)没有手指下拉: 滚轮到顶继续上滚也算一次刷新,
+      // 冷却期内只算一次(见 [WheelRefreshable])。
+      child: WheelRefreshable(
+        // 切换数据源时重置纵向列表和滚轮的到顶状态, 不动艺人横条的位置。
+        key: ValueKey(_authorFilter),
+        onRefresh: _refresh,
+        child: RefreshIndicator(
+          onRefresh: _refresh,
+          child: artistLoading
+              ? ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  children: const [
+                    Padding(
+                      padding: EdgeInsets.symmetric(vertical: 48),
+                      child: LoadingView(),
                     ),
-            ),
-          ),
+                  ],
+                )
+              : artistFailed
+              ? ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 24,
+                        vertical: 32,
+                      ),
+                      child: InlineError(
+                        message: _artistError!,
+                        onRetry: _retryArtist,
+                      ),
+                    ),
+                  ],
+                )
+              : events.isEmpty
+              ? ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 64),
+                      child: EmptyView(
+                        padding: EdgeInsets.zero,
+                        title: _authorFilter == null
+                            ? tr('还没有动态')
+                            : tr('ta 最近没有动态'),
+                      ),
+                    ),
+                  ],
+                )
+              : ListView.builder(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  // 水平 = kPagePadding, 与顶部横条同一口径(左右边缘共线)
+                  padding: const EdgeInsets.fromLTRB(
+                    kPagePadding,
+                    4,
+                    kPagePadding,
+                    24,
+                  ),
+                  // 末尾多一格 footer: 懒构建的 ListView 只在滚到底时构建它,
+                  // footer 的 initState 就是"滚动到底加载更早"的触发器。
+                  itemCount: events.length + (_hasMoreFooter ? 1 : 0),
+                  itemBuilder: (context, i) {
+                    if (i >= events.length) {
+                      return _LoadOlderFooter(
+                        busy: artistMode ? _artistLoadingMore : _loadingMore,
+                        error: artistMode ? _artistOlderError : _olderError,
+                        onLoad: artistMode ? _loadArtistOlder : _loadOlder,
+                      );
+                    }
+                    return _FeedCard(
+                      event: events[i],
+                      onOpenUrl: widget.onOpenUrl,
+                      onOpenChanged: _replace,
+                      onLike: () => _toggleLike(events[i]),
+                      forwardEvent: widget.forwardEvent,
+                    );
+                  },
+                ),
         ),
-      ],
+      ),
     );
   }
 

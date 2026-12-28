@@ -6,6 +6,7 @@ import 'format.dart' show formatCountMagnitude;
 import 'layout.dart';
 import 'library_view.dart';
 import 'mv_page.dart' show showMvPage;
+import 'nav_autohide.dart';
 import 'rust/api_all.dart' as rust;
 import 'song_tile.dart';
 import 'user_nav.dart';
@@ -39,7 +40,7 @@ class SearchMv {
 ///
 /// 分类**横向**排(可横滑的 ChoiceChip 条), 一次只渲染一个分类:
 /// 之前五个分区纵向堆叠, 想找"艺人"要先划过整页单曲(用户反馈必须往下翻)。
-/// 空分类不出现; 全部为空时居中提示。
+/// 纵向浏览时分类条随正文滚动收起、反向滚动唤回。全部分类都为空时只显示居中提示。
 ///
 /// 卡片型分区(艺人/专辑/歌单/播客/用户/MV)统一走 [CoverGrid]:
 /// 每行正好 `AppSettings.gridColumns` 个, 格子宽均分可用宽度, 末行左对齐、
@@ -120,7 +121,7 @@ class _SearchResultsViewState extends State<SearchResultsView> {
     final visible = visibleSongs(bundle.songs, widget.liked);
     final hidden = hiddenUnplayableCount(bundle.songs, widget.liked);
 
-    // 分类条**始终显示全部 5 个分类**: 以前空分类直接隐藏 chip, 用户会以为
+    // 分类条保留全部分类: 以前空分类直接隐藏 chip, 用户会以为
     // 「艺人/专辑分类被删了」或「被横向滚动裁掉看不见」(2026-11 反馈)。
     // 空分类点进去给明确提示, 而不是让分类自己消失。
     final available = _Section.values;
@@ -136,11 +137,16 @@ class _SearchResultsViewState extends State<SearchResultsView> {
     final selected =
         _selected ?? available.firstWhere((s) => _hasData(s, visible));
 
-    return Column(
-      children: [
-        _sectionBar(context, available, selected),
-        Expanded(child: _buildSection(context, selected, visible, hidden)),
-      ],
+    // 一次搜索的 bundle 在播放重建时不变(visible 和 mvs 却会重新生成)。
+    // 只重建纵向滚动体, 避免两个 CoverGrid 互相沿用位置, 分类条仍保留横滑位置。
+    final scrollKey = (bundle, selected);
+    return AutoHideHeader(
+      resetKey: scrollKey,
+      header: _sectionBar(context, available, selected),
+      child: KeyedSubtree(
+        key: ValueKey(scrollKey),
+        child: _buildSection(context, selected, visible, hidden),
+      ),
     );
   }
 

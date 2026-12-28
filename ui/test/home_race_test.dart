@@ -23,6 +23,7 @@ import 'package:minincm/src/app_shell.dart'
         modalRouteOpen,
         pageDepth,
         playerBarSlot;
+import 'package:minincm/src/category_bar.dart';
 import 'package:minincm/src/home/home_page.dart';
 import 'package:minincm/src/platform_is.dart' show debugForceAndroid;
 import 'package:minincm/src/playback.dart';
@@ -150,6 +151,29 @@ class _FakeApi implements RustLibApi {
 
   @override
   String crateApiPlaybackPlaybackUserAgent() => 'MiniNCM-Test-UA';
+
+  @override
+  Future<rust.SearchBundleDto> crateApiSearchSearchAll({
+    required String keywords,
+    required int limit,
+  }) async => rust.SearchBundleDto(
+    songs: [
+      for (var i = 0; i < (keywords == 'short' ? 1 : limit); i++)
+        fakeSong(id: i + 1, name: '$keywords-$i'),
+    ],
+    songTotal: BigInt.from(keywords == 'short' ? 1 : limit),
+    artists: const [],
+    albums: const [],
+    playlists: const [],
+    podcasts: const [],
+    users: const [],
+    mvs: const [],
+  );
+
+  @override
+  Future<List<String>> crateApiSearchRecordSearch({
+    required String keyword,
+  }) async => [keyword];
 
   @override
   Future<List<rust.SuggestItem>> crateApiSearchSearchSuggest({
@@ -549,6 +573,34 @@ void main() {
     ]);
     await _settle(tester);
     expect(ch.plays, [2, 3], reason: '旧 FM 回包不许把用户后来点的 C 替换掉');
+  });
+
+  testWidgets('搜索结果下翻后提交新搜索: 短列表也能同时找回分类和底栏', (tester) async {
+    await _pumpHome(tester, makeChannel().handler);
+    addTearDown(() => _teardownHome(tester));
+    await tester.tap(
+      find.descendant(of: navChromeFinder, matching: find.text('搜索')),
+    );
+    await _settle(tester);
+    final field = find.byType(TextField).first;
+    Future<void> search(String q) async {
+      await tester.enterText(field, q);
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await _settle(tester, frames: 20);
+    }
+
+    await search('long');
+    final fieldRect = tester.getRect(field);
+    expect(find.byType(CategoryBar), findsOneWidget);
+    await tester.drag(find.text('long-6'), const Offset(0, -200));
+    await _settle(tester, frames: 20);
+    expect(find.byType(CategoryBar), findsNothing);
+    expect(navChromeFinder, findsNothing);
+    expect(tester.getRect(field), fieldRect);
+    await search('short');
+    expect(find.text('short-0'), findsOneWidget);
+    expect(find.byType(CategoryBar), findsOneWidget);
+    expect(navChromeFinder, findsOneWidget);
   });
 
   testWidgets('联想单曲取详情晚到: 用户期间点了别的歌则不重置队列/不抢播', (tester) async {

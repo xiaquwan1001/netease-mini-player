@@ -10,6 +10,7 @@ import '../playback_bridge.dart';
 import '../rust/api_all.dart' as rust;
 import '../state_views.dart';
 import '../song_tile.dart' show SongRow;
+import '../auto_hide_tabs.dart';
 import 'discover_types.dart';
 import '../i18n/i18n.dart';
 
@@ -76,9 +77,9 @@ class RecentPlayedPage extends StatelessWidget {
     return DefaultTabController(
       length: 4,
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(tr('最近听过')),
-          bottom: TabBar(
+        appBar: AppBar(title: Text(tr('最近听过'))),
+        body: AutoHideTabs(
+          tabBar: TabBar(
             tabs: [
               Tab(text: tr('单曲')),
               Tab(text: tr('专辑')),
@@ -86,8 +87,6 @@ class RecentPlayedPage extends StatelessWidget {
               Tab(text: tr('播客')),
             ],
           ),
-        ),
-        body: TabBarView(
           children: [
             _RecentBucketTab<rust.SongDto>(
               load: loadRecent,

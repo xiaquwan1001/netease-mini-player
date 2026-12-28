@@ -5,6 +5,7 @@ import 'messages/inbox_tab.dart' show InboxTab;
 import 'messages/message_types.dart';
 import 'messages/sessions_tab.dart' show SessionsTab;
 import 'rust/api_all.dart' as rust;
+import 'auto_hide_tabs.dart';
 import 'i18n/i18n.dart';
 
 // 对外入口保持不变(审计建议 3: 一页一文件后调用方零改动):
@@ -127,9 +128,9 @@ class _MessagesPageState extends State<MessagesPage> {
     return DefaultTabController(
       length: 4,
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(tr('消息')),
-          bottom: TabBar(
+        appBar: AppBar(title: Text(tr('消息'))),
+        body: AutoHideTabs(
+          tabBar: TabBar(
             tabs: [
               Tab(text: _label(tr('私信'), counts?.private)),
               Tab(text: _label(tr('通知'), counts?.notices)),
@@ -137,8 +138,6 @@ class _MessagesPageState extends State<MessagesPage> {
               Tab(text: _label(tr('@我'), counts?.forwards)),
             ],
           ),
-        ),
-        body: TabBarView(
           children: [
             SessionsTab(
               load: _sessions,

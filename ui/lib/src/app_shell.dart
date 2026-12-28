@@ -399,8 +399,7 @@ class _PlayerBarChrome extends StatelessWidget {
                 content: limited,
                 bar: bar,
                 nav: nav,
-                // 首页按 (tab, 是否被全屏页压住, 档位, 平台) 缓存底栏实例 ⇒ 只有
-                // 真换 tab 才换实例, 不会因为一次普通重建把收起态顶掉。
+                // 首页按导航场景缓存底栏实例: 换 tab / 搜索换源时复位, 普通重建不变。
                 resetKey: navBar,
               );
               if (rail == null || keyboardUp) return column;

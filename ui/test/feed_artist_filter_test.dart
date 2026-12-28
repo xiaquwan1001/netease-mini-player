@@ -97,6 +97,59 @@ Widget feedWith({
 );
 
 void main() {
+  testWidgets('艺人条横滑保留位置, 纵向翻页收起、反向唤回, 选艺人从顶部开始', (tester) async {
+    tester.view.physicalSize = const Size(400, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      host(
+        feedWith(
+          loadFeed: () async => [
+            for (var i = 1; i <= 18; i++) event(i, userId: i, name: '艺人$i'),
+          ],
+          loadArtistEvents:
+              ({required uid, required limit, required lastTime}) async =>
+                  page([
+                    for (var i = 101; i <= 118; i++)
+                      event(i, userId: uid.toInt(), name: '艺人$uid'),
+                  ], lastTime: 0),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final bar = find.byWidgetPredicate(
+      (w) => w is ListView && w.scrollDirection == Axis.horizontal,
+    );
+    final list = find.byWidgetPredicate(
+      (w) => w is ListView && w.scrollDirection == Axis.vertical,
+    );
+    final chip = find.descendant(of: bar, matching: find.text('艺人4'));
+    final before = tester.getRect(list);
+    final start = tester.getCenter(chip).dx;
+    await tester.drag(bar, const Offset(-120, 0));
+    await tester.pumpAndSettle();
+    final shifted = tester.getCenter(chip).dx;
+    expect(shifted, lessThan(start));
+    expect(tester.getRect(list), before);
+
+    await tester.drag(list, const Offset(0, -280));
+    await tester.pumpAndSettle();
+    expect(bar, findsNothing);
+    expect(tester.getRect(list), tester.getRect(find.byType(FeedView)));
+
+    await tester.drag(list, const Offset(0, 90));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(list), before);
+    expect(tester.getCenter(chip).dx, shifted);
+    expect(find.text('动态 1').hitTestable(), findsNothing);
+
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(find.text('动态 101').hitTestable(), findsOneWidget);
+    expect(tester.getCenter(chip).dx, shifted);
+  });
+
   testWidgets('选中艺人后切到 ta 自己的动态流(uid 正确, 不再只靠关注页过滤)', (tester) async {
     final calls = <({BigInt uid, int lastTime})>[];
     await tester.pumpWidget(
