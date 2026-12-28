@@ -21,6 +21,60 @@ constexpr const char* kAlternateLoginUrl = "https://y.music.163.com/m/login";
 constexpr const char* kMobileUserAgent =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
+// 活动页(年度报告)用网易云桌面客户端 UA: 移动 UA 会被页面识别成外部浏览器，
+// 整页套一层“唤醒 App”点击遮罩（且把页面 actions 置空），点击协议(同意/开启)
+// 会被改写为 intent:// 或 orpheus:// 深链，WebKitGTK 无法展示该 scheme
+// 就只能显示 “The URL can’t be shown”。带 NeteaseMusicDesktop/(≥3.1.45) 且
+// 声明 Windows 时页面走桌面客户端分支，不包唤醒遮罩、保留 actions，并且仍
+// 用注入的 MUSIC_U cookie 拉取报告。代价是页面会经 window.parent 走桌面协议
+// (user.isLogin / annualReport.saveImage)，所以下面给它注入一个隐藏 iframe
+// 仿的桌面桥。
+constexpr const char* kReportDesktopUserAgent =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 "
+    "NeteaseMusicDesktop/3.1.45";
+
+// 注入到活动页文档起点的桌面协议桥(见 kReportDesktopUserAgent 注释)。
+// 用同源隐藏 iframe 当 window.parent: 页面 postMessage 请求 jsbridge，
+// iframe 收到后按桌面客户端协议回包；user.isLogin 固定为已登录，
+// 数据本身仍由页面带 MUSIC_U cookie 走 web API 拉取。
+constexpr const char* kReportDesktopBridgeScript = R"JS((function () {
+  var proxy = null;
+  function ensureParent() {
+    if (proxy) return proxy;
+    var host = document.body || document.documentElement;
+    if (!host) return window;
+    var frame = document.createElement('iframe');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.style.cssText = 'display:none;width:0;height:0;border:0;';
+    host.appendChild(frame);
+    proxy = frame.contentWindow;
+    var doc = proxy.document;
+    doc.open();
+    doc.write('<!doctype html><html><body><script>' +
+      'window.addEventListener("message", function (e) {' +
+      '  var d;' +
+      '  try { d = JSON.parse(e.data); } catch (err) { return; }' +
+      '  if (!d || d.type !== "jsbridge" || !d.isFromMnb) return;' +
+      '  var result;' +
+      '  if (d.method === "user.isLogin") result = {code: 200, login: true};' +
+      '  else if (d.method === "annualReport.saveImage") result = {code: 200, status: "success"};' +
+      '  else result = {code: 200};' +
+      '  e.source.postMessage(JSON.stringify({' +
+      '    type: "jsbridge", isFromMnb: false, seq: d.seq, result: result' +
+      '  }), "*");' +
+      '});' +
+      '</script></body></html>');
+    doc.close();
+    return proxy;
+  }
+  try {
+    Object.defineProperty(window, 'parent', {
+      get: function () { return ensureParent(); },
+      configurable: true
+    });
+  } catch (e) {}
+})();)JS";
 constexpr guint kLoginPollIntervalMs = 1500;
 
 /// 运行期 dlopen 的 WebKitGTK 4.1 / libsoup 3 函数表.
@@ -57,6 +111,13 @@ struct WebKitApi {
   decltype(&soup_cookie_free) cookie_free = nullptr;
   decltype(&soup_cookie_get_name) cookie_get_name = nullptr;
   decltype(&soup_cookie_get_value) cookie_get_value = nullptr;
+  decltype(&webkit_policy_error_quark) policy_error_quark = nullptr;
+  decltype(&webkit_web_view_get_user_content_manager)
+      web_view_get_user_content_manager = nullptr;
+  decltype(&webkit_user_content_manager_add_script)
+      user_content_manager_add_script = nullptr;
+  decltype(&webkit_user_script_new) user_script_new = nullptr;
+  decltype(&webkit_user_script_unref) user_script_unref = nullptr;
 
   bool ready() const {
     return context_new_ephemeral != nullptr &&
@@ -73,7 +134,11 @@ struct WebKitApi {
            cookie_manager_add_cookie_finish != nullptr &&
            cookie_new != nullptr && cookie_set_secure != nullptr &&
            cookie_set_http_only != nullptr && cookie_free != nullptr &&
-           cookie_get_name != nullptr && cookie_get_value != nullptr;
+           cookie_get_name != nullptr && cookie_get_value != nullptr &&
+           policy_error_quark != nullptr &&
+           web_view_get_user_content_manager != nullptr &&
+           user_content_manager_add_script != nullptr &&
+           user_script_new != nullptr && user_script_unref != nullptr;
   }
 };
 
@@ -127,6 +192,14 @@ WebKitApi& webkit_api() {
     load_symbol(soup, "soup_cookie_free", &loaded.cookie_free);
     load_symbol(soup, "soup_cookie_get_name", &loaded.cookie_get_name);
     load_symbol(soup, "soup_cookie_get_value", &loaded.cookie_get_value);
+    load_symbol(webkit, "webkit_policy_error_quark",
+                &loaded.policy_error_quark);
+    load_symbol(webkit, "webkit_web_view_get_user_content_manager",
+                &loaded.web_view_get_user_content_manager);
+    load_symbol(webkit, "webkit_user_content_manager_add_script",
+                &loaded.user_content_manager_add_script);
+    load_symbol(webkit, "webkit_user_script_new", &loaded.user_script_new);
+    load_symbol(webkit, "webkit_user_script_unref", &loaded.user_script_unref);
     if (!loaded.ready()) {
       g_message("webview: WebKitGTK/libsoup 符号不完整, 内嵌 WebView 不可用");
       dlclose(webkit);
@@ -221,19 +294,29 @@ void on_window_destroy(GtkWidget* /*widget*/, gpointer user_data) {
   session_unref(session);
 }
 
-// 仅在初次导航握手中断时换一次官方入口。不忽略证书错误、不重放登录表单。
-gboolean on_login_load_failed(WebKitWebView* view, WebKitLoadEvent event,
-                              const gchar* uri, GError* error, gpointer data) {
+// 页面里的 App 深链(intent:// / orpheus:// 等)WebKitGTK 无法展示, 不拦截会
+// 整页变成 “The URL can’t be shown”; 与 Android WebPageActivity 一致: 吞掉该
+// 导航, 保留当前页继续响应其余 JS 交互。
+// 登录页另有兜底: 仅初次导航握手中断时换一次官方入口。不忽略证书错误、
+// 不重放登录表单。
+gboolean on_load_failed(WebKitWebView* view, WebKitLoadEvent event,
+                        const gchar* uri, GError* error, gpointer data) {
   auto* session = static_cast<WebViewSession*>(data);
-  if (session->tried_alternate || event != WEBKIT_LOAD_STARTED ||
-      g_strcmp0(uri, kLoginUrl) != 0 ||
+  WebKitApi& api = webkit_api();
+  if (api.policy_error_quark != nullptr && error != nullptr &&
+      error->domain == api.policy_error_quark() &&
+      error->code == WEBKIT_POLICY_ERROR_CANNOT_SHOW_URI) {
+    return TRUE;
+  }
+  if (!session->login_mode || session->tried_alternate ||
+      event != WEBKIT_LOAD_STARTED || g_strcmp0(uri, kLoginUrl) != 0 ||
       !(g_error_matches(error, G_TLS_ERROR, G_TLS_ERROR_NOT_TLS) ||
         g_error_matches(error, G_TLS_ERROR, G_TLS_ERROR_HANDSHAKE) ||
         g_error_matches(error, G_TLS_ERROR, G_TLS_ERROR_EOF))) {
     return FALSE;
   }
   session->tried_alternate = TRUE;
-  webkit_api().web_view_load_uri(view, kAlternateLoginUrl);
+  api.web_view_load_uri(view, kAlternateLoginUrl);
   return TRUE;
 }
 
@@ -474,7 +557,19 @@ WebViewSession* open_webview_window(GtkWindow* parent, const gchar* title,
     api.settings_set_enable_javascript(settings, TRUE);
     api.settings_set_auto_load_images(settings, TRUE);
     api.settings_set_enable_html5_local_storage(settings, TRUE);
-    api.settings_set_user_agent(settings, kMobileUserAgent);
+    api.settings_set_user_agent(
+        settings, login_mode ? kMobileUserAgent : kReportDesktopUserAgent);
+  }
+  if (!login_mode) {
+    WebKitUserContentManager* manager =
+        api.web_view_get_user_content_manager(webview);
+    WebKitUserScript* bridge = api.user_script_new(
+        kReportDesktopBridgeScript, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr, nullptr);
+    if (manager != nullptr && bridge != nullptr) {
+      api.user_content_manager_add_script(manager, bridge);
+    }
+    if (bridge != nullptr) api.user_script_unref(bridge);
   }
   GtkWidget* window_widget = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   GtkWindow* window = GTK_WINDOW(window_widget);
@@ -506,10 +601,8 @@ WebViewSession* open_webview_window(GtkWindow* parent, const gchar* title,
   // window.close() 与标题栏关闭都只销毁子窗, 统一走上面的 destroy 回调。
   g_signal_connect_object(web_view_widget, "close", G_CALLBACK(gtk_widget_destroy),
                           window_widget, G_CONNECT_SWAPPED);
-  if (login_mode) {
-    g_signal_connect(web_view_widget, "load-failed",
-                     G_CALLBACK(on_login_load_failed), session);
-  }
+  g_signal_connect(web_view_widget, "load-failed", G_CALLBACK(on_load_failed),
+                   session);
   g_active_session = session;
   gtk_widget_show(window_widget);
   gtk_window_present(window);

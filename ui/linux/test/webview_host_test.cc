@@ -29,6 +29,11 @@ int main(int argc, char** argv) {
   g_assert_true(webview_host_open_login(parent, "test", nullptr));
   auto* login = g_active_session;
   g_assert_cmpint(login->refs, ==, 1);
+  gchar* ua = nullptr;
+  g_object_get(webkit_api().web_view_get_settings(login->webview),
+               "user-agent", &ua, nullptr);
+  g_assert_nonnull(strstr(ua, "Android"));
+  g_free(ua);
   g_assert_cmpstr(kLoginUrl, ==, "https://music.163.com/m/login");
   // Xvfb 1024x600: 旧版固定 780px 高使页面底部的授权框落在屏幕外。
   g_assert_true(gtk_window_get_resizable(login->window));
@@ -50,8 +55,8 @@ int main(int argc, char** argv) {
   // 证书异常不重试; 初始页握手中断仅可切换一次 HTTPS 官方域名。
   GError* error = g_error_new_literal(G_TLS_ERROR, G_TLS_ERROR_BAD_CERTIFICATE, "test");
   auto failed = [&]() {
-    return on_login_load_failed(login->webview, WEBKIT_LOAD_STARTED, kLoginUrl,
-                                error, login);
+    return on_load_failed(login->webview, WEBKIT_LOAD_STARTED, kLoginUrl,
+                          error, login);
   };
   g_assert_false(failed());
   error->code = G_TLS_ERROR_NOT_TLS;
@@ -84,6 +89,25 @@ int main(int argc, char** argv) {
   // 活动页写入 cookie 中途关闭父窗, 不能在已销毁的子窗上继续导航。
   g_assert_true(webview_host_open_page(parent, "test", "about:blank", "a=1; b=2"));
   auto* page = session_ref(g_active_session);
+  ua = nullptr;
+  g_object_get(webkit_api().web_view_get_settings(page->webview),
+               "user-agent", &ua, nullptr);
+  g_assert_nonnull(strstr(ua, "NeteaseMusicDesktop"));
+  g_free(ua);
+  g_assert_nonnull(
+      webkit_api().web_view_get_user_content_manager(page->webview));
+  // App 深链(intent:// / orpheus://)导航失败必须吞掉, 不能让 WebKit 展示错误页。
+  GError* unsupported = g_error_new_literal(
+      webkit_api().policy_error_quark(), WEBKIT_POLICY_ERROR_CANNOT_SHOW_URI,
+      "test");
+  g_assert_true(on_load_failed(page->webview, WEBKIT_LOAD_STARTED,
+                               "intent://openurl", unsupported, page));
+  g_error_free(unsupported);
+  // 活动页不做登录页的备用域名回退。
+  error = g_error_new_literal(G_TLS_ERROR, G_TLS_ERROR_NOT_TLS, "test");
+  g_assert_false(on_load_failed(page->webview, WEBKIT_LOAD_STARTED, kLoginUrl,
+                                error, page));
+  g_error_free(error);
   gtk_widget_destroy(GTK_WIDGET(parent));
   g_assert_null(g_active_session);
   wait_for_cookies(page);
