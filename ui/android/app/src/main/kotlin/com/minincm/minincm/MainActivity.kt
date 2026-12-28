@@ -251,6 +251,7 @@ class MainActivity : FlutterActivity() {
                 "openWebPage" -> {
                     val url = args?.get("url") as? String
                     val title = args?.get("title") as? String ?: "年度听歌报告"
+                    val cookie = args?.get("cookie") as? String
                     if (url.isNullOrBlank()) {
                         result.error("bad_args", "url missing", null)
                     } else {
@@ -258,6 +259,7 @@ class MainActivity : FlutterActivity() {
                             val intent = Intent(this, WebPageActivity::class.java)
                                 .putExtra(WebPageActivity.EXTRA_URL, url)
                                 .putExtra(WebPageActivity.EXTRA_TITLE, title)
+                                .putExtra(WebPageActivity.EXTRA_COOKIE, cookie)
                             startActivity(intent)
                             result.success(true)
                         } catch (e: Exception) {

@@ -68,7 +68,8 @@ void main() {
     expect(url.host, 'sg.music.163.com');
     expect(url.path, '/ur/year2026');
     expect(url.queryParameters, isNot(contains('annualResult')));
-    expect(args.containsKey('cookie'), isFalse);
+    // Android 原生 WebPageActivity 在 WebView 创建后需再投影一次, 随 Intent 传同一份 cookie.
+    expect(args['cookie'], session.cookie);
   });
 
   test('年报登录态投影失败：不加载匿名页，重试仍会投影', () async {

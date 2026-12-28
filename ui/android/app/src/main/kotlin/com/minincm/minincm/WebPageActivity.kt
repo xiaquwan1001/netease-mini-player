@@ -25,10 +25,16 @@ import androidx.core.view.WindowCompat
  * 只读网页容器(目前用于官方年度听歌报告活动页)。
  *
  * 年度报告是官方 H5 活动页, 不是公开 API: 页面登录态依赖 `MUSIC_U` cookie.
- * 问题 1 起 WebView cookie 只是 Rust 会话的投影: Dart 在拉起本页前先调
- * `WebCookieProjector.sync(requireLogin: true)`(经 MainActivity#projectCookies →
- * [CookieProjector.apply])把 Rust 当前会话写进系统 [CookieManager];
- * 本页只加载 URL, 不再自己维护另一份 cookie 状态。
+ * 问题 1 起 WebView cookie 只是 Rust 会话的投影.
+ *
+ * **投影必须在 WebView 创建之后、loadUrl 之前再做一次**(2026-12-28 1B301 根因):
+ * Chromium/WebView 的 cookie store 是首个 WebView 创建时才懒加载磁盘持久化的旧罐,
+ * 在 WebView 创建前经 `CookieManager.setCookie` 写入的内容会被旧罐覆盖/对请求不可见;
+ * 旧版升级用户 WebView 罐里残留的旧 `MUSIC_U` 就会让年报 GET_REPORT_DATA 返回
+ * 1B301(未登录)并退回同意页。三端口径统一为: 为活动页先清空 jar, 再注入
+ * `rust.session_web_cookie()` 的唯一一份 cookie, 然后导航。
+ * Dart 拉起本页前仍会先核对 Rust 会话并把 cookie 随 Intent 传入, 这里在 WebView
+ * 就绪后重建 cookie 罐再加载。
  *
  * 与登录页刻意不同的两点:
  * 1. 活动页必须伪装成桌面客户端(桌面 UA + 隐藏 iframe 桌面协议桥, 见
@@ -64,6 +70,7 @@ class WebPageActivity : ComponentActivity() {
             return
         }
 
+        val activeCookie = intent.getStringExtra(EXTRA_COOKIE)
         CookieManager.getInstance().setAcceptCookie(true)
         loadingBar = ProgressBar(this).apply { visibility = ProgressBar.GONE }
 
@@ -158,7 +165,28 @@ class WebPageActivity : ComponentActivity() {
         }
         applyWebInsets(root, header, web, headerStartPadding, headerEndPadding)
 
-        webView.loadUrl(url)
+        // WebView 已创建: 此刻 cookie store 才完成初始化。清空旧罐并按 Rust 会话
+        // 重新投影, 全部完成后再导航(与 Linux ephemeral / Windows DeleteAllCookies 统一)。
+        projectCookiesAndLoad(activeCookie, url)
+    }
+
+    private fun projectCookiesAndLoad(activeCookie: String?, url: String) {
+        val manager = CookieManager.getInstance()
+        loadingBar.visibility = ProgressBar.VISIBLE
+        manager.removeAllCookies {
+            if (isFinishing || isDestroyed || !::webView.isInitialized) return@removeAllCookies
+            try {
+                val ok = CookieProjector.apply(manager, activeCookie, requireLogin = true)
+                if (!ok) {
+                    // 不加载匿名页/旧账号页: 让用户回到入口重试或重新登录。
+                    finish()
+                    return@removeAllCookies
+                }
+                webView.loadUrl(url)
+            } catch (_: Exception) {
+                finish()
+            }
+        }
     }
 
     private fun dp(value: Int): Int =
@@ -179,5 +207,6 @@ class WebPageActivity : ComponentActivity() {
     companion object {
         const val EXTRA_URL = "url"
         const val EXTRA_TITLE = "title"
+        const val EXTRA_COOKIE = "cookie"
     }
 }

@@ -80,9 +80,17 @@ class PlatformBridge {
       if (!await WebCookieProjector.sync(requireLogin: true)) {
         throw PlatformException(code: 'web_session_unavailable');
       }
+      // 把同一份会话 cookie 随 Intent 传给 WebPageActivity: WebView 创建后
+      // cookie store 才初始化, 原生页需清旧罐并重新注入一次(见 WebPageActivity)。
+      final epoch = await rust.authEpoch();
+      final cookie = await rust.sessionWebCookie();
+      if (cookie == null || cookie.isEmpty || await rust.authEpoch() != epoch) {
+        throw PlatformException(code: 'web_session_unavailable');
+      }
       await _channel.invokeMethod<void>('openWebPage', {
         'url': url,
         'title': title,
+        'cookie': cookie,
       });
       return;
     }
