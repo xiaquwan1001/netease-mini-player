@@ -1,0 +1,48 @@
+name: Apple FFI
+
+# 无签名的 Rust 静态库预检，不依赖 Flutter Runner，不生成应用包。
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'core/**'
+      - 'ui/rust_builder/**'
+      - 'tools/ci-gates.sh'
+      - 'tools/check-apple-pods.rb'
+      - '.github/workflows/apple.yml'
+  push:
+    branches: [main, 'apple/**']
+    paths:
+      - 'core/**'
+      - 'ui/rust_builder/**'
+      - 'tools/ci-gates.sh'
+      - 'tools/check-apple-pods.rb'
+      - '.github/workflows/apple.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-ffi-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  apple-ffi:
+    name: Apple FFI (macOS 12 / iOS 15 arm64)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo (core)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+
+      - name: Apple FFI gate (podspec fixture + 3-target build + lipo/nm)
+        run: bash tools/ci-gates.sh apple-ffi --required

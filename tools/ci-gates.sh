@@ -41,6 +41,10 @@
 #                                          # 含**交互级断言**(X11 注入焦点/按键/点击/改尺寸后断言存活+窗口属性不变,
 #                                          # 见 tools/smoke-desktop-headless 头注释), 本机约 **60s**
 #                                          # (vs 只有启动/单实例/信号时的 45s; 交互段 +15s)
+#   tools/ci-gates.sh apple-ffi [--required] # Apple FFI 真编(仅 macOS + Xcode SDK, 不进 verify):
+#                                          # ruby podspec 夹具 → macOS 12 arm64 / iOS 15 arm64(device+sim)
+#                                          # 逐 SDK rustup target add + cargo build + lipo/nm 验产物;
+#                                          # 非 Darwin 默认明确 SKIP(退 0), --required 或 Darwin 缺工具必失败
 #   tools/ci-gates.sh verify               # 全部离线门(rust-lint/rust-test + dart 四道(含 golden-line)
 #                                          # + 七道 checker + flutter-test + android-unit + android-lint);
 #                                          # 带 NCM_INSTRUMENTED=1 时额外跑 android-instrumented(DEV 指定设备才真跑)
@@ -302,6 +306,49 @@ cmd_desktop_smoke() {
   esac
 }
 
+# 各 SDK 在子 shell 中独立构建。只清理待验的最终产物, 不清其他 target 的编译缓存。
+apple_build_target() (
+  local triple=$1 sdk=$2 lib="$ROOT/core/target/$1/debug/libncm_ffi.a"
+  SDKROOT=$(xcrun --sdk "$sdk" --show-sdk-path)
+  [ -d "$SDKROOT" ] || die "$triple: 找不到 $sdk SDK"
+  export SDKROOT
+  if [ "$sdk" = macosx ]; then
+    unset IPHONEOS_DEPLOYMENT_TARGET
+    export MACOSX_DEPLOYMENT_TARGET=12.0
+  else
+    unset MACOSX_DEPLOYMENT_TARGET
+    export IPHONEOS_DEPLOYMENT_TARGET=15.0
+    # bindgen 从 Cargo TARGET 取得对应的 clang triple, 再指定设备或模拟器 SDK。
+    printf -v BINDGEN_EXTRA_CLANG_ARGS -- '-isysroot %q' "$SDKROOT"
+    export BINDGEN_EXTRA_CLANG_ARGS
+  fi
+  run rustup target add "$triple"
+  rm -f "$lib"
+  run cargo build --manifest-path core/Cargo.toml --locked -p ncm_ffi \
+    --target "$triple" --target-dir "$ROOT/core/target"
+  [ -s "$lib" ] || die "$triple: 本次未生成 $lib"
+  run xcrun lipo "$lib" -verify_arch arm64
+  # awk 读到 EOF, 避免 grep -q 提前关闭管道导致 pipefail 误报。
+  xcrun nm -gU "$lib" | awk '$NF == "_frb_get_rust_content_hash" { found=1 } END { exit !found }' \
+    || die "$triple: 无法确认 FRB 导出符号"
+  echo "PASS apple-ffi: $triple (arm64, FRB)"
+)
+
+cmd_apple_ffi() {
+  if [ "$#" -gt 1 ] || [ "${1---required}" != --required ]; then
+    die "用法: $0 apple-ffi [--required]"
+  fi
+  if [ "$(uname -s)" != Darwin ]; then
+    [ "$#" -eq 0 ] || die "apple-ffi 需要 macOS + Xcode"
+    echo "SKIP apple-ffi: 需要 macOS + Xcode"
+    return 0
+  fi
+  run ruby tools/check-apple-pods.rb
+  apple_build_target aarch64-apple-darwin macosx
+  apple_build_target aarch64-apple-ios iphoneos
+  apple_build_target aarch64-apple-ios-sim iphonesimulator
+}
+
 # 应用图标复现门(2026-12-02): 图标不是手拖进仓库的 PNG, 而是 tools/gen-icon.py 的产物。
 # `--check` 在内存里重画一遍再逐字节比对 ⇒ 有人手工改图标/脚本漂移会当场红。
 cmd_icons() {
@@ -371,6 +418,7 @@ case "$sub" in
   android-unit)  cmd_android_unit ;;
   android-instrumented) cmd_android_instrumented "$@" ;;
   desktop-smoke) cmd_desktop_smoke ;;
+  apple-ffi)     cmd_apple_ffi "$@" ;;
   android-lint)  cmd_android_lint ;;
   verify)        cmd_verify ;;
   list)
