@@ -4,6 +4,9 @@ import android.view.View
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
+// 系统安全区(挖孔/手势条/输入法)留白。注意: 这不是年度报告按钮点不到的原因
+// (真正根因是移动 UA 外部浏览器唤醒壳把 actions 置空, 见 ReportWebBridge);
+// 这里只负责避免网页内容/输入框落进系统手势与挖孔区。
 // 厂商不一定报告曲面屏防误触区。即使左右 inset 为 0 也留出 16dp；若返回手势
 // 更宽则再移入 4dp。各系统区域从同一边缘量起，取最大值而非累加。
 internal fun webSideInset(occluded: Int, gesture: Int, density: Float): Int =

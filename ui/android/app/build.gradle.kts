@@ -120,6 +120,8 @@ dependencies {
     // exoplayer 只是传递依赖它, 这里显式声明并锁到同一 1.9.4, 避免版本漂移
     implementation("androidx.media3:media3-datasource:1.9.4")
     implementation("androidx.core:core-ktx:1.17.0")
+    // 年度报告活动页宿主伪装: 文档起点注入桌面协议桥(DOCUMENT_START_SCRIPT).
+    implementation("androidx.webkit:webkit:1.13.0")
 
     // P-11: 纯逻辑(Kotlin 解析/biquad)的 JVM 单测, 不需要设备也不需要真机.
     // 三端共享夹具 ui/test/fixtures/eq_profile_cases.json 由 EqProfileParserFixtureTest 读取;

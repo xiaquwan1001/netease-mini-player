@@ -31,13 +31,16 @@ import androidx.core.view.WindowCompat
  * 本页只加载 URL, 不再自己维护另一份 cookie 状态。
  *
  * 与登录页刻意不同的两点:
- * 1. 不伪造 UA: 默认移动 UA 才能拿到移动版活动页(与登录页同一口径)。
+ * 1. 活动页必须伪装成桌面客户端(桌面 UA + 隐藏 iframe 桌面协议桥, 见
+ *    [ReportWebBridge])。移动 UA 会被页面当成外部浏览器套「打开 App」唤醒壳并
+ *    清空 actions, 页面上同意勾选/开启等按钮全部点不动。
  * 2. 返回键先在页内后退(canGoBack), 退到栈底才关闭本页; 登录页因为 SPA
  *    history 太深才直接关闭, 活动页需要能回到上一屏。
  */
 class WebPageActivity : ComponentActivity() {
     private lateinit var webView: WebView
     private lateinit var loadingBar: ProgressBar
+    private var injectBridgeOnPageStarted = false
 
     private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
@@ -71,6 +74,9 @@ class WebPageActivity : ComponentActivity() {
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     loadingBar.visibility = ProgressBar.VISIBLE
+                    if (injectBridgeOnPageStarted) {
+                        view?.evaluateJavascript(ReportWebBridge.SCRIPT, null)
+                    }
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -94,6 +100,7 @@ class WebPageActivity : ComponentActivity() {
                 }
             }
         }
+        injectBridgeOnPageStarted = !ReportWebBridge.install(webView)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
         val web = FrameLayout(this).apply {

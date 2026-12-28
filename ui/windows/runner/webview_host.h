@@ -20,7 +20,8 @@ class WebViewHost {
   static bool OpenLogin(HWND parent, const std::wstring& title,
                         std::function<void(std::string)> on_done);
 
-  // 打开只读 H5 页面(打开前注入 Rust 当前会话 cookie, 清掉旧 cookie).
+  // 打开只读 H5 页面(打开前注入 Rust 当前会话 cookie, 清掉旧 cookie;
+  // 用桌面客户端 UA + 隐藏 iframe 桌面协议桥, 避免被当外部移动浏览器清空 actions).
   // 返回 false = 不可用/正忙/参数缺失, 调用方降级到系统浏览器。
   static bool OpenPage(HWND parent, const std::wstring& title,
                        const std::string& url, const std::string& cookie);
