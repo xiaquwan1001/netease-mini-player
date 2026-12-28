@@ -14,16 +14,24 @@ import org.junit.Test
 class CookieProjectorTest {
     /** 简化版 CookieManager: 按 key 维护每个 url 的 cookie 串, 记录每次 setCookie 调用. */
     private class FakeCookieJar(initial: Map<String, String>) : CookieJar {
+        var ignoreWrites = false
         val cookies: MutableMap<String, MutableMap<String, String>> = initial.mapValues { entry ->
             entry.value.split(';').mapNotNull { parsePair(it) }.toMap().toMutableMap()
         }.toMutableMap()
         val setCalls = mutableListOf<Pair<String, String>>()
         var flushCalls = 0
 
-        override fun getCookie(url: String): String? =
-            cookies[url]?.entries?.joinToString("; ") { "${it.key}=${it.value}" }
+        override fun getCookie(url: String): String {
+            val visible = mutableListOf(cookies[url])
+            // 投影的 Domain=.music.163.com 对年报子域可见; host-only 登录键也可能同时存在。
+            if (url == CookieProjector.REPORT_URL) visible.add(cookies[CookieProjector.TARGET_URL])
+            return visible.filterNotNull().flatMap { it.entries }.joinToString("; ") {
+                "${it.key}=${it.value}"
+            }
+        }
 
         override fun setCookie(url: String, value: String) {
+            if (ignoreWrites) return
             setCalls.add(url to value)
             val attrs = value.split(';').map { it.trim() }
             val first = attrs.first()
@@ -100,6 +108,28 @@ class CookieProjectorTest {
         assertEquals(5, injections.size)
         assertTrue(injections.all { it.second.contains("Domain=.music.163.com") })
         assertEquals(1, jar.flushCalls)
+    }
+
+    @Test
+    fun reportAfterUpgradeReplacesStaleSubdomainLoginAndChecksActualVisibility() {
+        val report = CookieProjector.REPORT_URL
+        val jar = FakeCookieJar(mapOf(report to "MUSIC_U=old; __remember_me=1"))
+        assertTrue(CookieProjector.apply(jar, "MUSIC_U=new=; __csrf=c2", requireLogin = true))
+        assertEquals("1", jar.valueOf(report, "__remember_me"))
+        assertFalse(jar.getCookie(report).contains("MUSIC_U=old"))
+        assertTrue(jar.getCookie(report).contains("MUSIC_U=new="))
+        assertFalse(CookieProjector.apply(baseJar(), null, requireLogin = true))
+        assertFalse(CookieProjector.apply(baseJar(), "MUSIC_A=guest", requireLogin = true))
+    }
+
+    @Test
+    fun reportRejectsMissingOrConflictingWebViewLogin() {
+        val jar = FakeCookieJar(emptyMap()).apply { ignoreWrites = true }
+        assertFalse(CookieProjector.apply(jar, "MUSIC_U=new", requireLogin = true))
+        val conflicting = FakeCookieJar(mapOf(CookieProjector.REPORT_URL to "MUSIC_U=old; MUSIC_U2=new"))
+        conflicting.ignoreWrites = true
+        conflicting.cookies[CookieProjector.TARGET_URL] = mutableMapOf("MUSIC_U" to "new")
+        assertFalse(CookieProjector.apply(conflicting, "MUSIC_U=new", requireLogin = true))
     }
 
     @Test

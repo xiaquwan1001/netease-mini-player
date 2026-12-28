@@ -542,6 +542,7 @@ void main() {
       scrollable: scrollable,
     );
     expect(find.text('我的资产'), findsOneWidget);
+    expect(find.text('2026 年 · 官方活动页'), findsOneWidget);
     for (final label in const ['黑胶会员', '年度听歌报告', '音乐云盘', '数字专辑(只读)', '等级与勋章']) {
       expect(find.text(label), findsOneWidget, reason: label);
       final ink = find

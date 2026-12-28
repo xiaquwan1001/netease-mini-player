@@ -25,8 +25,9 @@ private class CookieManagerJar(private val manager: CookieManager) : CookieJar {
 }
 
 internal object CookieProjector {
-    /** 清理登录键要覆盖的域: 与历史实现一致, .music.163.com 与 .163.com 都可能带登录键. */
-    val CLEAR_URLS: List<String> = listOf("https://music.163.com", "https://163.com")
+    // 年报域可能残留上个账号的 host-only 登录键, 先清子域再清父域。
+    const val REPORT_URL = "https://sg.music.163.com"
+    val CLEAR_URLS = listOf(REPORT_URL, "https://music.163.com", "https://163.com")
 
     /** Rust 会话唯一投影目标域. */
     const val TARGET_URL: String = "https://music.163.com/"
@@ -61,18 +62,26 @@ internal object CookieProjector {
     }
 
     /** 入口: 清登录键 → 有会话则逐条注入 → flush. */
-    fun apply(jar: CookieJar, activeCookie: String?) {
+    fun apply(jar: CookieJar, activeCookie: String?, requireLogin: Boolean = false): Boolean {
         clearLoginKeys(jar)
         if (!activeCookie.isNullOrBlank()) {
             for (pair in injectionPairs(activeCookie)) {
-                jar.setCookie(TARGET_URL, "$pair; Domain=.music.163.com; Path=/")
+                jar.setCookie(TARGET_URL, "$pair; Domain=.music.163.com; Path=/; Secure")
             }
         }
         jar.flush()
+        if (!requireLogin) return true
+        // setCookie/flush 不报错也可能写入失败, 或存在冲突的同名 host-only cookie。
+        // 必须能在实际活动域读到当前 MUSIC_U, 不能把匿名/旧账号误报成没有听歌记录。
+        val expected = musicUsers(activeCookie).singleOrNull() ?: return false
+        return musicUsers(jar.getCookie(REPORT_URL)) == setOf(expected)
     }
 
-    fun apply(manager: CookieManager, activeCookie: String?) =
-        apply(CookieManagerJar(manager), activeCookie)
+    private fun musicUsers(raw: String?): Set<String> =
+        injectionPairs(raw.orEmpty()).filter { it.startsWith("MUSIC_U=") }.toSet()
+
+    fun apply(manager: CookieManager, activeCookie: String?, requireLogin: Boolean = false) =
+        apply(CookieManagerJar(manager), activeCookie, requireLogin)
 
     fun clearLoginKeys(manager: CookieManager) =
         clearLoginKeys(CookieManagerJar(manager))

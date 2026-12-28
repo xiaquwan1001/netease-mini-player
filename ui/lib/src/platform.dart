@@ -19,18 +19,12 @@ import 'i18n/i18n.dart';
 /// - Rust: `core/crates/ncm-service/src/cache.rs` 的 `DOWNLOAD_REFERER`。
 const String kMusic163Referer = 'https://music.163.com/';
 
-/// 官方年度听歌报告活动页(2025 版)。
-///
-/// 这不是公开 API: 页面是官方 H5 活动页, 登录态靠 `MUSIC_U` cookie 调
-/// `/api/activity/summary/annual/*` 私有接口; 每年活动页路径会变, 届时改这里。
-///
-/// 直接进 `/report` 路由而不是活动首页: 首页的「点击开启」按钮按 UA 是否含
-/// `NeteaseMusic/` 判断"在官方 App 内", 第三方 WebView(Android WebView /
-/// WebKitGTK / WebView2)会被它当成浏览器, 只跳 `orpheus://` 引导下载官方 App
-/// (实测 1B301/1B103)。`/report` 页本身只依赖 `MUSIC_U` cookie 拉数据,
-/// 已由 `WebCookieProjector` / 桌面原生宿主投影了当前会话。
+/// 网易云官方动态 38208030419 (uid=1) 公布的活动入口。年份指已核实的最新一期,
+/// 不是系统年份: 2026 年切换到 /ur/year2026, 由用户在首页确认隐私指引后开启。
+/// 不复用旧活动的 /report?annualResult=true, 也不要在元旦猜测下一期路径。
+const int kAnnualReportYear = 2026;
 const String kAnnualReportUrl =
-    'https://music.163.com/st/annual-reports2025/report?annualResult=true';
+    'https://sg.music.163.com/ur/year$kAnnualReportYear?full_screen=true&nm_style=sbt';
 
 /// 平台能力桥: 打开外部链接 / 下载到系统下载目录.
 /// Android 走 `ncm/open` 通道(DownloadManager 免存储权限);
@@ -83,7 +77,9 @@ class PlatformBridge {
     if (isAndroidPlatform) {
       // 打开活动页前先投影当前会话(强制, 因为登录页取消会清掉 WebView 登录键但不改
       // Rust 的 auth_epoch); 页面看到的账号 == Rust 当前会话.
-      await WebCookieProjector.sync(force: true);
+      if (!await WebCookieProjector.sync(requireLogin: true)) {
+        throw PlatformException(code: 'web_session_unavailable');
+      }
       await _channel.invokeMethod<void>('openWebPage', {
         'url': url,
         'title': title,

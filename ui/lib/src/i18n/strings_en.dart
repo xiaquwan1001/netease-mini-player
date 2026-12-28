@@ -1296,8 +1296,12 @@ const Map<String, String> kEnStrings = <String, String>{
   '已更新图片保存目录': 'Image save folder updated',
   '恢复默认': 'Restore default',
   '已恢复为默认保存目录': 'Restored the default save folder',
+  '修复 Linux 网页登录连接失败、关闭网页弹窗时应用崩溃的问题': 'Fixed web sign-in connection failures and crashes when closing the web window on Linux.',
+  '年度听歌报告改为 2026 年官方入口，Android 打开前会核对当前账号': 'The annual report now opens the official 2026 page. Android checks your account before opening it.',
   '年度听歌报告': 'Annual Listening Report',
-  '年度总结 · 官方活动页': 'Year in review · Official event page',
+  '{0} 年 · 官方活动页': '{0} · Official event page',
+  '年度听歌报告打开失败，请重试或重新登录':
+      'Could not open your annual report. Try again or sign in again.',
   '「我的资产」新增「年度听歌报告」入口: Android 在应用内打开官方年度报告页并共享登录态, 桌面端用系统浏览器打开': 'My Assets now includes an Annual Listening Report entry: on Android it opens the official report page in-app with your signed-in session, and on desktop it opens in your system browser',
   '登录网易云音乐': 'Sign in to NetEase Cloud Music',
   '当前平台不支持内嵌网页登录': 'This platform does not support in-app web login',

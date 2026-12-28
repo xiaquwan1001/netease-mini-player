@@ -28,7 +28,7 @@ import androidx.core.view.WindowInsetsCompat
  *
  * 年度报告是官方 H5 活动页, 不是公开 API: 页面登录态依赖 `MUSIC_U` cookie.
  * 问题 1 起 WebView cookie 只是 Rust 会话的投影: Dart 在拉起本页前先调
- * `WebCookieProjector.sync(force: true)`(经 MainActivity#projectCookies →
+ * `WebCookieProjector.sync(requireLogin: true)`(经 MainActivity#projectCookies →
  * [CookieProjector.apply])把 Rust 当前会话写进系统 [CookieManager];
  * 本页只加载 URL, 不再自己维护另一份 cookie 状态。
  *

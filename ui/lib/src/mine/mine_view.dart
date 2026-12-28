@@ -13,7 +13,8 @@ import '../layout.dart';
 import '../messages_page.dart';
 import 'my_collections_page.dart';
 import '../net_retry.dart';
-import '../platform.dart' show PlatformBridge, kAnnualReportUrl;
+import '../platform.dart'
+    show PlatformBridge, kAnnualReportUrl, kAnnualReportYear;
 import '../playback_bridge.dart';
 import '../profile_header.dart';
 import '../ranking_view.dart';
@@ -225,6 +226,18 @@ class _MineViewState extends State<MineView> {
   Future<List<rust.AlbumItem>> Function() get _albums =>
       widget.loadAlbums ?? (() => rust.subscribedAlbums(limit: 50));
 
+  Future<void> _openAnnualReport() async {
+    try {
+      await PlatformBridge.openWebPage(
+        url: kAnnualReportUrl,
+        title: tr('年度听歌报告'),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      showToast(context, tr('年度听歌报告打开失败，请重试或重新登录'), isError: true);
+    }
+  }
+
   /// 播放历史: 云端优先, 未登录/空/失败时的本地回落由 Rust 侧 `recent_songs` 内部做完
   /// (core/crates/ncm-ffi/src/api/search.rs, 返回前调 `local_recent_songs`),
   /// UI 不再重复回落一层; 真异常交给下面 AsyncView 的错误态.
@@ -272,13 +285,8 @@ class _MineViewState extends State<MineView> {
       _AssetTile(
         icon: Icons.insights_outlined,
         title: tr('年度听歌报告'),
-        subtitle: tr('年度总结 · 官方活动页'),
-        onTap: () => unawaited(
-          PlatformBridge.openWebPage(
-            url: kAnnualReportUrl,
-            title: tr('年度听歌报告'),
-          ),
-        ),
+        subtitle: trArgs('{0} 年 · 官方活动页', <Object?>[kAnnualReportYear]),
+        onTap: _openAnnualReport,
       ),
       if (widget.loggedIn)
         _AssetTile(

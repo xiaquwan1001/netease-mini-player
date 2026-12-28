@@ -13,6 +13,10 @@ import 'i18n/i18n.dart';
 ///
 /// 发版时在这里加一条即可; 没有条目的版本不显示公告(不是每个 patch 都值得说)。
 Map<String, List<String>> get kReleaseHighlights => <String, List<String>>{
+  'v0.54.4': <String>[
+    tr('修复 Linux 网页登录连接失败、关闭网页弹窗时应用崩溃的问题'),
+    tr('年度听歌报告改为 2026 年官方入口，Android 打开前会核对当前账号'),
+  ],
   'v0.53.0': <String>[
     tr('「我的资产」新增「年度听歌报告」入口: Android 在应用内打开官方年度报告页并共享登录态, 桌面端用系统浏览器打开'),
   ],

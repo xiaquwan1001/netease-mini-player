@@ -174,10 +174,13 @@ class MainActivity : FlutterActivity() {
                 // 调 projectCookies(cookie=session_web_cookie() 或 null):
                 // 先只清登录键, 有会话则逐条注入 music.163.com 并 flush。
                 "projectCookies" -> {
-                    val cookie = (call.arguments as? Map<*, *>)?.get("cookie") as? String
+                    val args = call.arguments as? Map<*, *>
+                    val cookie = args?.get("cookie") as? String
+                    val requireLogin = args?.get("requireLogin") == true
                     try {
-                        CookieProjector.apply(CookieManager.getInstance(), cookie)
-                        result.success(true)
+                        val manager = CookieManager.getInstance()
+                        manager.setAcceptCookie(true)
+                        result.success(CookieProjector.apply(manager, cookie, requireLogin))
                     } catch (e: Exception) {
                         result.error("project_error", e.message, null)
                     }
