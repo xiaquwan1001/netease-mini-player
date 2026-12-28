@@ -137,6 +137,127 @@ void main() {
     });
   });
 
+  group('顶部筛选与底部导航', () {
+    const header = SizedBox(height: 48, child: Text('筛选'));
+    Widget screen({
+      required ScrollController controller,
+      bool active = true,
+      bool reduceMotion = false,
+      int count = 100,
+    }) => MaterialApp(
+      home: Scaffold(
+        body: MediaQuery(
+          data: MediaQueryData(disableAnimations: reduceMotion),
+          child: NavAutoHide(
+            nav: _nav(),
+            bar: _bar(),
+            resetKey: active,
+            content: TickerMode(
+              enabled: active,
+              child: AutoHideHeader(
+                header: header,
+                child: ListView.builder(
+                  controller: controller,
+                  itemExtent: 48,
+                  itemCount: count,
+                  itemBuilder: (_, i) => Text('行 $i'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    testWidgets('上下反向滑出, 每帧同时让出高度, 中途反向不卡顿', (tester) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(screen(controller: controller));
+      Rect listRect() => tester.getRect(find.byType(ListView));
+      final before = listRect();
+      controller.jumpTo(200);
+      await tester.pump();
+      await tester.pump(kNavAutoHideDuration ~/ 3);
+      final during = listRect();
+      expect(during.top, allOf(greaterThan(0), lessThan(before.top)));
+      expect(during.bottom, greaterThan(before.bottom));
+      expect(during.bottom, lessThan(before.bottom + kStubNavHeight));
+      expect(
+        (during.bottom - before.bottom) / kStubNavHeight,
+        closeTo(1 - during.top / before.top, 0.001),
+      );
+      expect(tester.getTopLeft(find.byWidget(header)).dy, lessThan(0));
+      expect(tester.getSize(find.byKey(barKey)).height, kStubBarHeight);
+      controller.jumpTo(130);
+      await tester.pumpAndSettle();
+      expect(listRect(), before);
+      expect(controller.offset, 130);
+    });
+
+    testWidgets('临界短列表收起后不再可滚: 不能把两端操作永久藏掉', (tester) async {
+      _useScreen(tester, const Size(400, 600));
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      // 480 介于 432(初始视口) 与 544(完全收起后)之间。
+      await tester.pumpWidget(screen(controller: controller, count: 10));
+      final before = _contentHeight(tester);
+      controller.jumpTo(controller.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(_contentHeight(tester), before);
+      expect(controller.position.extentAfter, 0, reason: '不能反复把末行推出视口');
+      expect(find.byWidget(header), findsOneWidget);
+      expect(_navOffstage(tester), isFalse);
+    });
+
+    testWidgets('窗口变高后列表不可滚, 无需额外手势就能找回上下栏', (tester) async {
+      _useScreen(tester, const Size(400, 600));
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(screen(controller: controller, count: 16));
+      controller.jumpTo(180);
+      await tester.pumpAndSettle();
+      expect(find.byWidget(header), findsNothing);
+      expect(_navOffstage(tester), isTrue);
+      tester.view.physicalSize = const Size(400, 1024);
+      await tester.pumpAndSettle();
+      expect(controller.position.maxScrollExtent, 0);
+      expect(find.byWidget(header), findsOneWidget);
+      expect(_navOffstage(tester), isFalse);
+    });
+
+    testWidgets('保持列表状态的后台 tab 不干扰前台导航, 回来时筛选可用', (tester) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(screen(controller: controller));
+      controller.jumpTo(150);
+      await tester.pumpAndSettle();
+      expect(find.byWidget(header), findsNothing);
+      await tester.pumpWidget(screen(controller: controller, active: false));
+      controller.jumpTo(300);
+      await tester.pumpAndSettle();
+      expect(_navOffstage(tester), isFalse);
+      await tester.pumpWidget(screen(controller: controller));
+      await tester.pumpAndSettle();
+      expect(find.byWidget(header), findsOneWidget);
+      expect(controller.offset, 300);
+    });
+
+    testWidgets('减少动态效果: 无中间帧, 一次 pump 让出两条高度', (tester) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        screen(controller: controller, reduceMotion: true),
+      );
+      final initial = _contentHeight(tester);
+      controller.jumpTo(120);
+      await tester.pump();
+      expect(_contentHeight(tester), initial + 48 + kStubNavHeight);
+      controller.jumpTo(0);
+      await tester.pump();
+      expect(_contentHeight(tester), initial);
+    });
+  });
+
   group('NavAutoHide 几何', () {
     testWidgets('初始显示: 内容让出 nav 的高度', (tester) async {
       _useScreen(tester, const Size(400, 800));

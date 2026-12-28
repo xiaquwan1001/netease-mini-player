@@ -10,6 +10,7 @@ import 'paged_list_view.dart';
 import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
 import 'i18n/i18n.dart';
+import 'auto_hide_tabs.dart';
 
 typedef AreaSongLoader = Future<List<rust.SongDto>> Function(String area);
 typedef AreaAlbumLoader = Future<List<rust.AlbumItem>> Function(String area);
@@ -75,23 +76,21 @@ class NewReleasePage extends StatelessWidget {
     return DefaultTabController(
       length: 4,
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(tr('新歌 · 新碟 · 艺人')),
-          bottom: TabBar(
-            isScrollable: true,
-            tabAlignment: TabAlignment.start,
-            tabs: [
-              Tab(text: tr('新歌')),
-              Tab(text: tr('新碟')),
-              Tab(text: tr('艺人')),
-              Tab(text: tr('精选新碟')),
-            ],
-          ),
-        ),
+        appBar: AppBar(title: Text(tr('新歌 · 新碟 · 艺人'))),
         // P1-7.15: 底部让出手势导航条
         body: SafeArea(
           top: false,
-          child: TabBarView(
+          child: AutoHideTabs(
+            tabBar: TabBar(
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              tabs: [
+                Tab(text: tr('新歌')),
+                Tab(text: tr('新碟')),
+                Tab(text: tr('艺人')),
+                Tab(text: tr('精选新碟')),
+              ],
+            ),
             children: [
               _NewSongsTab(
                 load:
@@ -167,57 +166,53 @@ class _NewSongsTabState extends State<_NewSongsTab> {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        _AreaChips(
-          value: _area,
-          onChange: (area) {
-            if (area == _area) return;
-            setState(() => _area = area);
-          },
+    return AutoHideTabHeader(
+      resetKey: _area,
+      header: _AreaChips(
+        value: _area,
+        onChange: (area) {
+          if (area == _area) return;
+          setState(() => _area = area);
+        },
+      ),
+      child: PagedListView<rust.SongDto>(
+        key: ValueKey(_area),
+        refreshable: false,
+        emptyText: tr('这个地区暂时没有新歌'),
+        loader: (cursor) async => PagedPage(
+          await retryNetwork(() => widget.load(_area)),
+          hasMore: false,
         ),
-        Expanded(
-          // PagedListView 非分页模式: loader 恒 hasMore:false, 三态壳交给组件
-          child: PagedListView<rust.SongDto>(
-            key: ValueKey(_area),
-            refreshable: false,
-            emptyText: tr('这个地区暂时没有新歌'),
-            loader: (cursor) async => PagedPage(
-              await retryNetwork(() => widget.load(_area)),
-              hasMore: false,
+        itemBuilder: (context, s, i, songs) => LayoutBuilder(
+          builder: (context, box) => ListTile(
+            dense: true,
+            // 整页铺满列表(PagedListView padding 0) + 行首封面:
+            // 左 12 与地区 chips 的 12 共线(列表行审计 C 级)
+            contentPadding: kPageRowPadding,
+            leading: CoverArt(url: s.coverUrl, size: 44, radius: 4),
+            title: AdaptiveText(s.name),
+            subtitle: Text(
+              s.artist,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-            itemBuilder: (context, s, i, songs) => LayoutBuilder(
-              builder: (context, box) => ListTile(
-                dense: true,
-                // 整页铺满列表(PagedListView padding 0) + 行首封面:
-                // 左 12 与地区 chips 的 12 共线(列表行审计 C 级)
-                contentPadding: kPageRowPadding,
-                leading: CoverArt(url: s.coverUrl, size: 44, radius: 4),
-                title: AdaptiveText(s.name),
-                subtitle: Text(
-                  s.artist,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                // 行尾(时长/发行日期)位数与字号都可变, 封顶 45%
-                // (列表行审计 B10)。
-                trailing: capRowTrailing(
-                  box.maxWidth,
-                  Text(
-                    formatDurationShort(s.durationMs),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelSmall,
-                  ),
-                ),
-                onTap: s.playable
-                    ? () => PlaybackBridge.instance.playSongs(songs, i)
-                    : null,
+            // 行尾(时长/发行日期)位数与字号都可变, 封顶 45%
+            // (列表行审计 B10)。
+            trailing: capRowTrailing(
+              box.maxWidth,
+              Text(
+                formatDurationShort(s.durationMs),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall,
               ),
             ),
+            onTap: s.playable
+                ? () => PlaybackBridge.instance.playSongs(songs, i)
+                : null,
           ),
         ),
-      ],
+      ),
     );
   }
 }
@@ -237,43 +232,40 @@ class _NewAlbumsTabState extends State<_NewAlbumsTab> {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        _AreaChips(
-          value: _area,
-          onChange: (area) {
-            if (area == _area) return;
-            setState(() => _area = area);
-          },
+    return AutoHideTabHeader(
+      resetKey: _area,
+      header: _AreaChips(
+        value: _area,
+        onChange: (area) {
+          if (area == _area) return;
+          setState(() => _area = area);
+        },
+      ),
+      child: PagedListView<rust.AlbumItem>(
+        key: ValueKey(_area),
+        refreshable: false,
+        emptyText: tr('这个地区暂时没有新碟'),
+        loader: (cursor) async => PagedPage(
+          await retryNetwork(() => widget.load(_area)),
+          hasMore: false,
         ),
-        Expanded(
-          child: PagedListView<rust.AlbumItem>(
-            key: ValueKey(_area),
-            refreshable: false,
-            emptyText: tr('这个地区暂时没有新碟'),
-            loader: (cursor) async => PagedPage(
-              await retryNetwork(() => widget.load(_area)),
-              hasMore: false,
-            ),
-            itemBuilder: (context, a, i, albums) => ListTile(
-              // 整页铺满列表 + 行首封面: 左 12 与地区 chips 共线(列表行审计 C 级)
-              contentPadding: kPageRowPadding,
-              leading: CoverArt(url: a.coverUrl, size: 52, radius: 6),
-              title: AdaptiveText(a.name),
-              subtitle: Text(
-                [
-                  if (a.artist.isNotEmpty) a.artist,
-                  if (a.trackCount > BigInt.zero)
-                    trArgs('{0} 首', <Object?>[a.trackCount]),
-                ].join(' · '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              onTap: () => widget.onOpen(a),
-            ),
+        itemBuilder: (context, a, i, albums) => ListTile(
+          // 整页铺满列表 + 行首封面: 左 12 与地区 chips 共线(列表行审计 C 级)
+          contentPadding: kPageRowPadding,
+          leading: CoverArt(url: a.coverUrl, size: 52, radius: 6),
+          title: AdaptiveText(a.name),
+          subtitle: Text(
+            [
+              if (a.artist.isNotEmpty) a.artist,
+              if (a.trackCount > BigInt.zero)
+                trArgs('{0} 首', <Object?>[a.trackCount]),
+            ].join(' · '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
+          onTap: () => widget.onOpen(a),
         ),
-      ],
+      ),
     );
   }
 }

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../adaptive_text.dart';
 import '../cover_art.dart';
 import '../layout.dart' show capRowTrailing;
+import '../nav_autohide.dart' show AutoHideHeader;
 import '../net_retry.dart';
 import '../paged_list_view.dart';
 import '../rust/api_all.dart' as rust;
@@ -130,95 +131,92 @@ class _UserListViewState extends State<UserListView> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Column(
-      children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(12, 8, 12, 4),
-          child: SegmentedButton<bool>(
-            showSelectedIcon: false,
-            segments: [
-              ButtonSegment(value: false, label: Text(tr('关注'))),
-              ButtonSegment(value: true, label: Text(tr('粉丝'))),
-            ],
-            selected: {_fans},
-            onSelectionChanged: (s) {
-              if (s.first == _fans) return;
-              // PagedListView 以 _fans 为 key, 切换即重挂载并重新加载
-              setState(() => _fans = s.first);
-            },
-          ),
+    return AutoHideHeader(
+      resetKey: _fans,
+      header: Padding(
+        padding: EdgeInsets.fromLTRB(12, 8, 12, 4),
+        child: SegmentedButton<bool>(
+          showSelectedIcon: false,
+          segments: [
+            ButtonSegment(value: false, label: Text(tr('关注'))),
+            ButtonSegment(value: true, label: Text(tr('粉丝'))),
+          ],
+          selected: {_fans},
+          onSelectionChanged: (s) {
+            if (s.first == _fans) return;
+            // PagedListView 以 _fans 为 key, 切换即重挂载并重新加载
+            setState(() => _fans = s.first);
+          },
         ),
-        Expanded(
-          child: PagedListView<rust.UserItem>(
-            key: ValueKey(_fans),
-            loader: _loader,
-            itemBuilder: (context, u, i, items) {
-              final followed = _followed(u);
-              return LayoutBuilder(
-                builder: (context, box) => ListTile(
-                  leading: CircleCover(
-                    url: u.avatarUrl,
-                    size: 40,
-                    icon: Icons.person_outline,
+      ),
+      child: PagedListView<rust.UserItem>(
+        key: ValueKey(_fans),
+        loader: _loader,
+        itemBuilder: (context, u, i, items) {
+          final followed = _followed(u);
+          return LayoutBuilder(
+            builder: (context, box) => ListTile(
+              leading: CircleCover(
+                url: u.avatarUrl,
+                size: 40,
+                icon: Icons.person_outline,
+              ),
+              title: AdaptiveText(u.name),
+              subtitle: Text(
+                u.signature.isEmpty ? tr('暂无签名') : u.signature,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              // 整行(含头像/名字)都进 ta 的「动态」: 关注列表的用途就是
+              // "他们最近发了什么"; 主页从动态卡片里的作者还能进。
+              onTap: () => widget.onOpenUser != null
+                  ? widget.onOpenUser!(u.id)
+                  : showUserPage(
+                      context,
+                      userId: u.id,
+                      fallbackNickname: u.name,
+                      initialTab: tr('动态'),
+                    ),
+              // 关注按钮封顶 45%: 默认左右 padding 16 + 1.625 字号下文字
+              // 会把按钮撑到 ~150dp, 行尾不设上限就挤掉昵称(列表行审计 B12)。
+              trailing: capRowTrailing(
+                box.maxWidth,
+                OutlinedButton(
+                  onPressed: () => _toggleFollow(u),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    minimumSize: const Size(0, 40),
                   ),
-                  title: AdaptiveText(u.name),
-                  subtitle: Text(
-                    u.signature.isEmpty ? tr('暂无签名') : u.signature,
+                  child: Text(
+                    followed ? tr('已关注') : tr('关注'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                  ),
-                  // 整行(含头像/名字)都进 ta 的「动态」: 关注列表的用途就是
-                  // "他们最近发了什么"; 主页从动态卡片里的作者还能进。
-                  onTap: () => widget.onOpenUser != null
-                      ? widget.onOpenUser!(u.id)
-                      : showUserPage(
-                          context,
-                          userId: u.id,
-                          fallbackNickname: u.name,
-                          initialTab: tr('动态'),
-                        ),
-                  // 关注按钮封顶 45%: 默认左右 padding 16 + 1.625 字号下文字
-                  // 会把按钮撑到 ~150dp, 行尾不设上限就挤掉昵称(列表行审计 B12)。
-                  trailing: capRowTrailing(
-                    box.maxWidth,
-                    OutlinedButton(
-                      onPressed: () => _toggleFollow(u),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        minimumSize: const Size(0, 40),
-                      ),
-                      child: Text(
-                        followed ? tr('已关注') : tr('关注'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ),
+                    style: const TextStyle(fontSize: 12),
                   ),
                 ),
-              );
-            },
-            emptyBuilder: (context, _) => Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    _fans ? tr('还没有粉丝') : tr('还没有关注任何人'),
-                    style: theme.textTheme.bodyMedium,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    _fans ? tr('多发动态、被点赞后粉丝会慢慢多起来') : tr('去发现页找找感兴趣的人并关注吧'),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.outline,
-                    ),
-                  ),
-                ],
               ),
             ),
+          );
+        },
+        emptyBuilder: (context, _) => Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _fans ? tr('还没有粉丝') : tr('还没有关注任何人'),
+                style: theme.textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _fans ? tr('多发动态、被点赞后粉丝会慢慢多起来') : tr('去发现页找找感兴趣的人并关注吧'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.outline,
+                ),
+              ),
+            ],
           ),
         ),
-      ],
+      ),
     );
   }
 }

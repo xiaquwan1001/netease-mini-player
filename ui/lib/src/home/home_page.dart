@@ -1304,9 +1304,11 @@ class _HomePageState extends State<HomePage> {
       Positioned.fill(
         child: Offstage(
           offstage: _lyric.visible,
-          // Offstage 不静音 ticker: 歌词展开时 tab 树里的动画(逐字行/滑动组)必须真停。
+          // 歌词或联想盖住正文时, 暂停后台动画, 不让旧列表的惯性滚动再收起底栏。
           child: TickerMode(
-            enabled: !_lyric.visible,
+            enabled:
+                !_lyric.visible &&
+                !(_tab == 0 && _search.suggestions.isNotEmpty),
             child: _tabs.buildPages(selectedKey),
           ),
         ),
@@ -1482,8 +1484,8 @@ class _HomePageState extends State<HomePage> {
   /// 底部 tab 属于首页: **手机上**有全屏页压在首页之上时返回 null(播放条由
   /// [playerBarData] 负责, 此时它自己吃掉系统手势区), 弹层/对话框不算。
   Widget? _buildBottomBar(BuildContext context) {
-    // 导航栏只由这四项决定: tab / 是否被全屏页压住 / 挡位 / 平台。
-    // 键没变就返回上一份实例 —— 投递槽位按实例相等判重, 不换实例就不重建底栏。
+    // 搜索结果/联想换源也算新场景: 如果新列表很短甚至为空, 不会有反向滚动
+    // 唤回底栏。用实际数据源而非每次 build 重算的可见项, 播放刷新不复位。
     final isRailTier =
         layoutTierFor(MediaQuery.sizeOf(context).width) == LayoutTier.wide;
     final key = (
@@ -1491,6 +1493,9 @@ class _HomePageState extends State<HomePage> {
       deep: pageDepth.value > 1,
       rail: isRailTier,
       desktop: isDesktopPlatform,
+      search: _tab == 0
+          ? (_search.bundle, _search.suggestions, _account.libraryOpen)
+          : null,
     );
     if (key == _bottomBarKey) return _bottomBar;
     _bottomBarKey = key;

@@ -1,23 +1,6 @@
-/// 底部导航栏的「随滚动自动收起 / 上滑唤回」(2026-12-13 用户反馈 4)。
-///
-/// 用户原话:
-/// > 我希望做成类似 Pili++ 那种: 只要用户在一个导航栏内容内往下滑动, 就把底部固定的
-/// > 五个导航栏「搜索、推荐、关注、我的、设置」收起来, 给页面更大的空间; 用户上滑唤回。
-///
-/// 归属: 底栏由根壳层 `app_shell.dart` 的 `_PlayerBarChrome` 渲染(Navigator 之外),
-/// 所以「听滚动、收 nav」这件事只能在这一层做; [content] 就是根 Navigator, 首页各 tab
-/// 的列表通知会一路冒上来([NotificationListener] 只监听、不拦截, 返回 false)。
-///
-/// 边界(口径见 .pi/plans/feedback-20261213/PLAN.md §1.4):
-///   · 只有 [nav] 参与收起; [bar](播放条)永远在场、高度不变;
-///   · `nav == null`(二级页手机让位 / 键盘弹出 / 宽档左侧 Rail)时**零几何变化**;
-///   · 方向判定只吃 [ScrollUpdateNotification.scrollDelta], 不新增 Timer/节流,
-///     拖动、惯性、滚轮走同一条路径(惯性没有新的 Start 事件, 累计量照常延续);
-///   · 只采信 `depth == 0` 的通知: 嵌套滚动(列表里的列表 / 页面里的面板)冒上来的
-///     是别人那段内容的位移, 不该把本屏的底栏收走;
-///   · 收起终态仍要在 nav 槽里留一条 `bottomChromeInset(viewPadding.bottom)` ——
-///     nav 自己身上那份 SafeArea inset 随它一起被摘掉, 没人补就是三键导航机上
-///     播放条被系统按钮压住。
+/// 顶部分类/筛选与底部导航共用滚动判定和高度动画。每条只监听自己负责的内容:
+/// 底部是根 Navigator, 顶部通常是同页列表, 也可以是 TabBarView 内的列表。
+/// 两者互不依赖: 宽屏左侧 Rail、手机二级页、键盘在场都没有底栏, 顶栏仍可收起。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -68,7 +51,7 @@ double advanceNavAccumulator(double current, double delta) {
 /// 渲染: `Column(children: [Expanded(content), ?bar, 动画 nav])` ——
 /// 与旧的 `Column(children: [content, ?bar, ?nav])` 上下顺序完全一致, 收起只是把
 /// nav 那一条高度还给内容区。
-class NavAutoHide extends StatefulWidget {
+class NavAutoHide extends StatelessWidget {
   const NavAutoHide({
     super.key,
     required this.content,
@@ -86,180 +69,258 @@ class NavAutoHide extends StatefulWidget {
   /// 底部导航: 可收起; null = 不渲染、不占位、也不监听滚动。
   final Widget? nav;
 
-  /// 变化即复位为显示(换 tab 用; 投递方按 tab 缓存实例 ⇒ 只有真换 tab 才变)。
+  /// 变化即复位为显示。由首页在切换 tab 或更换搜索结果时更新。
   final Object? resetKey;
 
   @override
-  State<NavAutoHide> createState() => _NavAutoHideState();
+  Widget build(BuildContext context) {
+    final navigation = nav;
+    if (navigation == null) {
+      if (bar == null) return content;
+      return Column(
+        children: [
+          Expanded(child: content),
+          ?bar,
+        ],
+      );
+    }
+    return _ScrollChrome(
+      strip: navigation,
+      bottom: true,
+      bar: bar,
+      resetKey: resetKey,
+      child: content,
+    );
+  }
 }
 
-class _NavAutoHideState extends State<NavAutoHide>
+/// 固定在列表上方的筛选条。仅 [child] 中的纵向滚动可收起它, 横滑 [header]
+/// 不影响列表。等价于 Column(header, Expanded(child)), 须有确定的可用高度。
+class AutoHideHeader extends StatelessWidget {
+  const AutoHideHeader({
+    super.key,
+    required this.header,
+    required this.child,
+    this.resetKey,
+    this.scrollDepth = 0,
+  });
+
+  final Widget header;
+  final Widget child;
+
+  /// 换内容立即显示, 不因普通重建或追加分页而复位。
+  final Object? resetKey;
+
+  /// 普通列表为 0; TabBarView 的横向 Viewport 会让里面的列表多一层。
+  final int scrollDepth;
+
+  @override
+  Widget build(BuildContext context) => _ScrollChrome(
+    strip: header,
+    resetKey: resetKey,
+    scrollDepth: scrollDepth,
+    child: child,
+  );
+}
+
+class _ScrollChrome extends StatefulWidget {
+  const _ScrollChrome({
+    required this.strip,
+    required this.child,
+    required this.resetKey,
+    this.bottom = false,
+    this.bar,
+    this.scrollDepth = 0,
+  });
+
+  final Widget strip;
+  final Widget child;
+  final Object? resetKey;
+  final bool bottom;
+  final Widget? bar;
+  final int scrollDepth;
+
+  @override
+  State<_ScrollChrome> createState() => _ScrollChromeState();
+}
+
+class _ScrollChromeState extends State<_ScrollChrome>
     with SingleTickerProviderStateMixin {
-  /// 1 = 完全显示, 0 = 完全收起(初始就是显示)。
-  late final AnimationController _controller = AnimationController(
+  late final _visibility = AnimationController(
     vsync: this,
     duration: kNavAutoHideDuration,
     value: 1,
   );
 
+  final _stripKey = GlobalKey();
   bool _hidden = false;
-
-  /// 同方向累计位移, 见 [advanceNavAccumulator]。
   double _accumulator = 0;
-
-  /// [ScrollUpdateNotification.scrollDelta] 缺失时的兜底(用 pixels 差)。
   double? _lastPixels;
+  bool _reduceMotion = false;
+  // 根壳层下可能同时有多张列表。只跟踪收起栏的视口, 不持有已销毁的页面。
+  WeakReference<BuildContext>? _source;
 
   @override
-  void initState() {
-    super.initState();
-    // 动画跑完那一帧 value 已经落到 0, 但 Offstage 的切换还差一次重建:
-    // 状态回调里补一次 setState, 保证收起终态真正把 64dp 还给内容区。
-    _controller.addStatusListener((_) => _onAnimationStatus());
-  }
-
-  void _onAnimationStatus() {
-    if (!mounted) return;
-    setState(() {});
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    // IndexedStack 保留未选页及其滚动位置; 回来时筛选条应重新可用。
+    if (!TickerMode.valuesOf(context).enabled) _reset();
   }
 
   @override
-  void didUpdateWidget(covariant NavAutoHide oldWidget) {
+  void didUpdateWidget(_ScrollChrome oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 换 tab(投递实例变)或导航从无到有(二级页返回 / 键盘收起)都算新场景:
-    // 收起态是「这一屏的内容位置」的属性, 不该跨场景继承。
-    final navAppeared = oldWidget.nav == null && widget.nav != null;
-    if (widget.resetKey == oldWidget.resetKey && !navAppeared) return;
-    _accumulator = 0;
+    if (widget.resetKey != oldWidget.resetKey) _reset();
+  }
+
+  void _reset() {
     _lastPixels = null;
+    _accumulator = 0;
+    _source = null;
     _hidden = false;
-    _controller.value = 1;
+    _visibility.value = 1;
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _visibility.dispose();
     super.dispose();
   }
 
-  void _applyHidden(bool hidden) {
+  void _applyHidden(bool hidden, BuildContext? source) {
     if (hidden == _hidden) return;
+    _hidden = hidden;
+    _source = hidden && source != null ? WeakReference(source) : null;
     _accumulator = 0;
-    setState(() => _hidden = hidden);
-    _controller.animateTo(
+    _visibility.animateTo(
       hidden ? 0 : 1,
-      duration: kNavAutoHideDuration,
+      duration: _reduceMotion ? Duration.zero : kNavAutoHideDuration,
       curve: Curves.easeOutCubic,
     );
   }
 
-  /// 只监听、不拦截: 返回 false 让通知继续往上冒(RefreshIndicator/嵌套滚动照旧)。
-  bool _onScrollNotification(ScrollNotification notification) {
-    // depth > 0 说明这份通知已经穿过至少一层别的 Viewport(上面挂着嵌套滚动).
-    // 那是弹层/内嵌列表在滑, 不是本屏内容, 采信它会把背后的底栏收走。
-    if (notification.depth != 0) return false;
-    // **被 push 上来的弹层(sheet/dialog)里的滚动 depth 仍是 0**: Flutter 只数
-    // 通知穿过几层 Viewport, 弹层是另一条 route 不是嵌套 Viewport(reviewer P2-1)。
-    // 只采信"本屏页面 route"里的滚动: 弹层内容本身是 [PopupRoute](及其它非 current
-    // 的 route), 否则在队列面板里下滑会把**面板背后**的底栏收走, 面板关掉后
-    // 用户看到一条无端消失的导航栏。
-    final origin = notification.context;
-    final route = origin == null ? null : ModalRoute.of(origin);
-    if (route is PopupRoute) return false;
-    if (route != null && !route.isCurrent) return false;
-    if (notification.metrics.axis != Axis.vertical) return false;
-    final metrics = notification.metrics;
-    final pixels = metrics.pixels;
-    final nearTop = pixels <= metrics.minScrollExtent + kNavAutoHideTopSlack;
+  // 弹层是独立 route 而非嵌套 Viewport, depth 也可能为 0。不要让面板内的滚动
+  // 或未选中页面的惯性动画改变背后/当前页的导航。
+  bool _accept(int depth, ScrollMetrics metrics, BuildContext? origin) {
+    if (depth != widget.scrollDepth || metrics.axis != Axis.vertical) {
+      return false;
+    }
+    if (origin == null) return true;
+    if (!TickerMode.getValuesNotifier(origin).value.enabled) return false;
+    final route = ModalRoute.of(origin);
+    return route is! PopupRoute && (route == null || route.isCurrent);
+  }
 
-    if (notification is ScrollStartNotification) {
-      // 惯性滚动不会有第二次 Start: 累计量必须跨 Start 保留, 否则
-      // 「一次甩动」会被拆成两段、两段都不满 24 就永远收不起来。
-      _lastPixels = pixels;
-      return false;
+  // 同一列表可能同时收起两条(分类 + 底栏, 或页签 + 地区)。只在即将收起时
+  // 合计实际还占用的高度。否则短列表会被新视口挤回顶部, 重新展开又遮住末行。
+  bool _hasRoom(ScrollNotification n) {
+    var remaining = n.metrics.maxScrollExtent - n.metrics.minScrollExtent;
+    var strip = n.context?.findAncestorStateOfType<_ScrollChromeState>();
+    while (strip != null) {
+      final height = strip._stripKey.currentContext?.size?.height ?? 0;
+      final inset = strip.widget.bottom
+          ? bottomChromeInset(MediaQuery.viewPaddingOf(strip.context).bottom)
+          : 0.0;
+      remaining -= (height - inset).clamp(0.0, height);
+      // TabBarView 里冒出的通知深度为 1, 不再由根部 depth 0 的底栏处理。
+      if (strip.widget.scrollDepth > 0) break;
+      strip = strip.context.findAncestorStateOfType<_ScrollChromeState>();
     }
-    if (notification is ScrollEndNotification) {
-      _accumulator = 0;
-      _lastPixels = pixels;
-      return false;
-    }
-    if (notification is! ScrollUpdateNotification) return false;
+    return remaining > kNavAutoHideTopSlack;
+  }
 
-    final double delta =
-        notification.scrollDelta ?? (pixels - (_lastPixels ?? pixels));
-    _lastPixels = pixels;
-    if (delta == 0 || !delta.isFinite) {
-      if (nearTop) _applyHidden(false);
-      return false;
+  bool _onMetrics(ScrollMetricsNotification n) {
+    // 窗口变高、内容缩短或列表被替换(如从历史日推返回日期列表)后,
+    // 可能再也收不到反向滚动。原视口还在时, 忽略旁边列表的尺寸通知。
+    final source = _source?.target;
+    if (_hidden &&
+        (source == null || !source.mounted || identical(source, n.context)) &&
+        n.metrics.extentBefore <= kNavAutoHideTopSlack &&
+        _accept(n.depth, n.metrics, n.context)) {
+      _applyHidden(false, null);
     }
-    _accumulator = advanceNavAccumulator(_accumulator, delta);
-    final hidden = navHiddenAfter(
-      currentHidden: _hidden,
-      accumulator: _accumulator,
-      nearTop: nearTop,
-    );
-    _applyHidden(hidden);
     return false;
   }
 
-  /// 收起的 nav: 动画期按 [Align.heightFactor] 剪高, 收完 [Offstage] 彻底不占位。
-  ///
-  /// 收起期间 `IgnorePointer` + `ExcludeSemantics`: 60dp 的 InkWells 还在子树里,
-  /// 不加这两层就是「看不见但点得到 / 读屏还念得出」。
-  Widget _buildNav(Widget nav) {
-    final collapsed = _hidden && !_controller.isAnimating;
-    return IgnorePointer(
-      ignoring: _hidden,
-      child: ExcludeSemantics(
-        excluding: _hidden,
-        child: Offstage(
-          offstage: collapsed,
-          child: ClipRect(
-            child: Align(
-              alignment: Alignment.topCenter,
-              heightFactor: _controller.value,
-              child: nav,
-            ),
-          ),
-        ),
-      ),
+  // 只监听、不拦截: 刷新、触底分页与外层底栏照常接收通知。
+  bool _onScroll(ScrollNotification n) {
+    if (!_accept(n.depth, n.metrics, n.context)) return false;
+    final metrics = n.metrics;
+    final pixels = metrics.pixels;
+    final previous = _lastPixels;
+    if (n is ScrollStartNotification || n is ScrollEndNotification) {
+      _lastPixels = pixels;
+      if (n is ScrollEndNotification) _accumulator = 0;
+      return false;
+    }
+    if (n is! ScrollUpdateNotification) return false;
+    _lastPixels = pixels;
+    final delta = n.scrollDelta ?? (pixels - (previous ?? pixels));
+    if (delta.isFinite && delta != 0) {
+      _accumulator = advanceNavAccumulator(_accumulator, delta);
+    }
+    final hidden = navHiddenAfter(
+      currentHidden: _hidden,
+      accumulator: _accumulator,
+      nearTop: metrics.extentBefore <= kNavAutoHideTopSlack,
     );
+    if (hidden && !_hidden && !_hasRoom(n)) return false;
+    _applyHidden(hidden, n.context);
+    return false;
   }
 
   @override
   Widget build(BuildContext context) {
-    final nav = widget.nav;
-    final bar = widget.bar;
-    // 没有底部导航(二级页 / 键盘 / 宽档 Rail): 与旧壳层逐像素一致, 不监听滚动。
-    if (nav == null) {
-      if (bar == null) return widget.content;
-      return Column(
-        children: [
-          Expanded(child: widget.content),
-          bar,
-        ],
-      );
-    }
-    // nav 自己那份 SafeArea 让出的系统 inset(手势机 4 / 三键机 48)。收起后 nav
-    // 整条不占位, inset 也跟着没了 —— 槽底补回同样一条, 否则屏底内容(播放条)
-    // 就落到系统手势区/三键按钮底下。
-    final systemInset = bottomChromeInset(
-      MediaQuery.viewPaddingOf(context).bottom,
-    );
-    return Column(
-      children: [
-        Expanded(
-          child: NotificationListener<ScrollNotification>(
-            onNotification: _onScrollNotification,
-            child: widget.content,
-          ),
+    // 底栏收起时仍然给手势区/三键按钮让位。播放条不参与裁切。
+    final inset = widget.bottom
+        ? bottomChromeInset(MediaQuery.viewPaddingOf(context).bottom)
+        : 0.0;
+    return AnimatedBuilder(
+      animation: _visibility,
+      child: NotificationListener<ScrollMetricsNotification>(
+        onNotification: _onMetrics,
+        child: NotificationListener<ScrollNotification>(
+          onNotification: _onScroll,
+          child: widget.child,
         ),
-        ?bar,
-        _buildNav(nav),
-        // 高度随收起动画从 0 涨到 inset(与 nav 的 heightFactor 互补), 终态正好
-        // 把系统 inset 那一条留在屏幕上。
-        SizedBox(height: systemInset * (1 - _controller.value)),
-      ],
+      ),
+      builder: (context, content) {
+        final factor = _visibility.value;
+        final strip = IgnorePointer(
+          key: _stripKey,
+          ignoring: _hidden,
+          child: ExcludeFocus(
+            excluding: _hidden,
+            child: ExcludeSemantics(
+              excluding: _hidden,
+              child: Offstage(
+                offstage: factor == 0,
+                child: ClipRect(
+                  child: Align(
+                    alignment: widget.bottom
+                        ? Alignment.topCenter
+                        : Alignment.bottomCenter,
+                    heightFactor: factor,
+                    child: widget.strip,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        return Column(
+          children: [
+            if (!widget.bottom) strip,
+            Expanded(child: content!),
+            ?widget.bar,
+            if (widget.bottom) ...[
+              strip,
+              SizedBox(height: inset * (1 - factor)),
+            ],
+          ],
+        );
+      },
     );
   }
 }

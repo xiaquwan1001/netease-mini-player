@@ -72,6 +72,38 @@ void main() {
     expect(playedIndex, 0);
   });
 
+  testWidgets('整页排行翻页收起周期分段, 反向唤回后可换榜并回到首行', (tester) async {
+    await tester.pumpWidget(
+      host(
+        PlayRankingView(
+          load: (period) async => [
+            for (var i = 1; i <= 25; i++) entry(i, '$period-$i', 100 - i),
+          ],
+        ),
+      ),
+    );
+    await pumpFrames(tester);
+    final list = find.byType(ListView);
+    final before = tester.getRect(list);
+    final controls = find.byType(SegmentedButton<String>);
+    expect(tester.getTopLeft(controls).dx, kPagePadding);
+
+    await tester.drag(list, const Offset(0, -240));
+    await pumpFrames(tester);
+    expect(controls, findsNothing);
+    expect(tester.getRect(list), tester.getRect(find.byType(PlayRankingView)));
+
+    await tester.drag(list, const Offset(0, 80));
+    await pumpFrames(tester);
+    expect(tester.getRect(list), before);
+    expect(find.text('all-1').hitTestable(), findsNothing);
+
+    await tester.tap(find.text('当周'));
+    await pumpFrames(tester);
+    expect(find.text('week-1').hitTestable(), findsOneWidget);
+    expect(tester.getRect(list), before);
+  });
+
   testWidgets('compact 模式只显示前 5 条 + 查看全部', (tester) async {
     var opened = 0;
     await tester.pumpWidget(

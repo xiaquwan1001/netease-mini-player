@@ -63,6 +63,56 @@ void main() {
     expect(find.text('已关注'), findsOneWidget);
   });
 
+  testWidgets('关注和粉丝列表翻页收起分段, 反向唤回仍可切换和关注', (tester) async {
+    final followed = <BigInt>[];
+    await tester.pumpWidget(
+      host(
+        UserListView(
+          uid: BigInt.zero,
+          loadFollows: (_, _, _) async => [
+            for (var i = 1; i <= 20; i++) user(i, '关注$i', followed: true),
+          ],
+          loadFolloweds: (_, _, _) async => [
+            for (var i = 1; i <= 20; i++) user(100 + i, '粉丝$i'),
+          ],
+          setFollow: (uid, follow) async {
+            if (follow) followed.add(uid);
+            return true;
+          },
+        ),
+      ),
+    );
+    await pumpFrames(tester);
+    final list = find.byType(ListView);
+    final before = tester.getRect(list);
+    final controls = find.byType(SegmentedButton<bool>);
+    expect(tester.getCenter(controls).dx, before.center.dx);
+
+    for (final first in ['关注1', '粉丝1']) {
+      expect(find.text(first).hitTestable(), findsOneWidget);
+      await tester.drag(list, const Offset(0, -240));
+      await pumpFrames(tester);
+      expect(controls, findsNothing);
+      expect(tester.getRect(list), tester.getRect(find.byType(UserListView)));
+
+      await tester.drag(list, const Offset(0, 80));
+      await pumpFrames(tester);
+      expect(tester.getRect(list), before);
+      expect(find.text(first).hitTestable(), findsNothing);
+      if (first == '关注1') {
+        await tester.tap(find.text('粉丝'));
+        await pumpFrames(tester);
+      }
+    }
+
+    await tester.tap(
+      find.widgetWithText(OutlinedButton, '关注').hitTestable().first,
+    );
+    await pumpFrames(tester);
+    expect(followed.single, greaterThan(BigInt.from(100)));
+    expect(find.text('已关注').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('空列表占位', (tester) async {
     await tester.pumpWidget(
       host(

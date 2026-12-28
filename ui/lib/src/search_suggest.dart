@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'category_bar.dart';
 import 'cover_art.dart';
 import 'layout.dart';
+import 'nav_autohide.dart';
 import 'rust/api_all.dart' as rust;
 import 'i18n/i18n.dart';
 
@@ -87,8 +88,8 @@ Future<({SuggestPlayResult result, rust.SongDto? song})> playSuggestSong(
 ///
 /// 2026-11-14 用户反馈(需求 3): 联想以前是"分类标题 + 条目"从上到下堆着排,
 /// 想看后面的分类必须一直下滑, 而且和搜索结果页的分类 tab 完全两套交互。
-/// 现在改成**和搜索结果一样的纵向分类 tab**: 顶部一条 [CategoryBar]
-/// (单曲/艺人/专辑/歌单/MV, 带条数), 一次只渲染一个分类, 面板内部自滚动。
+/// 现在和搜索结果一样: 顶部一条可横滑的 [CategoryBar](单曲/艺人/专辑/MV/歌单, 带条数)。
+/// 一次只渲染一个分类, 分类条随面板纵向滚动收起或唤回。
 ///
 /// 默认打开的分类 = 后端个性化排序后的第一条所属分类(见 Rust 侧
 /// `rank_suggest`: 与我关注艺人相关的类会被提前), 所以"搜 Chinese 却先看到
@@ -158,6 +159,9 @@ class _SuggestionPanelState extends State<SuggestionPanel> {
         ? _kind!
         : kinds.first;
     final items = groups[selectedKind]!;
+    // 输入先变, 联想异步返回; 两次都要展开分类、回到列表顶部。
+    // 用原始列表, 不用每次 build 都会重分组生成的 items。
+    final scrollKey = (widget.keyword, widget.items, selectedKind);
     // 底部让出系统手势/导航条安全区, 最后一条不会被系统条压住。
     final safeBottom = MediaQuery.paddingOf(context).bottom;
     final scheme = Theme.of(context).colorScheme;
@@ -169,75 +173,71 @@ class _SuggestionPanelState extends State<SuggestionPanel> {
         kPagePadding + safeBottom,
       ),
       clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          CategoryBar(
-            labels: [for (final kind in kinds) _labelOf(kind)],
-            counts: [for (final kind in kinds) groups[kind]!.length],
-            selected: kinds.indexOf(selectedKind),
-            onSelected: (i) => setState(() => _kind = kinds[i]),
-          ),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.only(bottom: kSectionTitleGap),
-              children: [
-                for (final item in items)
-                  ListTile(
-                    dense: true,
-                    leading: item.coverUrl == null
-                        ? Icon(_iconOf(item.kind), size: 22)
-                        : CoverArt(url: item.coverUrl, size: 36, radius: 4),
-                    title: Text(
-                      item.title,
+      child: AutoHideHeader(
+        resetKey: scrollKey,
+        header: CategoryBar(
+          labels: [for (final kind in kinds) _labelOf(kind)],
+          counts: [for (final kind in kinds) groups[kind]!.length],
+          selected: kinds.indexOf(selectedKind),
+          onSelected: (i) => setState(() => _kind = kinds[i]),
+        ),
+        child: ListView(
+          key: ValueKey(scrollKey),
+          padding: const EdgeInsets.only(bottom: kSectionTitleGap),
+          children: [
+            for (final item in items)
+              ListTile(
+                dense: true,
+                leading: item.coverUrl == null
+                    ? Icon(_iconOf(item.kind), size: 22)
+                    : CoverArt(url: item.coverUrl, size: 36, radius: 4),
+                title: Text(
+                  item.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: item.subtitle.isEmpty
+                    ? null
+                    : Text(
+                        item.subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                trailing: item.kind == 'song' && widget.onPlaySong != null
+                    ? const Icon(Icons.play_arrow, size: 22)
+                    : null,
+                onTap: () {
+                  // 单曲 = 立刻起播; 其它 kind 保持"再做一次搜索"
+                  if (item.kind == 'song' && widget.onPlaySong != null) {
+                    widget.onPlaySong!(item);
+                    return;
+                  }
+                  widget.onSelected(item);
+                },
+              ),
+            if (widget.onSearchAll != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: widget.onSearchAll,
+                    icon: const Icon(Icons.search, size: 18),
+                    label: Text(
+                      widget.keyword.isEmpty
+                          ? tr('查看全部搜索结果')
+                          : trArgs('在搜索结果里看全部「{0}」', <Object?>[widget.keyword]),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    subtitle: item.subtitle.isEmpty
-                        ? null
-                        : Text(
-                            item.subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                    trailing: item.kind == 'song' && widget.onPlaySong != null
-                        ? const Icon(Icons.play_arrow, size: 22)
-                        : null,
-                    onTap: () {
-                      // 单曲 = 立刻起播; 其它 kind 保持"再做一次搜索"
-                      if (item.kind == 'song' && widget.onPlaySong != null) {
-                        widget.onPlaySong!(item);
-                        return;
-                      }
-                      widget.onSelected(item);
-                    },
-                  ),
-                if (widget.onSearchAll != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
-                        onPressed: widget.onSearchAll,
-                        icon: const Icon(Icons.search, size: 18),
-                        label: Text(
-                          widget.keyword.isEmpty
-                              ? tr('查看全部搜索结果')
-                              : trArgs('在搜索结果里看全部「{0}」', <Object?>[
-                                  widget.keyword,
-                                ]),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        style: TextButton.styleFrom(
-                          foregroundColor: scheme.primary,
-                        ),
-                      ),
+                    style: TextButton.styleFrom(
+                      foregroundColor: scheme.primary,
                     ),
                   ),
-              ],
-            ),
-          ),
-        ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
