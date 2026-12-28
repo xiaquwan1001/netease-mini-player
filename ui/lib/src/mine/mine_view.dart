@@ -228,10 +228,7 @@ class _MineViewState extends State<MineView> {
 
   Future<void> _openAnnualReport() async {
     try {
-      await PlatformBridge.openWebPage(
-        url: kAnnualReportUrl,
-        title: tr('年度听歌报告'),
-      );
+      await PlatformBridge.openWebPage(url: kAnnualReportUrl);
     } catch (_) {
       if (!mounted) return;
       showToast(context, tr('年度听歌报告打开失败，请重试或重新登录'), isError: true);

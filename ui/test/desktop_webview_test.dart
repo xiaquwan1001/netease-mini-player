@@ -191,12 +191,11 @@ void main() {
       ),
     );
 
-    await PlatformBridge.openWebPage(url: kAnnualReportUrl, title: '年度听歌报告');
+    await PlatformBridge.openWebPage(url: kAnnualReportUrl);
     expect(calls, hasLength(1));
     expect(calls.single.method, 'openWebPage');
     final args = (calls.single.arguments as Map).cast<String, Object?>();
     expect(args['url'], kAnnualReportUrl);
-    expect(args['title'], '年度听歌报告');
     expect(args['cookie'], 'MUSIC_U=abc123; deviceId=dev');
   });
 }

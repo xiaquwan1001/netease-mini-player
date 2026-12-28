@@ -29,7 +29,7 @@ void main() {
   final calls = <MethodCall>[];
 
   Future<void> openReport() =>
-      PlatformBridge.openWebPage(url: kAnnualReportUrl, title: '年度听歌报告');
+      PlatformBridge.openWebPage(url: kAnnualReportUrl);
 
   setUpAll(() => RustLib.initMock(api: session));
   setUp(() {

@@ -44,6 +44,17 @@ int main(int argc, char** argv) {
   g_assert_cmpint(bar_height, <=, 40);
   g_assert_cmpint(height + bar_height, <=, 600);
   g_assert_cmpint(width, <, height);
+  // 自定义标题栏必须画不透明主题背景, 否则会透出下层窗口造成鬼影/闪烁。
+  cairo_surface_t* surface =
+      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 10, 10);
+  cairo_t* cr = cairo_create(surface);
+  gtk_render_background(gtk_widget_get_style_context(bar), cr, 0, 0, 10, 10);
+  cairo_surface_flush(surface);
+  const guint32 pixel =
+      *reinterpret_cast<guint32*>(cairo_image_surface_get_data(surface));
+  g_assert_cmpint(pixel >> 24, ==, 0xff);
+  cairo_destroy(cr);
+  cairo_surface_destroy(surface);
   GList* controls = gtk_container_get_children(GTK_CONTAINER(bar));
   double zoom;
   for (int i : {1, 3, 3, 2}) {
@@ -87,7 +98,7 @@ int main(int argc, char** argv) {
   g_assert_true(gtk_widget_get_visible(GTK_WIDGET(parent)));
 
   // 活动页写入 cookie 中途关闭父窗, 不能在已销毁的子窗上继续导航。
-  g_assert_true(webview_host_open_page(parent, "test", "about:blank", "a=1; b=2"));
+  g_assert_true(webview_host_open_page(parent, "about:blank", "a=1; b=2"));
   auto* page = session_ref(g_active_session);
   ua = nullptr;
   g_object_get(webkit_api().web_view_get_settings(page->webview),

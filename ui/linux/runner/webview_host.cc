@@ -501,28 +501,33 @@ void zoom_web_page(GtkButton* button, gpointer data) {
   g_object_set(view, "zoom-level", level, nullptr);
 }
 
-void set_web_titlebar(GtkWindow* window, GtkWidget* view, const gchar* title) {
-  // 用可拖动的紧凑标题栏替代主题默认的高 GtkHeaderBar。标题允许省略,
-  // 即便缩窄窗口也保留缩放、还原与关闭按钮。
+void set_web_titlebar(GtkWindow* window, GtkWidget* view) {
+  // 用可拖动的紧凑标题栏替代主题默认的高 GtkHeaderBar。不显示标题文字,
+  // 只保留缩放、还原与关闭按钮。
+  //
+  // 必须给自定义 titlebar 显式不透明背景: 普通 GtkBox 不画主题背景, 放在
+  // gtk_window_set_titlebar 里会变成全透明, 透明区域会透出父窗/下层页面随内容
+  // 重绘反复叠影, 视觉上就是标题栏与 GTK 窗口边框互相打架。@theme_* 保证
+  // 跟随明暗主题。
   GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
   gtk_style_context_add_class(gtk_widget_get_style_context(bar), "titlebar");
   GtkCssProvider* css = gtk_css_provider_new();
   gtk_css_provider_load_from_data(css,
-      "* { min-height: 26px; min-width: 24px; padding: 1px 4px; margin: 0; }",
+      ".titlebar { background-color: @theme_bg_color; color: @theme_fg_color; "
+      "min-height: 26px; padding: 1px 4px; margin: 0; } "
+      ".titlebar button { min-height: 24px; min-width: 24px; padding: 1px 4px; "
+      "margin: 0; }",
       -1, nullptr);
-  auto compact = [css](GtkWidget* widget) {
-    gtk_style_context_add_provider(gtk_widget_get_style_context(widget),
-                                   GTK_STYLE_PROVIDER(css),
-                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-  };
-  compact(bar);
-  GtkWidget* label = gtk_label_new(title);
-  gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
-  gtk_box_pack_start(GTK_BOX(bar), label, TRUE, TRUE, 0);
+  gtk_style_context_add_provider(gtk_widget_get_style_context(bar),
+                                 GTK_STYLE_PROVIDER(css),
+                                 GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  g_object_unref(css);
+  // 空占位把按钮组推到右侧(与原先有标题时同一布局), 不再渲染任何标题文字。
+  GtkWidget* spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_box_pack_start(GTK_BOX(bar), spacer, TRUE, TRUE, 0);
   const char* labels[] = {"−", "100%", "+"};
   for (int i = 0; i < 3; ++i) {
     GtkWidget* button = gtk_button_new_with_label(labels[i]);
-    compact(button);
     g_object_set_data(G_OBJECT(button), "zoom-step", GINT_TO_POINTER(i - 1));
     g_signal_connect_object(button, "clicked", G_CALLBACK(zoom_web_page), view,
                             static_cast<GConnectFlags>(0));
@@ -530,11 +535,9 @@ void set_web_titlebar(GtkWindow* window, GtkWidget* view, const gchar* title) {
   }
   GtkWidget* close = gtk_button_new_from_icon_name("window-close-symbolic",
                                                   GTK_ICON_SIZE_MENU);
-  compact(close);
   g_signal_connect_object(close, "clicked", G_CALLBACK(gtk_window_close), window,
                           G_CONNECT_SWAPPED);
   gtk_box_pack_end(GTK_BOX(bar), close, FALSE, FALSE, 0);
-  g_object_unref(css);
   gtk_window_set_titlebar(window, bar);
   gtk_widget_show_all(bar);
 }
@@ -574,14 +577,14 @@ WebViewSession* open_webview_window(GtkWindow* parent, const gchar* title,
   }
   GtkWidget* window_widget = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   GtkWindow* window = GTK_WINDOW(window_widget);
-  gtk_window_set_title(window, title != nullptr ? title : "MiniNCM");
+  gtk_window_set_title(window, title != nullptr ? title : "");
   if (parent != nullptr) {
     gtk_window_set_transient_for(window, parent);
     gtk_window_set_destroy_with_parent(window, TRUE);
   }
   gtk_window_set_modal(window, TRUE);
   size_web_window(window, parent);
-  set_web_titlebar(window, web_view_widget, gtk_window_get_title(window));
+  set_web_titlebar(window, web_view_widget);
   gtk_container_add(GTK_CONTAINER(window), web_view_widget);
   gtk_widget_show(web_view_widget);
 
@@ -645,18 +648,17 @@ gboolean webview_host_open_login(GtkWindow* parent, const gchar* title,
 #endif
 }
 
-gboolean webview_host_open_page(GtkWindow* parent, const gchar* title,
-                                const gchar* url, const gchar* cookie) {
+gboolean webview_host_open_page(GtkWindow* parent, const gchar* url,
+                                const gchar* cookie) {
 #ifdef NCM_HAVE_WEBKIT2GTK
   if (url == nullptr || url[0] == '\0') return FALSE;
   if (g_active_session != nullptr) return FALSE;
-  return open_webview_window(parent, title, FALSE, url, cookie, nullptr) !=
+  return open_webview_window(parent, "", FALSE, url, cookie, nullptr) !=
                  nullptr
              ? TRUE
              : FALSE;
 #else
   (void)parent;
-  (void)title;
   (void)url;
   (void)cookie;
   return FALSE;

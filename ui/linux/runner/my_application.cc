@@ -628,12 +628,10 @@ void open_channel_on_method_call(FlMethodChannel* /*channel*/,
   if (g_strcmp0(method, "openWebPage") == 0) {
     FlValue* args = fl_method_call_get_args(method_call);
     const gchar* url = map_string_arg(args, "url");
-    const gchar* title = map_string_arg(args, "title");
     const gchar* cookie = map_string_arg(args, "cookie");
     gboolean opened = FALSE;
     if (url != nullptr && webview_host_available()) {
-      opened = webview_host_open_page(
-          self->window, title != nullptr ? title : "MiniNCM", url, cookie);
+      opened = webview_host_open_page(self->window, url, cookie);
     }
     FlValue* value = fl_value_new_bool(opened);
     fl_method_call_respond_success(method_call, value, nullptr);

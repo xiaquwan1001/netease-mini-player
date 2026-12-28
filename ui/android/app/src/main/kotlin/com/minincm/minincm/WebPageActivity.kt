@@ -63,8 +63,6 @@ class WebPageActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, backCallback)
 
         val url = intent.getStringExtra(EXTRA_URL).orEmpty()
-        val title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
-            ?: "年度听歌报告"
         if (url.isBlank()) {
             finish()
             return
@@ -124,20 +122,10 @@ class WebPageActivity : ComponentActivity() {
         val headerEndPadding = dp(4)
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
             setPadding(headerStartPadding, 0, headerEndPadding, 0)
             setBackgroundColor(headerBg)
         }
-        header.addView(
-            TextView(this).apply {
-                text = title
-                textSize = 16f
-                setTextColor(headerFg)
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
-            },
-        )
         header.addView(
             TextView(this).apply {
                 text = "关闭"
@@ -206,7 +194,6 @@ class WebPageActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_URL = "url"
-        const val EXTRA_TITLE = "title"
         const val EXTRA_COOKIE = "cookie"
     }
 }

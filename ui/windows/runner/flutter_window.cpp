@@ -136,13 +136,10 @@ void FlutterWindow::HandleOpenMethodCall(
   const std::string& method = call.method_name();
   if (method == "openWebPage") {
     std::string url = MapStringArg(call.arguments(), "url");
-    std::string title = MapStringArg(call.arguments(), "title");
     std::string cookie = MapStringArg(call.arguments(), "cookie");
-    if (title.empty()) title = "MiniNCM";
     bool opened = false;
     if (!url.empty() && WebViewHost::Available()) {
-      opened = WebViewHost::OpenPage(GetHandle(), Utf16FromUtf8(title), url,
-                                     cookie);
+      opened = WebViewHost::OpenPage(GetHandle(), url, cookie);
     }
     result->Success(flutter::EncodableValue(opened));
     return;

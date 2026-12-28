@@ -512,8 +512,8 @@ bool WebViewHost::OpenLogin(HWND parent, const std::wstring& title,
 #endif
 }
 
-bool WebViewHost::OpenPage(HWND parent, const std::wstring& title,
-                           const std::string& url, const std::string& cookie) {
+bool WebViewHost::OpenPage(HWND parent, const std::string& url,
+                           const std::string& cookie) {
 #ifdef NCM_HAVE_WEBVIEW2
   if (!Available() || g_active != nullptr || url.empty()) return false;
   auto state = std::make_shared<WebViewState>();
@@ -521,7 +521,7 @@ bool WebViewHost::OpenPage(HWND parent, const std::wstring& title,
   state->login = false;
   state->url = Utf16FromUtf8(url);
   if (parent != nullptr) ::EnableWindow(parent, FALSE);
-  if (CreateHostWindow(state, title) == nullptr) {
+  if (CreateHostWindow(state, std::wstring()) == nullptr) {
     if (parent != nullptr) ::EnableWindow(parent, TRUE);
     return false;
   }
@@ -530,7 +530,6 @@ bool WebViewHost::OpenPage(HWND parent, const std::wstring& title,
   return true;
 #else
   (void)parent;
-  (void)title;
   (void)url;
   (void)cookie;
   return false;

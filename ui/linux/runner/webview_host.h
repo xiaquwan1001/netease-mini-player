@@ -19,7 +19,7 @@ gboolean webview_host_open_login(GtkWindow* parent, const gchar* title,
 
 // 只读活动页宿主(年度报告等): 打开前把 cookie 注入 ephemeral WebView 的 cookie 仓库。
 // 返回 FALSE 表示本机无可用 WebView 或已有模态窗在打开(调用方降级到系统浏览器)。
-gboolean webview_host_open_page(GtkWindow* parent, const gchar* title,
-                                const gchar* url, const gchar* cookie);
+gboolean webview_host_open_page(GtkWindow* parent, const gchar* url,
+                                const gchar* cookie);
 
 #endif  // RUNNER_WEBVIEW_HOST_H_

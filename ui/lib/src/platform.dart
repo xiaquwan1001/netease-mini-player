@@ -69,10 +69,7 @@ class PlatformBridge {
   /// `MUSIC_U`; 桌面端由原生 runner(WebKitGTK / WebView2)承接, 注入
   /// `rust.sessionWebCookie()` 返回的当前会话 cookie(含设备指纹)。
   /// 桌面缺 WebView 依赖时原生返回 false, 这里降级为系统浏览器打开同一 URL。
-  static Future<void> openWebPage({
-    required String url,
-    required String title,
-  }) async {
+  static Future<void> openWebPage({required String url}) async {
     if (url.isEmpty) return;
     if (isAndroidPlatform) {
       // 打开活动页前先投影当前会话(强制, 因为登录页取消会清掉 WebView 登录键但不改
@@ -89,7 +86,6 @@ class PlatformBridge {
       }
       await _channel.invokeMethod<void>('openWebPage', {
         'url': url,
-        'title': title,
         'cookie': cookie,
       });
       return;
@@ -108,7 +104,6 @@ class PlatformBridge {
     try {
       final opened = await _channel.invokeMethod<bool>('openWebPage', {
         'url': url,
-        'title': title,
         'cookie': cookie,
       });
       if (opened == true) return;
