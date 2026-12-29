@@ -9,8 +9,10 @@ import '../app_sheet.dart';
 import '../eq_curve_chart.dart';
 import '../eq_import.dart';
 import '../eq_profile.dart';
+import '../platform.dart' show currentProcessPlatform;
 import '../platform_is.dart' show isAndroidPlatform;
 import '../section_header.dart';
+import '../sleep_timer.dart' show SleepTimerExit, sleepTimerExitFor;
 import '../toast.dart';
 import 'settings_sleep_timer_page.dart';
 import 'settings_tiles.dart';
@@ -27,7 +29,9 @@ Future<void> showAudioSettingsPage(BuildContext context) {
 }
 
 class AudioSettingsPage extends StatefulWidget {
-  const AudioSettingsPage({super.key});
+  const AudioSettingsPage({super.key, this.platform});
+
+  final TargetPlatform? platform;
 
   @override
   State<AudioSettingsPage> createState() => _AudioSettingsPageState();
@@ -55,6 +59,7 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final settings = AppSettings.instance;
+    final platform = widget.platform ?? currentProcessPlatform;
     return SettingsPageList(
       title: tr('播放与音质'),
       // 本页只显示播放/音质域; 外观/交互域的写入不该重建这张列表。
@@ -67,13 +72,17 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
           margin: EdgeInsets.zero,
           child: Column(
             children: [
-              // 定时关闭(睡眠定时): 到点停止播放并退出, 可等当前这首播完。
+              // 定时关闭(睡眠定时): 到点停止播放, 可等当前这首播完。
               // 状态活在 SleepTimer 单例里, 与播放协调器共用同一份。
               ListTile(
                 leading: const Icon(Icons.bedtime_outlined),
-                title: Text(tr('定时关闭')),
+                title: Text(
+                  sleepTimerExitFor(platform) == SleepTimerExit.stay
+                      ? tr('定时停止播放')
+                      : tr('定时关闭'),
+                ),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => showSleepTimerPage(context),
+                onTap: () => showSleepTimerPage(context, platform: platform),
               ),
               const Divider(height: 1),
               // 播放策略(2026-11 用户需求): 不想听会员曲目时, 切歌/续播直接跳过。
@@ -87,25 +96,32 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
               const Divider(height: 1),
               // 被其他媒体抢占时的行为(2026-11 用户需求): 以前只有系统默认
               // (被抢即暂停、短暂失去后自动续播), 没有任何设置项能改。
-              ListTile(
-                leading: const Icon(Icons.headphones_outlined),
-                title: Text(tr('被其他 App 抢占时')),
-                subtitle: Text(
-                  // 桌面(Linux/Windows)由系统混音、没有"焦点被抢占"这回事,
-                  // 设置项仍然落盘(换到手机/平板时同一份配置直接带走), 只是不生效。
-                  trArgs('{0} · {1}', <Object?>[
-                        settings.audioFocus.label,
-                        settings.audioFocus.hint,
-                      ]) +
-                      (defaultTargetPlatform == TargetPlatform.android
-                          ? ''
-                          : tr(' · 桌面端由系统混音, 此项只在 Android 生效')),
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
+              if (platform == TargetPlatform.iOS)
+                ListTile(
+                  leading: const Icon(Icons.headphones_outlined),
+                  title: Text(tr('仅限前台播放')),
+                  subtitle: Text(tr('切到后台会暂停，回到应用后请手动继续播放')),
+                )
+              else
+                ListTile(
+                  leading: const Icon(Icons.headphones_outlined),
+                  title: Text(tr('被其他 App 抢占时')),
+                  subtitle: Text(
+                    // 桌面(Linux/Windows)由系统混音、没有"焦点被抢占"这回事,
+                    // 设置项仍然落盘(换到手机/平板时同一份配置直接带走), 只是不生效。
+                    trArgs('{0} · {1}', <Object?>[
+                          settings.audioFocus.label,
+                          settings.audioFocus.hint,
+                        ]) +
+                        (platform == TargetPlatform.android
+                            ? ''
+                            : tr(' · 桌面端由系统混音, 此项只在 Android 生效')),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => showAudioFocusSheet(context),
                 ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => showAudioFocusSheet(context),
-              ),
               const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.playlist_play_outlined),

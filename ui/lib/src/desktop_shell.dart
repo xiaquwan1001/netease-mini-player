@@ -22,7 +22,6 @@
 library;
 
 import 'dart:async';
-import 'dart:io';
 
 // AppExitResponse 定义在 dart:ui(Flutter 的 System.requestAppExit 响应枚举)。
 import 'dart:ui' show AppExitResponse;
@@ -33,6 +32,7 @@ import 'package:flutter/widgets.dart';
 
 import 'app_settings.dart';
 import 'i18n/i18n.dart';
+import 'platform.dart' show currentProcessPlatform;
 
 /// 原生能力快照(来自原生 `getStatus`)。
 @immutable
@@ -200,7 +200,7 @@ class TrayActionHandlers {
 class DesktopShell {
   DesktopShell({MethodChannel? channel})
     : _channel = channel ?? kDesktopShellChannel {
-    _channel.setMethodCallHandler(_onNativeCall);
+    if (isSupportedPlatform) _channel.setMethodCallHandler(_onNativeCall);
   }
 
   static final DesktopShell instance = DesktopShell();
@@ -224,7 +224,10 @@ class DesktopShell {
   bool? _sentHasTrack;
 
   /// 这个平台有没有桌面壳通道(只有 Linux 有)。
-  static bool get isSupportedPlatform => !kIsWeb && Platform.isLinux;
+  static bool supports(TargetPlatform platform) =>
+      !kIsWeb && platform == TargetPlatform.linux;
+
+  static bool get isSupportedPlatform => supports(currentProcessPlatform);
 
   /// 启动时调用一次: 读回能力快照, 并把已落盘的关闭行为推给原生。
   Future<TrayStatus> refresh() async {

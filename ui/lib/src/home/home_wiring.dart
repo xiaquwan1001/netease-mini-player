@@ -149,14 +149,16 @@ class HomeWiring {
     Playback.setOpenLocalAudioHandler(onOpenLocalAudio: onOpenLocalAudio);
     // Linux 托盘菜单(播放/暂停·上一首·下一首·喜欢)复用**同一批**回调:
     // 托盘只发意图, 队列与喜欢状态仍然只有 Dart 这一份。非 Linux 平台上是空操作。
-    DesktopShell.instance.setTrayActionHandlers(
-      TrayActionHandlers(
-        onTogglePlay: onTogglePlay,
-        onPrevious: () => unawaited(onPrevious()),
-        onNext: () => unawaited(onNext()),
-        onToggleLike: () => unawaited(onToggleLike()),
-      ),
-    );
+    if (DesktopShell.isSupportedPlatform) {
+      DesktopShell.instance.setTrayActionHandlers(
+        TrayActionHandlers(
+          onTogglePlay: onTogglePlay,
+          onPrevious: () => unawaited(onPrevious()),
+          onNext: () => unawaited(onNext()),
+          onToggleLike: () => unawaited(onToggleLike()),
+        ),
+      );
+    }
     // 宿主建一次就存下: 交还(restore)时写回同一份, 不重复构造。
     _host ??= buildActionsHost();
     ArtistNav.onOpenAlbum = openAlbum;
@@ -203,7 +205,9 @@ class HomeWiring {
     Playback.setActionHandlers();
     Playback.setOpenLocalAudioHandler();
     // 托盘动作同样摘掉: 这之后点托盘按钮安全 no-op(原生那边通常会先把按钮置灰)。
-    DesktopShell.instance.setTrayActionHandlers(null);
+    if (DesktopShell.isSupportedPlatform) {
+      DesktopShell.instance.setTrayActionHandlers(null);
+    }
     ArtistNav.onOpenAlbum = null;
     searchFocusSlot.value = null;
     // 两个 ValueNotifier 与 [_installSlots] 对称地帧后再清: dispose 也可能发生在

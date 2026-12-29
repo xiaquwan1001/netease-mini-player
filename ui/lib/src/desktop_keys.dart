@@ -3,9 +3,11 @@ import 'dart:async' show unawaited;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'platform.dart' show currentProcessPlatform;
+import 'platform_capabilities.dart' show PlatformCapabilities;
 import 'player_bar.dart' show isDesktopPlatform;
 
-/// 桌面(Linux/Windows)的全局键盘: **Esc = 退一层 / 空格 = 播放暂停 / Ctrl+F 或 `/` = 聚焦搜索**。
+/// 桌面(Linux/Windows/macOS)的全局键盘: **Esc = 退一层 / 空格 = 播放暂停 / Ctrl+F（macOS 用 Cmd+F）或 `/` = 聚焦搜索**。
 ///
 /// 为什么需要(2026-11-26 Linux 交互审查实测): Flutter 的返回只接在
 /// `SystemNavigator`/`PopScope` 那条链上(安卓返回键、手势), 桌面没有对应信号 ——
@@ -24,7 +26,7 @@ import 'player_bar.dart' show isDesktopPlatform;
 /// 两条边界:
 /// - **焦点在文本输入里**: Esc 只 `unfocus()`(不退页), 空格与 `/` 完全不拦(照常输入),
 ///   Ctrl+F 仍然聚焦搜索(那是"跳到搜索"的语义, 不是插入字符);
-/// - 非桌面平台完全不挂 handler(Android 有自己的返回键, iOS/macOS 不归本仓维护)。
+/// - 非桌面平台完全不挂 handler(移动端交给系统)。
 ///
 /// 用 `HardwareKeyboard.addHandler` 而不是 `Shortcuts`/`Focus`: 后者的按键分发从
 /// `primaryFocus` 开始, 页面上没有任何焦点节点时(桌面最常见)根本走不到根部的
@@ -34,6 +36,7 @@ class DesktopKeys extends StatefulWidget {
     super.key,
     required this.navigatorKey,
     required this.child,
+    this.platform,
     this.togglePlayback,
     this.focusSearch,
   });
@@ -49,6 +52,8 @@ class DesktopKeys extends StatefulWidget {
   /// Ctrl+F / `/` 要调的"聚焦搜索"; 返回 null = 没有页面接手(键不拦)。
   final VoidCallback? Function()? focusSearch;
 
+  /// 以进程平台为准，不随主题切换；测试可注入。
+  final TargetPlatform? platform;
   final Widget child;
 
   @override
@@ -56,17 +61,37 @@ class DesktopKeys extends StatefulWidget {
 }
 
 class _DesktopKeysState extends State<DesktopKeys> {
-  bool get _enabled => isDesktopPlatform;
+  bool _registered = false;
+
+  void _syncHandler() {
+    final target = widget.platform;
+    final enabled = target == null
+        ? isDesktopPlatform
+        : PlatformCapabilities.isDesktopTarget(target);
+    if (_registered == enabled) return;
+    _registered = enabled;
+    if (enabled) {
+      HardwareKeyboard.instance.addHandler(_onKey);
+    } else {
+      HardwareKeyboard.instance.removeHandler(_onKey);
+    }
+  }
 
   @override
   void initState() {
     super.initState();
-    if (_enabled) HardwareKeyboard.instance.addHandler(_onKey);
+    _syncHandler();
+  }
+
+  @override
+  void didUpdateWidget(DesktopKeys oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncHandler();
   }
 
   @override
   void dispose() {
-    if (_enabled) HardwareKeyboard.instance.removeHandler(_onKey);
+    if (_registered) HardwareKeyboard.instance.removeHandler(_onKey);
     super.dispose();
   }
 
@@ -91,8 +116,12 @@ class _DesktopKeysState extends State<DesktopKeys> {
       return true;
     }
 
+    final modified =
+        keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed;
     if (key == LogicalKeyboardKey.space) {
-      if (inTextInput || keyboard.isControlPressed || keyboard.isAltPressed) {
+      if (inTextInput || modified) {
         return false;
       }
       final toggle = widget.togglePlayback?.call();
@@ -101,13 +130,17 @@ class _DesktopKeysState extends State<DesktopKeys> {
       return true;
     }
 
-    final ctrlF = key == LogicalKeyboardKey.keyF && keyboard.isControlPressed;
-    final slash =
-        key == LogicalKeyboardKey.slash &&
-        !inTextInput &&
-        !keyboard.isControlPressed &&
-        !keyboard.isAltPressed;
-    if (ctrlF || slash) {
+    final mac =
+        (widget.platform ?? currentProcessPlatform) == TargetPlatform.macOS;
+    final find =
+        key == LogicalKeyboardKey.keyF &&
+        !keyboard.isAltPressed &&
+        !keyboard.isShiftPressed &&
+        (mac
+            ? keyboard.isMetaPressed && !keyboard.isControlPressed
+            : keyboard.isControlPressed && !keyboard.isMetaPressed);
+    final slash = key == LogicalKeyboardKey.slash && !inTextInput && !modified;
+    if (find || slash) {
       final focusSearch = widget.focusSearch?.call();
       if (focusSearch == null) return false;
       focusSearch();

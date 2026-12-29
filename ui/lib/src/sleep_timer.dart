@@ -18,6 +18,17 @@ import 'i18n/i18n.dart';
 /// - **改档 = 重新计时**: 任何一次 [SleepTimer.start] 都把截止时间重置成"现在 + 档位",
 ///   所以中途换档不会出现"剩余 3 分钟 + 换到 60 分钟档却还剩 3 分钟"的怪状态。
 
+/// 行为与文案共用同一条策略，不把未知平台当成可直接退出的桌面进程。
+enum SleepTimerExit { stay, android, linux, windows, macOS }
+
+SleepTimerExit sleepTimerExitFor(TargetPlatform platform) => switch (platform) {
+  TargetPlatform.iOS || TargetPlatform.fuchsia => SleepTimerExit.stay,
+  TargetPlatform.android => SleepTimerExit.android,
+  TargetPlatform.linux => SleepTimerExit.linux,
+  TargetPlatform.windows => SleepTimerExit.windows,
+  TargetPlatform.macOS => SleepTimerExit.macOS,
+};
+
 /// 到点后的两种停法。
 enum SleepTimerMode {
   /// 到点立刻停(不管当前这首播到哪)。
@@ -33,9 +44,12 @@ enum SleepTimerMode {
   };
 
   /// 给副标题/说明用的完整描述。
-  String get hint => switch (this) {
-    SleepTimerMode.immediate => tr('到点立刻停止播放并退出应用'),
-    SleepTimerMode.finishCurrentSong => tr('到点后等当前这首播完再停止并退出(已暂停则直接停)'),
+  String hint({required bool exitsApp}) => switch (this) {
+    SleepTimerMode.immediate => exitsApp ? tr('到点立刻停止播放并退出应用') : tr('到点立刻停止播放'),
+    SleepTimerMode.finishCurrentSong =>
+      exitsApp
+          ? tr('到点后等当前这首播完再停止并退出(已暂停则直接停)')
+          : tr('到点后等当前这首播完再停止播放(已暂停则直接停)'),
   };
 }
 
@@ -62,15 +76,14 @@ String sleepTimerRemainingLabel(Duration remaining) {
 ///   本来就每 500ms 读一次播放器);
 /// - 曲末(`trackEnded` / 播完兜底)调 [onTrackEnded]。
 ///
-/// 两个入口都只做"到点判定", 真正的退出动作交给注入的 [onExpire], 且**最多一次**。
+/// 两个入口都只做"到点判定", 真正的到点动作交给注入的 [onExpire], 且**最多一次**。
 class SleepTimer extends ChangeNotifier {
   SleepTimer({DateTime Function()? now}) : _now = now ?? DateTime.now;
 
   /// 可注入的时钟(单测用假时间, 避免真的等 15 分钟)。
   final DateTime Function() _now;
 
-  /// 到点动作: 停止播放 + 退出应用。生产实现在 `home_page` 里接线
-  /// (Android 停服务并退出界面, Linux 走桌面壳退出, Windows 直接退出进程)。
+  /// 到点动作: 停止播放，是否退出由 [sleepTimerExitFor] 决定。
   ///
   /// null 时只做状态变更(测试/未接线的场景), 不会崩。
   void Function()? onExpire;

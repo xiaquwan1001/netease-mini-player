@@ -83,7 +83,9 @@ final class PlatformCapabilities {
   final TargetPlatform platform;
   final PlatformHostProbe _probe;
 
-  bool get isDesktop => switch (platform) {
+  bool get isDesktop => isDesktopTarget(platform);
+
+  static bool isDesktopTarget(TargetPlatform platform) => switch (platform) {
     TargetPlatform.linux ||
     TargetPlatform.windows ||
     TargetPlatform.macOS => true,
