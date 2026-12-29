@@ -1,7 +1,26 @@
 import 'package:flutter/services.dart';
 
+import 'platform_capabilities.dart';
 import 'platform_is.dart' show isAndroidPlatform;
 import 'rust/api_all.dart' as rust;
+
+/// Apple 的安全存储由 Rust 单独管理。探针成功不代表 Keychain 可用，
+/// 每次登录、切号、投影之前还须核对实际后端；不接受同意门或其它后端。
+Future<PlatformResult<void>> checkLoginStorage(
+  PlatformCapabilities capabilities,
+) async {
+  if (!capabilities.isApple) return const PlatformOk<void>(null);
+  return capabilities.request<void>(
+    PlatformCapability.credentialBackend,
+    () async {
+      final status = await rust.credentialStatus();
+      if (status.kind != 'secure' || status.backend != 'apple-keychain') {
+        return const PlatformUnsupported(UnsupportedReason.unavailable);
+      }
+      return const PlatformOk<void>(null);
+    },
+  );
+}
 
 /// Android Keystore 凭据后端的 Dart 封装(通道层).
 ///

@@ -3,9 +3,10 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'platform_capabilities.dart';
 import 'platform_is.dart' show isAndroidPlatform;
 import 'rust/api_all.dart' as rust;
-import 'web_cookie.dart' show WebCookieProjector;
+import 'web_cookie.dart' show WebCookieProjector, accountCapabilities;
 import 'i18n/i18n.dart';
 
 /// 网易云 CDN 要求的 Referer。缺了它直链会 403, 图片与音频一样。
@@ -69,8 +70,32 @@ class PlatformBridge {
   /// `MUSIC_U`; 桌面端由原生 runner(WebKitGTK / WebView2)承接, 注入
   /// `rust.sessionWebCookie()` 返回的当前会话 cookie(含设备指纹)。
   /// 桌面缺 WebView 依赖时原生返回 false, 这里降级为系统浏览器打开同一 URL。
-  static Future<void> openWebPage({required String url}) async {
+  static Future<void> openWebPage({
+    required String url,
+    PlatformCapabilities? capabilities,
+  }) async {
     if (url.isEmpty) return;
+    final caps = capabilities ?? accountCapabilities;
+    if (caps.isApple) {
+      // 只允许已核对的官方入口，禁止自带查询参数、凭据或外部浏览器回退。
+      if (url != kAnnualReportUrl) {
+        throw PlatformException(code: 'web_page_denied');
+      }
+      final result = await WebCookieProjector.openAuthenticatedPage(
+        caps,
+        () async =>
+            await _channel.invokeMethod<Object?>('openWebPage', {'url': url}) ==
+            true,
+      );
+      switch (result) {
+        case PlatformOk() || PlatformCancelled():
+          return;
+        case PlatformUnsupported():
+          throw PlatformException(code: 'web_page_unavailable');
+        case PlatformFailed(:final kind):
+          throw PlatformException(code: kind.name);
+      }
+    }
     if (isAndroidPlatform) {
       // 打开活动页前先投影当前会话(强制, 因为登录页取消会清掉 WebView 登录键但不改
       // Rust 的 auth_epoch); 页面看到的账号 == Rust 当前会话.

@@ -1,9 +1,8 @@
-import 'dart:io' show Platform;
-
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter/services.dart';
 
-import 'platform_is.dart' show isAndroidPlatform;
+import 'keystore.dart' show checkLoginStorage;
+import 'platform_capabilities.dart';
 import 'rust/api_all.dart' as rust;
 import 'web_cookie.dart';
 import 'i18n/i18n.dart';
@@ -21,50 +20,67 @@ import 'i18n/i18n.dart';
 /// (/api/login/qrcode/unikey + client/login, weapi), 不是 App 原生登录族。
 /// `ncm login-qr` 是同一实现的 headless 版本, 排障时可直接用。
 class Auth {
+  Auth({PlatformCapabilities? capabilities})
+    : capabilities = capabilities ?? accountCapabilities;
+
+  final PlatformCapabilities capabilities;
   static const _channel = MethodChannel('ncm/auth');
 
-  bool get isAndroid => isAndroidPlatform;
+  bool get isAndroid => capabilities.platform == TargetPlatform.android;
 
-  /// 当前平台是否有可用的内嵌 WebView 宿主(Android 恒有; 桌面探测 WebKitGTK / WebView2).
-  ///
-  /// 通道缺失/抛错一律按不可用处理: 登录弹层据此展示「降级为扫码/导入 Cookie」的明示文案,
-  /// 不静默失败。
-  Future<bool> webViewAvailable() async {
-    if (isAndroid) return true;
-    if (kIsWeb) return false;
-    if (!Platform.isLinux && !Platform.isWindows) return false;
-    try {
-      return await _channel.invokeMethod<bool>('webViewAvailable') ?? false;
-    } on MissingPluginException {
-      return false;
-    } catch (_) {
-      return false;
+  /// 现有扫码、短信与手动导入只在已支持的桌面平台开放，不从非 Android 推断。
+  bool get usesLoginSheet =>
+      !isAndroid &&
+      switch (capabilities.platform) {
+        TargetPlatform.linux || TargetPlatform.windows => true,
+        _ => false,
+      };
+
+  Future<void> requireLoginStorage() async {
+    if (await checkLoginStorage(capabilities) is! PlatformOk<void>) {
+      throw tr('安全存储不可用，暂时无法登录或切换账号');
     }
   }
 
-  /// 打开官方移动端授权页(手机号/微信/QQ/扫码都在页内)。
-  /// 返回 null 表示用户放弃, 或页面自始至终没拿到登录态。
-  ///
-  /// 桌面端由原生 runner 弹模态子窗(WebKitGTK / WebView2)加载
-  /// 官方 /m/login 页面(移动 UA), 登录成功判据是 music.163.com
-  /// 域出现 `MUSIC_U`(含 HttpOnly, 经 CookieManager 读取)。
+  Future<bool> webViewAvailable() async =>
+      await capabilities.probe(PlatformCapability.loginWeb) is PlatformOk<void>;
+
+  /// 仅旧桌面宿主约定关闭窗口返回 null；新宿主须明确发出 cancelled。
+  /// 不向 UI 透传宿主消息、异常详情或原始凭据。
   Future<String?> loginWeb() async {
-    if (isAndroid) {
-      return _channel.invokeMethod<String>('loginWeb');
-    }
-    if (!kIsWeb && (Platform.isLinux || Platform.isWindows)) {
-      return _channel.invokeMethod<String>('loginWeb', <String, Object?>{
-        'title': tr('登录网易云音乐'),
-      });
-    }
-    throw UnsupportedError(tr('当前平台不支持内嵌网页登录'));
+    if (capabilities.isApple) await requireLoginStorage();
+    final result = await capabilities.request<String?>(
+      PlatformCapability.loginWeb,
+      () async {
+        final value = await _channel.invokeMethod<Object?>(
+          'loginWeb',
+          usesLoginSheet ? {'title': tr('登录网易云音乐')} : null,
+        );
+        if (value is String && value.trim().isNotEmpty)
+          return PlatformOk(value);
+        if (value == null && usesLoginSheet)
+          return const PlatformOk<String?>(null);
+        return const PlatformFailed(
+          PlatformFailureKind.hostError,
+          retryable: false,
+        );
+      },
+    );
+    return switch (result) {
+      PlatformOk(:final value) => value,
+      PlatformCancelled() => null,
+      PlatformUnsupported() => throw tr('当前平台不支持内嵌网页登录'),
+      PlatformFailed(kind: PlatformFailureKind.denied) => throw tr('网页登录请求被拒绝'),
+      PlatformFailed() => throw tr('未获取到登录态'),
+    };
   }
 
   /// 把网页登录拿到的 cookie 与设备指纹合并后落盘(device_id 永久复用).
   /// 成功即把 Rust 当前会话投影到 Android WebView(登录成功后 WEBVIEW 跟账号一致).
   Future<bool> commitCookie(String cookie) async {
+    if (capabilities.isApple) await requireLoginStorage();
     final ok = await rust.loginWithCookie(cookie: cookie);
-    if (ok) await WebCookieProjector.sync();
+    if (ok) await WebCookieProjector.sync(capabilities: capabilities);
     return ok;
   }
 
@@ -72,7 +88,7 @@ class Auth {
   /// (只删登录键); **保留设备指纹**(deviceId/_ntes_nuid/WNMCID/NMTID 不变).
   Future<bool> logout() async {
     final ok = await rust.logout();
-    await WebCookieProjector.sync();
+    await WebCookieProjector.sync(capabilities: capabilities);
     return ok;
   }
 }

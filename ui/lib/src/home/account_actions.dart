@@ -266,9 +266,10 @@ class AccountActions extends ChangeNotifier {
     // (Linux WebKitGTK / Windows WebView2, 支持短信验证码与易盾交互).
     // 本机缺 WebView 依赖时原生探测返回 false, 登录弹层里「网页登录」页签
     // 显示降级文案并引导扫码/导入 Cookie.
-    if (!auth.isAndroid) {
+    final gen = _sessionGeneration;
+    if (auth.usesLoginSheet) {
       final webViewAvailable = await auth.webViewAvailable();
-      if (!isMounted()) return;
+      if (!isMounted() || gen != _sessionGeneration) return;
       await showLoginSheet(
         contextOf(),
         onLoggedIn: () async {
@@ -290,11 +291,7 @@ class AccountActions extends ChangeNotifier {
     }
     try {
       final cookie = await auth.loginWeb();
-      if (cookie == null) {
-        if (!isMounted()) return;
-        toastError(tr('未获取到登录态'));
-        return;
-      }
+      if (cookie == null || !isMounted() || gen != _sessionGeneration) return;
       // 提交前先作废旧会话在飞回包(旧账号 auth 错不能把新登录踢下线)。
       _invalidateInFlightSession();
       final ok = await auth.commitCookie(cookie);
@@ -371,9 +368,10 @@ class AccountActions extends ChangeNotifier {
     try {
       // 切号前先记下**上一个账号**的缓存键: accountSwitch 之后就变成新账号了。
       final previousKey = await DailySongsCache.resolveAccountKey();
+      if (auth.capabilities.isApple) await auth.requireLoginStorage();
       final ok = await rust.accountSwitch(userId: account.userId);
       // 切号后把 Rust 当前会话投影到 WebView(年度报告等活动页立即用新账号).
-      if (ok) await WebCookieProjector.sync();
+      if (ok) await WebCookieProjector.sync(capabilities: auth.capabilities);
       // 切到同一个账号(重复点同一行)什么都不用做: 不用清缓存, 也不用重挂载页面。
       final changed =
           previousKey != DailySongsCache.accountKeyFor(account.userId);
@@ -448,7 +446,7 @@ class AccountActions extends ChangeNotifier {
         final nextGen = _sessionGeneration;
         await rust.logout();
         if (nextGen != _sessionGeneration) return;
-        await WebCookieProjector.sync();
+        await WebCookieProjector.sync(capabilities: auth.capabilities);
         await refreshInfo();
         bumpAccountEpoch();
         DailyRefresh.bump();

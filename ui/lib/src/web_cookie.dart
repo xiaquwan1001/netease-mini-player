@@ -1,51 +1,120 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show TargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 
+import 'keystore.dart' show checkLoginStorage;
+import 'platform_capabilities.dart';
 import 'platform_is.dart' show isAndroidPlatform;
 import 'rust/api_all.dart' as rust;
 
-/// Android WebView cookie 投影(问题 1): Rust 当前会话是唯一事实源, WebView 只是投影.
-///
-/// - 已登录/切号: [rust.sessionWebCookie] 返回合并设备指纹的当前 cookie,
-///   Kotlin `CookieProjector.apply` 先只清登录键、再逐条注入 `music.163.com`;
-/// - 登出/未登录: 返回 null, Kotlin 只清登录键, 保留设备指纹/`__remember_me`
-///   (不再 `removeAllCookies`).
-///
-/// 投影按 Rust `auth_epoch` 去重: 登录/登出/切号/导入 cookie 时 Rust 代际 +1,
-/// 登录/启动时失败不阻塞主流程。打开年度报告时强制重写并核对登录键, 失败不打开匿名页。
-class WebCookieProjector {
-  static const _channel = MethodChannel('ncm/auth');
+const _channel = MethodChannel('ncm/auth');
 
+/// 登录与活动页共用实际进程平台。已有三端的旧通道由此适配；Apple 只有
+/// Rust 状态查询已接线，在安全 WebView 宿主就绪前不探用桌面通道。
+PlatformCapabilities get accountCapabilities {
+  final platform = switch (kIsWeb ? '' : Platform.operatingSystem) {
+    _ when isAndroidPlatform => TargetPlatform.android,
+    'ios' => TargetPlatform.iOS,
+    'macos' => TargetPlatform.macOS,
+    'linux' => TargetPlatform.linux,
+    'windows' => TargetPlatform.windows,
+    _ => TargetPlatform.fuchsia,
+  };
+  return PlatformCapabilities(
+    platform: platform,
+    probe: (target, capability) async {
+      final supported = switch (capability) {
+        PlatformCapability.credentialBackend => true,
+        PlatformCapability.loginWeb => switch (target) {
+          TargetPlatform.android => true,
+          TargetPlatform.linux || TargetPlatform.windows =>
+            await _channel.invokeMethod<Object?>('webViewAvailable') == true,
+          _ => false,
+        },
+        PlatformCapability.webCookie => target == TargetPlatform.android,
+        _ => false,
+      };
+      return (
+        protocolVersion: PlatformCapabilities.protocolVersion,
+        supported: supported,
+      );
+    },
+  );
+}
+
+/// Rust 当前会话是唯一事实源，WebView 只是投影。登出时只清登录键，
+/// 保留设备指纹；打开活动页必须强制重写并核对登录键，不能打开匿名页。
+class WebCookieProjector {
   static BigInt? _lastEpoch;
+  static TargetPlatform? _lastPlatform;
   static int _generation = 0;
 
-  static Future<bool> sync({bool requireLogin = false}) async {
-    if (!isAndroidPlatform) return true;
+  static Future<bool> sync({
+    bool requireLogin = false,
+    PlatformCapabilities? capabilities,
+  }) async {
+    final caps = capabilities ?? accountCapabilities;
+    if (!caps.isApple && caps.platform != TargetPlatform.android) return true;
+    return await _project(caps, requireLogin: requireLogin) is PlatformOk<void>;
+  }
+
+  /// 先探测页面与投影，再读 Rust 会话；只给投影通道凭据，
+  /// 页面通道只收调用方固定的官方地址。
+  static Future<PlatformResult<void>> openAuthenticatedPage(
+    PlatformCapabilities caps,
+    Future<bool> Function() open,
+  ) => caps.request<void>(PlatformCapability.openWebPage, () async {
+    final projection = await _project(caps, requireLogin: true);
+    if (projection is! PlatformOk<void>) return projection;
+    if (!await open()) {
+      return const PlatformFailed(
+        PlatformFailureKind.hostError,
+        retryable: false,
+      );
+    }
+    return const PlatformOk<void>(null);
+  });
+
+  static Future<PlatformResult<void>> _project(
+    PlatformCapabilities caps, {
+    required bool requireLogin,
+  }) {
     final gen = ++_generation;
-    try {
+    const stale = PlatformFailed(PlatformFailureKind.notReady, retryable: true);
+    return caps.request<void>(PlatformCapability.webCookie, () async {
+      final storage = await checkLoginStorage(caps);
+      if (storage is! PlatformOk<void>) return storage;
+      if (gen != _generation) return stale;
       final epoch = await rust.authEpoch();
-      if (!requireLogin && epoch == _lastEpoch) return true;
+      if (!requireLogin &&
+          epoch == _lastEpoch &&
+          caps.platform == _lastPlatform) {
+        return const PlatformOk<void>(null);
+      }
       final cookie = await rust.sessionWebCookie();
-      // 并发投影: 以最后发起的一次为准(旧回包到达时丢弃, 不回写 _lastEpoch).
-      if (gen != _generation) return false;
-      final ok = await _channel.invokeMethod<bool>('projectCookies', {
+      if (requireLogin && (cookie == null || cookie.isEmpty)) return stale;
+      if (await rust.authEpoch() != epoch || gen != _generation) return stale;
+      final ok = await _channel.invokeMethod<Object?>('projectCookies', {
         'cookie': cookie,
         'requireLogin': requireLogin,
       });
-      if (ok != true || gen != _generation) return false;
-      if (requireLogin && (cookie == null || await rust.authEpoch() != epoch)) {
-        return false;
+      if (ok != true) {
+        return const PlatformFailed(
+          PlatformFailureKind.hostError,
+          retryable: false,
+        );
       }
-      if (gen != _generation) return false;
+      if (await rust.authEpoch() != epoch || gen != _generation) return stale;
       _lastEpoch = epoch;
-      return true;
-    } catch (_) {
-      return false;
-    }
+      _lastPlatform = caps.platform;
+      return const PlatformOk<void>(null);
+    });
   }
 
-  /// 仅测试用: 清掉代际缓存与在飞序号.
   static void resetForTest() {
     _lastEpoch = null;
+    _lastPlatform = null;
     _generation = 0;
   }
 }
