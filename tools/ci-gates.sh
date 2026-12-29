@@ -443,10 +443,25 @@ cmd_apple_test() (
   export CARGO_TARGET_DIR="$ROOT/core/target"
   (
     cd core
-    # 断言失败的原始文本可能含合成身份，只报告测试名和计数。
+    # 原始失败文本可能含合成身份；只报告用例、计数和两项离线播放测试的数值。
     echo '+ cargo test --locked -p ncm-service -p ncm_ffi -p ncm-playback'
     if ! cargo test --locked -p ncm-service -p ncm_ffi -p ncm-playback >"$scratch/results"; then
-      grep -E '^(test [[:alnum:]_:]+ [.]{3} FAILED|test result:)' "$scratch/results" >&2 || true
+      grep -E '^test [[:alnum:]_:]+ [.]{3} FAILED$|^test result:' "$scratch/results" >&2 || true
+      # 不透传 panic 消息、线程 ID 或路径。只接受 libtest 的完整定位行和紧随的特定量值。
+      LC_ALL=C awk '
+        /^thread \047backend::(growing_tests::upgrade_applies_pending_position_and_keeps_playing|fade_tests::resume_ramp_goes_linearly_from_zero_to_full_over_fade_ms)\047 (\([0-9]+\) )?panicked at crates\/ncm-playback\/src\/lib\.rs:[0-9]+:[0-9]+:$/ {
+          split($NF, loc, ":")
+          swap = /growing_tests/
+          print (swap ? "P10" : "fade"), "line=" loc[2]
+          if (getline > 0) {
+            if (swap && /^相对位置应该只算了换源之后的, 实测 [0-9]+ms$/)
+              print "P10 rel_ms=" substr($NF, 1, length($NF) - 2)
+            if (!swap && /^半程应约 0\.5, 实测 [0-9]+(\.[0-9]+)?\(tick 粒度允许宽松 ±0\.2\)$/) {
+              split($4, value, /\(/)
+              print "fade mid=" value[1]
+            }
+          }
+        }' "$scratch/results" >&2
       die "apple-test: Rust 测试失败"
     fi
     grep '^test result:' "$scratch/results"

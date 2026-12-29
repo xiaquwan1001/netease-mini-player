@@ -82,7 +82,21 @@ class AppleCiGateTest(unittest.TestCase):
                     echo "cargo $*" >> "$ROOT/calls"
                     if [ "$1" = test ]; then
                         echo 'test result: ok. 1 passed'
-                        if [ "$FAIL" = rust ]; then echo PRIVATE; exit 1; fi
+                        if [ "$FAIL" = rust ]; then
+                            swap=backend::growing_tests::upgrade_applies_pending_position_and_keeps_playing
+                            fade=backend::fade_tests::resume_ramp_goes_linearly_from_zero_to_full_over_fade_ms
+                            file=crates/ncm-playback/src/lib.rs
+                            echo "thread '$swap' (123) panicked at $file:2535:13:"
+                            echo '相对位置应该只算了换源之后的, 实测 28ms'
+                            echo "thread '$fade' panicked at $file:2945:13:"
+                            echo '半程应约 0.5, 实测 0.74(tick 粒度允许宽松 ±0.2)'
+                            echo "thread 'other' (123) panicked at $file:999:1:"
+                            echo '相对位置应该只算了换源之后的, 实测 999ms'
+                            echo "thread '$swap' panicked at $file:2535:13:"
+                            echo '相对位置应该只算了换源之后的, 实测 999ms PRIVATE'
+                            echo "thread '$fade' panicked at $file:999:1: PRIVATE"
+                            exit 1
+                        fi
                     elif [ "$FAIL" != library ]; then
                         mkdir -p "$CARGO_TARGET_DIR/debug"
                         echo library > "$CARGO_TARGET_DIR/debug/libncm_ffi.dylib"
@@ -102,6 +116,10 @@ class AppleCiGateTest(unittest.TestCase):
                         "TMPDIR": f"{tmp}/scratch", "FAIL": failure, "PATH": f"{tmp}/bin:/usr/bin:/bin"})
                 self.assertEqual(cp.returncode == 0, not failure, cp.stdout + cp.stderr)
                 self.assertNotIn("PRIVATE", cp.stdout + cp.stderr)
+                self.assertNotRegex(cp.stdout + cp.stderr, r"(line|rel_ms)=999")
+                if failure == "rust":
+                    for diagnostic in ("P10 line=2535", "P10 rel_ms=28", "fade line=2945", "fade mid=0.74"):
+                        self.assertIn(diagnostic, cp.stderr)
                 self.assertEqual(list((root / "scratch").iterdir()), [])
                 calls = (root / "calls").read_text()
                 if failure in ("rust", "library"):
