@@ -5,6 +5,9 @@
 //! 本文件里的 #[frb(mirror(..))] 就是 Dart 侧的类定义 -- 改这里 = 改 Dart API。
 
 pub(crate) use super::*;
+use ncm_domain::Session;
+use ncm_service::IdentityStore;
+use std::sync::Arc;
 
 // ---------------- 个人主页资料 ----------------
 
@@ -143,12 +146,15 @@ pub async fn lyric(track_id: u64) -> Result<String, FfiError> {
 /// 账号本身留在账号簿里, 下次可以一键切回(不用重新扫码).
 /// 返回 true 表示现在已经不是登录态.
 pub fn logout() -> Result<bool, FfiError> {
-    let (store, session) = (store_handle()?, session_snapshot()?);
+    logout_on(core()?)
+}
+
+fn logout_on(state: &impl SessionState) -> Result<bool, FfiError> {
+    let _write = IDENTITY_WRITE.lock()?;
+    let (store, session) = state.snapshot()?;
     let next = logout_store(&store, &session)?;
-    let mut guard = core()?.lock().map_err(FfiError::from)?;
-    guard.commit_session(next);
-    let logged_out = !guard.session.is_logged_in();
-    drop(guard);
+    let logged_out = !next.is_logged_in();
+    state.commit(next)?;
     if logged_out {
         ncm_service::identity::bump_auth_epoch();
     }
@@ -287,6 +293,37 @@ fn accounts_of(guard: &Core) -> Result<Vec<AccountDto>, FfiError> {
 // ① 短锁取 [store 句柄](store_handle)/[会话快照](session_snapshot) + 算下一份快照;
 // ② **锁外** `store.save`/`store.save_accounts`/后端探测;
 // ③ 短锁 `commit_session` 只提交内存态(落盘失败 ⇒ 内存态不前进).
+//
+// 独立串行化写者: 代际复核、落盘、内存发布及代际递增之间不能插入另一次写入。
+// 先取写锁再取 Core 短锁; 两者都不跨网络 await。普通读者不取写锁。
+static IDENTITY_WRITE: Mutex<()> = Mutex::new(());
+
+// 只暴露两次短锁操作。测试用临时目录和内存会话替代 Core::open，避免探测系统钥匙串。
+trait SessionState {
+    fn snapshot(&self) -> Result<(Arc<IdentityStore>, Session), FfiError>;
+    fn commit(&self, next: Session) -> Result<(), FfiError>;
+}
+
+impl SessionState for Mutex<Core> {
+    fn snapshot(&self) -> Result<(Arc<IdentityStore>, Session), FfiError> {
+        let guard = self.lock()?;
+        Ok((guard.store_handle(), guard.session.clone()))
+    }
+
+    fn commit(&self, next: Session) -> Result<(), FfiError> {
+        self.lock()?.commit_session(next);
+        Ok(())
+    }
+}
+
+fn persist_login(cookie: &str) -> Result<bool, FfiError> {
+    let _write = IDENTITY_WRITE.lock()?;
+    let next = ncm_service::identity::login_session(&session_snapshot()?, cookie);
+    let logged_in = next.is_logged_in();
+    ncm_service::persist_session(core()?, next)?;
+    ncm_service::identity::bump_auth_epoch();
+    Ok(logged_in)
+}
 
 /// 短锁取 store 共享句柄(之后的阻塞 IO 都在锁外做).
 fn store_handle() -> Result<std::sync::Arc<ncm_service::IdentityStore>, FfiError> {
@@ -327,9 +364,7 @@ pub async fn login_qr_check(
         .await
         .map_err(FfiError::from)?;
     if let Some(cookie) = outcome.cookie.as_deref() {
-        let next = ncm_service::identity::login_session(&session_snapshot()?, cookie);
-        ncm_service::persist_session(core()?, next).map_err(FfiError::from)?;
-        ncm_service::identity::bump_auth_epoch();
+        persist_login(cookie)?;
     }
     // 凭据到此为止: 只把元数据交给 Dart
     Ok(outcome.check)
@@ -369,6 +404,7 @@ pub fn credential_status() -> Result<CredentialStatusDto, FfiError> {
 #[frb(ignore)]
 pub fn consent_plaintext_storage(consent: bool) -> Result<CredentialStatusDto, FfiError> {
     // 策略落盘 + 后端探测(2s 上限) + 迁移全在锁外: 见本文件「锁纪律」注释
+    let _write = IDENTITY_WRITE.lock()?;
     let store = store_handle()?;
     store
         .set_plaintext_consent(consent)
@@ -468,9 +504,7 @@ pub async fn login_sms_verify(
         .login_sms_verify(&phone, &code, &country_code)
         .await
         .map_err(FfiError::from)?;
-    let next = ncm_service::identity::login_session(&session_snapshot()?, &outcome.cookie);
-    ncm_service::persist_session(core()?, next).map_err(FfiError::from)?;
-    ncm_service::identity::bump_auth_epoch();
+    persist_login(&outcome.cookie)?;
     Ok(outcome.result)
 }
 
@@ -510,21 +544,37 @@ pub fn accounts() -> Result<Vec<AccountDto>, FfiError> {
 /// 登录后/启动时调用: 拉一次账号资料并记进账号簿.
 /// 失败(离线/风控)不影响已登录状态, UI 只当作"没有昵称"。
 pub async fn account_sync_active() -> Result<AccountDto, FfiError> {
-    let session = session_snapshot()?;
+    let profile = routed_call(Capability::Profile, |provider| {
+        Box::pin(async move { provider.profile().await })
+    });
+    sync_active_on(core()?, profile).await
+}
+
+async fn sync_active_on(
+    state: &impl SessionState,
+    fetch_profile: impl std::future::Future<Output = Result<ncm_domain::Profile, FfiError>>,
+) -> Result<AccountDto, FfiError> {
+    // 代际和会话必须来自同一份快照，请求期间不持有任何锁。
+    let (epoch, store, session) = {
+        let _write = IDENTITY_WRITE.lock()?;
+        let (store, session) = state.snapshot()?;
+        (ncm_service::identity::auth_epoch(), store, session)
+    };
     if !session.is_logged_in() {
         return Err(FfiError::auth("未登录"));
     }
-    let profile = routed_call(Capability::Profile, |provider| {
-        Box::pin(async move { provider.profile().await })
-    })
-    .await?;
-    // 账号簿读写 + 会话落盘都是阻塞 IO(钥匙串), 一律在 `Core` 锁外做
-    let store = store_handle()?;
-    let book = store.load_accounts().map_err(FfiError::from)?;
+    let result = fetch_profile.await;
+    let _write = IDENTITY_WRITE.lock()?;
+    if epoch != ncm_service::identity::auth_epoch() {
+        // 旧请求的 auth 错误也不能交给 UI 触发新会话登出。
+        return Err(FfiError::internal("会话已变更，已忽略旧账号资料"));
+    }
+    let profile = result?;
+    let book = store.load_accounts()?;
     let (book, next) = ncm_service::identity::prepare_remember(&session, book, &profile);
     store.save_accounts(&book).map_err(FfiError::from)?;
     store.save(&next).map_err(FfiError::from)?;
-    core()?.lock().map_err(FfiError::from)?.commit_session(next);
+    state.commit(next)?;
     Ok(AccountDto {
         user_id: profile.user_id,
         nickname: profile.nickname,
@@ -536,23 +586,28 @@ pub async fn account_sync_active() -> Result<AccountDto, FfiError> {
 
 /// 切换到账号簿里的某个账号(不重新登录)
 pub async fn account_switch(user_id: u64) -> Result<bool, FfiError> {
-    let session = session_snapshot()?;
-    let store = store_handle()?;
-    let Some(next) = store
-        .switch_account(&session, user_id)
-        .map_err(FfiError::from)?
-    else {
+    if !switch_on(core()?, user_id)? {
+        return Ok(false);
+    }
+    // 切完顺手同步一次昵称/头像(失败不影响切换)，此时已释放写锁。
+    let _ = account_sync_active().await;
+    Ok(true)
+}
+
+fn switch_on(state: &impl SessionState, user_id: u64) -> Result<bool, FfiError> {
+    let _write = IDENTITY_WRITE.lock()?;
+    let (store, session) = state.snapshot()?;
+    let Some(next) = store.switch_account(&session, user_id)? else {
         return Ok(false);
     };
-    core()?.lock().map_err(FfiError::from)?.commit_session(next);
+    state.commit(next)?;
     ncm_service::identity::bump_auth_epoch();
-    // 切完顺手同步一次昵称/头像(失败不影响切换)
-    let _ = account_sync_active().await;
     Ok(true)
 }
 
 /// 从账号簿移除某个账号(不影响当前登录态, 只是忘掉它的凭据)
 pub fn account_remove(user_id: u64) -> Result<bool, FfiError> {
+    let _write = IDENTITY_WRITE.lock()?;
     let store = store_handle()?;
     account_remove_from_store(&store, user_id)
 }
@@ -599,18 +654,7 @@ pub fn login_with_cookie(cookie: String) -> Result<bool, FfiError> {
         // 不合并、不改会话: 明确告诉 UI 这次没有登录态
         return Ok(false);
     }
-    let next = ncm_service::identity::login_session(&session_snapshot()?, incoming);
-    // 落盘(钥匙串 put, 无超时)在锁外; 成功后短锁只提交内存态
-    ncm_service::persist_session(core()?, next).map_err(FfiError::from)?;
-    let logged_in = core()?
-        .lock()
-        .map_err(FfiError::from)?
-        .session
-        .is_logged_in();
-    if logged_in {
-        ncm_service::identity::bump_auth_epoch();
-    }
-    Ok(logged_in)
+    persist_login(incoming)
 }
 
 // 登录 cookie 判据(原在 api.rs 末尾, 按域归到登录): 这次拿到的 cookie 里真有 MUSIC_U 才算登录。
@@ -632,8 +676,11 @@ mod account_flow_tests {
     //! their production order.  They deliberately use a synthetic credential
     //! backend: no account or device data leaves the test temp directory.
 
-    use super::{account_remove_from_store, logout_store};
-    use ncm_domain::Session;
+    use super::{
+        account_remove_from_store, logout_on, logout_store, switch_on, sync_active_on, FfiError,
+        SessionState,
+    };
+    use ncm_domain::{Profile, Session};
     use ncm_service::credential_store::{
         CredentialError, CredentialKey, CredentialStatus, CredentialStore,
     };
@@ -646,6 +693,7 @@ mod account_flow_tests {
         values: Mutex<BTreeMap<String, String>>,
         removed: Mutex<Vec<String>>,
         gets: Mutex<Vec<String>>,
+        puts: std::sync::atomic::AtomicUsize,
         remove_error: bool,
         get_error: std::sync::atomic::AtomicBool,
     }
@@ -656,6 +704,7 @@ mod account_flow_tests {
                 values: Mutex::new(BTreeMap::new()),
                 removed: Mutex::new(Vec::new()),
                 gets: Mutex::new(Vec::new()),
+                puts: std::sync::atomic::AtomicUsize::new(0),
                 remove_error,
                 get_error: std::sync::atomic::AtomicBool::new(false),
             }
@@ -681,6 +730,7 @@ mod account_flow_tests {
 
     impl CredentialStore for FakeCredentialStore {
         fn put(&self, key: CredentialKey, secret: &str) -> Result<(), CredentialError> {
+            self.puts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.values.lock().unwrap().insert(key.id(), secret.into());
             Ok(())
         }
@@ -763,6 +813,111 @@ mod account_flow_tests {
 
     fn raw_accounts(store: &IdentityStore) -> String {
         std::fs::read_to_string(store.path().with_file_name("accounts.json")).unwrap()
+    }
+
+    struct TestState {
+        store: Arc<IdentityStore>,
+        session: Mutex<Session>,
+    }
+
+    impl SessionState for TestState {
+        fn snapshot(&self) -> Result<(Arc<IdentityStore>, Session), FfiError> {
+            Ok((self.store.clone(), self.session.lock()?.clone()))
+        }
+
+        fn commit(&self, next: Session) -> Result<(), FfiError> {
+            *self.session.lock()? = next;
+            Ok(())
+        }
+    }
+
+    // auth_epoch 是进程级变量，三个时序在同一测试内顺序运行，不互相干扰。
+    #[tokio::test]
+    async fn sync_active_commits_current_profile_but_not_after_logout_or_switch() {
+        use std::sync::atomic::Ordering;
+        use tokio::sync::oneshot;
+
+        let dir = temp_dir("sync-active");
+        let store = Arc::new(IdentityStore::open(&dir).unwrap());
+        let fake = Arc::new(FakeCredentialStore::new(false));
+        attach(&store, Some(fake.clone()), true);
+        let state = TestState {
+            session: Mutex::new(logged_session(&store, &fake)),
+            store: store.clone(),
+        };
+        remembered_book(&store, 2);
+        let a = Profile {
+            user_id: 1,
+            nickname: "current".into(),
+            ..Profile::default()
+        };
+        let dto = sync_active_on(&state, async { Ok(a.clone()) })
+            .await
+            .unwrap();
+        assert!(dto.active && dto.user_id == a.user_id && dto.nickname == a.nickname);
+        assert_eq!(state.session.lock().unwrap().profile.as_ref(), Some(&a));
+        assert_eq!(store.load_or_create().unwrap().profile.as_ref(), Some(&a));
+        assert_eq!(store.load_accounts().unwrap().active, Some(a.user_id));
+        assert!(fake.value(CredentialKey::Account(a.user_id)).is_some());
+
+        for switch_to_b in [true, false] {
+            let (started, pending) = oneshot::channel();
+            let (release, reply) = oneshot::channel();
+            let sync = sync_active_on(&state, async {
+                started.send(()).unwrap();
+                reply.await.unwrap()
+            });
+            let change = async {
+                pending.await.unwrap();
+                // 桩确实挂起后才修改会话，等待资料期间必须能拿到两把锁。
+                assert!(super::IDENTITY_WRITE.try_lock().is_ok());
+                assert!(state.session.try_lock().is_ok());
+                if switch_to_b {
+                    assert!(switch_on(&state, 2).unwrap());
+                } else {
+                    assert!(logout_on(&state).unwrap());
+                }
+                let before = (
+                    std::fs::read(store.path()).unwrap(),
+                    raw_accounts(&store),
+                    fake.puts.load(Ordering::Relaxed),
+                );
+                release
+                    .send(Ok(Profile {
+                        nickname: "late".into(),
+                        ..a.clone()
+                    }))
+                    .unwrap();
+                before
+            };
+            let (result, (identity, accounts, puts)) = tokio::join!(sync, change);
+            assert!(matches!(result, Err(err) if err.kind == "internal"));
+            assert!(std::fs::read(store.path()).unwrap() == identity);
+            assert!(raw_accounts(&store) == accounts);
+            assert_eq!(fake.puts.load(Ordering::Relaxed), puts);
+            let expected = switch_to_b.then_some(2);
+            let restarted = IdentityStore::open(&dir).unwrap();
+            attach(&restarted, Some(fake.clone()), true);
+            let restored = restarted.load_or_create().unwrap();
+            let memory = state.session.lock().unwrap().clone();
+            // 重启会重新合并设备字段，验证登录凭据归属而不是整串字段顺序。
+            for session in [&memory, &restored] {
+                assert_eq!(session.is_logged_in(), switch_to_b);
+                if switch_to_b {
+                    assert!(session
+                        .cookie
+                        .split(';')
+                        .any(|pair| pair.trim() == "MUSIC_U=account-2"));
+                }
+            }
+            assert_eq!(memory.profile.as_ref().map(|p| p.user_id), expected);
+            assert_eq!(restored.profile, memory.profile);
+            assert_eq!(restarted.load_accounts().unwrap().active, expected);
+            if switch_to_b {
+                assert!(switch_on(&state, a.user_id).unwrap());
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
