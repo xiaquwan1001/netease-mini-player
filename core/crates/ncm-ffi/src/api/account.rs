@@ -1120,6 +1120,8 @@ mod account_flow_tests {
         assert!(!raw_accounts(&store).contains("\"user_id\": 12"));
     }
 
+    // Apple 的删除失败必须阻止移除，见 account_remove_storage_remove_failure_*。
+    #[cfg(not(target_vendor = "apple"))]
     #[test]
     fn account_remove_non_apple_keeps_legacy_nonblocking_remove_failure() {
         let dir = temp_dir("account-remove-non-apple");

@@ -292,9 +292,12 @@ impl CredentialStatus {
 /// - 其它平台: 本 lane 没有钥匙串后端(P1 Android / P2 Linux 由后续 lane 接入),
 ///   走同意门 —— 同意了给 FileStore, 没同意给 None(identity.rs 走旧明文兼容路径).
 pub fn open_backend(dir: &Path) -> (Option<Arc<dyn CredentialStore>>, CredentialStatus) {
-    // 专属 Debug 探针只验证匿名初始化。隔离数据目录不足以隔离进程共享的
-    // Keychain；必须在 available() 之前拦住，且绝不启用明文后端。
-    #[cfg(all(debug_assertions, any(target_vendor = "apple", test)))]
+    // 隔离数据目录不足以隔离进程共享的 Keychain。Debug 启动探针以及
+    // ncm_ffi 的 dev-dependency（包括 release 单测）均在探测之前拦住。
+    #[cfg(any(
+        all(debug_assertions, any(target_vendor = "apple", test)),
+        all(target_vendor = "apple", feature = "apple-test-probe")
+    ))]
     if dir
         .file_name()
         .is_some_and(|name| name == "apple-smoke-probe")
@@ -370,6 +373,15 @@ pub fn open_backend(dir: &Path) -> (Option<Arc<dyn CredentialStore>>, Credential
     }
     #[cfg(target_vendor = "apple")]
     {
+        // service 单测（含 release）不探测系统钥匙串。需要凭据时由用例注入假后端。
+        if cfg!(test) {
+            return (
+                None,
+                CredentialStatus::AppleKeychainUnavailable {
+                    reason: "isolated service test".into(),
+                },
+            );
+        }
         let store = super::credential_apple::AppleKeychainStore::new();
         match store.available() {
             Ok(()) => {

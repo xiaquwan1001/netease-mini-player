@@ -10,6 +10,9 @@ crate-type = ["cdylib", "staticlib"]
 [lints.rust]
 unexpected_cfgs = { level = "allow", check-cfg = ['cfg(frb_expand)'] }
 
+[target.'cfg(target_vendor = "apple")'.dev-dependencies]
+ncm-service = { workspace = true, features = ["apple-test-probe"] }
+
 [dependencies]
 flutter_rust_bridge = "=2.13.0"
 ncm-domain.workspace = true

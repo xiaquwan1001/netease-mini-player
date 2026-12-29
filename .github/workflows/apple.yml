@@ -12,6 +12,7 @@ on:
       - 'ui/macos/**'
       - 'ui/rust_builder/**'
       - 'ui/lib/**'
+      - 'ui/test/**'
       - 'ui/integration_test/**'
       - 'ui/pubspec.yaml'
       - 'ui/pubspec.lock'
@@ -28,6 +29,7 @@ on:
       - 'ui/macos/**'
       - 'ui/rust_builder/**'
       - 'ui/lib/**'
+      - 'ui/test/**'
       - 'ui/integration_test/**'
       - 'ui/pubspec.yaml'
       - 'ui/pubspec.lock'
@@ -63,6 +65,25 @@ jobs:
 
       - name: Apple FFI gate (podspec fixture + 3-target build + lipo/nm)
         run: bash tools/ci-gates.sh apple-ffi --required
+
+  apple-test:
+    name: Darwin shared Rust and Flutter tests
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: apple-test
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - name: Offline shared regressions with isolated test data
+        run: bash tools/ci-gates.sh apple-test --required
 
   apple-host-ios-device:
     name: iOS device unsigned build (no codesign)

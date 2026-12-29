@@ -41,6 +41,7 @@
 #                                          # 含**交互级断言**(X11 注入焦点/按键/点击/改尺寸后断言存活+窗口属性不变,
 #                                          # 见 tools/smoke-desktop-headless 头注释), 本机约 **60s**
 #                                          # (vs 只有启动/单实例/信号时的 45s; 交互段 +15s)
+#   tools/ci-gates.sh apple-test [--required] # Darwin 增量: Rust 共享测试 + 宿主与真实 dylib 离线测试，不替代 Linux golden
 #   tools/ci-gates.sh apple-ffi [--required] # Apple FFI 真编(仅 macOS + Xcode SDK, 不进 verify):
 #                                          # ruby podspec 夹具 → macOS 12 arm64 / iOS 15 arm64(device+sim)
 #                                          # 逐 SDK rustup target add + cargo build + lipo/nm 验产物;
@@ -425,6 +426,43 @@ apple_host_build() {
   esac
 }
 
+cmd_apple_test() (
+  if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != --required ]; }; then
+    die "用法: $0 apple-test [--required]"
+  fi
+  if [ "$(uname -s)" != Darwin ]; then
+    [ "$#" -eq 0 ] || die "apple-test 需要 macOS"
+    echo "SKIP apple-test: 需要 macOS"
+    exit 0
+  fi
+  # 身份测试由 Rust 的测试构建隔离 Keychain；临时目录仅隔离文件。
+  local scratch
+  scratch=$(mktemp -d "${TMPDIR:-/tmp}/minincm-test.XXXXXXXX")
+  trap 'rm -rf -- "$scratch"' EXIT
+  export TMPDIR="$scratch"
+  export CARGO_TARGET_DIR="$ROOT/core/target"
+  (
+    cd core
+    # 断言失败的原始文本可能含合成身份，只报告测试名和计数。
+    echo '+ cargo test --locked -p ncm-service -p ncm_ffi -p ncm-playback'
+    if ! cargo test --locked -p ncm-service -p ncm_ffi -p ncm-playback >"$scratch/results"; then
+      grep -E '^(test [[:alnum:]_:]+ [.]{3} FAILED|test result:)' "$scratch/results" >&2 || true
+      die "apple-test: Rust 测试失败"
+    fi
+    grep '^test result:' "$scratch/results"
+    run cargo build --locked -p ncm_ffi
+    [ -s target/debug/libncm_ffi.dylib ] || die "apple-test: 缺少 libncm_ffi.dylib"
+  )
+  # Linux 字体 golden 仍由 verify 全跑。这里只测沙盒、启动回执与 FRB 纯函数；
+  # 需要联网的 frb_smoke 不在此运行，真实 init 另由两端 apple-smoke 验证。
+  cd ui
+  run flutter pub get
+  run flutter test --no-pub --exclude-tags network --reporter expanded \
+    test/apple_data_dir_test.dart test/apple_startup_probe_test.dart \
+    test/lyric_source_rust_parity_test.dart
+  echo "PASS apple-test: Darwin shared regressions"
+)
+
 cmd_apple_smoke() {
   bash "$ROOT/tools/apple-smoke.sh" "$@"
 }
@@ -530,6 +568,7 @@ case "$sub" in
   android-instrumented) cmd_android_instrumented "$@" ;;
   desktop-smoke) cmd_desktop_smoke ;;
   apple-ffi)     cmd_apple_ffi "$@" ;;
+  apple-test)    cmd_apple_test "$@" ;;
   apple-host)    cmd_apple_host "$@" ;;
   apple-smoke)   cmd_apple_smoke "$@" ;;
   android-lint)  cmd_android_lint ;;

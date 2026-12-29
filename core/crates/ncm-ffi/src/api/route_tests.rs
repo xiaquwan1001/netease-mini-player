@@ -214,6 +214,8 @@ fn route_target_uses_builtin_then_reports_unsupported() {
 fn builtin_account_is_available_after_core_open() {
     // 登录域的内置账号 provider: `init()` 发布 `Core` 之后必须拿得到(不依赖插件路由)。
     let dir = std::env::temp_dir().join(format!("ncm-ffi-account-{}", std::process::id()));
+    #[cfg(target_vendor = "apple")]
+    let dir = dir.join("apple-smoke-probe");
     let _ = std::fs::remove_dir_all(&dir);
     let core = ncm_service::Core::open(&dir).expect("Core::open");
     let account = core.builtin_account();

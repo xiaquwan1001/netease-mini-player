@@ -1315,6 +1315,8 @@ mod tests {
     fn account_book_roundtrip_and_switch() {
         let dir = tmpdir("accounts");
         let store = IdentityStore::open(&dir).unwrap();
+        #[cfg(target_vendor = "apple")]
+        attach_apple_fake(&store, Arc::new(FakeStore::new()));
         let mut book = store.load_accounts().unwrap();
         assert!(book.accounts.is_empty());
 
@@ -1471,7 +1473,7 @@ mod tests {
         assert!(!a.is_logged_in());
     }
 
-    /// 迁移: 同意明文回退(有后端)时, 旧明文凭据搬进 store, 旧文件清零留骨架.
+    /// 迁移: 旧凭据搬进可用后端（Apple 用内存替身，其它平台走同意门）。
     #[test]
     fn migration_moves_cleartext_into_store_and_keeps_skeleton() {
         let dir = tmpdir("migrate-consent");
@@ -1482,7 +1484,7 @@ mod tests {
             device_id: "DEV".into(),
             profile: None,
         };
-        store.save(&legacy).unwrap();
+        write_identity(&dir, &legacy);
         let mut book = AccountBook::default();
         book.upsert(StoredAccount {
             user_id: 1001,
@@ -1491,16 +1493,24 @@ mod tests {
             vip: false,
             cookie: "MUSIC_U=acct_secret; __csrf=a1".into(),
         });
-        store.save_accounts(&book).unwrap();
+        fs::write(
+            dir.join(ACCOUNTS_FILE),
+            serde_json::to_vec_pretty(&book).unwrap(),
+        )
+        .unwrap();
 
-        // 同意明文回退 → FileStore 可用
-        let mut policy = credential_store::CredentialPolicy::load(&dir);
-        policy.plaintext_consent = true;
-        policy.save(&dir).unwrap();
-        store.set_credential_backend(
-            Some(std::sync::Arc::new(credential_store::FileStore::new(&dir))),
-            CredentialStatus::PlaintextConsented { migrated: false },
-        );
+        #[cfg(target_vendor = "apple")]
+        attach_apple_fake(&store, Arc::new(FakeStore::new()));
+        #[cfg(not(target_vendor = "apple"))]
+        {
+            let mut policy = credential_store::CredentialPolicy::load(&dir);
+            policy.plaintext_consent = true;
+            policy.save(&dir).unwrap();
+            store.set_credential_backend(
+                Some(Arc::new(credential_store::FileStore::new(&dir))),
+                CredentialStatus::PlaintextConsented { migrated: false },
+            );
+        }
         let migrated = store.migrate_legacy_cleartext().unwrap();
         assert!(migrated);
 
@@ -1542,6 +1552,8 @@ mod tests {
     }
 
     /// 迁移: 无后端且未同意 → 保留明文原样, 不阻塞, 状态可上报.
+    // Apple 的反向断言见 apple_fail_closed_migration_scrubs_all_accounts_without_backend。
+    #[cfg(not(target_vendor = "apple"))]
     #[test]
     fn migration_without_backend_keeps_cleartext_and_reports() {
         let dir = tmpdir("migrate-none");
@@ -1783,7 +1795,7 @@ mod tests {
     }
 
     #[test]
-    fn plaintext_login_wins_over_stale_backend_and_self_heals() {
+    fn conflicting_inline_and_backend_logins_follow_platform_policy() {
         let dir = tmpdir("inline-wins");
         let store = IdentityStore::open(&dir).unwrap();
         let fake = std::sync::Arc::new(FakeStore::new());
@@ -1797,24 +1809,22 @@ mod tests {
         };
         write_identity(&dir, &plaintext);
 
-        let loaded = store.load_or_create().unwrap();
-        assert!(
-            loaded.cookie.contains("MUSIC_U=fresh_plain"),
-            "{}",
-            loaded.cookie
-        );
-        assert!(!loaded.cookie.contains("old_backend"), "{}", loaded.cookie);
-        let stored = fake.value(CredentialKey::Session).unwrap_or_default();
-        assert!(stored.contains("MUSIC_U=fresh_plain"), "{stored}");
-        assert!(!stored.contains("old_backend"), "{stored}");
-        // 自愈后 identity.json 变骨架, 不再明文存登录键
-        let raw = fs::read_to_string(store.path()).unwrap();
-        assert!(!raw.contains("fresh_plain"), "{raw}");
-
-        // 再次加载仍是新账号
-        let again = store.load_or_create().unwrap();
-        assert!(again.cookie.contains("MUSIC_U=fresh_plain"));
-        assert!(!again.cookie.contains("old_backend"));
+        // 只有允许回退的平台才用较新的明文自愈；Apple 只信任安全后端。
+        let (expected, rejected) = if cfg!(target_vendor = "apple") {
+            ("MUSIC_U=old_backend", "fresh_plain")
+        } else {
+            ("MUSIC_U=fresh_plain", "old_backend")
+        };
+        for _ in 0..2 {
+            let loaded = store.load_or_create().unwrap();
+            let stored = fake.value(CredentialKey::Session).unwrap();
+            for cookie in [&loaded.cookie, &stored] {
+                assert!(cookie.contains(expected) && !cookie.contains(rejected));
+            }
+            assert!(!fs::read_to_string(store.path())
+                .unwrap()
+                .contains("MUSIC_U"));
+        }
     }
 
     #[test]
@@ -1874,6 +1884,8 @@ mod tests {
         assert_eq!(loaded.find(7).unwrap().cookie, "MUSIC_U=real7");
     }
 
+    // Apple 改写骨架并留注销墓碑，见 apple_fail_closed_remove_failure_scrubs_legacy_identity。
+    #[cfg(not(target_vendor = "apple"))]
     #[test]
     fn logout_remove_failure_keeps_login_state_instead_of_silent_resurrection() {
         let dir = tmpdir("logout-remove-err");
@@ -2490,6 +2502,8 @@ mod tests {
     fn login_cookie_persists_and_device_id_kept() {
         let dir = tmpdir("cookie");
         let store = IdentityStore::open(&dir).unwrap();
+        #[cfg(target_vendor = "apple")]
+        attach_apple_fake(&store, Arc::new(FakeStore::new()));
         let mut s = store.load_or_create().unwrap();
         let id = s.device_id.clone();
         s.cookie = "MUSIC_U=deadbeef; os=pc".into();

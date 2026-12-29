@@ -15,9 +15,11 @@ import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/rust/frb_generated.dart';
 
 final File _libFile = File(
-  '${Directory.current.path}/../core/target/debug/libncm_ffi.so',
+  '${Directory.current.path}/../core/target/debug/libncm_ffi.'
+  '${Platform.isMacOS ? "dylib" : "so"}',
 );
-final String? _skip = _libFile.existsSync()
+// Darwin 共享门先编译 dylib；路径漂移也必须红，不能让整组静默跳过。
+final String? _skip = Platform.isMacOS || _libFile.existsSync()
     ? null
     : '缺 core/target/debug/libncm_ffi.so(先 cargo build -p ncm_ffi --manifest-path core/Cargo.toml)';
 

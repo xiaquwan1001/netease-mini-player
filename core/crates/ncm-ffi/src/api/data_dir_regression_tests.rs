@@ -18,6 +18,8 @@ use super::{core, data_dir, init, plugin_host};
 #[test]
 fn init_wires_the_shared_singletons() {
     let dir = std::env::temp_dir().join(format!("ncm-ffi-datadir-{}", std::process::id()));
+    #[cfg(target_vendor = "apple")]
+    let dir = dir.join("apple-smoke-probe");
     std::fs::create_dir_all(&dir).expect("create temp data dir");
     let want = dir.to_string_lossy().into_owned();
 
@@ -32,6 +34,12 @@ fn init_wires_the_shared_singletons() {
 
     // ② 同源性: 目录 / Core / 插件句柄是同一个 `Arc` 一起发布的(三件套只该有一处发布点)
     assert!(core().is_ok(), "core() must succeed after init()");
+    #[cfg(target_vendor = "apple")]
+    {
+        let status = super::credential_status().unwrap();
+        assert_eq!(status.kind, "apple_keychain_unavailable");
+        assert!(status.note.contains("isolated startup probe"));
+    }
     assert!(
         plugin_host().is_ok(),
         "plugin_host() must succeed after init()"

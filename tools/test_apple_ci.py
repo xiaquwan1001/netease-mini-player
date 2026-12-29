@@ -36,12 +36,18 @@ class AppleCiGateTest(unittest.TestCase):
     def test_list_exposes_apple_gates(self):
         cp = run(["bash", str(GATES), "list"])
         self.assertEqual(cp.returncode, 0, cp.stderr)
+        self.assertIn("apple-test", cp.stdout)
         self.assertIn("apple-ffi", cp.stdout)
         self.assertIn("apple-host", cp.stdout)
         self.assertIn("apple-smoke", cp.stdout)
 
     @unittest.skipIf(platform.system() == "Darwin", "非 Darwin SKIP 语义只在非 Darwin 可验")
     def test_non_darwin_skip_and_required_fail(self):
+        cp = run(["bash", str(GATES), "apple-test"])
+        self.assertEqual(cp.returncode, 0, cp.stderr)
+        self.assertIn("SKIP apple-test", cp.stdout)
+        for arg in ("--required", "--unknown"):
+            self.assertNotEqual(run(["bash", str(GATES), "apple-test", arg]).returncode, 0)
         for target in ([], ["ios-device"], ["ios-simulator"], ["macos"]):
             cp = run(["bash", str(GATES), "apple-host", *target])
             self.assertEqual(cp.returncode, 0, cp.stderr)
@@ -61,6 +67,50 @@ class AppleCiGateTest(unittest.TestCase):
             self.assertNotEqual(cp.returncode, 0)
         cp = run(["bash", str(GATES), "apple-smoke", "--required"])
         self.assertNotEqual(cp.returncode, 0)
+
+    def test_darwin_shared_gate_requires_real_library_and_propagates_failures(self):
+        with tempfile.TemporaryDirectory(prefix="apple tests ") as tmp:
+            root = Path(tmp)
+            for name in ("tools", "core", "ui", "bin", "scratch"):
+                (root / name).mkdir()
+            gates = root / "tools/ci-gates.sh"
+            shutil.copyfile(GATES, gates)
+            for name, body in {
+                "uname": "echo Darwin",
+                "cargo": """test "$PWD" = "$ROOT/core"
+                    test -d "$TMPDIR" && test "$TMPDIR" != "$ROOT/scratch"
+                    echo "cargo $*" >> "$ROOT/calls"
+                    if [ "$1" = test ]; then
+                        echo 'test result: ok. 1 passed'
+                        if [ "$FAIL" = rust ]; then echo PRIVATE; exit 1; fi
+                    elif [ "$FAIL" != library ]; then
+                        mkdir -p "$CARGO_TARGET_DIR/debug"
+                        echo library > "$CARGO_TARGET_DIR/debug/libncm_ffi.dylib"
+                    fi""",
+                "flutter": """test "$PWD" = "$ROOT/ui"
+                    echo "flutter $*" >> "$ROOT/calls"
+                    [ "$1" != test ] || [ "$FAIL" != dart ]""",
+            }.items():
+                path = root / "bin" / name
+                path.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
+                path.chmod(0o755)
+            for failure in ("rust", "library", "dart", ""):
+                (root / "calls").write_text("")
+                cp = subprocess.run(
+                    ["bash", str(gates), "apple-test", "--required"], cwd=root,
+                    capture_output=True, text=True, env={"CI": "1", "ROOT": tmp,
+                        "TMPDIR": f"{tmp}/scratch", "FAIL": failure, "PATH": f"{tmp}/bin:/usr/bin:/bin"})
+                self.assertEqual(cp.returncode == 0, not failure, cp.stdout + cp.stderr)
+                self.assertNotIn("PRIVATE", cp.stdout + cp.stderr)
+                self.assertEqual(list((root / "scratch").iterdir()), [])
+                calls = (root / "calls").read_text()
+                if failure in ("rust", "library"):
+                    self.assertNotIn("flutter", calls)
+            self.assertIn("cargo test --locked -p ncm-service -p ncm_ffi -p ncm-playback", calls)
+            self.assertIn("cargo build --locked -p ncm_ffi", calls)
+            self.assertIn("flutter test --no-pub --exclude-tags network", calls)
+            for suite in ("apple_data_dir", "apple_startup_probe", "lyric_source_rust_parity"):
+                self.assertIn(f"test/{suite}_test.dart", calls)
 
     def test_ios_release_preserves_frb_lookups(self):
         cp = run(["ruby", "tools/check-apple-pods.rb"])
@@ -173,7 +223,7 @@ class AppleCiGateTest(unittest.TestCase):
         paths = set(on["push"]["paths"])
         for required in (
             "core/**", "ui/lib/**", "ui/integration_test/**", "ui/pubspec.yaml", "ui/pubspec.lock",
-            "ui/ios/**", "ui/macos/**", "ui/rust_builder/**",
+            "ui/ios/**", "ui/macos/**", "ui/rust_builder/**", "ui/test/**",
             "tools/ci-gates.sh", "tools/apple-smoke.sh", ".github/workflows/apple.yml",
         ):
             self.assertIn(required, paths)
@@ -183,6 +233,9 @@ class AppleCiGateTest(unittest.TestCase):
                           "APP_STORE_CONNECT", "keychain"):
             self.assertNotIn(forbidden, raw)
         jobs = data["jobs"]
+        self.assertEqual(jobs["apple-test"]["runs-on"], "macos-15")
+        self.assertIn("bash tools/ci-gates.sh apple-test --required",
+                      [s.get("run") for s in jobs["apple-test"]["steps"]])
         ffi_steps = "\n".join(str(s.get("run", "")) for s in jobs["apple-ffi"]["steps"])
         self.assertIn("bash tools/ci-gates.sh apple-ffi --required", ffi_steps)
         expected = {
