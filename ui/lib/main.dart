@@ -73,7 +73,7 @@ Future<void> main() async {
   // 这里只取**目录路径**(Android = 平台通道私有目录; Apple = Application Support
   // 原生目录桥; 桌面 = Rust 的默认目录计算), 不碰 `rust.init()`(那是 keystore
   // 恢复 + `Core::open`, 挪到首帧前会拖慢冷启动)。
-  // 与 bootstrap 共用 `resolveFirstFrameSettingsDir`: Apple 目录桥不可用时直接抛错,
+  // 与 bootstrap 共用 `Playback.dataDir`: Apple 目录桥不可用时直接抛错,
   // 不回落桌面默认目录/当前目录(交给 bootstrap 再按同一路径重试并报错)。
   // bootstrap 之后仍会按 `init()` 返回的 `info.dataDir` 再 `load` 一次: 文件很小,
   // 那次是"以生效中的目录为准"的自校验(两个目录不一致时不会留下错的那份设置)。
@@ -82,7 +82,7 @@ Future<void> main() async {
     await AppSettings.instance.load(dir);
     debugPrint(
       '[NCM-BOOT] 首帧前已读设置(loaded=${AppSettings.instance.loaded}, '
-      'themeMode=${AppSettings.instance.themeMode.name}, dir=$dir)',
+      'themeMode=${AppSettings.instance.themeMode.name})',
     );
   } catch (e) {
     // 读设置失败不该拦住启动: bootstrap 会按 init 的真实目录再试一次

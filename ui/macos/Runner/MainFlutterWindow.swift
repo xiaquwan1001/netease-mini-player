@@ -27,7 +27,7 @@ class MainFlutterWindow: NSWindow {
       } catch {
         result(FlutterError(
           code: "data_dir_unavailable",
-          message: error.localizedDescription,
+          message: nil,
           details: nil
         ))
       }
@@ -43,48 +43,25 @@ class MainFlutterWindow: NSWindow {
   /// 绝不退回当前目录. 可重建缓存子目录排除 Time Machine/iCloud 备份.
   private static func applicationSupportDataDir() throws -> String {
     let fm = FileManager.default
-    guard let base = fm.urls(
-      for: .applicationSupportDirectory,
-      in: .userDomainMask
-    ).first else {
-      throw NSError(
-        domain: "ncm.apple_paths",
-        code: 1,
-        userInfo: [NSLocalizedDescriptionKey: "Application Support 目录不可用"]
-      )
+    let base = try fm.url(
+      for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+    )
+    guard let bundleId = Bundle.main.bundleIdentifier, !bundleId.isEmpty else {
+      throw CocoaError(.fileNoSuchFile)
     }
-    let bundleId = Bundle.main.bundleIdentifier ?? "io.github.xiaquwan1001.minincm"
     let dataDir = base.appendingPathComponent(bundleId, isDirectory: true)
-    do {
-      try fm.createDirectory(at: dataDir, withIntermediateDirectories: true)
-      // 状态根与可重建缓存都排除备份(对齐 Android allowBackup=false / 缓存可重建).
-      try excludeFromBackup(dataDir)
-      for name in ["audio", "cache", "ttml"] {
-        let cacheDir = dataDir.appendingPathComponent(name, isDirectory: true)
-        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
-        try excludeFromBackup(cacheDir)
-      }
-    } catch {
-      throw NSError(
-        domain: "ncm.apple_paths",
-        code: 2,
-        userInfo: [NSLocalizedDescriptionKey: "无法创建数据目录: \(error.localizedDescription)"]
-      )
-    }
+    try fm.createDirectory(at: dataDir, withIntermediateDirectories: true)
     guard fm.isWritableFile(atPath: dataDir.path) else {
-      throw NSError(
-        domain: "ncm.apple_paths",
-        code: 3,
-        userInfo: [NSLocalizedDescriptionKey: "数据目录不可写"]
-      )
+      throw CocoaError(.fileWriteNoPermission)
     }
-    return dataDir.path
-  }
-
-  private static func excludeFromBackup(_ url: URL) throws {
-    var mutable = url
+    // 只排除可重建的缓存，保留 Application Support 中的用户设置。
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
-    try mutable.setResourceValues(values)
+    for name in ["audio", "cache", "ttml"] {
+      var cache = dataDir.appendingPathComponent(name, isDirectory: true)
+      try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+      try cache.setResourceValues(values)
+    }
+    return dataDir.path
   }
 }

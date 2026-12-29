@@ -165,6 +165,8 @@ class HomeStartup {
         unawaited(account.loadLiked());
         unawaited(account.resolveLikedPlaylistId());
       }
+    } on DataDirUnavailable {
+      setError(tr('无法访问应用数据目录，请检查存储空间和权限后重试'));
     } catch (e) {
       setError(friendlyError(e));
     }

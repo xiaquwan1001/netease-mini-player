@@ -675,6 +675,7 @@ const Map<String, String> kEnStrings = <String, String>{
   '数据': 'Data',
   '数据与诊断': 'Data & diagnostics',
   '数据目录': 'Data folder',
+  '无法访问应用数据目录，请检查存储空间和权限后重试': 'Cannot access app data. Check storage space and permissions, then try again.',
   '数据目录未知, 先让 App 完成初始化':
       'Data folder unknown; let the app finish initializing first',
   '文件绝对路径': 'Absolute file path',

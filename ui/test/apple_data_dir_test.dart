@@ -6,8 +6,6 @@
 // 4. 非 Apple(Android 私有目录、桌面 Rust 默认目录)行为不变。
 //
 // 这些用例注入目录解析器的平台/通道, 不访问真实设备/账号/FFI; 真实重启复用由 R1/R2 验。
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/home/startup.dart' show initCoreForStartup;
@@ -19,13 +17,16 @@ import 'package:minincm/src/rust/frb_generated.dart';
 const String _appleDir =
     '/Library/Containers/io.github.xiaquwan1001.minincm.macos/Data/Library/'
     'Application Support/io.github.xiaquwan1001.minincm.macos';
-const String _androidDir = '/data/user/0/io.github.xiaquwan1001.minincm/files/ncm';
-const String _desktopDefault = '/home/tester/.local/share/io.github.xiaquwan1001.MiniNCM';
+const String _androidDir =
+    '/data/user/0/io.github.xiaquwan1001.minincm/files/ncm';
+const String _desktopDefault =
+    '/home/tester/.local/share/io.github.xiaquwan1001.MiniNCM';
 
 class _FakeApi implements RustLibApi {
   @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnimplementedError('apple_data_dir_test 未覆盖 ${invocation.memberName}');
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError(
+    'apple_data_dir_test 未覆盖 ${invocation.memberName}',
+  );
 
   @override
   Future<String> crateApiDataDirDefault() async => _desktopDefault;
@@ -69,7 +70,9 @@ void main() {
     messenger.setMockMethodCallHandler(appleChannel, (call) async {
       appleCalls.add(call.method);
       if (appleMissing) {
-        throw MissingPluginException('No implementation found for $appleChannel');
+        throw MissingPluginException(
+          'No implementation found for $appleChannel',
+        );
       }
       if (appleError != null) throw appleError!;
       return appleResult;
@@ -217,7 +220,7 @@ void main() {
         reason: '目录值 $bad 不应被接受',
       );
     }
-    expect(Directory.current.path, isNot(_appleDir));
+    expect(playerCalls, isEmpty);
   });
 
   test('Android: 仍用 ncm/player 私有目录, 不碰 Apple 目录桥', () async {
@@ -250,7 +253,8 @@ void main() {
   });
 
   test('桌面: 首帧回落 rust.dataDirDefault, init 仍传 null(行为不变)', () async {
-    final playback = Playback();
+    // 在 macOS runner 上也必须模拟非 Apple 桌面。
+    final playback = Playback(isApplePlatform: () => false);
 
     final firstFrame = await resolveFirstFrameSettingsDir(playback);
     late String? credentialDir;

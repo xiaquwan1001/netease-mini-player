@@ -99,34 +99,22 @@ const String applePathsChannelName = 'ncm/apple_paths';
 /// 必须显式失败, 绝不回落 `rust.dataDirDefault()`(桌面路径, HOME 缺失时会变成 `.`)
 /// 或当前目录, 否则会把状态写进不可用的位置.
 class DataDirUnavailable implements Exception {
-  const DataDirUnavailable(this.code, this.detail);
+  const DataDirUnavailable(this.code);
 
   final String code;
-  final String detail;
 
   @override
-  String toString() => 'DataDirUnavailable($code): $detail';
+  String toString() => 'DataDirUnavailable($code)';
 }
 
-bool _isApplePlatformHost() =>
-    !kIsWeb && (Platform.isIOS || Platform.isMacOS);
+bool _isApplePlatformHost() => !kIsWeb && (Platform.isIOS || Platform.isMacOS);
 
-/// 首帧(`main.dart`)与 `HomeStartup.bootstrap` 共用的启动目录解析.
-///
-/// - Android: 平台通道私有目录;
-/// - Apple: 原生 Application Support 目录(失败直接抛 [DataDirUnavailable]);
-/// - 桌面: null, 由 Rust `init` / `dataDirDefault()` 给出同一个默认目录.
-Future<String?> resolveStartupDataDir(Playback playback) => playback.dataDir();
-
-/// 首帧前读 `settings.json` 用的目录: 平台目录优先, 桌面回落 Rust 默认目录.
-///
-/// 与 [resolveStartupDataDir] 共用同一实现, 保证首帧读到的目录和 `rust.init`
-/// 使用的目录一致(Apple 不会一边写沙盒、一边写桌面默认路径).
+/// 首帧与 bootstrap 共用 [Playback.dataDir]。只有桌面默认路径由 Rust 计算。
 Future<String> resolveFirstFrameSettingsDir(
   Playback playback, {
   Future<String> Function()? desktopDefault,
 }) async {
-  final dir = await resolveStartupDataDir(playback);
+  final dir = await playback.dataDir();
   if (dir != null) return dir;
   return await (desktopDefault ?? rust.dataDirDefault)();
 }
@@ -134,12 +122,10 @@ Future<String> resolveFirstFrameSettingsDir(
 /// 播放门面: Android 走 Media3(Kotlin), 其它平台走 Rust core.
 /// 规则: 平台差异只允许出现在这一层, UI 不感知.
 class Playback {
-  Playback({
-    bool Function()? isApplePlatform,
-    MethodChannel? applePathsChannel,
-  }) : _isApplePlatform = isApplePlatform ?? _isApplePlatformHost,
-       _applePathsChannel =
-           applePathsChannel ?? const MethodChannel(applePathsChannelName);
+  Playback({bool Function()? isApplePlatform, MethodChannel? applePathsChannel})
+    : _isApplePlatform = isApplePlatform ?? _isApplePlatformHost,
+      _applePathsChannel =
+          applePathsChannel ?? const MethodChannel(applePathsChannelName);
 
   static const _channel = MethodChannel('ncm/player');
 
@@ -431,16 +417,16 @@ class Playback {
     String? dir;
     try {
       dir = await _applePathsChannel.invokeMethod<String>('dataDir');
-    } on MissingPluginException catch (e) {
-      throw DataDirUnavailable('missing_host', '缺少 Apple 目录桥: ${e.message}');
+    } on MissingPluginException {
+      throw const DataDirUnavailable('missing_host');
     } on PlatformException catch (e) {
-      throw DataDirUnavailable(e.code, e.message ?? 'Apple 目录桥拒绝提供目录');
+      throw DataDirUnavailable(e.code);
     }
     if (dir == null || dir.trim().isEmpty) {
-      throw const DataDirUnavailable('empty', 'Apple 目录桥返回空目录');
+      throw const DataDirUnavailable('empty');
     }
     if (!dir.startsWith('/')) {
-      throw DataDirUnavailable('not_absolute', 'Apple 数据目录必须是绝对路径: $dir');
+      throw const DataDirUnavailable('not_absolute');
     }
     return dir;
   }
