@@ -262,7 +262,6 @@ void main() {
   });
 
   // 防回退: 详情页(歌词页)标题必须是 titleLarge 级别,
-  // 防回退: 详情页(歌词页)标题必须是 titleLarge 级别,
   // 歌单详情头卡标题必须是 headlineSmall 级别(之前被钉在 titleMedium 导致字号特别小).
   //
   // 这里读源码而不是 pump 页面: 两处标题都在 AppBar / 头卡里, 起一个完整页面成本太高.
@@ -297,17 +296,16 @@ void main() {
     final detailSrc = File('lib/src/detail/playlist_detail_parts.dart')
         .readAsStringSync();
 
-    // 歌词页 AppBar: 取「紧挨着 title: MarqueeText 之前的那个 titleTextStyle:」到 MarqueeText
+    // 歌词页 AppBar: 取「标题的长按复制层之前的那个 titleTextStyle:」到 MarqueeText
     // 之间的一小段, 既不看别的组件的样式, 也不依赖两者之间的行数.
-    final titleAnchor = RegExp(r'title:\s*MarqueeText\(').firstMatch(mainSrc);
+    final titleAnchor = RegExp(
+      r'title:\s*CopyableTitle\([^;]*?child:\s*MarqueeText\(',
+    ).firstMatch(mainSrc);
     expect(titleAnchor, isNotNull, reason: '歌词页 AppBar 的 MarqueeText 标题不见了');
     final styleIdx = mainSrc.lastIndexOf('titleTextStyle:', titleAnchor!.start);
     expect(styleIdx, isNonNegative, reason: '歌词页 AppBar 的 titleTextStyle 不见了');
     final appBarBlock = stripComments(
-      mainSrc.substring(
-        styleIdx,
-        (titleAnchor.start + 60).clamp(0, mainSrc.length),
-      ),
+      mainSrc.substring(styleIdx, titleAnchor.end),
     );
     expect(appBarBlock.contains('titleLarge'), isTrue);
     expect(appBarBlock.contains('titleMedium'), isFalse);
@@ -316,13 +314,11 @@ void main() {
     expect(appBarBlock.contains('height: 1.25'), isTrue);
 
     // 歌单详情头卡: MarqueeText(d?.name ...) 窗口里必须是 headlineSmall, 不能是 titleMedium
-    final headerBlock = stripComments(
-      window(
-        detailSrc,
-        RegExp(r'MarqueeText\(\s*d\?\.name'),
-        before: 200,
-        after: 320,
-      ),
+    final headerBlock = window(
+      stripComments(detailSrc),
+      RegExp(r'MarqueeText\(\s*d\?\.name'),
+      before: 200,
+      after: 320,
     );
     expect(headerBlock.contains('headlineSmall'), isTrue);
     expect(headerBlock.contains('titleMedium'), isFalse);

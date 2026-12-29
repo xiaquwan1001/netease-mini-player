@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import '../app_settings.dart';
 import '../async_view.dart';
 import '../comment_thread.dart';
+import '../copy_title.dart';
 import '../cover_palette.dart';
 import '../detail_pane.dart' show openDetail;
 import '../error_views.dart' show InlineError;
@@ -882,7 +883,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     }
     return Scaffold(
       // 标题只在头部卡片里(用户反馈: 固定栏里的长歌名挤到只剩两个字);
-      // 固定栏只放 2 个动作 —— 评论 + 更多▾(搜索本页/编辑/删除/分享)。
+      // 固定栏只放 2 个动作 —— 评论 + 更多▾(搜索本页/复制歌单名/分享/编辑/删除)。
       appBar: AppBar(actions: _buildActions()),
       // 双列判据用**窗口逻辑尺寸**(MediaQuery.sizeOf), 不是 body 的实测宽:
       // 壳层 ContentWidthLimit 把 body 限到 840, 拿它比 900 永远为假。
@@ -946,9 +947,10 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   /// 2026-12-09 收敛(审计 c-ia P1): 之前是 5 个图标平铺(评论/搜索/收藏/管理/分享),
   /// 300dp 屏只剩 4dp 余量、且把"播放全部"这个核心动作完全挤没了。现在:
   ///   · 收藏、移出曲目 = 主行动区([_buildActionRow])的按钮, 语义更直白;
-  ///   · 搜索本页 / 编辑歌单信息 / 删除歌单 / 分享 = 更多▾ 里的具名项(≤2 次点击)。
+  ///   · 搜索本页 / 复制歌单名 / 分享 / 编辑歌单信息 / 删除歌单 = 更多▾ 里的具名项(≤2 次点击)。
   List<Widget> _buildActions() {
     final comments = _commentsEntry();
+    final name = _detail?.name ?? widget.name;
     return [
       IconButton(
         tooltip: comments.tooltip,
@@ -966,12 +968,16 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
               _showEditSheet();
             case 'delete':
               _confirmDelete();
+            case 'copy':
+              copyTitle(context, name);
             case 'share':
               _showShareSheet();
           }
         },
         itemBuilder: (_) => [
           PopupMenuItem(value: 'search', child: Text(tr('搜索本页'))),
+          if (name.trim().isNotEmpty)
+            PopupMenuItem(value: 'copy', child: Text(tr('复制歌单名'))),
           PopupMenuItem(value: 'share', child: Text(tr('分享'))),
           // 自己的歌单才能改名/删除; 破坏性项排最后(移出曲目在主行动区, 不在这里)
           if (_canEdit) ...[

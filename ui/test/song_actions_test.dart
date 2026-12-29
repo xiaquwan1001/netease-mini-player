@@ -8,6 +8,7 @@ import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/section_header.dart' show SectionTitle;
 import 'package:minincm/src/song_actions.dart';
 
+import 'support/clipboard.dart';
 import 'support/fakes.dart' as fakes;
 
 /// 假 host: 记录各回调的调用次数(通过 Host 闭包, 不再 implements)
@@ -88,6 +89,35 @@ void main() {
     expect(find.text('艺人信息'), findsOneWidget);
     expect(find.text('专辑信息'), findsOneWidget);
     expect(find.text('下载'), findsOneWidget);
+  });
+
+  testWidgets('未登录也能复制完整歌曲名，不附带艺人、专辑或分享链接', (tester) async {
+    final writes = trackClipboard(tester);
+    final host = FakeHost(loggedIn: false);
+    final song = fakes.fakeSong(id: 42, name: '测试歌曲🎵 (Live) ' * 6);
+    await tester.pumpWidget(app(host, song));
+    await tester.tap(find.byType(SongOverflowButton));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('复制歌曲名'));
+    await tester.tap(find.text('复制歌曲名'));
+    await tester.pumpAndSettle();
+
+    expect(writes, [song.name]);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text('名称已复制'), findsOneWidget);
+    expect(host.shareCalls, 0);
+  });
+
+  testWidgets('剪贴板不可用时给出失败提示，不误报复制成功', (tester) async {
+    trackClipboard(tester, fail: true);
+    await tester.pumpWidget(app(FakeHost(), fakeSong()));
+    await tester.tap(find.byType(SongOverflowButton));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('复制歌曲名'));
+    await tester.tap(find.text('复制歌曲名'));
+    await tester.pumpAndSettle();
+    expect(find.text('复制失败，请重试'), findsOneWidget);
+    expect(find.text('名称已复制'), findsNothing);
   });
 
   testWidgets('点下一首播放关闭面板并计数 +1', (tester) async {
@@ -437,8 +467,7 @@ void main() {
 
   // 分组(2026-12-09 渐进呈现 P2): 12~14 项平铺 → 4 组。
   //
-  // 锁的是两件事: ①同一来源下菜单项**文案多重集**与改前逐字一致(不新增/不删除动作);
-  // ②组标题与组内项顺序。门控与禁用态另有用例(song_action_source_test 等)。
+  // 锁定各来源的菜单项、组标题与组内顺序。门控与禁用态另有用例。
   group('菜单按 4 组排列', () {
     /// 菜单项文案(按视觉顺序)。组标题是 [SectionTitle], 不在 ListTile 里;
     /// 首个 ListTile 是曲目头部(歌名/艺人), 所以按 ListTile 取就是纯动作项。
@@ -497,6 +526,7 @@ void main() {
         '收藏到歌单',
         // 社区
         '分享',
+        '复制歌曲名',
         '查看评论',
         // 跳转
         '艺人信息',
@@ -519,6 +549,7 @@ void main() {
         '喜欢',
         '收藏到歌单',
         '分享',
+        '复制歌曲名',
         '查看评论',
         '艺人信息',
         '专辑信息',
@@ -550,6 +581,7 @@ void main() {
         '喜欢',
         '收藏到歌单',
         '分享',
+        '复制歌曲名',
         '查看评论',
         '艺人信息',
         '专辑信息',

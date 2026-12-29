@@ -5,9 +5,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_sheet.dart';
 import '../comment_thread.dart';
+import '../copy_title.dart';
 import '../cover_art.dart';
 import '../error_views.dart' show InlineError;
-import '../expandable_text.dart';
 import '../layout.dart'
     show
         kCardRowPadding,
@@ -27,6 +27,7 @@ import '../state_views.dart' show LoadingView;
 import '../toast.dart' show showToast, showUndoToast;
 import '../user/user_page.dart' show showUserPage;
 import '../detail_pane.dart' show openDetail;
+import 'cover_header.dart';
 import 'detail_shared.dart' show DetailSkeletonList, showResourceShareSheet;
 import 'playlist_detail_parts.dart' show PlaylistActionRow;
 import 'podcast_program_row.dart' show PodcastProgramRow;
@@ -505,7 +506,7 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
   /// AppBar(内嵌形态里是顶部动作行)的动作: **只留 2 个** —— 评论 + 更多▾。
   ///
   /// 2026-12-09 收敛(审计 c-ia P1): 之前是 4 个图标平铺(评论/搜索/收藏/分享)且
-  /// 完全没有"播放全部"。现在收藏进主行动区, 搜索本页/分享进更多▾ 的具名项。
+  /// 完全没有"播放全部"。现在收藏进主行动区, 搜索本页/复制播客名/分享进更多▾ 的具名项。
   /// 电台名只在头部卡片里(用户反馈 F5-F3: 固定栏里的长名挤成两个字)。
   List<Widget> _buildActions() => [
     IconButton(
@@ -520,12 +521,16 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
         switch (value) {
           case 'search':
             _focusFilter();
+          case 'copy':
+            copyTitle(context, _radio.name);
           case 'share':
             _showShareSheet();
         }
       },
       itemBuilder: (_) => [
         PopupMenuItem(value: 'search', child: Text(tr('搜索本页'))),
+        if (_radio.name.trim().isNotEmpty)
+          PopupMenuItem(value: 'copy', child: Text(tr('复制播客名'))),
         PopupMenuItem(value: 'share', child: Text(tr('分享'))),
       ],
     ),
@@ -670,79 +675,73 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
       margin: const EdgeInsets.fromLTRB(0, 12, 0, 0),
       child: Padding(
         padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        radio.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      if (radio.djName.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: _DjLine(
-                            djName: radio.djName,
-                            onTap: radio.djId > BigInt.zero
-                                ? () => showUserPage(
-                                    context,
-                                    userId: radio.djId,
-                                    fallbackNickname: radio.djName,
-                                  )
-                                : null,
-                          ),
-                        ),
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          trArgs('{0} 个节目 · 播放 {1} 次', <Object?>[
-                            radio.programCount,
-                            radio.playCount,
-                          ]),
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ),
-                      // 「N 人收藏」可点 = 原来的「听众」入口(用户反馈 F5: 不要两个 icon 堆在
-                      // AppBar 上)。收藏数未知(0)时不渲染这一行, 不留一个空的 0。
-                      if (_subCount > 0)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: InkWell(
-                            onTap: () => showRadioSubscribers(
-                              context,
-                              radioId: radio.id,
-                              radioName: radio.name,
-                            ),
-                            child: Text(
-                              trArgs('{0} 人收藏', <Object?>[_subCount]),
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.primary,
-                                decoration: TextDecoration.underline,
-                                decorationColor: theme.colorScheme.primary,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
+        child: CoverHeader(
+          cover: CoverArt(url: radio.coverUrl, size: 120, radius: 8),
+          gap: 12,
+          coverAtEnd: true,
+          description: radio.description,
+          descriptionGap: 8,
+          metadata: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CopyableTitle(
+                title: radio.name,
+                child: Text(
+                  radio.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(width: 12),
-                CoverArt(url: radio.coverUrl, size: 120, radius: 8),
-              ],
-            ),
-            if (radio.description.trim().isNotEmpty)
-              ExpandableText(text: radio.description, topPadding: 8),
-          ],
+              ),
+              if (radio.djName.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: _DjLine(
+                    djName: radio.djName,
+                    onTap: radio.djId > BigInt.zero
+                        ? () => showUserPage(
+                            context,
+                            userId: radio.djId,
+                            fallbackNickname: radio.djName,
+                          )
+                        : null,
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  trArgs('{0} 个节目 · 播放 {1} 次', <Object?>[
+                    radio.programCount,
+                    radio.playCount,
+                  ]),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+              // 「N 人收藏」可点 = 原来的「听众」入口(用户反馈 F5: 不要两个 icon 堆在
+              // AppBar 上)。收藏数未知(0)时不渲染这一行, 不留一个空的 0。
+              if (_subCount > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: InkWell(
+                    onTap: () => showRadioSubscribers(
+                      context,
+                      radioId: radio.id,
+                      radioName: radio.name,
+                    ),
+                    child: Text(
+                      trArgs('{0} 人收藏', <Object?>[_subCount]),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.primary,
+                        decoration: TextDecoration.underline,
+                        decorationColor: theme.colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

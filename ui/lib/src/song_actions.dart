@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_sheet.dart';
 import 'artist_lookup.dart' show splitArtistLine;
+import 'copy_title.dart';
 import 'cover_art.dart';
 import 'layout.dart' show AppMetrics, kPagePadding, kSectionTitleGap;
 import 'net_retry.dart';
@@ -297,8 +298,7 @@ Widget? _countLabel(BuildContext context, String? text) {
 /// 面板菜单项列表, 按 4 组排列(组标题见 [SectionTitle]):
 /// 播放与收藏 / 社区 / 跳转 / 更多。
 ///
-/// 分组只做**归类**: 菜单项本身(图标/文案/onTap)与「不感兴趣」的来源门控原样搬进
-/// 新位置, 不新增也不删除任何动作 —— 改分组时也别顺手增删, 菜单项集合是测试锁住的。
+/// 菜单项与顺序由 song_actions_test 锁定, 「不感兴趣」额外受来源门控。
 List<Widget> _menu(
   BuildContext context,
   rust.SongDto song,
@@ -372,6 +372,15 @@ List<Widget> _menu(
           trailing: _countLabel(context, counts?.shares),
           onTap: () => run(() => host.share(song)),
         ),
+        if (song.name.trim().isNotEmpty)
+          ListTile(
+            leading: const Icon(Icons.copy_outlined),
+            title: Text(tr('复制歌曲名')),
+            onTap: () {
+              copyTitle(context, song.name);
+              Navigator.pop(context);
+            },
+          ),
         ListTile(
           leading: const Icon(Icons.comment_outlined),
           title: Text(tr('查看评论')),
