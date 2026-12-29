@@ -2,6 +2,7 @@
 // 网络全部走假 fetcher / 假 HttpClient, 绝不真联网(也不依赖网络插件)。
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -171,60 +172,82 @@ void main() {
       final info = parseReleaseResponse(
         releaseJson(),
         currentVersion: '0.2.1',
-        preferAndroid: true,
+        platform: TargetPlatform.android,
       );
       expect(info, isNotNull);
       expect(info!.isNewer, isTrue);
       expect(info.downloadUrl, 'https://example.com/apk');
     });
 
-    test('linux 资产: 选中 -linux-*.tar.gz', () {
+    test('linux x64 资产: 选中 -linux-x64.tar.gz', () {
       final info = parseReleaseResponse(
         releaseJson(),
         currentVersion: '0.2.1',
-        preferAndroid: false,
+        platform: TargetPlatform.linux,
+        abi: Abi.linuxX64,
         preferDeb: false,
       );
       expect(info!.downloadUrl, 'https://example.com/tgz');
     });
 
+    // 与正式发布的相对顺序一致：arm64 tar 在 x64 之前，deb 在两个 tar 之后。
+    const linuxAssets = [
+      {
+        'name': 'MiniNCM-0.3.0-linux-arm64.tar.gz',
+        'browser_download_url': 'https://example.com/tgz-arm64',
+      },
+      {
+        'name': 'MiniNCM-0.3.0-linux-x64.tar.gz',
+        'browser_download_url': 'https://example.com/tgz',
+      },
+      {
+        'name': 'minincm_0.3.0_amd64.deb',
+        'browser_download_url': 'https://example.com/deb-amd64',
+      },
+      {
+        'name': 'minincm_0.3.0_arm64.deb',
+        'browser_download_url': 'https://example.com/deb-arm64',
+      },
+    ];
+
+    test('Linux 双架构按 ABI 选 tar，x64 即使偏好 deb 也不拿 arm64 包', () {
+      final body = releaseJson(assets: linuxAssets);
+      for (final (abi, preferDeb, file) in [
+        (Abi.linuxX64, false, 'tgz'),
+        (Abi.linuxX64, true, 'tgz'),
+        (Abi.linuxArm64, false, 'tgz-arm64'),
+      ]) {
+        final info = parseReleaseResponse(
+          body,
+          currentVersion: '0.2.1',
+          platform: TargetPlatform.linux,
+          abi: abi,
+          preferDeb: preferDeb,
+        );
+        expect(info!.downloadUrl, 'https://example.com/$file');
+      }
+    });
+
     test('linux arm64 + Debian 系: 优先 minincm_<ver>_arm64.deb', () {
       final info = parseReleaseResponse(
-        releaseJson(
-          assets: const [
-            {
-              'name': 'MiniNCM-0.3.0-linux-arm64.tar.gz',
-              'browser_download_url': 'https://example.com/tgz-arm64',
-            },
-            {
-              'name': 'minincm_0.3.0_arm64.deb',
-              'browser_download_url': 'https://example.com/deb-arm64',
-            },
-            {
-              'name': 'minincm_0.3.0_amd64.deb',
-              'browser_download_url': 'https://example.com/deb-amd64',
-            },
-            {
-              'name': 'MiniNCM-0.3.0-linux-x64.tar.gz',
-              'browser_download_url': 'https://example.com/tgz',
-            },
-          ],
-        ),
+        releaseJson(assets: linuxAssets),
         currentVersion: '0.2.1',
-        preferAndroid: false,
+        platform: TargetPlatform.linux,
+        abi: Abi.linuxArm64,
         preferDeb: true,
       );
       expect(info!.downloadUrl, 'https://example.com/deb-arm64');
     });
 
-    test('没有 deb 资产时仍回退 -linux-*.tar.gz', () {
+    test('arm64 没有 deb 时仍回退同架构 tar，不取排在前面的 x64 包', () {
       final info = parseReleaseResponse(
-        releaseJson(),
+        releaseJson(assets: [linuxAssets[1], linuxAssets[0]]),
         currentVersion: '0.2.1',
-        preferAndroid: false,
+        platform: TargetPlatform.linux,
+        abi: Abi.linuxArm64,
         preferDeb: true,
       );
-      expect(info!.downloadUrl, 'https://example.com/tgz');
+      expect(info!.downloadUrl, 'https://example.com/tgz-arm64');
     });
 
     test('无匹配资产时 downloadUrl 回退 html_url', () {
@@ -238,13 +261,81 @@ void main() {
           ],
         ),
         currentVersion: '0.2.1',
-        preferAndroid: true,
+        platform: TargetPlatform.android,
       );
       expect(
         info!.downloadUrl,
         'https://github.com/xiaquwan1001/netease-mini-player'
         '/releases/tag/v9.9.9',
       );
+    });
+
+    test('iOS / macOS 无匹配资产时不推荐 Linux 包或混合发布页', () async {
+      final body = releaseJson(
+        assets: const [
+          {
+            'name': 'minincm_9.9.9_arm64.deb',
+            'browser_download_url': 'https://example.com/deb',
+          },
+          {
+            'name': 'MiniNCM-9.9.9-linux-arm64.tar.gz',
+            'browser_download_url': 'https://example.com/linux',
+          },
+          {
+            'name': 'MiniNCM-9.9.9-ios-arm64.ipa',
+            'browser_download_url': 'https://example.com/ipa',
+          },
+          {
+            'name': 'MiniNCM-9.9.9-macos-x64.dmg',
+            'browser_download_url': 'https://example.com/intel',
+          },
+        ],
+      );
+      for (final platform in [
+        TargetPlatform.iOS,
+        TargetPlatform.macOS,
+        TargetPlatform.fuchsia,
+      ]) {
+        final info = await checkForUpdate(
+          currentVersion: '0.2.1',
+          fetch: fetcherOf(body),
+          platform: platform,
+          preferDeb: true,
+        );
+        expect(info!.downloadUrl, isNull);
+        expect(info.isNewer, isFalse, reason: '不触发红点或更新弹窗');
+      }
+    });
+
+    test('macOS / Windows 只选自己的发布包，iOS 不从 GitHub 安装', () {
+      final body = releaseJson(
+        assets: const [
+          {
+            'name': 'MiniNCM-9.9.9-linux-x64.tar.gz',
+            'browser_download_url': 'https://example.com/linux',
+          },
+          {
+            'name': 'MiniNCM-9.9.9-windows-x64.zip',
+            'browser_download_url': 'https://example.com/windows',
+          },
+          {
+            'name': 'MiniNCM-9.9.9-macos-arm64.zip',
+            'browser_download_url': 'https://example.com/mac',
+          },
+        ],
+      );
+      UpdateInfo info(TargetPlatform platform) => parseReleaseResponse(
+        body,
+        currentVersion: '0.2.1',
+        platform: platform,
+      )!;
+      expect(
+        info(TargetPlatform.windows).downloadUrl,
+        'https://example.com/windows',
+      );
+      expect(info(TargetPlatform.macOS).downloadUrl, 'https://example.com/mac');
+      expect(info(TargetPlatform.macOS).isNewer, isTrue);
+      expect(info(TargetPlatform.iOS).downloadUrl, isNull);
     });
 
     test('旧版本/同版本 isNewer 为 false', () {
@@ -322,7 +413,7 @@ void main() {
         currentVersion: '0.2.1',
         client: client,
         apiBase: 'https://api.fake.local/latest',
-        preferAndroid: true,
+        platform: TargetPlatform.android,
       );
       expect(info!.isNewer, isTrue);
       expect(client.lastUri.toString(), 'https://api.fake.local/latest');
@@ -338,7 +429,8 @@ void main() {
         return parseReleaseResponse(
           releaseJson(),
           currentVersion: v,
-          preferAndroid: false,
+          platform: TargetPlatform.linux,
+          abi: Abi.linuxX64,
         );
       };
       final settings = AppSettings.instance;
@@ -383,7 +475,8 @@ void main() {
         return parseReleaseResponse(
           releaseJson(),
           currentVersion: v,
-          preferAndroid: false,
+          platform: TargetPlatform.linux,
+          abi: Abi.linuxX64,
         );
       };
       final settings = AppSettings.instance;
