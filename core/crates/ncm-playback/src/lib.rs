@@ -1701,7 +1701,7 @@ mod backend {
                             device::failed(&state, e);
                             continue;
                         }
-                        state.lock().unwrap().output_error = None;
+                        state.lock().unwrap_or_else(|e| e.into_inner()).output_error = None;
                         player.play();
                     }
                     // 等首块期间按了播放: 首块到达后就直接响, 不要停在暂停态

@@ -188,7 +188,7 @@ impl<S> Output<S> {
         }
         let resume = !player.is_paused() && !player.empty();
         player.pause();
-        state.lock().unwrap().playing = false;
+        state.lock().unwrap_or_else(|e| e.into_inner()).playing = false;
         self.sink = None;
         if event & LOST != 0 {
             failed(state, "audio output lost".into());
@@ -202,7 +202,7 @@ impl<S> Output<S> {
 }
 
 pub(super) fn failed(state: &Mutex<PlayerState>, detail: String) {
-    let mut st = state.lock().unwrap();
+    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
     st.playing = false;
     st.output_error = Some(detail);
 }
