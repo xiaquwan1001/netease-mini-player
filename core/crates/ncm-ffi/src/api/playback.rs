@@ -90,38 +90,53 @@ fn state_dto() -> PlayerStateDto {
     }
 }
 
-/// 缓存命中后的起播(R10): 返回 `true` = 真的开始放了, `false` = **这一份缓存不可用**,
-/// 调用方按「未命中」处理, 回落「重新下载并播」。
+/// 缓存命中后的起播(R10 / ADR A1):
+/// - `Ok(true)`  = 真的开始放了;
+/// - `Ok(false)` = **仅当这份缓存不可读**（打不开/解不出来），调用方回落「重新下载并播」;
+/// - `Err(_)`    = 输出不可用 / 命令通道断开 / 回执超时 —— **可见失败**，既不得假播放，
+///   也不得当成缓存未命中重下（符合 ADR A1 第 2 条）。
 ///
 /// 为什么不能直接 `play_file(path)`: 命中判定([`AudioCache::cached_with_level`])只 `stat`
 /// 一次, 真正的 `File::open` 以前发生在音频线程 —— 这中间 `cache_enforce_limit` 可能已经把
 /// 文件删掉(UI 每次换曲都 `unawaited` 调一次淘汰), 于是这首曲子静默无声、UI 也没有错误。
 /// 现在先在这里 `open`, 成功就把**同一个句柄**交给播放器(之后文件即便被删/rename, inode
-/// 仍在, 解码不受影响), 打开失败或解码失败都回 `false`。
+/// 仍在, 解码不受影响), 打开失败或解码失败才回 `Ok(false)`。
 ///
 /// 解码失败时顺手删掉这份坏文件(尽力而为): 否则回落下载时 `AudioCache::fetch`
 /// 会再次"命中"它(Windows 的"下完再播"路径直接返回该路径), 又播一遍无声。
-async fn play_cached(track_id: u64, path: &std::path::Path) -> bool {
+async fn play_cached(track_id: u64, path: &std::path::Path) -> Result<bool, FfiError> {
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(e) => {
             eprintln!("[play] 打不开缓存文件({}): {e}", path.display());
-            return false;
+            return Ok(false);
         }
     };
     let wanted = path.to_string_lossy().into_owned();
     // 回执要等音频线程真的建起解码器(纯 CPU, 不该占 tokio worker) ⇒ 阻塞池上等
-    let started =
+    let outcome =
         tokio::task::spawn_blocking(move || player().play_opened_file(track_id, wanted, file))
             .await
-            // 阻塞池 JoinError 不该发生; 按"已在放"处理 —— 宁可少一次回落, 也不和可能正在播的
-            // 同一份数据抢缓存键(第二次下载会 rename 掉当前 inode)
-            .unwrap_or(true);
-    if started {
-        return true;
+            // 阻塞池 JoinError(panic/取消)不再是「假装已开播」: 如实报可见失败, 不重下
+            .map_err(FfiError::from)?;
+    finish_cached_play(path, outcome)
+}
+
+/// 只对确认不可解码的文件执行淘汰。其余失败保留缓存, 并通过 `?` 阻断下载路径。
+fn finish_cached_play(
+    path: &std::path::Path,
+    outcome: ncm_playback::PlayOpenOutcome,
+) -> Result<bool, FfiError> {
+    use ncm_playback::PlayOpenOutcome;
+    match outcome {
+        PlayOpenOutcome::Started => Ok(true),
+        PlayOpenOutcome::CacheUnreadable(detail) => {
+            eprintln!("[play] 缓存文件不可读, 回落重新下载: {detail}");
+            remove_broken_cache_file(path);
+            Ok(false)
+        }
+        failure => Err(FfiError::internal(failure.to_string())),
     }
-    remove_broken_cache_file(path);
-    false
 }
 
 /// 删掉解不出来的缓存文件(尽力而为: Windows 上句柄刚关闭时可能短暂共享冲突).
@@ -160,10 +175,11 @@ pub async fn play_track(
     if let Some(path) = cache.cached_with_level(track_id, &url, level) {
         // 已缓存直接播: 之前那首还在飞的下载没必要再占带宽(它会按块检查发现代际过期)
         bump_download_epoch();
-        if play_cached(track_id, &path).await {
+        if play_cached(track_id, &path).await? {
             return Ok(state_dto());
         }
-        // 这一份缓存**不可用**(判定命中后被淘汰删掉 / 文件解不出来): 不再静默无声,
+        // 只有缓存不可读才走到这里(`play_cached` 已经把缓存打不开/解不出来归成 `Ok(false)`;
+        // 输出/通道/超时已在 `?` 处返回可见失败, 不会重下): 不再静默无声,
         // 落到下面的下载路径「重新下载并播」。这条回落只有一次(不循环重试同一份坏文件)。
         eprintln!(
             "[play] 缓存命中的文件不可用({}): 回落重新下载并播",

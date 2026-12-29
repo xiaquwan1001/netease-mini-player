@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 pub mod agc;
@@ -70,6 +70,49 @@ impl PlaybackTuning {
     /// 精细音量的线性倍数(0 dB => 1.0)
     pub fn gain_linear(&self) -> f32 {
         biquad::db_to_linear(self.gain_db.clamp(-40.0, 12.0))
+    }
+}
+
+/// `play_opened_file` 的起播回执(R10 / ADR A1).
+///
+/// 只有 [`PlayOpenOutcome::CacheUnreadable`] 允许调用方回落「重新获取缓存」;
+/// 输出设备/命令通道/回执超时一律是**可见失败**, 既不能当缓存未命中重下,
+/// 也不能当成「已经在放」(否则就是假播放)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlayOpenOutcome {
+    /// 解码器真的建起来并开始播放
+    Started,
+    /// 缓存文件打不开或解不出来: **唯一**允许调用方回落重新下载的情形
+    CacheUnreadable(String),
+    /// 没有可用输出设备 / 音频线程起不来
+    OutputUnavailable(String),
+    /// 命令通道已断开(音频线程已退出, 或回执发送端被丢弃)
+    ChannelClosed,
+    /// 音频线程在等待上限内没有回执(设备挂死/解码阻塞等)
+    ReplyTimeout,
+}
+
+impl PlayOpenOutcome {
+    /// 是否真的开播
+    pub fn is_started(&self) -> bool {
+        matches!(self, PlayOpenOutcome::Started)
+    }
+
+    /// 是否属于「这份缓存不可读」—— 只有它才允许调用方重新获取
+    pub fn should_redownload(&self) -> bool {
+        matches!(self, PlayOpenOutcome::CacheUnreadable(_))
+    }
+}
+
+impl std::fmt::Display for PlayOpenOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PlayOpenOutcome::Started => write!(f, "started"),
+            PlayOpenOutcome::CacheUnreadable(s) => write!(f, "cache unreadable: {s}"),
+            PlayOpenOutcome::OutputUnavailable(s) => write!(f, "output unavailable: {s}"),
+            PlayOpenOutcome::ChannelClosed => write!(f, "playback channel closed"),
+            PlayOpenOutcome::ReplyTimeout => write!(f, "playback reply timed out"),
+        }
     }
 }
 
@@ -288,9 +331,10 @@ enum Cmd {
         ///
         /// 有它就复用(同一个 inode, 之后被删/rename 也不影响解码), 没它才按路径 `open`。
         opened: Option<std::fs::File>,
-        /// 起播回执(R10): 命令线程在"真的开始放/确实放不了"之后回一个 `bool`。
-        /// 只有 [`Player::play_opened_file`] 会要(它要据此决定要不要回落重新下载)。
-        reply: Option<mpsc::SyncSender<bool>>,
+        /// 起播回执(R10 / ADR A1): 命令线程如实回一个 [`PlayOpenOutcome`],
+        /// 区分「真的放起来了 / 缓存不可读 / 输出不可用 / 通道失败 / 超时」。
+        /// 只有 [`Player::play_opened_file`] 会要(只有缓存不可读才允许回落重下)。
+        reply: Option<mpsc::SyncSender<PlayOpenOutcome>>,
     },
     Pause,
     Resume,
@@ -319,15 +363,38 @@ pub const SEEK_REPLY_TIMEOUT: Duration = Duration::from_millis(1_500);
 /// 1.5s 足够, 又不会在设备挂死时把 FFI 调用方一起拖住。
 const PLAY_REPLY_TIMEOUT: Duration = Duration::from_millis(1_500);
 
+/// 起播/输出失败时把可轮询状态清成「没在播」—— 不能把失败留在假播放态。
+fn mark_playback_unavailable(state: &Mutex<PlayerState>) {
+    if let Ok(mut st) = state.lock() {
+        *st = PlayerState {
+            volume: st.volume,
+            ..Default::default()
+        };
+    }
+}
+
 /// 单实例播放器: 命令进 channel, 音频线程独占输出设备.
 pub struct Player {
     tx: Sender<Cmd>,
     state: Arc<Mutex<PlayerState>>,
     tuning: Arc<Mutex<PlaybackTuning>>,
+    output_error: Arc<OnceLock<String>>,
 }
 
 impl Player {
     pub fn new() -> Self {
+        Self::with_backend(backend::run)
+    }
+
+    fn with_backend(
+        run: impl FnOnce(
+                &mpsc::Receiver<Cmd>,
+                Arc<Mutex<PlayerState>>,
+                Arc<Mutex<PlaybackTuning>>,
+            ) -> Result<(), String>
+            + Send
+            + 'static,
+    ) -> Self {
         let (tx, rx) = mpsc::channel::<Cmd>();
         let state = Arc::new(Mutex::new(PlayerState {
             volume: 1.0,
@@ -336,11 +403,26 @@ impl Player {
         let tuning = Arc::new(Mutex::new(PlaybackTuning::default()));
         let thread_state = Arc::clone(&state);
         let thread_tuning = Arc::clone(&tuning);
-        std::thread::Builder::new()
+        let output_error = Arc::new(OnceLock::new());
+        let thread_error = Arc::clone(&output_error);
+        if let Err(e) = std::thread::Builder::new()
             .name("ncm-audio".into())
-            .spawn(move || backend::run(rx, thread_state, thread_tuning))
-            .ok();
-        Self { tx, state, tuning }
+            .spawn(move || {
+                // run 只借用 rx: 先保存初始化失败原因, 再丢弃队列及其中的回执发送端。
+                if let Err(e) = run(&rx, thread_state, thread_tuning) {
+                    log::warn!("[playback] no audio output: {e}");
+                    let _ = thread_error.set(e);
+                }
+            })
+        {
+            let _ = output_error.set(format!("ncm-audio: {e}"));
+        }
+        Self {
+            tx,
+            state,
+            tuning,
+            output_error,
+        }
     }
 
     /// 更新播放参数(增益/淡入/EQ): 淡入值是"暂停恢复"的斜坡时长
@@ -372,37 +454,49 @@ impl Player {
     /// 存在理由(R10): 缓存命中(`AudioCache::cached_with_level`)只是一次 `stat`, 真正的
     /// `File::open` 在音频线程 —— 这中间 `cache_enforce_limit` 可能把文件删掉, 于是这首曲子
     /// 静默无声。调用方先自己 `File::open` 再把句柄交进来(同一个 inode, 删掉也还能读),
-    /// 万一文件本身解不出来, 这里如实回 `false`, 调用方据此回落「重新下载并播」。
+    /// 万一文件本身解不出来, 这里如实回 [`PlayOpenOutcome::CacheUnreadable`], 调用方据此
+    /// 回落「重新下载并播」。
     ///
-    /// 回执**有界**(与 `seek` 同口径): 音频线程忙着解码/设备挂死时超时, 超时按"已经在放"
-    /// 返回 —— 宁可少一次回落, 也不要和可能正在播的这份数据抢同一个缓存键。
+    /// 其余失败一律**不允许**假播放或二次下载(ADR A1): 无输出设备 / 命令通道断开 /
+    /// 回执超时分别回 [`PlayOpenOutcome::OutputUnavailable`]、
+    /// [`PlayOpenOutcome::ChannelClosed`]、[`PlayOpenOutcome::ReplyTimeout`], 调用方必须
+    /// 把它当可见失败上报。
     pub fn play_opened_file(
         &self,
         track_id: u64,
         path: impl Into<String>,
         file: std::fs::File,
-    ) -> bool {
-        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    ) -> PlayOpenOutcome {
+        self.play_opened_file_timeout(track_id, path.into(), file, PLAY_REPLY_TIMEOUT)
+    }
+
+    fn play_opened_file_timeout(
+        &self,
+        track_id: u64,
+        path: String,
+        file: std::fs::File,
+        timeout: Duration,
+    ) -> PlayOpenOutcome {
+        // 零容量交接: Started 发送成功意味着调用方确实收到了回执, 不会在超时后才放音。
+        let (reply_tx, reply_rx) = mpsc::sync_channel(0);
         let sent = self.tx.send(Cmd::Play {
             track_id,
-            source: PlaySource::File(path.into()),
+            source: PlaySource::File(path),
             expected_duration_ms: None,
             opened: Some(file),
             reply: Some(reply_tx),
         });
-        if sent.is_err() {
-            // 音频线程已经退出(没有输出设备/已 shutdown): 没得救, 报"已开始"以免
-            // 上层再下一份数据 —— 下载下来的文件也只能躺着没人放
-            return true;
-        }
-        match reply_rx.recv_timeout(PLAY_REPLY_TIMEOUT) {
-            Ok(started) => started,
-            Err(_) => {
-                log::warn!(
-                    "[playback] 起播回执超时({PLAY_REPLY_TIMEOUT:?}): 按已在播放处理, 不触发回落"
-                );
-                true
+        if sent.is_ok() {
+            match reply_rx.recv_timeout(timeout) {
+                Ok(outcome) => return outcome,
+                Err(mpsc::RecvTimeoutError::Timeout) => return PlayOpenOutcome::ReplyTimeout,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {}
             }
+        }
+        mark_playback_unavailable(&self.state);
+        match self.output_error.get() {
+            Some(e) => PlayOpenOutcome::OutputUnavailable(e.clone()),
+            None => PlayOpenOutcome::ChannelClosed,
         }
     }
 
@@ -704,7 +798,7 @@ mod backend {
 
     impl ThreadedSource {
         /// 完整文件(可 seek)
-        fn seekable<I>(inner: I) -> Self
+        fn seekable<I>(inner: I) -> std::io::Result<Self>
         where
             I: Source<Item = Sample> + Send + 'static,
         {
@@ -712,7 +806,10 @@ mod backend {
         }
 
         /// 渐进源(不可 seek): 带上 `wait_for_more` 开关, 用于 drop 时取消阻塞等待
-        fn growing<I>(inner: I, wait_flag: Arc<std::sync::atomic::AtomicBool>) -> Self
+        fn growing<I>(
+            inner: I,
+            wait_flag: Arc<std::sync::atomic::AtomicBool>,
+        ) -> std::io::Result<Self>
         where
             I: Source<Item = Sample> + Send + 'static,
         {
@@ -723,7 +820,7 @@ mod backend {
             inner: I,
             seekable: bool,
             cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
-        ) -> Self
+        ) -> std::io::Result<Self>
         where
             I: Source<Item = Sample> + Send + 'static,
         {
@@ -733,15 +830,10 @@ mod backend {
             let ch = channels.get().max(1) as usize;
             let (tx, rx) = mpsc::sync_channel(DECODE_CHANNEL_BLOCKS);
             let (ctrl_tx, ctrl_rx) = mpsc::channel();
-            if let Err(e) = std::thread::Builder::new()
+            std::thread::Builder::new()
                 .name("ncm-decode".into())
-                .spawn(move || decode_loop(inner, tx, ctrl_rx, DECODE_BLOCK_FRAMES, ch))
-            {
-                // spawn 失败(极端的线程数耗尽): `tx` 已被丢弃 ⇒ 消费侧立刻 EOF,
-                // 与"这首放不了"同一表现, 不会挂住回调线程.
-                log::warn!("[playback] 解码线程起不来, 本曲将无声: {e}");
-            }
-            Self {
+                .spawn(move || decode_loop(inner, tx, ctrl_rx, DECODE_BLOCK_FRAMES, ch))?;
+            Ok(Self {
                 rx,
                 ctrl: Some(ctrl_tx),
                 block: Vec::new(),
@@ -751,7 +843,7 @@ mod backend {
                 total_duration,
                 seekable,
                 cancel,
-            }
+            })
         }
     }
 
@@ -1077,7 +1169,7 @@ mod backend {
         done: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<ThreadedSource, String> {
         let (decoder, wait) = probe_growing(file, done)?;
-        Ok(ThreadedSource::growing(decoder, wait))
+        ThreadedSource::growing(decoder, wait).map_err(|e| format!("ncm-decode: {e}"))
     }
 
     /// 只要裸解码器的版本(单测用): 断言 `GrowingFile` 的阻塞/EOF 语义本身没变。
@@ -1134,30 +1226,36 @@ mod backend {
         player: &RodioPlayer,
         input: I,
         local: &PlaybackTuning,
-        track_id: u64,
-        expected_duration_ms: Option<u64>,
-        seekable: bool,
-        state: &Arc<Mutex<PlayerState>>,
-    ) where
+        track: &CurrentTrack,
+        state: &Mutex<PlayerState>,
+        reply: Option<mpsc::SyncSender<PlayOpenOutcome>>,
+    ) -> bool
+    where
         I: Source<Item = Sample> + Send + 'static,
     {
         // 边下边播时解码器还不知道总时长(非 seekable, 不扫全文件), 用接口给的时长兜底
         let duration = input
             .total_duration()
-            .or_else(|| expected_duration_ms.map(Duration::from_millis));
-        // 开播不淡入(见 INSTANT_FADE 的注释); 1ms 斜坡只为消除首样本阶跃
+            .or_else(|| track.expected_duration_ms.map(Duration::from_millis));
+        // 换曲时 clear() 已暂停。就绪前不持状态锁, 就绪后让回执与状态对轮询方原子可见。
         append_source(player, input, local, INSTANT_FADE);
-        player.play();
-        if let Ok(mut st) = state.lock() {
-            st.track_id = Some(track_id);
-            st.duration_ms = duration.map(|d| d.as_millis() as u64).unwrap_or(0);
-            st.position_ms = 0;
-            st.playing = true;
-            // 源的 seek 能力随曲目一起发布给 UI(边下边播期 = false)
-            st.seekable = seekable;
-            st.seek_error = None;
-            st.pending_seek_ms = None;
+        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+        if reply.is_some_and(|tx| tx.send(PlayOpenOutcome::Started).is_err()) {
+            // 等待方已超时: 只撤销这一条仍暂停的源, 不能排一个 Stop 误伤下一首。
+            drop(st);
+            player.clear();
+            return false;
         }
+        player.play();
+        *st = PlayerState {
+            track_id: Some(track.track_id),
+            duration_ms: duration.map(|d| d.as_millis() as u64).unwrap_or(0),
+            playing: true,
+            seekable: track.source.seekable(),
+            volume: st.volume,
+            ..Default::default()
+        };
+        true
     }
 
     /// 当前正在播的来源(P-10 方案 B: 渐进源下载完成后要据此重建可 seek 的解码器)
@@ -1233,15 +1331,7 @@ mod backend {
         }
         match build_growing_threaded(file, Arc::clone(done)) {
             Ok(decoder) => {
-                start_source(
-                    player,
-                    decoder,
-                    local,
-                    pending.track.track_id,
-                    pending.track.expected_duration_ms,
-                    false,
-                    state,
-                );
+                start_source(player, decoder, local, &pending.track, state, None);
                 if pending.paused {
                     // 等首块期间用户已经按了暂停: 起播后立刻停住(状态在 tick 里会对齐)
                     player.pause();
@@ -1278,6 +1368,18 @@ mod backend {
             Some(file) => Ok(file),
             None => File::open(path),
         }
+    }
+
+    fn build_file_threaded(
+        path: &str,
+        opened: Option<File>,
+    ) -> Result<ThreadedSource, PlayOpenOutcome> {
+        let file = open_file_source(path, opened)
+            .map_err(|e| PlayOpenOutcome::CacheUnreadable(format!("open {path}: {e}")))?;
+        let decoder = Decoder::try_from(file)
+            .map_err(|e| PlayOpenOutcome::CacheUnreadable(format!("decode {path}: {e}")))?;
+        ThreadedSource::seekable(decoder)
+            .map_err(|e| PlayOpenOutcome::OutputUnavailable(format!("ncm-decode: {e}")))
     }
 
     /// 恢复淡入的斜坡比例(0→1 线性, 纯函数便于单测): `None` = 无斜坡(=1.0);
@@ -1342,7 +1444,8 @@ mod backend {
             .total_duration()
             .or_else(|| track.expected_duration_ms.map(Duration::from_millis));
         // 解码/读盘交给线程; 位置先在命令线程上跳好(在工作线程里做, 回调线程不用等)
-        let mut source = ThreadedSource::seekable(decoder);
+        let mut source = ThreadedSource::seekable(decoder)
+            .map_err(|e| PlaybackError::NoBackend(format!("ncm-decode: {e}")))?;
         source.try_seek(target).map_err(|e| {
             PlaybackError::Unsupported(format!("完整文件无法 seek 到 {target_ms}ms: {e}"))
         })?;
@@ -1413,19 +1516,23 @@ mod backend {
     }
 
     pub fn run(
-        rx: mpsc::Receiver<Cmd>,
+        rx: &mpsc::Receiver<Cmd>,
         state: Arc<Mutex<PlayerState>>,
         tuning: Arc<Mutex<PlaybackTuning>>,
-    ) {
-        // MixerDeviceSink 必须在整个线程生命周期内存活,否则声音立刻停
-        let sink_handle = match DeviceSinkBuilder::open_default_sink() {
-            Ok(h) => h,
-            Err(e) => {
-                eprintln!("[playback] no audio output: {e}");
-                return;
-            }
-        };
+    ) -> Result<(), String> {
+        // MixerDeviceSink 必须在整个线程生命周期内存活, 否则声音立刻停。
+        let sink_handle = DeviceSinkBuilder::open_default_sink().map_err(|e| e.to_string())?;
         let player = RodioPlayer::connect_new(sink_handle.mixer());
+        run_commands(rx, state, tuning, player);
+        Ok(())
+    }
+
+    fn run_commands(
+        rx: &mpsc::Receiver<Cmd>,
+        state: Arc<Mutex<PlayerState>>,
+        tuning: Arc<Mutex<PlaybackTuning>>,
+        player: RodioPlayer,
+    ) {
         // user_volume 是"系统音量"(0..1), 精细音量(R2)/响度增益作为独立增益乘上去
         let mut user_volume = 1.0f32;
         let mut local = tuning.lock().map(|t| t.clone()).unwrap_or_default();
@@ -1467,7 +1574,11 @@ mod backend {
                     opened,
                     reply,
                 }) => {
-                    // stop() 之后不可复用,换曲用 clear()
+                    if reply.is_some() {
+                        // 清队列/建解码器可能阻塞, 不能在此期间继续报告旧曲目在播。
+                        mark_playback_unavailable(&state);
+                    }
+                    // stop() 之后不可复用, 换曲用 clear()。
                     player.clear();
                     planner.reset();
                     pos_base_ms = 0;
@@ -1476,37 +1587,25 @@ mod backend {
                     // 换曲: 记下来源(渐进源下载完成后要靠它换源), 能力先按当前解码器报
                     // 换曲即重置恢复淡入: 新曲目从头播, 不吃上一个暂停恢复的斜坡
                     resume_ramp = None;
-                    let seekable = source.seekable();
                     let spec = CurrentTrack {
                         track_id,
-                        source: source.clone(),
+                        source,
                         expected_duration_ms,
                     };
-                    let mut started = true;
                     // 换曲: 增益立即对齐到当前目标, 不带着上一曲半截斜坡的残留、也不从 0 慢慢爬
                     limiter.reset_to(local.gain_db);
                     player.set_volume(effective_volume_db(user_volume, limiter.current_db()));
-                    match source {
-                        PlaySource::File(path) => match open_file_source(&path, opened) {
-                            Ok(file) => match Decoder::try_from(file) {
-                                Ok(decoder) => start_source(
-                                    &player,
-                                    // 解码/读盘不在音频回调线程上做(ADR playback-threaded-source)
-                                    ThreadedSource::seekable(decoder),
-                                    &local,
-                                    track_id,
-                                    expected_duration_ms,
-                                    seekable,
-                                    &state,
-                                ),
-                                Err(e) => {
-                                    eprintln!("[playback] decode failed: {e}");
-                                    started = false;
+                    current = match &spec.source {
+                        PlaySource::File(path) => match build_file_threaded(path, opened) {
+                            Ok(input) => start_source(&player, input, &local, &spec, &state, reply)
+                                .then_some(spec),
+                            Err(outcome) => {
+                                log::warn!("[playback] {outcome}");
+                                mark_playback_unavailable(&state);
+                                if let Some(tx) = reply {
+                                    let _ = tx.send(outcome);
                                 }
-                            },
-                            Err(e) => {
-                                eprintln!("[playback] open {path} failed: {e}");
-                                started = false;
+                                None
                             }
                         },
                         // 边下边播: 文件还在增长, 报告"不可 seek"以免 symphonia 为算时长扫全文件
@@ -1518,33 +1617,21 @@ mod backend {
                             // 命令线程立刻回去收 Pause/Stop/Seek/Volume。
                             let mut pending = PendingPlay {
                                 track: spec.clone(),
-                                file: File::open(&path).ok(),
-                                probed_len: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
+                                file: File::open(path).ok(),
+                                probed_len: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
                                 paused: false,
                                 progressed_at: Instant::now(),
                             };
-                            match attempt_pending_play(&player, &mut pending, &local, &state) {
-                                PendingOutcome::Started => started = true,
-                                PendingOutcome::NotReady(e) => {
-                                    // 慢网起播的正常状态(首块还没到), 不是错误
-                                    log::info!("[playback] 等首块数据: {e}");
-                                    started = false;
-                                    pending_play = Some(pending);
-                                }
+                            if let PendingOutcome::NotReady(e) =
+                                attempt_pending_play(&player, &mut pending, &local, &state)
+                            {
+                                log::info!("[playback] 等首块数据: {e}");
+                                pending_play = Some(pending);
                             }
+                            // 等首块的也算当前曲目, 以便登记待跳。
+                            Some(spec)
                         }
-                    }
-                    // 还在等首块的也算"当前曲目": 让 seek 能登记待跳而不是报"没有可跳转的曲目"
-                    current = if started || pending_play.is_some() {
-                        Some(spec)
-                    } else {
-                        None
                     };
-                    // R10: 起播回执(只有 `play_opened_file` 会带) —— 如实告诉调用方
-                    // "真的开起来了"还是"这份文件放不了", 好让它回落重新下载
-                    if let Some(tx) = reply {
-                        let _ = tx.send(started);
-                    }
                 }
                 Ok(Cmd::Pause) => {
                     player.pause();
@@ -1578,15 +1665,7 @@ mod backend {
                     pending_play = None;
                     planner.reset();
                     pos_base_ms = 0;
-                    if let Ok(mut st) = state.lock() {
-                        st.playing = false;
-                        st.position_ms = 0;
-                        st.track_id = None;
-                        st.duration_ms = 0;
-                        st.seekable = false;
-                        st.seek_error = None;
-                        st.pending_seek_ms = None;
-                    }
+                    mark_playback_unavailable(&state);
                 }
                 Ok(Cmd::Seek { position_ms, reply }) => {
                     // P-10 方案 B: 渐进期不再一律拒绝 —— 能跳就跳, 下完的源换个解码器再跳,
@@ -2166,6 +2245,57 @@ mod backend {
             })
         }
 
+        /// 让命令线程在处理首条 Play 前停住, 确保它直到调用方超时才有机会起播。
+        #[test]
+        fn late_cached_play_stays_silent_and_does_not_stop_the_next_track() {
+            let (dir, path) = half_loud_wav("late-play", 16_000, 0);
+            let (rodio, out) = RodioPlayer::new();
+            let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let sink = Arc::new(Mutex::new(Vec::new()));
+            let drainer = spawn_drainer(out, Arc::clone(&stop), Arc::clone(&sink));
+            let (go, wait) = mpsc::channel();
+            let player = Player::with_backend(move |rx, state, tuning| {
+                wait.recv().unwrap();
+                run_commands(rx, state, tuning, rodio);
+                Ok(())
+            });
+            let outcome = player.play_opened_file_timeout(
+                1,
+                path.to_string_lossy().into_owned(),
+                File::open(&path).unwrap(),
+                Duration::from_millis(30),
+            );
+            assert_eq!(outcome, PlayOpenOutcome::ReplyTimeout);
+            go.send(()).unwrap();
+            // seek 的回执是命令队列屏障: 迟到的源不得留下 current 或可恢复的声音。
+            player.resume();
+            assert!(matches!(player.seek(0), Err(PlaybackError::Unsupported(_))));
+            assert_eq!(player.state().track_id, None);
+            assert!(!player.state().playing);
+            assert!(sink.lock().unwrap().iter().all(|&s| s == 0.0));
+
+            let play = |id| {
+                player.play_opened_file(id, path.to_string_lossy(), File::open(&path).unwrap())
+            };
+            assert_eq!(play(2), PlayOpenOutcome::Started);
+            let st = player.state();
+            assert_eq!(st.track_id, Some(2));
+            assert!(st.playing && st.seekable);
+            assert_eq!(st.duration_ms, 2000);
+            assert!(st.seek_error.is_none());
+            let bad = dir.join("bad.wav");
+            std::fs::write(&bad, b"not audio").unwrap();
+            let failed =
+                player.play_opened_file(3, bad.to_string_lossy(), File::open(&bad).unwrap());
+            assert!(matches!(failed, PlayOpenOutcome::CacheUnreadable(_)));
+            assert_eq!(player.state().track_id, None);
+            assert!(!player.state().playing);
+            drop(player);
+            stop.store(true, std::sync::atomic::Ordering::Release);
+            drainer.join().unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
         /// ②③ 换源后位置 == 待跳位置, 且播放状态/内容都对得上。
         #[test]
         fn upgrade_applies_pending_position_and_keeps_playing() {
@@ -2420,7 +2550,7 @@ mod backend {
             // `probe_growing` 的既定语义; 到这里之后的读取必须全部发生在解码线程。
             threads.lock().unwrap().clear();
             reads.store(0, std::sync::atomic::Ordering::Relaxed);
-            let mut src = ThreadedSource::seekable(decoder);
+            let mut src = ThreadedSource::seekable(decoder).unwrap();
 
             let caller = std::thread::current().id();
             let mut got = 0usize;
@@ -2474,7 +2604,7 @@ mod backend {
             }
 
             let (gate_tx, gate_rx) = mpsc::channel();
-            let mut src = ThreadedSource::seekable(GatedSource { gate: gate_rx });
+            let mut src = ThreadedSource::seekable(GatedSource { gate: gate_rx }).unwrap();
             let started = Instant::now();
             for i in 0..16 {
                 assert_eq!(
@@ -2499,7 +2629,7 @@ mod backend {
             // 前 0.4s 静音, 后 0.6s 满幅(16bit/mono/8kHz)
             let (dir, path) = half_loud_wav("threaded-seek", 8_000, 3_200);
             let decoder = Decoder::try_from(File::open(&path).unwrap()).expect("wav 应该能解");
-            let mut src = ThreadedSource::seekable(decoder);
+            let mut src = ThreadedSource::seekable(decoder).unwrap();
 
             // 先消费一点(此时全是静音), 让通道里攒下"跳转前"的块
             for _ in 0..64 {
@@ -2684,11 +2814,11 @@ mod backend {
     use super::*;
 
     pub fn run(
-        _rx: mpsc::Receiver<Cmd>,
+        _rx: &mpsc::Receiver<Cmd>,
         _state: Arc<Mutex<PlayerState>>,
         _tuning: Arc<Mutex<PlaybackTuning>>,
-    ) {
-        eprintln!("[playback] no backend for this platform (Android uses Media3)");
+    ) -> Result<(), String> {
+        Err("no backend for this platform (Android uses Media3)".into())
     }
 }
 
@@ -2966,5 +3096,68 @@ mod tests {
         }
         .sanitized();
         assert_eq!(bad.gain_slew_db_per_sec, agc::DEFAULT_MAX_SLEW_DB_PER_SEC);
+    }
+
+    fn play_test_file(player: &Player) -> PlayOpenOutcome {
+        // 这些后端都不会解码; 只需一个能实际打开的本地文件。
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        player.play_opened_file(1, path, std::fs::File::open(path).unwrap())
+    }
+
+    #[test]
+    fn output_init_error_survives_command_channel_shutdown() {
+        let player = Player::with_backend(|_, _, _| Err("no device".into()));
+        // 首次请求可能在初始化期间已入队, 再次请求时接收端一定已经退出。
+        for _ in 0..2 {
+            let outcome = play_test_file(&player);
+            assert_eq!(
+                outcome,
+                PlayOpenOutcome::OutputUnavailable("no device".into())
+            );
+            assert!(!outcome.is_started() && !outcome.should_redownload());
+            assert!(!player.state().playing);
+        }
+    }
+
+    #[test]
+    fn dropped_reply_and_closed_command_channel_clear_stale_state() {
+        let player = Player::with_backend(|rx, _, _| {
+            let _cmd = rx.recv().unwrap();
+            Ok(())
+        });
+        for _ in 0..2 {
+            *player.state.lock().unwrap() = PlayerState {
+                track_id: Some(9),
+                playing: true,
+                position_ms: 1234,
+                duration_ms: 5000,
+                volume: 0.5,
+                seekable: true,
+                seek_error: Some("stale".into()),
+                pending_seek_ms: Some(50),
+            };
+            assert_eq!(play_test_file(&player), PlayOpenOutcome::ChannelClosed);
+            let st = player.state();
+            assert!(!st.playing && !st.seekable);
+            assert_eq!(st.track_id, None);
+            assert_eq!((st.position_ms, st.duration_ms), (0, 0));
+            assert_eq!(st.volume, 0.5);
+            assert_eq!(st.seek_error, None);
+            assert_eq!(st.pending_seek_ms, None);
+        }
+    }
+
+    #[test]
+    fn cache_unreadable_is_the_only_redownload_outcome() {
+        assert!(PlayOpenOutcome::CacheUnreadable("bad bytes".into()).should_redownload());
+        for o in [
+            PlayOpenOutcome::Started,
+            PlayOpenOutcome::OutputUnavailable("no device".into()),
+            PlayOpenOutcome::ChannelClosed,
+            PlayOpenOutcome::ReplyTimeout,
+        ] {
+            assert!(!o.should_redownload(), "{o:?} 不得触发重下");
+        }
+        assert!(PlayOpenOutcome::Started.is_started());
     }
 }
