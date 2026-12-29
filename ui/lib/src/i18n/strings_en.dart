@@ -1287,6 +1287,15 @@ const Map<String, String> kEnStrings = <String, String>{
   '当前平台不支持复制图片到剪贴板':
       'This platform does not support copying images to the clipboard',
   '图片为空, 无法复制': 'The image is empty and cannot be copied',
+  '操作已取消': 'Action cancelled',
+  '系统分享不可用，请尝试先保存图片':
+      'System sharing is unavailable. Try saving the image first.',
+  '系统暂不支持此操作': 'This action is not available on your system',
+  '访问被拒绝，请检查权限或重新授权': 'Access denied. Check permissions or grant access again.',
+  '操作超时，请稍后重试': 'The action timed out. Try again later.',
+  '没有可处理此操作的应用': 'No app can handle this action',
+  '系统未能完成此操作': 'The system could not complete this action',
+  '保存时由系统选择': 'Choose a location when saving',
   '图片已复制到剪贴板': 'Image copied to clipboard',
   '图片保存': 'Image saving',
   '图片默认保存目录': 'Default image save folder',

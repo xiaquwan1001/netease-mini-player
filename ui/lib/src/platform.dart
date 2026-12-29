@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'file_platform.dart';
 import 'platform_capabilities.dart';
 import 'platform_is.dart' show isAndroidPlatform;
 import 'rust/api_all.dart' as rust;
@@ -36,10 +37,10 @@ class PlatformBridge {
 
   static bool get _windows => !kIsWeb && Platform.isWindows;
 
-  /// 当前系统的下载目录(桌面端用; Android 走 DownloadManager 不经过这里)
-  static String _downloadDir() {
+  /// 当前系统的下载目录(仅 Linux / Windows)
+  static String _downloadDir(bool windows) {
     final env = Platform.environment;
-    if (_windows) {
+    if (windows) {
       final profile = env['USERPROFILE'] ?? env['USERPROFILE'.toLowerCase()];
       if (profile != null && profile.isNotEmpty) return '$profile\\Downloads';
     }
@@ -140,26 +141,45 @@ class PlatformBridge {
     await openUrl(url);
   }
 
-  /// 下载文件. 返回保存位置(Android 返回下载任务 id 的说明文案在调用方拼).
+  /// Android 只拿到了队列 id；其余平台由保存操作完成后再展示位置。
+  static String downloadMessage(String? saved, {FilePlatform? files}) {
+    if (saved == null) return tr('下载失败');
+    return (files?.isAndroid ?? isAndroidPlatform)
+        ? tr('已开始下载(Android 在通知栏/Download 目录)')
+        : trArgs('已保存到 {0}', <Object?>[saved]);
+  }
+
+  /// 下载文件. 返回保存位置(Android 返回下载任务 id).
   static Future<String?> download({
     required String url,
     required String filename,
     String? userAgent,
+    FilePlatform? files,
   }) async {
     if (url.isEmpty) return null;
+    final host = files ?? FilePlatform.current;
+    if (host.isApple) {
+      final result = await host.download(
+        url: url,
+        filename: filename,
+        referer: kMusic163Referer,
+        userAgent: userAgent,
+      );
+      return result.requireValue();
+    }
     final safe = filename.replaceAll(RegExp(r'[/\\:*?"<>|]'), '_');
-    if (isAndroidPlatform) {
+    if (files?.isAndroid ?? isAndroidPlatform) {
       return _channel.invokeMethod<String>('download', {
         'url': url,
         'filename': safe,
         'ua': userAgent,
       });
     }
-    if (kIsWeb) return null;
-    final dir = Directory(_downloadDir());
+    if (kIsWeb || !host.canRunCommands) return null;
+    final dir = Directory(_downloadDir(host.isWindows));
     await dir.create(recursive: true);
     final path = '${dir.path}/$safe';
-    final result = await Process.run(
+    final result = await host.runProcess(
       'curl',
       desktopCurlDownloadArgs(url: url, path: path, userAgent: userAgent),
     );

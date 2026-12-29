@@ -21,6 +21,7 @@ import '../lru.dart' show LruMap;
 import '../mv_page.dart' show showMvPage;
 import '../net_retry.dart' show friendlyError, retryNetwork;
 import '../playback.dart' show preferHttpsStreamUrl;
+import '../file_platform.dart' show FileActionException;
 import '../platform.dart' show PlatformBridge;
 import '../queue.dart';
 import '../rust/api_all.dart' as rust;
@@ -543,7 +544,9 @@ class SongActionWiring {
         userAgent: kImageUserAgent,
       );
       if (!isMounted()) return;
-      toast(saved == null ? tr('下载失败') : tr('已开始下载(Android 在通知栏/Download 目录)'));
+      toast(PlatformBridge.downloadMessage(saved));
+    } on FileActionException catch (e) {
+      if (isMounted()) toast(e.toString());
     } catch (e) {
       if (!isMounted()) return;
       toast(trArgs('下载失败: {0}', <Object?>[friendlyError(e)]));

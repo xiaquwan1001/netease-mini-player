@@ -8,8 +8,10 @@ import 'package:flutter/services.dart';
 import 'app_sheet.dart';
 import 'clipboard_image.dart';
 import 'cover_art.dart';
+import 'file_platform.dart';
 import 'image_io.dart';
 import 'net_retry.dart';
+import 'platform_capabilities.dart' show PlatformCancelled;
 import 'platform_is.dart' show isAndroidPlatform;
 import 'rust/api_all.dart' as rust;
 import 'share_qr.dart';
@@ -53,21 +55,29 @@ List<String> shareableLyricLines(
   return out;
 }
 
-/// 平台分享桥. Android: `ncm/share` 通道; 桌面: 把图片写入系统剪贴板.
+/// 平台分享桥. Apple: 系统分享面板; Android: `ncm/share`; Linux/Windows: 系统剪贴板。
 ///
 /// 「保存字节到图库/图片目录」已抽到 [saveImageBytes](见 `image_io.dart`),
 /// 因为看大图的"保存原图"也要用, 而 `song_share.dart` 依赖 `cover_art.dart`(反向依赖会成环).
 class SongShare {
   static const MethodChannel _channel = MethodChannel('ncm/share');
 
-  /// 把 PNG 交给系统分享面板(Android)或复制到系统剪贴板(桌面). 返回提示文案.
+  /// Apple 分享不可用时只提示替代操作，不擅自把图片写入剪贴板。
   static Future<String> shareImage(
     Uint8List png, {
     required String filename,
     String text = '',
+    FilePlatform? files,
     @visibleForTesting Future<void> Function(Uint8List png)? copyImage,
   }) async {
-    if (isAndroidPlatform) {
+    final host = files ?? FilePlatform.current;
+    if (host.isApple) {
+      final result = await host.share(png, filename, text);
+      if (result is PlatformCancelled) return tr('操作已取消');
+      result.requireValue();
+      return tr('已打开系统分享');
+    }
+    if (files?.isAndroid ?? isAndroidPlatform) {
       await _channel.invokeMethod<bool>('shareImage', {
         'bytes': png,
         'filename': filename,
@@ -75,14 +85,20 @@ class SongShare {
       });
       return tr('已打开系统分享');
     }
-    await (copyImage ?? copyImageToClipboard)(png);
+    if (copyImage != null) {
+      await copyImage(png);
+    } else {
+      await copyImageToClipboard(png, files: host);
+    }
     return tr('图片已复制到剪贴板');
   }
 
-  /// 保存 PNG. Android 落系统图库(MiniNCM/), 桌面落设置里的图片保存目录
-  /// (默认 ~/Pictures/MiniNCM). 返回保存位置(给提示文案用).
-  static Future<String> saveImage(Uint8List png, {required String filename}) =>
-      saveImageBytes(png, filename: filename);
+  /// 与保存原图共用同一条平台路径，返回位置供界面提示。
+  static Future<String> saveImage(
+    Uint8List png, {
+    required String filename,
+    FilePlatform? files,
+  }) => saveImageBytes(png, filename: filename, files: files);
 }
 
 /// 把 [boundaryKey] 对应的 RepaintBoundary 导出成 PNG 字节.
@@ -351,6 +367,8 @@ class _SongShareSheetState extends State<_SongShareSheet> {
     try {
       final msg = await action();
       notify(msg);
+    } on FileActionException catch (e) {
+      notify(e.toString(), isError: !e.cancelled);
     } catch (e) {
       notify(trArgs('分享失败: {0}', <Object?>[describeError(e)]), isError: true);
     } finally {

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 
+import 'file_platform.dart';
 import 'i18n/i18n.dart';
 
 /// 复制图片到系统剪贴板失败: [message] 已经是面向用户的友好文案, 不暴露底层栈.
@@ -81,9 +82,11 @@ String windowsClipboardImageScript(String imagePath) {
 ///
 /// - Linux: 依次尝试 `wl-copy`(Wayland) 与 `xclip`(X11), 任一成功即返回;
 /// - Windows: PowerShell + WinForms `Clipboard.SetImage`;
-/// - 失败抛 [ClipboardImageException], 调用方直接展示其文案即可。
+/// - Apple: 直接传给宿主，不创建临时文件或调用桌面命令;
+/// - 桌面命令失败抛 [ClipboardImageException], 调用方直接展示其文案即可。
 Future<void> copyImageToClipboard(
   Uint8List png, {
+  FilePlatform? files,
   @visibleForTesting Map<String, String>? environment,
   @visibleForTesting bool? isLinux,
   @visibleForTesting bool? isWindows,
@@ -93,9 +96,13 @@ Future<void> copyImageToClipboard(
   if (png.isEmpty) {
     throw ClipboardImageException(tr('图片为空, 无法复制'));
   }
-  final linux = isLinux ?? Platform.isLinux;
-  final windows = isWindows ?? Platform.isWindows;
-  final runner = runProcess ?? _defaultRunProcess;
+  final host = files ?? FilePlatform.current;
+  if (host.isApple) {
+    return (await host.copyImage(png)).requireValue();
+  }
+  final linux = isLinux ?? host.isLinux;
+  final windows = isWindows ?? host.isWindows;
+  final runner = runProcess ?? host.runProcess;
 
   final tmp = File(
     '${(tempDirectory ?? Directory.systemTemp).path}/'
@@ -111,7 +118,10 @@ Future<void> copyImageToClipboard(
       var lastDetail = '';
       for (final command in commands) {
         try {
-          final result = await runner(command.executable, command.arguments);
+          final result = await runner(
+            command.executable,
+            command.arguments,
+          ).timeout(const Duration(seconds: 10));
           if (result.exitCode == 0) return;
           lastDetail =
               '${command.label} exit=${result.exitCode}: '
@@ -137,7 +147,7 @@ Future<void> copyImageToClipboard(
           '-STA',
           '-Command',
           windowsClipboardImageScript(tmp.path),
-        ]);
+        ]).timeout(const Duration(seconds: 10));
         if (result.exitCode == 0) return;
         debugPrint(
           '[clipboard] powershell exit=${result.exitCode}: '
@@ -159,8 +169,3 @@ Future<void> copyImageToClipboard(
     }
   }
 }
-
-Future<ProcessResult> _defaultRunProcess(
-  String executable,
-  List<String> arguments,
-) => Process.run(executable, arguments).timeout(const Duration(seconds: 10));
