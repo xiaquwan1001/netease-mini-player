@@ -67,6 +67,28 @@ MANIFEST = File.join(ROOT, 'core/crates/ncm-ffi')
 CRATE = File.read(File.join(MANIFEST, 'Cargo.toml'))[/^name\s*=\s*"([^"]+)"/, 1] or abort 'missing crate name'
 ARCHIVE = "${BUILT_PRODUCTS_DIR}/lib#{CRATE}.a"
 
+# A staticlib carries no Cargo link flags. Check both consumers independently:
+# a successful Pod link does not supply the frameworks to Runner.
+def check_link_flags(sdk, target, flags, archive)
+  context = "#{sdk}: #{target}"
+  args = Shellwords.split(flags)
+  abort "#{context} must inherit linker flags" unless args.include?('$(inherited)')
+  pairs = args.each_cons(2).to_a
+  abort "#{context} wrong linker archive" unless pairs.include?(['-force_load', archive])
+
+  required = [['-framework', 'AudioToolbox']]
+  if sdk == 'macosx'
+    # CPAL references 14.2+ process taps even though we only play audio.
+    abort "#{context} must not strong-link CoreAudio" if pairs.include?(['-framework', 'CoreAudio'])
+    required << ['-weak_framework', 'CoreAudio']
+  else
+    required << ['-framework', 'CoreAudio'] << ['-framework', 'AVFAudio']
+  end
+  required.each do |pair|
+    abort "#{context} missing #{pair.join(' ')}" unless pairs.include?(pair)
+  end
+end
+
 Dir.mktmpdir do |tmp|
   repo = File.join(File.realpath(tmp), 'project with spaces')
   builder = File.join(repo, 'ui/rust_builder')
@@ -96,12 +118,10 @@ Dir.mktmpdir do |tmp|
     phase = spec.script_phase
     abort "#{host}: wrong declared archive" unless phase[:output_files].include?(ARCHIVE)
     flags = spec.pod_target_xcconfig.fetch('OTHER_LDFLAGS').gsub('${BUILT_PRODUCTS_DIR}', 'Build Products')
-    expected = ['-force_load', "Build Products/#{File.basename(ARCHIVE)}"]
-    abort "#{host}: wrong pod linker archive" unless Shellwords.split(flags).each_cons(2).include?(expected)
+    check_link_flags(sdk, 'pod', flags, "Build Products/#{File.basename(ARCHIVE)}")
     user_flags = spec.user_target_xcconfig.fetch('OTHER_LDFLAGS').
       gsub('${PODS_CONFIGURATION_BUILD_DIR}', 'Build Products')
-    expected_user = ['-force_load', "Build Products/#{PLUGIN}/#{File.basename(ARCHIVE)}"]
-    abort "#{host}: wrong user linker archive" unless Shellwords.split(user_flags).each_cons(2).include?(expected_user)
+    check_link_flags(sdk, 'Runner', user_flags, "Build Products/#{PLUGIN}/#{File.basename(ARCHIVE)}")
 
     pods = File.join(repo, sdk, 'Pods')
     configuration_products = File.join(repo, sdk, 'Build Products')

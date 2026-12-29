@@ -33,6 +33,9 @@ A new Flutter FFI plugin project.
     # created by this build step.
     :output_files => ["${BUILT_PRODUCTS_DIR}/libncm_ffi.a"],
   }
+  # A Rust staticlib does not propagate CPAL's framework dependencies. Link
+  # them wherever we force-load it, including AVFAudio for AVAudioSession.
+  audio_frameworks = '-framework AudioToolbox -framework CoreAudio -framework AVFAudio'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
     # Flutter.framework does not contain a i386 slice.
@@ -40,12 +43,12 @@ A new Flutter FFI plugin project.
     # Keep this on the pod target for the pod's own build settings. The same
     # archive is also linked into Runner below because ExternalLibrary.process
     # resolves FRB symbols from the final app image.
-    'OTHER_LDFLAGS' => '$(inherited) -force_load "${BUILT_PRODUCTS_DIR}/libncm_ffi.a"',
+    'OTHER_LDFLAGS' => '$(inherited) -force_load "${BUILT_PRODUCTS_DIR}/libncm_ffi.a" ' + audio_frameworks,
   }
   # CocoaPods does not propagate pod_target_xcconfig linker flags to the app
   # target. Without this user-target flag, the static archive can be built but
   # its FRB entry points are dead-stripped from Runner before Dart looks them up.
   s.user_target_xcconfig = {
-    'OTHER_LDFLAGS' => '$(inherited) -force_load "${PODS_CONFIGURATION_BUILD_DIR}/rust_lib_minincm/libncm_ffi.a"',
+    'OTHER_LDFLAGS' => '$(inherited) -force_load "${PODS_CONFIGURATION_BUILD_DIR}/rust_lib_minincm/libncm_ffi.a" ' + audio_frameworks,
   }
 end

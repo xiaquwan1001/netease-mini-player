@@ -117,6 +117,37 @@ class AppleCiGateTest(unittest.TestCase):
         self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
         self.assertEqual(cp.stdout.count("PASS "), 3, cp.stdout)
 
+    def test_each_force_load_target_requires_cpal_frameworks(self):
+        with tempfile.TemporaryDirectory(prefix="apple pods ") as tmp:
+            root = Path(tmp)
+            checker = Path("tools/check-apple-pods.rb")
+            ios = Path("ui/rust_builder/ios/rust_lib_minincm.podspec")
+            mac = Path("ui/rust_builder/macos/rust_lib_minincm.podspec")
+            for path in (checker, ios, mac, Path("ui/ios/Flutter/Release.xcconfig"),
+                         Path("ui/rust_builder/cargokit/build_pod.sh"),
+                         Path("core/crates/ncm-ffi/Cargo.toml")):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / path, root / path)
+
+            # Mutate only one evaluated xcconfig: the other consumer still links.
+            for path, sdk, flag in (
+                (ios, "iphoneos", "-framework AudioToolbox"),
+                (ios, "iphoneos", "-framework CoreAudio"),
+                (ios, "iphoneos", "-framework AVFAudio"),
+                (mac, "macosx", "-framework AudioToolbox"),
+                (mac, "macosx", "-weak_framework CoreAudio"),
+            ):
+                for scope, target in (("pod", "pod"), ("user", "Runner")):
+                    with self.subTest(sdk=sdk, target=target, flag=flag):
+                        original = (ROOT / path).read_text()
+                        (root / path).write_text(original + (
+                            f"\nPod::Spec.current.{scope}_target_xcconfig"
+                            f".fetch('OTHER_LDFLAGS').sub!('{flag}', '')\n"))
+                        cp = run(["ruby", str(root / checker)])
+                        (root / path).write_text(original)
+                        self.assertNotEqual(cp.returncode, 0, cp.stdout)
+                        self.assertIn(f"{sdk}: {target} missing {flag}", cp.stderr)
+
     def test_gate_contains_three_unsigned_builds_and_link_checks(self):
         text = GATES.read_text()
         for cmd in BUILDS:
