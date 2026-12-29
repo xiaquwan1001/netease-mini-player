@@ -2310,6 +2310,21 @@ mod backend {
             })
         }
 
+        /// 等待 drainer 实际消费到指定数量的样本，而不是用固定墙钟延时猜测
+        /// 音频线程何时完成换源。超时仍然使测试失败，不改变任何语义断言。
+        fn wait_for_samples(sink: &Mutex<Vec<f32>>, minimum: usize) -> bool {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                if sink.lock().unwrap().len() >= minimum {
+                    return true;
+                }
+                if Instant::now() >= deadline {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+
         #[test]
         fn output_is_lazy_and_first_open_failure_is_retryable() {
             let (dir, path) = full_wav("lazy-output", 16000);
@@ -2521,7 +2536,16 @@ mod backend {
                 &state,
             )
             .expect("完整文件应该能换源");
-            std::thread::sleep(Duration::from_millis(160));
+            // 以换源返回时的样本计数作为新源观测起点, 避免旁路探测/重建耗时
+            // 被算进换源后的相对进度或内容窗口。
+            let after_upgrade = sink.lock().unwrap().len();
+            // 以内容样本数推进到断言所需的完整窗口(400..2800), 不以固定墙钟
+            // 延时假定 Darwin 音频队列已经开始消费。这样既保留位置范围断言,
+            // 也保留换源后的内容断言, 只消除调度/起播延迟造成的偶发红。
+            assert!(
+                wait_for_samples(&sink, after_upgrade + 2_800),
+                "换源后必须实际消费完内容断言所需的样本窗口"
+            );
 
             // ② 位置 == 待跳位置(进度条不会弹回原处)
             let st = state.lock().unwrap().clone();
@@ -2541,16 +2565,19 @@ mod backend {
             assert!(!player.is_paused(), "换源不能把播放变成暂停");
             assert!(st.playing, "state 也要报在播");
 
-            // 内容: 跳过 25ms 换源淡入后应该立刻有声音(证明从 1.2s 开始, 不是从 0)
-            let samples = sink.lock().unwrap();
-            let after = &samples[before.min(samples.len())..];
-            assert!(
-                after.iter().skip(400).take(2_400).any(|s| s.abs() > 0.1),
-                "换源后必须从待跳位置(有声段)开始解码"
-            );
-
+            // 停止并 join 后再取样本快照: 不让断言持有 sink 锁阻塞 drainer。
             stop.store(true, std::sync::atomic::Ordering::Release);
             drainer.join().unwrap();
+
+            // 内容: 跳过 25ms 换源淡入后应该立刻有声音(证明从 1.2s 开始, 不是从 0)
+            {
+                let samples = sink.lock().unwrap();
+                let after = &samples[after_upgrade.min(samples.len())..];
+                assert!(
+                    after.iter().skip(400).take(2_400).any(|s| s.abs() > 0.1),
+                    "换源后必须从待跳位置(有声段)开始解码"
+                );
+            }
             let _ = std::fs::remove_dir_all(&dir);
         }
 
