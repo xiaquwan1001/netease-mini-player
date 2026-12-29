@@ -484,7 +484,7 @@ Widget _settingsPage() => Scaffold(
 
 Widget _accountPage() => AccountPage(
   info: _info(),
-  isAndroid: false,
+  usesLoginSheet: true,
   onLogin: () {},
   onLogout: () async => true,
   loadAccounts: () async => <rust.AccountDto>[

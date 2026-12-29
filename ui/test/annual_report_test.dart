@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:minincm/src/mine_view.dart';
 import 'package:minincm/src/platform.dart';
 import 'package:minincm/src/platform_is.dart';
 import 'package:minincm/src/rust/frb_generated.dart';
@@ -71,6 +73,63 @@ void main() {
     // Android 原生 WebPageActivity 在 WebView 创建后需再投影一次, 随 Intent 传同一份 cookie.
     expect(args['cookie'], session.cookie);
   });
+
+  // 用现有 Android 夹具把通道结果送到「我的」；Apple 桥的映射另在
+  // account_capabilities_test 中验证，避免依赖测试进程实际运行的平台。
+  for (final (code, message) in [
+    ('web_page_unavailable', '当前平台暂不支持查看年度听歌报告'),
+    ('missing_plugin', '当前平台暂不支持查看年度听歌报告'),
+    ('cancelled', null),
+    ('denied', '年度听歌报告打开失败，请重试或重新登录'),
+  ]) {
+    testWidgets('我的 → 年度听歌报告：$code', (tester) async {
+      messenger.setMockMethodCallHandler(open, (call) async {
+        calls.add(call);
+        if (code == 'missing_plugin') throw MissingPluginException();
+        throw PlatformException(code: code, message: 'private');
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MineView(
+              loggedIn: true,
+              onLogin: () {},
+              onOpenAccounts: () {},
+              onOpenPlaylist: (_) {},
+              onOpenPodcast: (_) {},
+              onOpenAlbum: (_) {},
+              onOpenRecent: () {},
+              onOpenFollows: () async {},
+              onOpenFolloweds: () async {},
+              onOpenLiked: () {},
+              loadProfile: () async => throw StateError('no profile'),
+              loadLiked: () async => const [],
+              loadPlaylists: () async => const [],
+              loadPodcasts: () async => const [],
+              loadAlbums: () async => const [],
+              loadRecent: () async => const [],
+              loadRanking: (_) async => const [],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final report = find.text('年度听歌报告');
+      await tester.ensureVisible(report);
+      await tester.pumpAndSettle();
+      await tester.tap(report);
+      await tester.pumpAndSettle();
+      expect(calls.map((call) => call.method), [
+        'projectCookies',
+        'openWebPage',
+      ]);
+      if (message == null) {
+        expect(find.byType(SnackBar), findsNothing);
+      } else {
+        expect(find.widgetWithText(SnackBar, message), findsOneWidget);
+      }
+    });
+  }
 
   test('年报登录态投影失败：不加载匿名页，重试仍会投影', () async {
     messenger.setMockMethodCallHandler(auth, (call) async => false);

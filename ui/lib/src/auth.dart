@@ -34,6 +34,13 @@ class Auth {
   final PlatformCapabilities capabilities;
   static const _channel = MethodChannel('ncm/auth');
 
+  // 旧宿主的通道约定，与是否提供扫码登录无关。
+  static const _nullOnCancel = {
+    TargetPlatform.android,
+    TargetPlatform.linux,
+    TargetPlatform.windows,
+  };
+
   bool get isAndroid => capabilities.platform == TargetPlatform.android;
 
   /// 现有扫码、短信与手动导入只在已支持的桌面平台开放，不从非 Android 推断。
@@ -53,11 +60,11 @@ class Auth {
   Future<bool> webViewAvailable() async =>
       await capabilities.probe(PlatformCapability.loginWeb) is PlatformOk<void>;
 
-  /// 仅旧桌面宿主约定关闭窗口返回 null；新宿主须明确发出 cancelled。
+  /// 仅旧宿主关闭登录页时返回 null；新宿主须明确发出 cancelled。
   /// 不向 UI 透传宿主消息、异常详情或原始凭据。
   Future<String?> loginWeb() async {
     if (capabilities.isApple) await requireLoginStorage();
-    final result = await capabilities.request<String?>(
+    final result = await capabilities.request<String>(
       PlatformCapability.loginWeb,
       () async {
         final epoch = capabilities.isApple ? await rust.authEpoch() : null;
@@ -74,8 +81,8 @@ class Auth {
           }
           return PlatformOk(value);
         }
-        if (value == null && usesLoginSheet) {
-          return const PlatformOk<String?>(null);
+        if (value == null && _nullOnCancel.contains(capabilities.platform)) {
+          return const PlatformCancelled();
         }
         return const PlatformFailed(
           PlatformFailureKind.hostError,

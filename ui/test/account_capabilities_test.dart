@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:minincm/src/auth.dart';
 import 'package:minincm/src/home/account_actions.dart';
 import 'package:minincm/src/platform.dart';
@@ -24,6 +25,9 @@ class _Session implements RustLibApi {
         migrated: false,
         note: 'private',
       );
+
+  @override
+  Future<List<rust.AccountDto>> crateApiAccountAccounts() async => const [];
 
   @override
   Future<BigInt> crateApiAccountAuthEpoch() async => epoch;
@@ -53,12 +57,97 @@ void main() {
   const authChannel = MethodChannel('ncm/auth');
   const openChannel = MethodChannel('ncm/open');
   final session = _Session();
+  final errors = <String>[];
   setUpAll(() => RustLib.initMock(api: session));
+  setUp(() {
+    errors.clear();
+    session.commits = 0;
+  });
+  tearDown(() {
+    messenger.setMockMethodCallHandler(authChannel, null);
+    messenger.setMockMethodCallHandler(openChannel, null);
+  });
+
+  AccountActions actionsFor(Auth auth, {BuildContext Function()? contextOf}) {
+    final actions = AccountActions(
+      contextOf: contextOf ?? () => fail('must not show desktop login sheet'),
+      isMounted: () => true,
+      auth: auth,
+      infoOf: () => null,
+      setInfo: (_) {},
+      dataDirOf: () async => null,
+      toast: (_) => fail('unexpected success toast'),
+      toastError: errors.add,
+      likedOf: () => {},
+      markLiked: (_, _) {},
+      setLiked: (_) {},
+      clearLiked: () {},
+      rebuildActionsHost: () {},
+      setSearchBusy: (_) {},
+      currentTrackIdOf: () => null,
+      touchInteraction: (_, _) {},
+    );
+    addTearDown(actions.dispose);
+    return actions;
+  }
+
+  for (final (platform, showGuide) in [
+    (TargetPlatform.linux, true),
+    (TargetPlatform.windows, true),
+    (TargetPlatform.android, false),
+    (TargetPlatform.iOS, false),
+    (TargetPlatform.macOS, false),
+  ]) {
+    testWidgets('$platform 账号页只引导实际可用的扫码和导入方式', (tester) async {
+      await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+      final actions = actionsFor(
+        Auth(capabilities: accountCapabilitiesFor(platform)),
+        contextOf: () => tester.element(find.byType(Scaffold)),
+      );
+      final closed = actions.openAccountPage();
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(FilledButton, '登录'), findsOneWidget);
+      final guide = showGuide ? findsOneWidget : findsNothing;
+      expect(find.text('桌面端用官方扫码登录'), guide);
+      expect(find.textContaining('导入浏览器里的 MUSIC_U'), guide);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await closed;
+    });
+  }
+
+  test('Android 原生返回 null 取消登录，不提示、不提交、不换代', () async {
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(authChannel, (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    final actions = actionsFor(
+      Auth(capabilities: accountCapabilitiesFor(TargetPlatform.android)),
+    );
+    await actions.login();
+    expect(calls, ['loginWeb']);
+    expect(errors, isEmpty);
+    expect(session.commits, 0);
+    expect(actions.accountEpoch, 0);
+  });
+
+  for (final platform in [TargetPlatform.linux, TargetPlatform.windows]) {
+    test('$platform 网页登录窗口关闭返回 null 仍视为取消', () async {
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(authChannel, (call) async {
+        calls.add(call.method);
+        return call.method == 'webViewAvailable' ? true : null;
+      });
+      final auth = Auth(capabilities: accountCapabilitiesFor(platform));
+      expect(await auth.loginWeb(), isNull);
+      expect(calls, ['webViewAvailable', 'loginWeb']);
+    });
+  }
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.macOS]) {
     group('$platform', () {
       final calls = <String>[];
-      final errors = <String>[];
       final absent = <PlatformCapability>{};
       int version = PlatformCapabilities.protocolVersion;
       String? error;
@@ -83,31 +172,12 @@ void main() {
           ..kind = 'secure'
           ..backend = 'apple-keychain'
           ..changeDuringRead = false
-          ..reads = 0
-          ..commits = 0;
+          ..reads = 0;
         calls.clear();
-        errors.clear();
         absent.clear();
         version = PlatformCapabilities.protocolVersion;
         error = null;
-        actions = AccountActions(
-          contextOf: () => fail('must not show desktop login sheet'),
-          isMounted: () => true,
-          auth: auth,
-          infoOf: () => null,
-          setInfo: (_) {},
-          dataDirOf: () async => null,
-          toast: (_) {},
-          toastError: errors.add,
-          likedOf: () => {},
-          markLiked: (_, _) {},
-          setLiked: (_) {},
-          clearLiked: () {},
-          rebuildActionsHost: () {},
-          setSearchBusy: (_) {},
-          currentTrackIdOf: () => null,
-          touchInteraction: (_, _) {},
-        );
+        actions = actionsFor(auth);
         for (final channel in [authChannel, openChannel]) {
           messenger.setMockMethodCallHandler(channel, (call) async {
             calls.add(call.method);
@@ -121,11 +191,6 @@ void main() {
             return true;
           });
         }
-      });
-      tearDown(() {
-        actions.dispose();
-        messenger.setMockMethodCallHandler(authChannel, null);
-        messenger.setMockMethodCallHandler(openChannel, null);
       });
 
       test('只有安全后端才可登录和投影，打开活动页不附带凭据', () async {
@@ -180,7 +245,13 @@ void main() {
             url: kAnnualReportUrl,
             capabilities: defaults,
           ),
-          rejected,
+          throwsA(
+            isA<PlatformException>().having(
+              (e) => e.code,
+              'code',
+              'web_page_unavailable',
+            ),
+          ),
         );
         expect(session.reads, 0);
         expect(calls, isEmpty);
@@ -244,6 +315,15 @@ void main() {
         await expectLater(report('$kAnnualReportUrl&extra=value'), rejected);
         expect(calls, isEmpty);
         expect(session.reads, 0);
+      });
+
+      test('null、空白或类型错误的登录结果不是取消', () async {
+        for (final reply in [null, '', '   ', false]) {
+          messenger.setMockMethodCallHandler(authChannel, (_) async => reply);
+          await actions.login();
+          expect(errors.removeLast(), contains('未获取到登录态'));
+        }
+        expect(session.commits, 0);
       });
 
       test('明确取消安静返回，拒绝和失败不透传详情、不外跳', () async {
