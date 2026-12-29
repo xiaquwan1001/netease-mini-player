@@ -37,7 +37,6 @@ const Map<String, String> kEnStrings = <String, String>{
   'Gain 不是有效数字': 'Gain is not a valid number',
   'HTTP 异常: {0}': 'HTTP error: {0}',
   'Linux 平板/arm64(Debian 系: Mobian/Debian/Ubuntu)的「检查更新」现在直接给 .deb: 之前给的是 tar.gz, 与用 apt 装的包对不上; 没有 deb 资产的版本仍回退 tar.gz': 'Check for updates on Linux tablet/arm64 (Debian-based: Mobian/Debian/Ubuntu) now offers a .deb directly: it used to offer tar.gz, which did not match the package installed via apt; releases without a .deb asset still fall back to tar.gz',
-  'Linux 端为纯软解(rodio + symphonia), 无硬件解码选项': 'Linux uses pure software decoding (rodio + symphonia); no hardware decoding option',
   'MV 链接为空': 'MV link is empty',
   'Preamp 不是有效数字': 'Preamp is not a valid number',
   'Preamp 超出 ±{0} dB': 'Preamp is outside ±{0} dB',
@@ -47,13 +46,11 @@ const Map<String, String> kEnStrings = <String, String>{
   'TA 的歌单': 'Their playlists',
   'TA 还没有发布动态': 'They have not posted any feed post yet',
   'Ta 还没有公开的听歌记录': 'They have no public listening history yet',
-  'Windows 端为纯软解(rodio + symphonia), 无硬件解码选项': 'Windows uses pure software decoding (rodio + symphonia); no hardware decoding option',
   'cookie 里没有 MUSIC_U, 登录未生效':
       'No MUSIC_U in the cookie; sign-in did not take effect',
   'id / 名称 / 版本都不能为空': 'id / name / version cannot be empty',
   'initialHeight 是屏高比例(0, 1], 不是像素':
       'initialHeight is a ratio of screen height (0, 1], not pixels',
-  'macOS 端为纯软解(rodio + symphonia), 无硬件解码选项': 'macOS uses pure software decoding (rodio + symphonia); no hardware decoding option',
   'maxBytes 必须配 sizeOf': 'maxBytes requires sizeOf',
   'ta 最近没有动态': 'No recent feed posts',
   '{0}\n—— 来自{1}《{2}》': '{0}\n—— From {1} "{2}"',
@@ -82,6 +79,7 @@ const Map<String, String> kEnStrings = <String, String>{
   '{0} 次': '{0} time|{0} times',
   '{0} 次播放': '{0} play|{0} plays',
   '{0} 的日推': '{0}\'s daily recommendations',
+  '{0} 端为纯软解(rodio + symphonia), 无硬件解码选项': '{0} uses pure software decoding (rodio + symphonia); no hardware decoding option',
   '{0} 评论': '{0} comment|{0} comments',
   '{0} 赞': '{0} like|{0} likes',
   '{0} 集': '{0} episode|{0} episodes',
@@ -364,6 +362,7 @@ const Map<String, String> kEnStrings = <String, String>{
   '只接受 https:// 直链(≤ 2 MiB, 最多跟随 3 次重定向)': 'Only https:// direct URLs are accepted (≤ 2 MiB, follows up to 3 redirects)',
   '只收环境与设置(版本/系统/屏幕/开关), 不含昵称、uid、cookie; 打开后仍需手动点下面一行才会生成': 'Only environment and settings (version/OS/screen/toggles); no nickname, uid or cookie; even when on, you still have to tap the row below to generate anything',
   '只有一个可用插件时用它; 多个候选不一致时回落内置': 'Use it when it is the only available plugin; fall back to built-in when several candidates disagree',
+  '只有从暂停恢复才淡入，切歌与暂停不做淡出': 'Fade in only when resuming from pause; track changes and pauses do not fade out',
   '只有从暂停恢复才淡入; 桌面端切歌与暂停不做淡出(系统混音)': 'Fade in only when resuming from pause; on desktop, track changes and pauses do not fade out (system mixing)',
   '只用内置': 'Built-in only',
   '只用网易云 yrc, 缺失才用 AMLL TTML':

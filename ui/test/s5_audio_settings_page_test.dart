@@ -1,9 +1,9 @@
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/eq_profile.dart';
+import 'package:minincm/src/i18n/i18n.dart';
 import 'package:minincm/src/platform_is.dart' show debugForceAndroid;
 import 'package:minincm/src/settings_audio_page.dart';
 
@@ -16,6 +16,7 @@ void main() {
   double loudnessTargetLufs = -16;
   bool loudnessDynamic = false;
   int fadeMs = 0;
+  bool hardwareDecode = true;
   bool streamCache = true;
   int cacheLimitMb = 512;
   String? eqProfileName;
@@ -27,6 +28,7 @@ void main() {
     loudnessTargetLufs = settings.loudnessTargetLufs;
     loudnessDynamic = settings.loudnessDynamic;
     fadeMs = settings.fadeMs;
+    hardwareDecode = settings.hardwareDecode;
     streamCache = settings.streamCache;
     cacheLimitMb = settings.cacheLimitMb;
     eqProfileName = settings.eqProfileName;
@@ -39,6 +41,7 @@ void main() {
     settings.loudnessTargetLufs = loudnessTargetLufs;
     settings.loudnessDynamic = loudnessDynamic;
     settings.fadeMs = fadeMs;
+    settings.hardwareDecode = hardwareDecode;
     settings.streamCache = streamCache;
     settings.cacheLimitMb = cacheLimitMb;
     settings.eqProfileName = eqProfileName;
@@ -46,11 +49,13 @@ void main() {
     settings.notifyListeners();
   });
 
-  Future<void> pumpPage(WidgetTester tester) async {
+  Future<void> pumpPage(WidgetTester tester, {TargetPlatform? platform}) async {
     tester.view.physicalSize = const Size(1200, 3200);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(const MaterialApp(home: AudioSettingsPage()));
+    await tester.pumpWidget(
+      MaterialApp(home: AudioSettingsPage(platform: platform)),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -164,33 +169,32 @@ void main() {
   // 桌面再写「淡入淡出」就是设置页说谎。
   group('D09 播放过渡文案分平台', () {
     test('fadeCardText: Android 叫淡入淡出, 桌面叫恢复淡入', () {
-      final android = fadeCardText(isAndroid: true);
+      final android = fadeCardText(TargetPlatform.android);
       expect(android.title, '淡入淡出');
-      final desktop = fadeCardText(isAndroid: false);
+      final desktop = fadeCardText(TargetPlatform.linux);
       expect(desktop.title, '恢复淡入');
       // 桌面必须把「不做淡出」说出来, 不能只换个标题
       expect(desktop.subtitle, contains('不做淡出'));
       expect(desktop.subtitle, contains('系统混音'));
     });
 
-    testWidgets('Android: 标题为「淡入淡出」', (tester) async {
+    testWidgets('未注入平台时，Android 进程使用淡入淡出和两个开关', (tester) async {
       debugForceAndroid = true;
-      try {
-        await pumpPage(tester);
-        expect(
-          find.descendant(
-            of: find.byKey(const Key('fadeTile')),
-            matching: find.text('淡入淡出'),
-          ),
-          findsOneWidget,
-        );
-        expect(find.text('恢复淡入'), findsNothing);
-      } finally {
-        debugForceAndroid = false;
-      }
-    });
+      addTearDown(() => debugForceAndroid = false);
+      await pumpPage(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('fadeTile')),
+          matching: find.text('淡入淡出'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('恢复淡入'), findsNothing);
+      expect(find.byKey(const Key('hardwareDecodeSwitch')), findsOneWidget);
+      expect(find.byKey(const Key('streamCacheSwitch')), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
-    testWidgets('桌面: 标题为「恢复淡入」且不再声称淡入淡出', (tester) async {
+    testWidgets('未注入平台时，桌面进程使用恢复淡入和只读说明', (tester) async {
       expect(debugForceAndroid, isFalse, reason: '默认必须是关的');
       await pumpPage(tester);
       expect(
@@ -202,6 +206,8 @@ void main() {
       );
       expect(find.text('淡入淡出'), findsNothing);
       expect(find.textContaining('不做淡出'), findsOneWidget);
+      expect(find.byKey(const Key('hardwareDecodeNote')), findsOneWidget);
+      expect(find.byKey(const Key('streamCacheNote')), findsOneWidget);
     });
   });
 
@@ -213,47 +219,67 @@ void main() {
     expect(find.textContaining('近似'), findsOneWidget);
   });
 
-  /// 在指定 target platform 下渲染本页, 并在 body 结束前还原覆盖。
-  ///
-  /// 不用 addTearDown: 框架在 body 结束时就会断言 "debug 变量未被改动", tearDown
-  /// 已经太晚。另外 flutter test 里 defaultTargetPlatform 恒为 android(见
-  /// foundation/_platform_io.dart 的 FLUTTER_TEST 分支), 桌面分支必须显式覆盖。
-  Future<void> withPlatform(
-    WidgetTester tester,
-    TargetPlatform platform,
-    Future<void> Function() body,
-  ) async {
-    debugDefaultTargetPlatformOverride = platform;
-    try {
-      await pumpPage(tester);
-      await body();
-    } finally {
-      debugDefaultTargetPlatformOverride = null;
-    }
-  }
+  // 显式注入与 Flutter 默认平台不同，防止页面各区块分别读取不同的平台。
+  testWidgets('Android: 淡入淡出，硬件解码、边听边存和缓存上限可调', (tester) async {
+    await pumpPage(tester, platform: TargetPlatform.android);
+    expect(find.text('淡入淡出'), findsOneWidget);
+    expect(find.textContaining('切歌始终不淡入'), findsOneWidget);
+    expect(find.text('恢复淡入'), findsNothing);
+    expect(find.byKey(const Key('hardwareDecodeNote')), findsNothing);
+    expect(find.byKey(const Key('streamCacheNote')), findsNothing);
+    expect(find.text('关闭后强制软解'), findsOneWidget);
+    expect(find.textContaining('二次播放不重复下载'), findsOneWidget);
 
-  testWidgets('Android: 边听边存开关与缓存上限写回', (tester) async {
-    // 只有 Android 真的把 streamCache 传给 Media3
-    await withPlatform(tester, TargetPlatform.android, () async {
-      await tester.tap(find.byKey(const Key('streamCacheSwitch')));
-      await tester.pumpAndSettle();
-      expect(settings.streamCache, isFalse);
+    await tester.tap(find.byKey(const Key('hardwareDecodeSwitch')));
+    await tester.pumpAndSettle();
+    expect(settings.hardwareDecode, !hardwareDecode);
+    await tester.tap(find.byKey(const Key('streamCacheSwitch')));
+    await tester.pumpAndSettle();
+    expect(settings.streamCache, !streamCache);
 
-      final dd = tester.widget<DropdownButton<int>>(
-        find.byKey(const Key('cacheLimitDropdown')),
-      );
-      dd.onChanged!(2048);
-      await tester.pump();
-      expect(settings.cacheLimitMb, 2048);
-    });
-  });
+    final dd = tester.widget<DropdownButton<int>>(
+      find.byKey(const Key('cacheLimitDropdown')),
+    );
+    dd.onChanged!(2048);
+    await tester.pump();
+    expect(settings.cacheLimitMb, 2048);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
-  // P-04: 桌面没有真实开关(Rust 侧恒渐进/恒整首), 只能显示如实说明 + 仍可调的缓存上限
-  testWidgets('Linux: 边听边存是只读说明, 缓存上限仍可调', (tester) async {
-    await withPlatform(tester, TargetPlatform.linux, () async {
+  for (final (platform, name) in const [
+    (TargetPlatform.iOS, 'iOS'),
+    (TargetPlatform.macOS, 'macOS'),
+    (TargetPlatform.linux, 'Linux'),
+    (TargetPlatform.windows, 'Windows'),
+  ]) {
+    testWidgets('$name: 恢复淡入，解码和边听边存只读，缓存上限可调', (tester) async {
+      // 同时让进程平台走 Android；显式注入必须优先于这两个默认值。
+      debugForceAndroid = true;
+      addTearDown(() => debugForceAndroid = false);
+      await pumpPage(tester, platform: platform);
+      expect(find.text('恢复淡入'), findsOneWidget);
+      expect(find.text('淡入淡出'), findsNothing);
+      expect(find.textContaining('不做淡出'), findsOneWidget);
+      if (platform == TargetPlatform.iOS) {
+        expect(find.text('仅限前台播放'), findsOneWidget);
+        expect(find.textContaining('桌面'), findsNothing);
+        expect(find.textContaining('系统混音'), findsNothing);
+      } else {
+        expect(find.textContaining('桌面端切歌'), findsOneWidget);
+      }
+
+      expect(find.byKey(const Key('hardwareDecodeSwitch')), findsNothing);
+      expect(find.text('优先硬件解码'), findsNothing);
+      expect(find.byKey(const Key('hardwareDecodeNote')), findsOneWidget);
+      expect(find.textContaining('$name 端为纯软解'), findsOneWidget);
+      if (platform != TargetPlatform.linux) {
+        expect(find.textContaining('Linux'), findsNothing);
+      }
       expect(find.byKey(const Key('streamCacheSwitch')), findsNothing);
       expect(find.byKey(const Key('streamCacheNote')), findsOneWidget);
-      expect(find.text('恒开(渐进下载 + 落盘)'), findsOneWidget);
+      final cacheNote = platform == TargetPlatform.windows
+          ? '不可用(整首下载后播放)'
+          : '恒开(渐进下载 + 落盘)';
+      expect(find.text(cacheNote), findsOneWidget);
 
       final dd = tester.widget<DropdownButton<int>>(
         find.byKey(const Key('cacheLimitDropdown')),
@@ -261,29 +287,22 @@ void main() {
       dd.onChanged!(1024);
       await tester.pump();
       expect(settings.cacheLimitMb, 1024);
-    });
-  });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
 
-  testWidgets('Windows: 边听边存说明为"不可用(整首下载后播放)"', (tester) async {
-    await withPlatform(tester, TargetPlatform.windows, () async {
-      expect(find.byKey(const Key('streamCacheSwitch')), findsNothing);
-      expect(find.text('不可用(整首下载后播放)'), findsOneWidget);
-      // 桌面仍显示"硬件解码"的只读说明(与 Linux 同一分支)
-      expect(find.byKey(const Key('hardwareDecodeSwitch')), findsNothing);
-      // 但文案要写对平台名: 之前那句写死了"Linux 端", 在 Windows 版上就自相矛盾
-      expect(find.byKey(const Key('hardwareDecodeNote')), findsOneWidget);
-      expect(find.textContaining('Windows 端为纯软解'), findsOneWidget);
-      expect(find.textContaining('Linux'), findsNothing);
-    });
-  });
-
-  testWidgets('Linux 下不显示"优先硬件解码"项', (tester) async {
-    await withPlatform(tester, TargetPlatform.linux, () async {
-      expect(find.byKey(const Key('hardwareDecodeSwitch')), findsNothing);
-      expect(find.text('优先硬件解码'), findsNothing);
-      expect(find.textContaining('纯软解'), findsOneWidget);
-      expect(find.textContaining('Linux 端为纯软解'), findsOneWidget);
-    });
+  testWidgets('iOS 英文说明保留前台限定，不提 Linux 或桌面混音', (tester) async {
+    I18n.debugSetLanguage('en');
+    addTearDown(() => I18n.debugSetLanguage(null));
+    await pumpPage(tester, platform: TargetPlatform.iOS);
+    expect(find.text('Foreground playback only'), findsOneWidget);
+    expect(find.text('Resume fade-in'), findsOneWidget);
+    expect(find.textContaining('do not fade out'), findsOneWidget);
+    expect(
+      find.textContaining('iOS uses pure software decoding'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Linux'), findsNothing);
+    expect(find.textContaining('desktop'), findsNothing);
   });
 
   testWidgets('导入非法曲线: 弹窗内报第 N 行且不写 AppSettings', (tester) async {

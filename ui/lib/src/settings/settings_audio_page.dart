@@ -1,5 +1,3 @@
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -10,7 +8,6 @@ import '../eq_curve_chart.dart';
 import '../eq_import.dart';
 import '../eq_profile.dart';
 import '../platform.dart' show currentProcessPlatform;
-import '../platform_is.dart' show isAndroidPlatform;
 import '../section_header.dart';
 import '../sleep_timer.dart' show SleepTimerExit, sleepTimerExitFor;
 import '../toast.dart';
@@ -107,7 +104,7 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
                   leading: const Icon(Icons.headphones_outlined),
                   title: Text(tr('被其他 App 抢占时')),
                   subtitle: Text(
-                    // 桌面(Linux/Windows)由系统混音、没有"焦点被抢占"这回事,
+                    // 桌面由系统混音、没有"焦点被抢占"这回事,
                     // 设置项仍然落盘(换到手机/平板时同一份配置直接带走), 只是不生效。
                     trArgs('{0} · {1}', <Object?>[
                           settings.audioFocus.label,
@@ -173,10 +170,13 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
         Card(margin: EdgeInsets.zero, child: _loudnessCard(settings)),
         const SizedBox(height: 16),
         SectionTitle(tr('播放过渡'), icon: Icons.waves),
-        Card(margin: EdgeInsets.zero, child: _fadeCard(settings)),
+        Card(margin: EdgeInsets.zero, child: _fadeCard(settings, platform)),
         const SizedBox(height: 16),
         SectionTitle(tr('解码与缓存'), icon: Icons.memory),
-        Card(margin: EdgeInsets.zero, child: _decodeCacheCard(settings)),
+        Card(
+          margin: EdgeInsets.zero,
+          child: _decodeCacheCard(settings, platform),
+        ),
         const SizedBox(height: 16),
         SectionTitle(tr('歌词来源'), icon: Icons.lyrics_outlined),
         Card(margin: EdgeInsets.zero, child: _lyricSourceCard(settings)),
@@ -309,11 +309,11 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
     );
   }
 
-  Widget _fadeCard(AppSettings settings) {
+  Widget _fadeCard(AppSettings settings, TargetPlatform platform) {
     final fade = AppSettings.fadeOptions.containsKey(settings.fadeMs)
         ? settings.fadeMs
         : 0;
-    final text = fadeCardText(isAndroid: isAndroidPlatform);
+    final text = fadeCardText(platform);
     return ListTile(
       key: const Key('fadeTile'),
       leading: const Icon(Icons.waves),
@@ -334,16 +334,15 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
     );
   }
 
-  Widget _decodeCacheCard(AppSettings settings) {
+  Widget _decodeCacheCard(AppSettings settings, TargetPlatform platform) {
     final limit = AppSettings.cacheLimits.contains(settings.cacheLimitMb)
         ? settings.cacheLimitMb
         : 512;
-    // 桌面分支根本没把 streamCache 传下去(见 streamCachePlatformNote), 所以那里只能
-    // 显示如实说明; Android 才是有真实开关的平台。
-    final streamCacheNote = streamCachePlatformNote(defaultTargetPlatform);
+    final hardwareDecodeNote = hardwareDecodePlatformNote(platform);
+    final streamCacheNote = streamCachePlatformNote(platform);
     return Column(
       children: [
-        if (defaultTargetPlatform == TargetPlatform.android)
+        if (hardwareDecodeNote == null)
           SwitchListTile(
             key: const Key('hardwareDecodeSwitch'),
             secondary: const Icon(Icons.memory),
@@ -357,9 +356,7 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
             key: const Key('hardwareDecodeNote'),
             leading: const Icon(Icons.info_outline),
             title: Text(tr('硬件解码')),
-            // 平台名不能写死: 这条分支同时是 Linux 与 Windows(之前写「Linux 端」
-            // 糊到了 Windows 版上, 用户看到自相矛盾的说明)
-            subtitle: Text(hardwareDecodePlatformNote(defaultTargetPlatform)),
+            subtitle: Text(hardwareDecodeNote),
           ),
         const Divider(height: 1),
         if (streamCacheNote == null)
@@ -535,13 +532,9 @@ class _AudioSettingsPageState extends State<AudioSettingsPage> {
   }
 }
 
-/// 桌面「边听边存」的真实行为说明: null = 该平台有真实开关(Android)。
-///
-/// P-04: 桌面分支从来没把 streamCache 传给 Rust —— Linux 恒走 start_progressive
-/// (渐进下载 + 落盘, core/crates/ncm-ffi/src/api.rs 的 #[cfg(not(windows))] 分支),
-/// Windows 恒 cache.fetch 整首下载(#[cfg(windows)] 分支)。桌面上留一个点了没用的
-/// 开关等于"设置说谎", 所以只在桌面显示这句只读说明; 缓存上限桌面上是真生效的
-/// (enforceCacheLimit → cache_enforce_limit), 仍然保留可调。
+/// 只有 Android 将 streamCache 传给 Media3，返回 null 显示开关。
+/// Rust 的 play_track 在 Windows 整首下载，Linux、macOS 和 iOS 渐进缓存；
+/// 缓存上限在这些平台仍然可调。
 String? streamCachePlatformNote(TargetPlatform platform) {
   switch (platform) {
     case TargetPlatform.android:
@@ -553,35 +546,32 @@ String? streamCachePlatformNote(TargetPlatform platform) {
   }
 }
 
-/// 桌面「硬件解码」的说明: 桌面播放器是纯软解(rodio + symphonia), 没有硬解开关。
-///
-/// 与 [streamCachePlatformNote] 同一写法: 按平台给文案, 不把「Linux 端」
-/// 糊到 Windows 版上。
-String hardwareDecodePlatformNote(TargetPlatform platform) {
-  switch (platform) {
-    case TargetPlatform.windows:
-      return tr('Windows 端为纯软解(rodio + symphonia), 无硬件解码选项');
-    case TargetPlatform.macOS:
-      return tr('macOS 端为纯软解(rodio + symphonia), 无硬件解码选项');
-    default:
-      return tr('Linux 端为纯软解(rodio + symphonia), 无硬件解码选项');
-  }
+/// 与 [streamCachePlatformNote] 一样，null 表示可切换；Rust 播放器只支持软解。
+String? hardwareDecodePlatformNote(TargetPlatform platform) {
+  String software(String name) =>
+      trArgs('{0} 端为纯软解(rodio + symphonia), 无硬件解码选项', [name]);
+
+  return switch (platform) {
+    TargetPlatform.android => null,
+    TargetPlatform.iOS => software('iOS'),
+    TargetPlatform.macOS => software('macOS'),
+    TargetPlatform.windows => software('Windows'),
+    TargetPlatform.linux => software('Linux'),
+    TargetPlatform.fuchsia => tr('系统暂不支持此操作'),
+  };
 }
 
-/// 「播放过渡」的标题与说明: 两端的淡入淡出语义不同, 文案必须分开写(D09)。
-///
-/// - Android(`FadePolicy.kt`): 从暂停恢复淡入、暂停/停止淡出, 曲线还是等响感知
-///   曲线 `1-(1-t)^3` —— 叫「淡入淡出」名副其实;
-/// - 桌面(`ncm-playback` 的 `ramp_scale`): **只有**从暂停恢复才淡入, 且是线性;
-///   暂停/停止没有淡出(音量直接交给系统混音) —— 再叫「淡入淡出」就是设置页说谎。
-///
-/// 与 [streamCachePlatformNote] 同一写法: 按平台给文案, 测试直接盯这一对返回值。
-/// 平台判据用 [isAndroidPlatform](唯一入口, 测试置 `debugForceAndroid`)。
-({String title, String subtitle}) fadeCardText({required bool isAndroid}) {
-  if (isAndroid) {
+/// Android 的 FadePolicy 支持暂停/停止淡出；Rust 的 ramp_scale 只在恢复时淡入。
+({String title, String subtitle}) fadeCardText(TargetPlatform platform) {
+  if (platform == TargetPlatform.android) {
     return (title: tr('淡入淡出'), subtitle: tr('暂停恢复时的淡入时长, 0 = 关闭(切歌始终不淡入)'));
   }
-  return (title: tr('恢复淡入'), subtitle: tr('只有从暂停恢复才淡入; 桌面端切歌与暂停不做淡出(系统混音)'));
+  return (
+    title: tr('恢复淡入'),
+    subtitle: platform == TargetPlatform.iOS
+        ? tr('只有从暂停恢复才淡入，切歌与暂停不做淡出')
+        : tr('只有从暂停恢复才淡入; 桌面端切歌与暂停不做淡出(系统混音)'),
+  );
 }
 
 class _ImportEqDialog extends StatefulWidget {
