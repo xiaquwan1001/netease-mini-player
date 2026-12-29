@@ -5,12 +5,12 @@
 > 时间口径：UTC（到期/过期按当前时刻现算；块内不含生成时间，重复生成幂等）。
 
 ## 总览
-- active=45 archived=1 ready=1 doing=0 blocked=0 overdue=0 stale=0
-- 状态：done=39 todo=6
-- 等级（未终态）：p1=6
+- active=49 archived=1 ready=1 doing=0 blocked=0 overdue=0 stale=0
+- 状态：done=39 todo=10
+- 等级（未终态）：p1=10
 
 ## 待领取（ready，按 priority/level/seq）
-- t-20261228-12a60a [p1｜P75] M2 验收 · 五平台能力分流与降级回归 · 验收=只核对 P1–P5 和 M1 集成结果，不重新实现。cd ui && dart analyze 零问题；Flutter 测试仅排 network、保留 gol…
+- t-20261229-646957 [p1｜P80] P2a · 登录取消、账号引导与活动页缺宿主提示 · 验收=Android 取消无提交、无失败提示；Linux/Windows 仍有扫码入口，iOS/macOS 不误导扫码；活动页缺宿主明确不可用、取消静默、真正失败提…
 
 ## 进行中 / 阻塞
 - （无）
