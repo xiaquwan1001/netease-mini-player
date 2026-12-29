@@ -64,14 +64,23 @@ void _receiptStep(String step) {
   _writeReceipt();
 }
 
+Future<Never> _exitAfterOutput(int status) async {
+  await stdout.flush();
+  // flush 只保证写到了管道。simctl --console 还要异步转发，进程立即退出
+  // 会截断尾部阶段。仅在模拟器探针收尾时让出事件循环，宿主仍逐项验标。
+  if (Platform.isIOS) {
+    await Future<void>.delayed(const Duration(seconds: 1));
+  }
+  exit(status);
+}
+
 Future<Never> _fail(String phase, String stage, String code) async {
   _receiptResult = 'FAIL';
   _receiptCode = code;
   _writeReceipt();
   stdout.writeln('APPLE_SMOKE_STAGE $stage FAIL $code');
   stdout.writeln('APPLE_SMOKE_RESULT FAIL phase=$phase code=$code');
-  await stdout.flush();
-  exit(1);
+  return _exitAfterOutput(1);
 }
 
 void _stagePass(String stage) {
@@ -83,8 +92,7 @@ Future<Never> _finishPass(String phase) async {
   _receiptResult = 'PASS';
   _writeReceipt();
   stdout.writeln('APPLE_SMOKE_RESULT PASS phase=$phase');
-  await stdout.flush();
-  exit(0);
+  return _exitAfterOutput(0);
 }
 
 String? _iosPhase(String run) {
@@ -122,8 +130,7 @@ Future<void> main() async {
   }
   if (phase != 'first' && phase != 'second') {
     stdout.writeln('APPLE_SMOKE_RESULT FAIL phase=invalid code=bad_phase');
-    await stdout.flush();
-    exit(2);
+    await _exitAfterOutput(2);
   }
   _initReceipt(run, phase);
   _receiptStep(appleSmokeReceiptStartupSteps[0]);
