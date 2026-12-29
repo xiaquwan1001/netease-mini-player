@@ -180,6 +180,28 @@ void main() {
     expect(calls.single['title'], '主角');
   });
 
+  testWidgets('Android 缺内嵌宿主：明确提示不可用，不静默外跳', (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final calls = <String>[];
+    for (final channel in const [
+      MethodChannel('ncm/mv'),
+      MethodChannel('ncm/open'),
+    ]) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add('${channel.name}.${call.method}');
+        throw MissingPluginException();
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    }
+    await pumpMv(tester);
+    await tester.tap(find.text('播放'));
+    await tester.pumpAndSettle();
+    expect(calls, ['ncm/mv.play']);
+    expect(find.text('当前平台暂不支持此打开方式'), findsOneWidget);
+    expect(find.textContaining('播放失败'), findsNothing);
+    expect(find.textContaining('直链约 1 小时过期'), findsNothing);
+  });
+
   testWidgets('非 Android 平台: 显示外链按钮并说明无内嵌播放', (tester) async {
     await pumpMv(tester, playback: _FakePlayback(android: false));
     expect(find.textContaining('用系统播放器打开'), findsOneWidget);

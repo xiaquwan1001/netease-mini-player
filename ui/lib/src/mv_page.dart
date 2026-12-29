@@ -12,14 +12,16 @@ import 'net_retry.dart' show describeError, friendlyError;
 import 'state_views.dart' show LoadingView;
 import 'format.dart' show formatCountMagnitude, formatDurationMs;
 import 'mv_playback.dart';
+import 'platform.dart' show OpenActionException;
+import 'platform_capabilities.dart' show PlatformCancelled, PlatformUnsupported;
 import 'rust/api_all.dart' as rust;
 import 'toast.dart' show showToast;
 import 'i18n/i18n.dart';
 
 /// MV 详情/播放页(C3): 封面大图 + 标题/艺人/播放量/发布时间/简介 + 播放按钮
 /// + **评论区**(需求 10: 看评论 / 发评论 / 点赞)。
-/// Android 内嵌 VideoView(独立 Activity, 不进歌曲队列); 桌面无视频能力,
-/// 按钮为「用系统播放器打开」(评论区与平台无关, 桌面同样可用)。打开方式: [showMvPage]。
+/// Android 内嵌 VideoView(独立 Activity, 不进歌曲队列); 其余平台显式交给系统打开。
+/// 打开方式: [showMvPage]。
 Future<void> showMvPage(
   BuildContext context, {
   required BigInt mvId,
@@ -85,8 +87,11 @@ class _MvPageState extends State<MvPage> with WidgetsBindingObserver {
   String? _startError;
   rust.MvDetailDto? _detail;
 
-  /// 起播 MV 前是否真的暂停过歌曲(U-04); 决定「回到本页」时是否给续播提示
-  bool _duckedSong = false;
+  /// 只为成功打开的 MV 保留一次返回提示；失败回滚由各次尝试自己负责。
+  bool _pendingMvReturn = false;
+
+  /// 系统选择器可能先触发 resumed，再回报打开成功或取消。
+  bool _returnedWhileOpening = false;
 
   /// 上一次的生命周期状态: 只在「后台 → 前台」这一次跳变上提示(= 从 MV 全屏回来),
   /// 避免其他 resumed 事件重复弹提示。
@@ -118,8 +123,16 @@ class _MvPageState extends State<MvPage> with WidgetsBindingObserver {
     _lastLifecycle = state;
     if (state != AppLifecycleState.resumed) return;
     if (prev == null || prev == AppLifecycleState.resumed) return;
-    if (!_duckedSong) return;
-    _duckedSong = false;
+    if (_starting) {
+      _returnedWhileOpening = true;
+      return;
+    }
+    _handleMvReturn();
+  }
+
+  void _handleMvReturn() {
+    if (!_pendingMvReturn) return;
+    _pendingMvReturn = false;
     switch (mvReturnPlan(songWasDucked: true)) {
       case MvReturnPlan.autoResume:
         unawaited(widget.playback.unduckSong());
@@ -136,8 +149,7 @@ class _MvPageState extends State<MvPage> with WidgetsBindingObserver {
   Future<rust.MvUrlDto> _loadUrl(BigInt id, int r) =>
       widget.loadUrl?.call(id, r) ?? rust.mvUrl(mvId: id, r: r);
 
-  /// 内嵌播放能力由 MvPlayback 决定(Android=true), 测试可注入
-  bool get _android => widget.playback.supportsInlinePlayback;
+  bool get _inline => widget.playback.supportsInlinePlayback;
 
   /// http 直链转 https(已验证签名直链 https 可用; Android 默认禁 cleartext)
   static String _toHttps(String url) =>
@@ -145,6 +157,10 @@ class _MvPageState extends State<MvPage> with WidgetsBindingObserver {
 
   Future<void> _startPlayback() async {
     if (_starting) return;
+    final playback = widget.playback;
+    var rollbackPause = false;
+    String? error;
+    _pendingMvReturn = false;
     setState(() {
       _starting = true;
       _startError = null;
@@ -159,36 +175,32 @@ class _MvPageState extends State<MvPage> with WidgetsBindingObserver {
       }
       // U-04: MV 是第二个音源 —— 起播前先让歌曲让路(只有真在播才暂停, 见 mvDuckPlan)。
       // 这一层管"听感顺滑"; 原生侧 MvPlayerActivity 的音频焦点是"无论如何不叠音"的兜底。
-      final duckedNow = await widget.playback.duckSong();
-      if (duckedNow) _duckedSong = true;
-      if (!mounted) {
-        // duck 已在飞时退页: 不能起播 MV; 若刚暂停过歌曲, 按失败回滚口径恢复。
-        if (_duckedSong) {
-          _duckedSong = false;
-          await widget.playback.unduckSong();
-        }
-        return;
-      }
-      await widget.playback.play(
-        _toHttps(url),
-        _detail?.name ?? widget.name ?? 'MV',
-      );
+      rollbackPause = await playback.duckSong();
+      if (!mounted) return;
+      _returnedWhileOpening = false;
+      await playback.play(_toHttps(url), _detail?.name ?? widget.name ?? 'MV');
+      _pendingMvReturn = rollbackPause;
+      rollbackPause = false;
     } catch (e) {
-      // 起播失败(MV 根本没起来): 立刻把刚暂停的歌曲放回去, 不让用户平白丢播放
-      if (_duckedSong) {
-        _duckedSong = false;
-        await widget.playback.unduckSong();
-      }
-      if (mounted) {
-        setState(
-          () => _startError = trArgs(
-            '播放失败: {0}\n(直链约 1 小时过期, 可返回重进重试)',
-            <Object?>[describeError(e)],
-          ),
-        );
-      }
+      if (!mounted) return;
+      error = switch (e) {
+        OpenActionException(result: PlatformCancelled()) => null,
+        OpenActionException(result: PlatformUnsupported()) => e.toString(),
+        OpenActionException() => trArgs('播放失败: {0}', <Object?>[e]),
+        _ => trArgs('播放失败: {0}\n(直链约 1 小时过期, 可返回重进重试)', <Object?>[
+          describeError(e),
+        ]),
+      };
     } finally {
-      if (mounted) setState(() => _starting = false);
+      // 取消、失败或暂停过程中退页：只回滚本次真正暂停过的歌曲。
+      if (rollbackPause) await playback.unduckSong();
+      if (mounted) {
+        setState(() {
+          _starting = false;
+          _startError = error;
+        });
+        if (_returnedWhileOpening) _handleMvReturn();
+      }
     }
   }
 
@@ -249,20 +261,20 @@ class _MvPageState extends State<MvPage> with WidgetsBindingObserver {
               FilledButton.icon(
                 onPressed: _starting ? null : _startPlayback,
                 icon: Icon(
-                  _android ? Icons.play_circle_fill : Icons.open_in_new,
+                  _inline ? Icons.play_circle_fill : Icons.open_in_new,
                 ),
                 label: Text(
                   _starting
                       ? tr('正在取链…')
-                      : _android
+                      : _inline
                       ? tr('播放')
-                      : tr('用系统播放器打开(桌面无内嵌视频)'),
+                      : tr('用系统播放器打开'),
                 ),
               ),
-              if (!_android) ...[
+              if (!_inline) ...[
                 const SizedBox(height: 8),
                 Text(
-                  tr('桌面端没有内嵌视频播放能力, 将用系统默认播放器/浏览器打开 MV 直链。'),
+                  tr('当前平台没有内嵌视频播放能力，可用系统播放器或浏览器打开 MV 直链。'),
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

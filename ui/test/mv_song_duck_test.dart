@@ -1,10 +1,15 @@
+import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_settings.dart' show AudioFocusPolicy;
 import 'package:minincm/src/mv_page.dart';
 import 'package:minincm/src/mv_playback.dart';
+import 'package:minincm/src/platform.dart' show OpenPlatform;
+import 'package:minincm/src/platform_capabilities.dart'
+    show PlatformCapabilities;
 import 'package:minincm/src/rust/api_all.dart' as rust;
 
 /// U-04(2026-11-18): 播 MV 时歌曲必须让路(暂停), 且 MV 结束后**不自动恢复**,
@@ -298,6 +303,119 @@ void main() {
     await tester.pumpAndSettle();
     await _leaveAndReturn(tester);
     expect(find.textContaining('歌曲已暂停'), findsNothing);
+  });
+
+  group('iOS 系统打开 MV', () {
+    const channel = MethodChannel('ncm/open');
+    const launch = ['song.isPlaying', 'song.pause', 'probe', 'openUrl'];
+    late List<String> log;
+    late _RecordingGate gate;
+    late Future<bool> Function() open;
+
+    setUp(() {
+      log = [];
+      gate = _RecordingGate(log: log);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        log.add(call.method);
+        if (call.method == 'probe') {
+          return const {
+            'protocolVersion': PlatformCapabilities.protocolVersion,
+            'supported': true,
+          };
+        }
+        return open();
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    });
+
+    Future<void> pumpPage(WidgetTester tester) => _pumpMv(
+      tester,
+      MvPlayback(
+        host: OpenPlatform(platform: TargetPlatform.iOS),
+        songGate: gate,
+        focusMode: () => AudioFocusPolicy.followSystem,
+      ),
+    );
+
+    Future<void> tapOpen(WidgetTester tester) async {
+      await tester.tap(find.text('用系统播放器打开'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('明示外链而非桌面端，缺宿主时提示不可用并恢复歌曲', (tester) async {
+      open = () async => throw MissingPluginException();
+      await pumpPage(tester);
+      expect(find.textContaining('浏览器'), findsOneWidget);
+      expect(find.textContaining('桌面'), findsNothing);
+      expect(find.text('播放'), findsNothing);
+      expect(log, isEmpty);
+      await tapOpen(tester);
+      expect(log, [...launch, 'song.resume']);
+      expect(find.text('当前平台暂不支持此打开方式'), findsOneWidget);
+      expect(find.textContaining('播放失败'), findsNothing);
+    });
+
+    testWidgets('先回到前台再收到取消：只恢复本次暂停，不提示续播或失败', (tester) async {
+      final response = Completer<bool>();
+      open = () => response.future;
+      await pumpPage(tester);
+      await tapOpen(tester);
+      expect(log, launch);
+      await _leaveAndReturn(tester);
+      expect(find.textContaining('歌曲已暂停'), findsNothing);
+
+      response.completeError(PlatformException(code: 'cancelled'));
+      await tester.pumpAndSettle();
+      expect(log, [...launch, 'song.resume']);
+      expect(find.textContaining('播放失败'), findsNothing);
+      expect(find.textContaining('操作已取消'), findsNothing);
+      await _leaveAndReturn(tester);
+      expect(find.textContaining('歌曲已暂停'), findsNothing);
+    });
+
+    testWidgets('先回到前台再确认打开成功：保留一次手动续播提示，不自动恢复', (tester) async {
+      final response = Completer<bool>();
+      open = () => response.future;
+      await pumpPage(tester);
+      await tapOpen(tester);
+      await _leaveAndReturn(tester);
+      expect(find.textContaining('歌曲已暂停'), findsNothing);
+      response.complete(true);
+      await tester.pumpAndSettle();
+      expect(log, launch);
+      expect(find.textContaining('歌曲已暂停'), findsOneWidget);
+    });
+
+    testWidgets('上次打开成功后歌曲仍暂停，重试取消不能恢复上次的暂停', (tester) async {
+      open = () async => true;
+      await pumpPage(tester);
+      await tapOpen(tester);
+      expect(gate.playing, isFalse);
+      open = () async => throw PlatformException(code: 'cancelled');
+      await tapOpen(tester);
+      expect(log, [...launch, 'song.isPlaying', 'probe', 'openUrl']);
+      expect(find.textContaining('播放失败'), findsNothing);
+      await _leaveAndReturn(tester);
+      expect(find.textContaining('歌曲已暂停'), findsNothing);
+    });
+
+    testWidgets('系统拒绝时恢复并提示，原本暂停时取消则保持暂停且清除旧错误', (tester) async {
+      open = () async => throw PlatformException(code: 'denied');
+      await pumpPage(tester);
+      await tapOpen(tester);
+      expect(log, [...launch, 'song.resume']);
+      expect(find.text('播放失败: 系统拒绝打开此链接'), findsOneWidget);
+
+      gate.playing = false;
+      log.clear();
+      open = () async => throw PlatformException(code: 'cancelled');
+      await tapOpen(tester);
+      expect(log, ['song.isPlaying', 'probe', 'openUrl']);
+      expect(find.textContaining('系统拒绝打开此链接'), findsNothing);
+      expect(find.textContaining('播放失败'), findsNothing);
+    });
   });
 
   testWidgets('MV 起播失败: 立刻恢复歌曲并给出错误文案', (tester) async {
