@@ -25,6 +25,23 @@ import 'playback_coordinator.dart';
 import 'search_controller.dart' as search_state;
 import '../i18n/i18n.dart';
 
+/// 启动前段: 解析 dataDir → Android 凭据后端就绪 → `rust.init(dataDir)`.
+///
+/// 单独抽出的目的: 锁住「首帧读设置目录」与「Rust 初始化目录」来源一致(Apple 由
+/// `ncm/apple_paths` 同一 Application Support 根给出; 桌面保持传 null 交给 Rust
+/// 默认目录, 即与原先行为一致). 依赖可注入, 测试不碰真实 FFI/原生.
+Future<rust.InitInfo> initCoreForStartup({
+  required Playback playback,
+  Future<void> Function(String? dataDir)? ensureCredentialBackend,
+  Future<rust.InitInfo> Function({String? dataDir})? rustInit,
+}) async {
+  final dir = await playback.dataDir();
+  // Android 凭据后端: 主路径用 Keystore 主密钥激活 Rust 单文件加密后端并迁移
+  // 旧 filesDir/cred/*.bin; 主密钥不可用时回退旧通道桥(此时才需要 drain).
+  await (ensureCredentialBackend ?? credentialSync.ensureBackendReady)(dir);
+  return await (rustInit ?? rust.init)(dataDir: dir);
+}
+
 /// 首页的**启动/外壳编排**(拆 `home_page.dart` §7.7 第二刀)。
 ///
 /// 搬的是什么(逐行等价搬运, 不改 await 顺序/不改"先 Keystore 再 Core"的时序/
@@ -108,11 +125,10 @@ class HomeStartup {
 
   Future<void> bootstrap() async {
     try {
-      final dir = await playback.dataDir();
-      // Android 凭据后端: 主路径用 Keystore 主密钥激活 Rust 单文件加密后端并迁移
-      // 旧 filesDir/cred/*.bin; 主密钥不可用时回退旧通道桥(此时才需要 drain).
-      await credentialSync.ensureBackendReady(dir);
-      final info = await rust.init(dataDir: dir);
+      // 目录解析 + Android 凭据后端就绪 + rust.init 抽成可注入前段(见
+      // [initCoreForStartup]): 与 main 首帧共用同一目录解析, Apple 目录桥失败
+      // 在 dataDir 处就抛错, 不会带 null 落到 Rust 桌面默认目录.
+      final info = await initCoreForStartup(playback: playback);
       await AppSettings.instance.load(info.dataDir);
       // 旧通道桥兜底路径才需要启动点 drain; 主路径已由 Rust 同步落盘.
       if (credentialSync.usesLegacyBackend) {

@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show debugPrint, kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart';
 
 import 'local_audio.dart';
@@ -86,10 +88,63 @@ bool isNeteaseStreamHost(String host) {
       h.endsWith('.163.com');
 }
 
+/// Apple 目录桥: 仅提供 Apple 应用容器的 Application Support 数据目录。
+///
+/// 与 `ncm/player` 分开: iOS/macOS 不走 Android Media3 的播放通道契约, 这里只解决
+/// 首帧设置与 `rust.init` 共用的沙盒目录(原生侧同时把可重建缓存排除备份).
+const String applePathsChannelName = 'ncm/apple_paths';
+
+/// Apple 原生目录桥不可用(拒绝/缺宿主/空路径/非绝对路径)。
+///
+/// 必须显式失败, 绝不回落 `rust.dataDirDefault()`(桌面路径, HOME 缺失时会变成 `.`)
+/// 或当前目录, 否则会把状态写进不可用的位置.
+class DataDirUnavailable implements Exception {
+  const DataDirUnavailable(this.code, this.detail);
+
+  final String code;
+  final String detail;
+
+  @override
+  String toString() => 'DataDirUnavailable($code): $detail';
+}
+
+bool _isApplePlatformHost() =>
+    !kIsWeb && (Platform.isIOS || Platform.isMacOS);
+
+/// 首帧(`main.dart`)与 `HomeStartup.bootstrap` 共用的启动目录解析.
+///
+/// - Android: 平台通道私有目录;
+/// - Apple: 原生 Application Support 目录(失败直接抛 [DataDirUnavailable]);
+/// - 桌面: null, 由 Rust `init` / `dataDirDefault()` 给出同一个默认目录.
+Future<String?> resolveStartupDataDir(Playback playback) => playback.dataDir();
+
+/// 首帧前读 `settings.json` 用的目录: 平台目录优先, 桌面回落 Rust 默认目录.
+///
+/// 与 [resolveStartupDataDir] 共用同一实现, 保证首帧读到的目录和 `rust.init`
+/// 使用的目录一致(Apple 不会一边写沙盒、一边写桌面默认路径).
+Future<String> resolveFirstFrameSettingsDir(
+  Playback playback, {
+  Future<String> Function()? desktopDefault,
+}) async {
+  final dir = await resolveStartupDataDir(playback);
+  if (dir != null) return dir;
+  return await (desktopDefault ?? rust.dataDirDefault)();
+}
+
 /// 播放门面: Android 走 Media3(Kotlin), 其它平台走 Rust core.
 /// 规则: 平台差异只允许出现在这一层, UI 不感知.
 class Playback {
+  Playback({
+    bool Function()? isApplePlatform,
+    MethodChannel? applePathsChannel,
+  }) : _isApplePlatform = isApplePlatform ?? _isApplePlatformHost,
+       _applePathsChannel =
+           applePathsChannel ?? const MethodChannel(applePathsChannelName);
+
   static const _channel = MethodChannel('ncm/player');
+
+  final bool Function() _isApplePlatform;
+  final MethodChannel _applePathsChannel;
 
   /// 当前是否走 Android 原生后端(Media3/Kotlin); 非 Android 由 Rust core 处理。
   ///
@@ -360,10 +415,34 @@ class Playback {
     }
   }
 
-  /// Android 需要应用私有目录(Rust 默认的 ~/.local/share 在手机上不可写)
+  /// 平台数据目录.
+  ///
+  /// - Android 需要应用私有目录(Rust 默认的 ~/.local/share 在手机上不可写);
+  /// - Apple 用原生桥给出的 Application Support 根目录(缓存由原生排除备份),
+  ///   拒绝/缺宿主/空路径/相对路径一律抛 [DataDirUnavailable];
+  /// - 桌面返回 null, 继续交给 Rust 的默认目录.
   Future<String?> dataDir() async {
-    if (!isAndroid) return null;
-    return _channel.invokeMethod<String>('dataDir');
+    if (isAndroid) return _channel.invokeMethod<String>('dataDir');
+    if (_isApplePlatform()) return _appleDataDir();
+    return null;
+  }
+
+  Future<String> _appleDataDir() async {
+    String? dir;
+    try {
+      dir = await _applePathsChannel.invokeMethod<String>('dataDir');
+    } on MissingPluginException catch (e) {
+      throw DataDirUnavailable('missing_host', '缺少 Apple 目录桥: ${e.message}');
+    } on PlatformException catch (e) {
+      throw DataDirUnavailable(e.code, e.message ?? 'Apple 目录桥拒绝提供目录');
+    }
+    if (dir == null || dir.trim().isEmpty) {
+      throw const DataDirUnavailable('empty', 'Apple 目录桥返回空目录');
+    }
+    if (!dir.startsWith('/')) {
+      throw DataDirUnavailable('not_absolute', 'Apple 数据目录必须是绝对路径: $dir');
+    }
+    return dir;
   }
 
   /// 开始播放. [durationMs] 是接口给的歌曲时长: 桌面端"边下边播"时

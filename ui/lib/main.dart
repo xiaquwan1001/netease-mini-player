@@ -17,8 +17,7 @@ import 'src/app_settings.dart';
 import 'src/app_shell.dart';
 import 'src/daily_refresh.dart' show DailyRefresh;
 import 'src/image_cache_budget.dart' show applyImageCacheBudget;
-import 'src/playback.dart' show Playback;
-import 'src/rust/api.dart' as rust;
+import 'src/playback.dart' show Playback, resolveFirstFrameSettingsDir;
 import 'src/rust/frb_generated.dart';
 
 // 应用外壳 + 常驻播放条槽位(PlayerBarHost 由 MaterialApp.builder 渲染在
@@ -71,12 +70,15 @@ Future<void> main() async {
   // initState 的 bootstrap 里, 于是**第一帧必定用默认主题/档位**渲染, 落盘设置一到位再翻一次
   // —— 深色/OLED/自定义主题的用户每次启动都会看到一下浅色。
   //
-  // 这里只取**目录路径**(Android = 平台通道给的私有目录; 桌面 = Rust 的默认目录计算),
-  // 不碰 `rust.init()`(那是 keystore 恢复 + `Core::open`, 挪到首帧前会拖慢冷启动)。
+  // 这里只取**目录路径**(Android = 平台通道私有目录; Apple = Application Support
+  // 原生目录桥; 桌面 = Rust 的默认目录计算), 不碰 `rust.init()`(那是 keystore
+  // 恢复 + `Core::open`, 挪到首帧前会拖慢冷启动)。
+  // 与 bootstrap 共用 `resolveFirstFrameSettingsDir`: Apple 目录桥不可用时直接抛错,
+  // 不回落桌面默认目录/当前目录(交给 bootstrap 再按同一路径重试并报错)。
   // bootstrap 之后仍会按 `init()` 返回的 `info.dataDir` 再 `load` 一次: 文件很小,
   // 那次是"以生效中的目录为准"的自校验(两个目录不一致时不会留下错的那份设置)。
   try {
-    final dir = await Playback().dataDir() ?? await rust.dataDirDefault();
+    final dir = await resolveFirstFrameSettingsDir(Playback());
     await AppSettings.instance.load(dir);
     debugPrint(
       '[NCM-BOOT] 首帧前已读设置(loaded=${AppSettings.instance.loaded}, '
