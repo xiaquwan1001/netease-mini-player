@@ -1414,11 +1414,11 @@ mod backend {
     /// 恢复淡入的斜坡比例(0→1 线性, 纯函数便于单测): `None` = 无斜坡(=1.0);
     /// 已到时自动清空并返回 1.0, 中间线性过渡。盖在最终音量上(乘法),
     /// 所以对用户音量/增益限速都是透明的。
-    fn ramp_scale(ramp: &mut Option<(Instant, Duration)>) -> f32 {
+    fn ramp_scale(ramp: &mut Option<(Instant, Duration)>, now: Instant) -> f32 {
         let Some((start, dur)) = ramp else {
             return 1.0;
         };
-        let elapsed = start.elapsed();
+        let elapsed = now.saturating_duration_since(*start);
         if elapsed >= *dur || *dur == Duration::ZERO {
             *ramp = None;
             return 1.0;
@@ -1784,7 +1784,7 @@ mod backend {
                     // 恢复淡入期间按斜坡比例缩放
                     player.set_volume(
                         effective_volume_db(user_volume, limiter.current_db())
-                            * ramp_scale(&mut resume_ramp),
+                            * ramp_scale(&mut resume_ramp, Instant::now()),
                     );
                     if let Ok(mut st) = state.lock() {
                         st.volume = v;
@@ -1812,7 +1812,7 @@ mod backend {
             let applied_gain = limiter.step(local.gain_db, dt);
             // 恢复淡入斜坡: 线性 0→1 盖在最终音量上; 斜坡结束(或不存在)时 = 1.0 无影响
             player.set_volume(
-                effective_volume_db(user_volume, applied_gain) * ramp_scale(&mut resume_ramp),
+                effective_volume_db(user_volume, applied_gain) * ramp_scale(&mut resume_ramp, now),
             );
 
             // P-10 方案 B: 渐进下载完成后, 把待跳位置应用到重建的可 seek 解码器上。
@@ -2937,26 +2937,23 @@ mod backend {
         /// 线性 0→1 over fade_ms, 结束后固化在 1.0。
         #[test]
         fn resume_ramp_goes_linearly_from_zero_to_full_over_fade_ms() {
-            // 用 200ms 斜坡, 直接量比例(不依赖声卡)
-            let mut ramp = Some((Instant::now(), Duration::from_millis(200)));
-            assert!(ramp_scale(&mut ramp) < 0.05, "刚恢复时应接近 0");
-            std::thread::sleep(Duration::from_millis(100));
-            let mid = ramp_scale(&mut ramp);
-            assert!(
-                (mid - 0.5).abs() < 0.2,
-                "半程应约 0.5, 实测 {mid}(tick 粒度允许宽松 ±0.2)"
-            );
-            std::thread::sleep(Duration::from_millis(130));
-            assert_eq!(ramp_scale(&mut ramp), 1.0, "到时应回到满幅");
+            // 按同一时钟的明确采样点测包络，避免把线程唤醒延迟算进半程。
+            let start = Instant::now();
+            let mut ramp = Some((start, Duration::from_millis(200)));
+            for (ms, expected) in [(0, 0.0), (50, 0.25), (100, 0.5), (150, 0.75), (200, 1.0)] {
+                let now = start + Duration::from_millis(ms);
+                assert_eq!(ramp_scale(&mut ramp, now), expected, "淡入 {ms}ms");
+            }
             assert!(ramp.is_none(), "斜坡结束后应被清空");
-            assert_eq!(ramp_scale(&mut ramp), 1.0, "无斜坡时恒为 1.0");
+            let later = start + Duration::from_millis(230);
+            assert_eq!(ramp_scale(&mut ramp, later), 1.0, "无斜坡时恒为 1.0");
         }
 
         /// fade_ms=0 ⇒ 恢复也不淡入(瞬时); 斜坡从未被建立。
         #[test]
         fn zero_fade_means_no_resume_ramp() {
             let mut no_ramp: Option<(Instant, Duration)> = None;
-            assert_eq!(ramp_scale(&mut no_ramp), 1.0);
+            assert_eq!(ramp_scale(&mut no_ramp, Instant::now()), 1.0);
         }
 
         /// 防爆音不回归: 换源用的 [`SWAP_FADE`](25ms)即使和用户的长淡入无关, 也必须
