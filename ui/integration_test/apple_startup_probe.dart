@@ -5,6 +5,8 @@ import 'dart:convert';
 
 const String appleSmokeProbeSubdir = 'apple-smoke-probe';
 const String appleSmokeDeviceDigestFile = 'smoke_device_digest.txt';
+const String appleSmokeReceiptFile = 'apple_smoke_receipt.txt';
+const String appleSmokeReceiptHeader = 'APPLE_SMOKE_RECEIPT v1';
 const List<String> appleSmokeCommonStages = <String>[
   'data_dir',
   'sandbox_write',
@@ -13,6 +15,33 @@ const List<String> appleSmokeCommonStages = <String>[
   'ffi_ping',
   'rust_init',
 ];
+
+/// 启动链在首个原生目录桥调用前后的固定回执步骤(仅 iOS 模拟器落盘).
+const List<String> appleSmokeReceiptStartupSteps = <String>[
+  'dart_main',
+  'binding_ready',
+  'data_dir_request',
+  'data_dir_response',
+];
+
+/// 阶段回执正文: 只含固定字段/步骤/错误码, 不含路径、日志或设备标识.
+String appleSmokeReceiptContent({
+  required String run,
+  required String phase,
+  required List<String> steps,
+  String? result,
+  String? code,
+}) {
+  final lines = <String>[
+    appleSmokeReceiptHeader,
+    'run=$run',
+    'phase=$phase',
+    for (final step in steps) 'step=$step',
+  ];
+  if (result != null) lines.add('result=$result');
+  if (code != null) lines.add('code=$code');
+  return '${lines.join('\n')}\n';
+}
 
 /// 仅接受 Debug 宿主的 Application Support 目录，不在意外位置清理/创建文件。
 bool isUsableAppleDataDir(String? dir, {required bool ios}) {

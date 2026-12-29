@@ -33,6 +33,27 @@ emit_pass_stages() {
   fi
   echo "APPLE_SMOKE_RESULT PASS phase=$phase"
 }
+all_steps_for() {
+  local p=$1
+  printf '%s\n' dart_main binding_ready data_dir_request data_dir_response \
+    data_dir sandbox_write rust_lib_init frb_hash ffi_ping rust_init
+  if [ "$p" = first ]; then echo device_identity_first_launch; else echo device_identity_reused; fi
+}
+emit_receipt() {
+  [ -n "${FAKE_RECEIPT_PATH:-}" ] || return 0
+  if [ "${FAKE_RECEIPT_LINK:-0}" = 1 ]; then
+    rm -f "$FAKE_RECEIPT_PATH"
+    ln -s "$FAKE_ROOT/outside_receipt" "$FAKE_RECEIPT_PATH"
+  fi
+  {
+    echo "APPLE_SMOKE_RECEIPT v1"
+    echo "run=${FAKE_RECEIPT_RUN:-$APPLE_SMOKE_RUN}"
+    echo "phase=${FAKE_RECEIPT_PHASE:-$phase}"
+    printf '%s\n' "$1" | sed '/^$/d; s/^/step=/'
+    if [ -n "${2:-}" ]; then echo "result=$2"; fi
+    if [ -n "${3:-}" ]; then echo "code=$3"; fi
+  } > "$FAKE_RECEIPT_PATH"
+}
 case "$mode" in
   pass|stale|conflict)
     test -n "$APPLE_SMOKE_RUN" || exit 3
@@ -45,7 +66,74 @@ case "$mode" in
     if [ "$mode" = conflict ]; then
       echo "APPLE_SMOKE_STAGE rust_init FAIL rust_init_failed"
     fi
+    emit_receipt "$(all_steps_for "$phase")" PASS
     emit_pass_stages
+    ;;
+  not_entered_dart)
+    echo "native startup log"
+    exit 0
+    ;;
+  dart_main_only)
+    echo "native startup log"
+    emit_receipt "dart_main"
+    exit 0
+    ;;
+  binding_ready_before_request)
+    echo "native startup log"
+    emit_receipt $'dart_main\nbinding_ready'
+    exit 0
+    ;;
+  data_dir_request_no_response)
+    echo "native startup log"
+    emit_receipt $'dart_main\nbinding_ready\ndata_dir_request'
+    exit 0
+    ;;
+  data_dir_responded_no_stage)
+    echo "native startup log"
+    emit_receipt $'dart_main\nbinding_ready\ndata_dir_request\ndata_dir_response'
+    exit 0
+    ;;
+  receipt_valid_stdout_missing)
+    emit_pass_stages | grep -v 'STAGE data_dir '
+    emit_receipt "$(all_steps_for "$phase")" PASS
+    exit 0
+    ;;
+  receipt_stale)
+    echo "native startup log"
+    FAKE_RECEIPT_RUN="old-run" emit_receipt "$(all_steps_for "$phase")" PASS
+    exit 0
+    ;;
+  receipt_phase_mismatch)
+    echo "native startup log"
+    other=second
+    if [ "$phase" = second ]; then other=first; fi
+    FAKE_RECEIPT_PHASE="$other" emit_receipt "$(all_steps_for "$other")" PASS
+    exit 0
+    ;;
+  receipt_conflict)
+    echo "native startup log"
+    emit_receipt $'binding_ready\ndart_main'
+    exit 0
+    ;;
+  receipt_invalid)
+    echo "native startup log"
+    if [ -n "${FAKE_RECEIPT_PATH:-}" ]; then echo "garbage" > "$FAKE_RECEIPT_PATH"; fi
+    exit 0
+    ;;
+  receipt_fail)
+    echo "native startup log"
+    emit_receipt $'dart_main\nbinding_ready\ndata_dir_request\ndata_dir_response\ndata_dir' FAIL data_dir_unavailable
+    exit 0
+    ;;
+  receipt_link)
+    echo "native startup log"
+    FAKE_RECEIPT_LINK=1 emit_receipt "$(all_steps_for "$phase")" PASS
+    exit 0
+    ;;
+  container_error|container_escape|wrong_container)
+    echo "native startup log"
+    emit_receipt "$(all_steps_for "$phase")" PASS
+    exit 0
     ;;
   incomplete)
     echo "APPLE_SMOKE_STAGE data_dir PASS"
@@ -84,6 +172,7 @@ case "$mode" in
     exit 7
     ;;
   timeout)
+    emit_receipt $'dart_main\nbinding_ready\ndata_dir_request'
     sleep 5
     ;;
   *)
@@ -141,6 +230,18 @@ if printf '%s\n' "$*" | grep -Fq "simctl list devices available"; then
   exit 0
 fi
 if [ "$2" = get_app_container ]; then
+  if [ "${5:-}" = data ]; then
+    case "$FAKE_PROBE_MODE" in
+      container_error) exit 1 ;;
+      container_escape) printf '../escaped\n'; exit 0 ;;
+      wrong_container)
+        mkdir -p "$FAKE_ROOT/other-container/tmp"
+        echo "$FAKE_ROOT/other-container"
+        exit 0
+        ;;
+      *) echo "$FAKE_ROOT/container"; exit 0 ;;
+    esac
+  fi
   if [ "$FAKE_PROBE_MODE" = occupied ]; then exit 0; fi
   exit 1
 fi
@@ -148,6 +249,8 @@ if [ "$2" = install ] && [ "$FAKE_PROBE_MODE" = install_error ]; then exit 1; fi
 if [ "$2" = uninstall ]; then touch "$FAKE_ROOT/uninstalled"; exit 0; fi
 if printf '%s\n' "$*" | grep -Fq "simctl launch "; then
   printf '%s\n' "$*" >> "$FAKE_ROOT/launch.args"
+  mkdir -p "$FAKE_ROOT/container/tmp"
+  export FAKE_RECEIPT_PATH="$FAKE_ROOT/container/tmp/apple_smoke_receipt.txt"
   export APPLE_SMOKE_PHASE="$SIMCTL_CHILD_APPLE_SMOKE_PHASE"
   export APPLE_SMOKE_RUN="$SIMCTL_CHILD_APPLE_SMOKE_RUN"
   exec "$FAKE_PROBE"
@@ -275,6 +378,57 @@ class AppleSmokeFixtureTest(unittest.TestCase):
         self.assertIn("second", cp.stderr)
         self.assertIn("[缺失阶段 device_identity_reused]", cp.stderr)
 
+    def test_receipt_distinguishes_startup_stages(self):
+        cases = (
+            ("not_entered_dart", "[无Dart入口回执]"),
+            ("dart_main_only", "[进入Dart但绑定未就绪]"),
+            ("binding_ready_before_request", "[绑定就绪但未请求目录]"),
+            ("data_dir_request_no_response", "[目录请求无响应]"),
+            ("data_dir_responded_no_stage", "[目录已响应]"),
+            ("receipt_valid_stdout_missing", "[回执有效但控制台缺标]"),
+            ("receipt_fail", "[回执失败 data_dir_unavailable]"),
+        )
+        for mode, expected in cases:
+            with self.subTest(mode=mode):
+                cp = self.run_script(mode, ["ios-simulator"])
+                self.assertNotEqual(cp.returncode, 0)
+                output = cp.stdout + cp.stderr
+                self.assertIn(expected, cp.stderr)
+                self.assertIn("[缺失阶段 data_dir]", cp.stderr)
+                self.assertNotIn(SIM_UDID, output)
+                self.assertNotIn(str(self.root), output)
+
+    def test_receipt_rejects_stale_phase_conflict_and_links(self):
+        for mode, expected in (
+            ("receipt_stale", "[回执过期]"),
+            ("receipt_phase_mismatch", "[回执阶段不符]"),
+            ("receipt_conflict", "[回执冲突]"),
+            ("receipt_invalid", "[回执无效]"),
+            ("receipt_link", "[回执链接非法]"),
+        ):
+            with self.subTest(mode=mode):
+                cp = self.run_script(mode, ["ios-simulator"])
+                self.assertNotEqual(cp.returncode, 0)
+                output = cp.stdout + cp.stderr
+                self.assertIn(expected, cp.stderr)
+                self.assertNotIn(SIM_UDID, output)
+                self.assertNotIn(str(self.root), output)
+                self.assertNotIn("APPLE_SMOKE_RECEIPT", output)
+
+    def test_receipt_container_is_validated_per_bundle(self):
+        for mode, expected in (
+            ("container_error", "[回执容器不可用]"),
+            ("container_escape", "[回执容器不可用]"),
+            ("wrong_container", "[无Dart入口回执]"),
+        ):
+            with self.subTest(mode=mode):
+                cp = self.run_script(mode, ["ios-simulator"])
+                self.assertNotEqual(cp.returncode, 0)
+                output = cp.stdout + cp.stderr
+                self.assertIn(expected, cp.stderr)
+                self.assertNotIn(SIM_UDID, output)
+                self.assertNotIn(str(self.root), output)
+
     def test_ios_failures_do_not_leak_device_id_or_path(self):
         for mode, expected in (
             ("incomplete", "[缺失阶段 frb_hash]"),
@@ -299,6 +453,13 @@ class AppleSmokeFixtureTest(unittest.TestCase):
                 self.assertNotEqual(cp.returncode, 0)
                 self.assertEqual((self.root / "uninstalled").exists(),
                                  mode == "incomplete")
+
+    def test_timeout_keeps_last_receipt_stage(self):
+        cp = self.run_script("timeout", ["ios-simulator"], timeout="1")
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("探针超时(1s) [目录请求无响应]", cp.stderr)
+        self.assertNotIn(str(self.root), cp.stdout + cp.stderr)
+        self.assertNotIn(SIM_UDID, cp.stdout + cp.stderr)
 
     def test_timeout_exits_nonzero(self):
         cp = self.run_script("timeout", ["macos"], timeout="1")

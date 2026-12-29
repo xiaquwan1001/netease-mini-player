@@ -41,6 +41,34 @@ void main() {
     expect(appleSmokeDigest('device-a').contains('device-a'), isFalse);
   });
 
+  test('阶段回执只输出固定字段与步骤', () {
+    final text = appleSmokeReceiptContent(
+      run: 'run-1',
+      phase: 'first',
+      steps: appleSmokeReceiptStartupSteps,
+      result: 'PASS',
+    );
+    expect(text, contains('APPLE_SMOKE_RECEIPT v1\n'));
+    expect(text, contains('run=run-1\n'));
+    expect(text, contains('phase=first\n'));
+    expect(text, contains('step=dart_main\n'));
+    expect(text, contains('step=binding_ready\n'));
+    expect(text, contains('step=data_dir_request\n'));
+    expect(text, contains('step=data_dir_response\n'));
+    expect(text, endsWith('result=PASS\n'));
+    expect(appleSmokeReceiptFile, 'apple_smoke_receipt.txt');
+    expect(
+      appleSmokeReceiptContent(
+        run: 'r',
+        phase: 'second',
+        steps: appleSmokeReceiptStartupSteps,
+        result: 'FAIL',
+        code: 'data_dir_unavailable',
+      ),
+      endsWith('result=FAIL\ncode=data_dir_unavailable\n'),
+    );
+  });
+
   test('两次启动的必需阶段覆盖真实初始化与设备标识复用', () {
     expect(
       appleSmokeRequiredStages('first'),

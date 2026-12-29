@@ -99,10 +99,157 @@ is_known_failure_code() {
   esac
 }
 
+apple_smoke_receipt_name='apple_smoke_receipt.txt'
+
+# 回执只产生静态诊断标签, 绝不回显其内容/路径/运行标记.
+receipt_label() {
+  local status=$1 code=''
+  case "$status" in
+    no_receipt) echo '无Dart入口回执' ;;
+    ok) echo '回执完整' ;;
+    dart_main_before_binding) echo '进入Dart但绑定未就绪' ;;
+    binding_before_data_dir) echo '绑定就绪但未请求目录' ;;
+    data_dir_request_no_response) echo '目录请求无响应' ;;
+    data_dir_responded_no_stage) echo '目录已响应' ;;
+    partial_after_data_dir) echo '目录后阶段不完整' ;;
+    stale) echo '回执过期' ;;
+    phase_mismatch) echo '回执阶段不符' ;;
+    conflict) echo '回执冲突' ;;
+    invalid) echo '回执无效' ;;
+    link) echo '回执链接非法' ;;
+    container_unavailable) echo '回执容器不可用' ;;
+    fail:*)
+      code=${status#fail:}
+      if is_known_failure_code "$code"; then echo "回执失败 $code"; else echo '回执无效'; fi
+      ;;
+    *) echo '回执无效' ;;
+  esac
+}
+
+# 只接受 get_app_container data 给出的绝对容器, 拒绝换行/点段/符号链接.
+ios_container_tmp() {
+  local udid=$1 container
+  container=$(xcrun simctl get_app_container "$udid" "$bundle_id" data 2>/dev/null) || return 1
+  case "$container" in /*) ;; *) return 1 ;; esac
+  case "$container" in
+    *$'\n'*|*$'\r'*|*/../*|*/..|*/./*|*/.|*//*) return 1 ;;
+  esac
+  [ ! -L "$container" ] || return 1
+  [ -d "$container" ] || return 1
+  [ ! -L "$container/tmp" ] || return 1
+  [ -d "$container/tmp" ] || return 1
+  printf '%s' "$container/tmp"
+}
+
+# 仅在本次新装的应用中读文件，不在宿主机按容器路径删除文件。
+# 第二次启动未覆盖的首轮回执会被 phase 检查拒绝。
+
+# 校验本次启动的阶段回执: 绑定 run/phase, 拒绝旧文件/错容器/链接/冲突.
+# 输出固定状态标记; ok 表示完整有效且 result=PASS. 不打印文件内容.
+read_ios_receipt() {
+  local udid=$1 expected_phase=$2 expected_run=$3 tmp receipt line
+  local first=1 invalid=0 conflict=0 have_run=0 have_phase=0
+  local run_val='' phase_val='' result='' code='' identity_seen=''
+  local last_idx=0 idx name size
+  tmp=$(ios_container_tmp "$udid") || { echo 'container_unavailable'; return 0; }
+  receipt="$tmp/$apple_smoke_receipt_name"
+  if [ -L "$receipt" ]; then echo 'link'; return 0; fi
+  if [ ! -e "$receipt" ]; then echo 'no_receipt'; return 0; fi
+  if [ ! -f "$receipt" ]; then echo 'invalid'; return 0; fi
+  size=$(wc -c < "$receipt" 2>/dev/null | tr -d ' ') || { echo 'invalid'; return 0; }
+  case "$size" in ''|*[!0-9]*) echo 'invalid'; return 0 ;; esac
+  [ "$size" -le 4096 ] || { echo 'invalid'; return 0; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    if [ "$first" -eq 1 ]; then
+      first=0
+      if [ "$line" != "APPLE_SMOKE_RECEIPT v1" ]; then echo 'invalid'; return 0; fi
+      continue
+    fi
+    if [ -n "$result" ] && { [ "$result" != FAIL ] || [[ $line != code=* ]]; }; then
+      echo 'conflict'; return 0
+    fi
+    case "$line" in
+      run=*)
+        if [ "$have_run" -ne 0 ]; then conflict=1; continue; fi
+        have_run=1; run_val=${line#run=}
+        ;;
+      phase=*)
+        if [ "$have_phase" -ne 0 ]; then conflict=1; continue; fi
+        have_phase=1; phase_val=${line#phase=}
+        ;;
+      step=*)
+        name=${line#step=}
+        case "$name" in
+          dart_main) idx=1 ;;
+          binding_ready) idx=2 ;;
+          data_dir_request) idx=3 ;;
+          data_dir_response) idx=4 ;;
+          data_dir) idx=5 ;;
+          sandbox_write) idx=6 ;;
+          rust_lib_init) idx=7 ;;
+          frb_hash) idx=8 ;;
+          ffi_ping) idx=9 ;;
+          rust_init) idx=10 ;;
+          device_identity_first_launch|device_identity_reused)
+            idx=11; identity_seen=$name ;;
+          *) idx=0 ;;
+        esac
+        if [ "$idx" -eq 0 ] || [ "$idx" -ne $((last_idx + 1)) ]; then conflict=1; continue; fi
+        last_idx=$idx
+        ;;
+      result=*)
+        if [ -n "$result" ]; then conflict=1; continue; fi
+        result=${line#result=}
+        case "$result" in PASS|FAIL) ;; *) invalid=1 ;; esac
+        ;;
+      code=*)
+        if [ "$result" != FAIL ] || [ -n "$code" ]; then conflict=1; continue; fi
+        code=${line#code=}
+        ;;
+      *) invalid=1 ;;
+    esac
+  done < "$receipt"
+  if [ "$first" -eq 1 ]; then echo 'invalid'; return 0; fi
+  if [ "$invalid" -eq 1 ] || [ "$have_run" -eq 0 ] || [ "$have_phase" -eq 0 ]; then
+    echo 'invalid'; return 0
+  fi
+  if [ "$conflict" -eq 1 ]; then echo 'conflict'; return 0; fi
+  if [ -z "$run_val" ] || [ -z "$phase_val" ]; then echo 'invalid'; return 0; fi
+  if [ "$phase_val" != first ] && [ "$phase_val" != second ]; then echo 'invalid'; return 0; fi
+  if [ -n "$identity_seen" ]; then
+    case "$phase_val" in
+      first) [ "$identity_seen" = device_identity_first_launch ] || conflict=1 ;;
+      second) [ "$identity_seen" = device_identity_reused ] || conflict=1 ;;
+    esac
+  fi
+  if [ "$conflict" -eq 1 ]; then echo 'conflict'; return 0; fi
+  if [ "$run_val" != "$expected_run" ]; then echo 'stale'; return 0; fi
+  if [ "$phase_val" != "$expected_phase" ]; then echo 'phase_mismatch'; return 0; fi
+  if [ "$result" = FAIL ]; then
+    if [ -z "$code" ] || ! is_known_failure_code "$code"; then echo 'invalid'; return 0; fi
+    echo "fail:$code"; return 0
+  fi
+  if [ "$result" = PASS ]; then
+    if [ -n "$code" ] || [ "$last_idx" -ne 11 ]; then echo 'conflict'; return 0; fi
+    echo 'ok'; return 0
+  fi
+  if [ -n "$code" ]; then echo 'conflict'; return 0; fi
+  case "$last_idx" in
+    0) echo 'invalid' ;;
+    1) echo 'dart_main_before_binding' ;;
+    2) echo 'binding_before_data_dir' ;;
+    3) echo 'data_dir_request_no_response' ;;
+    4) echo 'data_dir_responded_no_stage' ;;
+    *) echo 'partial_after_data_dir' ;;
+  esac
+  return 0
+}
+
 # simctl 可能带时间戳或 CRLF。先查整份日志中的 FAIL，它优先于任何 PASS。
 # 只显示白名单内的失败码或固定的阶段名，不回显原始行。
 run_phase_checks() {
-  local target=$1 phase=$2 rc=$3 out=$4 line code='' stage identity diag=''
+  local target=$1 phase=$2 rc=$3 out=$4 receipt=${5:-} line code='' stage identity diag='' note=''
   local fail='APPLE_SMOKE_(RESULT|STAGE [^ ]+) FAIL'
   if line=$(LC_ALL=C grep -aEm1 "$fail" "$out"); then
     line=${line%$'\r'}
@@ -128,10 +275,34 @@ run_phase_checks() {
       diag='缺失阶段 result_pass'
     fi
   fi
-  if [ "$rc" -ne 0 ]; then
-    die "$target $phase: 探针退出码 $rc${diag:+ [$diag]}"
+  if [ "$target" = ios-simulator ]; then
+    if [ -n "$code" ]; then
+      case "$receipt" in
+        ok) note='[回执冲突]' ;;
+        fail:*)
+          [ "${receipt#fail:}" = "$code" ] || note='[回执冲突]'
+          ;;
+        *) ;;
+      esac
+    elif [ -n "$diag" ]; then
+      case "$receipt" in
+        ok) note='[回执有效但控制台缺标]' ;;
+        *) note="[$(receipt_label "$receipt")]" ;;
+      esac
+    elif [ "$receipt" != ok ]; then
+      case "$receipt" in
+        stale|phase_mismatch|conflict|invalid|link|container_unavailable)
+          note="[$(receipt_label "$receipt")]" ;;
+        *) note='[回执冲突]' ;;
+      esac
+    fi
   fi
-  [ -z "$diag" ] || die "$target $phase: 初始化/校验标记不完整或失败 [$diag]"
+  if [ "$rc" -ne 0 ]; then
+    die "$target $phase: 探针退出码 $rc${diag:+ [$diag]}${note:+ $note}"
+  fi
+  if [ -n "$diag" ] || [ -n "$note" ]; then
+    die "$target $phase: 初始化/校验标记不完整或失败${diag:+ [$diag]}${note:+ $note}"
+  fi
 }
 
 smoke_macos() {
@@ -190,6 +361,7 @@ smoke_ios_simulator() {
   fi
   xcrun simctl install "$udid" "$app" >/dev/null 2>&1 || die "ios-simulator: 安装失败"
   installed_device=$udid
+  local receipt_status
   for phase in first second; do
     rc=0
     export SIMCTL_CHILD_APPLE_SMOKE_PHASE="$phase"
@@ -197,11 +369,12 @@ smoke_ios_simulator() {
     # 关闭 stdin 避免等待终端输入。
     run_with_timeout "$timeout_sec" "$tmpdir/ios-$phase.log" \
       xcrun simctl launch --console --terminate-running-process "$udid" "$bundle_id" || rc=$?
+    receipt_status=$(read_ios_receipt "$udid" "$phase" "$APPLE_SMOKE_RUN" 2>/dev/null) || receipt_status=invalid
     if [ "$rc" -eq 124 ]; then
       xcrun simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
-      die "ios-simulator $phase: 探针超时(${timeout_sec}s)"
+      die "ios-simulator $phase: 探针超时(${timeout_sec}s) [$(receipt_label "$receipt_status")]"
     fi
-    run_phase_checks ios-simulator "$phase" "$rc" "$tmpdir/ios-$phase.log"
+    run_phase_checks ios-simulator "$phase" "$rc" "$tmpdir/ios-$phase.log" "$receipt_status"
   done
   xcrun simctl uninstall "$udid" "$bundle_id" >/dev/null 2>&1 || die "ios-simulator: 清理测试包失败"
   installed_device=''

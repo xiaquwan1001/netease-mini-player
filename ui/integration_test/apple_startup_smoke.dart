@@ -20,7 +20,53 @@ import 'package:minincm/src/playback.dart';
 import 'package:minincm/src/rust/api.dart' as rust;
 import 'package:minincm/src/rust/frb_generated.dart';
 
+File? _receiptFile;
+String _receiptRun = '';
+String _receiptPhase = '';
+final List<String> _receiptSteps = <String>[];
+String? _receiptResult;
+String? _receiptCode;
+
+void _writeReceipt() {
+  final file = _receiptFile;
+  if (file == null) return;
+  try {
+    file.writeAsStringSync(
+      appleSmokeReceiptContent(
+        run: _receiptRun,
+        phase: _receiptPhase,
+        steps: _receiptSteps,
+        result: _receiptResult,
+        code: _receiptCode,
+      ),
+      flush: true,
+    );
+  } catch (_) {}
+}
+
+void _initReceipt(String run, String phase) {
+  if (!Platform.isIOS) return;
+  try {
+    final path = '${Directory.systemTemp.path}/$appleSmokeReceiptFile';
+    if (FileSystemEntity.isLinkSync(path)) return;
+    _receiptFile = File(path);
+    _receiptRun = run;
+    _receiptPhase = phase;
+  } catch (_) {
+    _receiptFile = null;
+  }
+}
+
+void _receiptStep(String step) {
+  if (_receiptFile == null) return;
+  _receiptSteps.add(step);
+  _writeReceipt();
+}
+
 Future<Never> _fail(String phase, String stage, String code) async {
+  _receiptResult = 'FAIL';
+  _receiptCode = code;
+  _writeReceipt();
   stdout.writeln('APPLE_SMOKE_STAGE $stage FAIL $code');
   stdout.writeln('APPLE_SMOKE_RESULT FAIL phase=$phase code=$code');
   await stdout.flush();
@@ -28,17 +74,19 @@ Future<Never> _fail(String phase, String stage, String code) async {
 }
 
 void _stagePass(String stage) {
+  _receiptStep(stage);
   stdout.writeln('APPLE_SMOKE_STAGE $stage PASS');
 }
 
 Future<Never> _finishPass(String phase) async {
+  _receiptResult = 'PASS';
+  _writeReceipt();
   stdout.writeln('APPLE_SMOKE_RESULT PASS phase=$phase');
   await stdout.flush();
   exit(0);
 }
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
   final phase = Platform.environment['APPLE_SMOKE_PHASE'] ?? '';
   final run = Platform.environment['APPLE_SMOKE_RUN'] ?? '';
   if (run.isEmpty) await _fail('invalid', 'launch', 'missing_run');
@@ -47,16 +95,22 @@ Future<void> main() async {
     await stdout.flush();
     exit(2);
   }
+  _initReceipt(run, phase);
+  _receiptStep(appleSmokeReceiptStartupSteps[0]);
+  WidgetsFlutterBinding.ensureInitialized();
+  _receiptStep(appleSmokeReceiptStartupSteps[1]);
   if (!kDebugMode || (!Platform.isIOS && !Platform.isMacOS)) {
     await _fail(phase, 'platform', 'not_apple');
   }
 
   String? nativeDir;
+  _receiptStep(appleSmokeReceiptStartupSteps[2]);
   try {
     nativeDir = await Playback().dataDir();
   } catch (_) {
     await _fail(phase, 'data_dir', 'data_dir_unavailable');
   }
+  _receiptStep(appleSmokeReceiptStartupSteps[3]);
   if (!isUsableAppleDataDir(nativeDir, ios: Platform.isIOS)) {
     await _fail(phase, 'data_dir', 'data_dir_invalid');
   }
