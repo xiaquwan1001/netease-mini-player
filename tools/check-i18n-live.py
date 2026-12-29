@@ -51,7 +51,9 @@ ROOT = HERE.parent
 
 TR_CALL = re.compile(r"(?<![A-Za-z0-9_])(?:tr|trArgs)\s*\(")
 ALLOW_MARK = re.compile(r"i18n-final-ok\s*:(.*)")
-TOP_FINAL = re.compile(r"^\s*(?:late\s+)?final\b")
+# Dart 的 final class 是类型声明，不是 final 变量。若吞下整个类体，既会
+# 把实例方法里的 tr() 误报为初始化，又会跳过类内真正的 static final。
+TOP_FINAL = re.compile(r"^\s*(?:late\s+)?final\b(?!\s+class\b)")
 STATIC_FINAL = re.compile(r"^\s*static\s+(?:late\s+)?final\b")
 
 
@@ -267,6 +269,10 @@ String get liveTitle => tr('实时标题');
 final String plain = '不翻译';
 final Map<String, String> staticData = <String, String>{'k': 'v'};
 
+final class LiveMessage {
+  String describe() => tr('调用时才翻译');
+}
+
 class GoodWidget {
   final String label = tr('实例字段: 每次构造按当前语言求值');
 
@@ -341,6 +347,21 @@ class Settings {
 """
             },
             1,
+        )
+    )
+    cases.append(
+        (
+            "final class 中的静态缓存与后续顶层声明分别判红",
+            {
+                "ui/lib/src/bad.dart": """\
+final class Message {
+  String describe() => tr('方法调用不算缓存');
+  static final String title = tr('静态标题');
+}
+final String classLabel = tr('顶层标题');
+"""
+            },
+            2,
         )
     )
     cases.append(
