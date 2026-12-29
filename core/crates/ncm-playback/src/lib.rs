@@ -1,8 +1,8 @@
-//! 播放抽象与 Linux 实现.
+//! 播放抽象与 rodio/CPAL 后端.
 //!
 //! 设计约束:
 //! - core 只定义状态机与命令, 具体后端按平台实现
-//! - Android 用 Media3(Kotlin), Linux 用 rodio/CPAL(纯 Rust, 无系统依赖)
+//! - Android 用 Media3(Kotlin), Linux/Windows/macOS/iOS 用 rodio/CPAL
 //! - UI 轮询 PlayerState, 不订阅复杂回调(M0/M2 够用)
 
 use serde::{Deserialize, Serialize};
@@ -139,6 +139,9 @@ pub struct PlayerState {
     /// 重建解码器并应用; 应用/换曲/确定失败后清空。None = 没有挂起的跳转。
     #[serde(default)]
     pub pending_seek_ms: Option<u64>,
+    /// 初次打开或重建输出失败；重新连接成功后清除，不触发缓存重下。
+    #[serde(default)]
+    pub output_error: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -643,9 +646,19 @@ pub fn record_seek_outcome(
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(target_os = "ios")]
+pub use backend::device::IOS_SESSION_ACTIVATOR;
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "ios"
+))]
 mod backend {
+    pub(super) mod device;
     use super::*;
+    use device::{Output, RetainedQueue, Signal};
     use rodio::{
         source::SeekError, ChannelCount, Decoder, DeviceSinkBuilder, Player as RodioPlayer, Sample,
         SampleRate, Source,
@@ -1230,6 +1243,7 @@ mod backend {
         track: &CurrentTrack,
         state: &Mutex<PlayerState>,
         reply: Option<mpsc::SyncSender<PlayOpenOutcome>>,
+        paused: bool,
     ) -> bool
     where
         I: Source<Item = Sample> + Send + 'static,
@@ -1238,20 +1252,23 @@ mod backend {
         let duration = input
             .total_duration()
             .or_else(|| track.expected_duration_ms.map(Duration::from_millis));
-        // 换曲时 clear() 已暂停。就绪前不持状态锁, 就绪后让回执与状态对轮询方原子可见。
+        // 新队列从暂停态开始；收到回执前和用户已暂停时都不放音。
+        player.pause();
         append_source(player, input, local, INSTANT_FADE);
         let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
         if reply.is_some_and(|tx| tx.send(PlayOpenOutcome::Started).is_err()) {
             // 等待方已超时: 只撤销这一条仍暂停的源, 不能排一个 Stop 误伤下一首。
             drop(st);
-            player.clear();
+            player.stop();
             return false;
         }
-        player.play();
+        if !paused {
+            player.play();
+        }
         *st = PlayerState {
             track_id: Some(track.track_id),
             duration_ms: duration.map(|d| d.as_millis() as u64).unwrap_or(0),
-            playing: true,
+            playing: !paused,
             seekable: track.source.seekable(),
             volume: st.volume,
             ..Default::default()
@@ -1306,6 +1323,7 @@ mod backend {
         pending: &mut PendingPlay,
         local: &PlaybackTuning,
         state: &Arc<Mutex<PlayerState>>,
+        connect: impl FnOnce() -> Result<(), String>,
     ) -> PendingOutcome {
         let PlaySource::Growing { path, done, .. } = &pending.track.source else {
             return PendingOutcome::NotReady("待起播的来源不是渐进源".into());
@@ -1332,13 +1350,23 @@ mod backend {
         }
         match build_growing_threaded(file, Arc::clone(done)) {
             Ok(decoder) => {
-                start_source(player, decoder, local, &pending.track, state, None);
-                if pending.paused {
-                    // 等首块期间用户已经按了暂停: 起播后立刻停住(状态在 tick 里会对齐)
-                    player.pause();
-                    if let Ok(mut st) = state.lock() {
-                        st.playing = false;
-                    }
+                // 没有首块、已暂停都不抢占设备。输出失败后保留队列，Resume 可直接重试。
+                let error = if pending.paused {
+                    None
+                } else {
+                    connect().err()
+                };
+                start_source(
+                    player,
+                    decoder,
+                    local,
+                    &pending.track,
+                    state,
+                    None,
+                    pending.paused || error.is_some(),
+                );
+                if let Some(e) = error {
+                    device::failed(state, e);
                 }
                 PendingOutcome::Started
             }
@@ -1521,19 +1549,17 @@ mod backend {
         state: Arc<Mutex<PlayerState>>,
         tuning: Arc<Mutex<PlaybackTuning>>,
     ) -> Result<(), String> {
-        // MixerDeviceSink 必须在整个线程生命周期内存活, 否则声音立刻停。
-        let sink_handle = DeviceSinkBuilder::open_default_sink().map_err(|e| e.to_string())?;
-        let player = RodioPlayer::connect_new(sink_handle.mixer());
-        run_commands(rx, state, tuning, player);
+        run_commands(rx, state, tuning, device::open);
         Ok(())
     }
 
-    fn run_commands(
+    fn run_commands<S>(
         rx: &mpsc::Receiver<Cmd>,
         state: Arc<Mutex<PlayerState>>,
         tuning: Arc<Mutex<PlaybackTuning>>,
-        player: RodioPlayer,
+        mut open: impl FnMut(Signal, RetainedQueue) -> Result<S, String>,
     ) {
+        let (mut player, mut output) = Output::new();
         // user_volume 是"系统音量"(0..1), 精细音量(R2)/响度增益作为独立增益乘上去
         let mut user_volume = 1.0f32;
         let mut local = tuning.lock().map(|t| t.clone()).unwrap_or_default();
@@ -1567,7 +1593,15 @@ mod backend {
             } else {
                 Duration::from_millis(200)
             };
-            match rx.recv_timeout(tick) {
+            let command = rx.recv_timeout(tick);
+            // 先处理用户取消意图，不能因队列里已有 Stop/Pause/换曲而短暂自动恢复。
+            if !matches!(
+                command,
+                Ok(Cmd::Play { .. } | Cmd::Stop | Cmd::Pause | Cmd::Shutdown)
+            ) {
+                output.poll(&player, &state, &mut open);
+            }
+            match command {
                 Ok(Cmd::Play {
                     track_id,
                     source,
@@ -1575,12 +1609,9 @@ mod backend {
                     opened,
                     reply,
                 }) => {
-                    if reply.is_some() {
-                        // 清队列/建解码器可能阻塞, 不能在此期间继续报告旧曲目在播。
-                        mark_playback_unavailable(&state);
-                    }
-                    // stop() 之后不可复用, 换曲用 clear()。
-                    player.clear();
+                    mark_playback_unavailable(&state);
+                    // 新请求拥有独立队列和设备信号；不能 clear() 等待已失效的回调消费旧源。
+                    (player, output) = Output::new();
                     planner.reset();
                     pos_base_ms = 0;
                     // 新的一条 Play 取消上一条还没等到首块的起播
@@ -1597,18 +1628,35 @@ mod backend {
                     limiter.reset_to(local.gain_db);
                     player.set_volume(effective_volume_db(user_volume, limiter.current_db()));
                     current = match &spec.source {
-                        PlaySource::File(path) => match build_file_threaded(path, opened) {
-                            Ok(input) => start_source(&player, input, &local, &spec, &state, reply)
-                                .then_some(spec),
-                            Err(outcome) => {
-                                log::warn!("[playback] {outcome}");
-                                mark_playback_unavailable(&state);
-                                if let Some(tx) = reply {
-                                    let _ = tx.send(outcome);
+                        PlaySource::File(path) => {
+                            match build_file_threaded(path, opened).and_then(|input| {
+                                output
+                                    .connect(&mut open)
+                                    .map_err(PlayOpenOutcome::OutputUnavailable)?;
+                                Ok(input)
+                            }) {
+                                Ok(input) => {
+                                    if start_source(
+                                        &player, input, &local, &spec, &state, reply, false,
+                                    ) {
+                                        Some(spec)
+                                    } else {
+                                        (player, output) = Output::new();
+                                        None
+                                    }
                                 }
-                                None
+                                Err(outcome) => {
+                                    log::warn!("[playback] {outcome}");
+                                    if let PlayOpenOutcome::OutputUnavailable(detail) = &outcome {
+                                        device::failed(&state, detail.clone());
+                                    }
+                                    if let Some(tx) = reply {
+                                        let _ = tx.send(outcome);
+                                    }
+                                    None
+                                }
                             }
-                        },
+                        }
                         // 边下边播: 文件还在增长, 报告"不可 seek"以免 symphonia 为算时长扫全文件
                         PlaySource::Growing { path, .. } => {
                             // 渐进源永远是按路径现开的(`play_stream` 不会带句柄)
@@ -1624,7 +1672,9 @@ mod backend {
                                 progressed_at: Instant::now(),
                             };
                             if let PendingOutcome::NotReady(e) =
-                                attempt_pending_play(&player, &mut pending, &local, &state)
+                                attempt_pending_play(&player, &mut pending, &local, &state, || {
+                                    output.connect(&mut open)
+                                })
                             {
                                 log::info!("[playback] 等首块数据: {e}");
                                 pending_play = Some(pending);
@@ -1636,6 +1686,8 @@ mod backend {
                 }
                 Ok(Cmd::Pause) => {
                     player.pause();
+                    // 先撤销恢复意图，再丢弃失效设备，避免下方待跳在坏设备上等回执。
+                    output.poll(&player, &state, &mut open);
                     // 暂停打断斜坡: 恢复时会重新起一个完整的淡入
                     resume_ramp = None;
                     // 等首块期间就按了暂停: 首块到达后也要停着(不得等首字节才响应)
@@ -1644,7 +1696,14 @@ mod backend {
                     }
                 }
                 Ok(Cmd::Resume) => {
-                    player.play();
+                    if !player.empty() {
+                        if let Err(e) = output.connect(&mut open) {
+                            device::failed(&state, e);
+                            continue;
+                        }
+                        state.lock().unwrap().output_error = None;
+                        player.play();
+                    }
                     // 等首块期间按了播放: 首块到达后就直接响, 不要停在暂停态
                     if let Some(pending) = pending_play.as_mut() {
                         pending.paused = false;
@@ -1660,7 +1719,7 @@ mod backend {
                     };
                 }
                 Ok(Cmd::Stop) => {
-                    player.clear();
+                    (player, output) = Output::new();
                     current = None;
                     // 还在等首块的起播也一并取消: stop 不得等首字节
                     pending_play = None;
@@ -1675,6 +1734,9 @@ mod backend {
                         None => Err(PlaybackError::Unsupported(
                             "当前没有可跳转的曲目: seek 已忽略".into(),
                         )),
+                        Some(_) if pending_play.is_none() && !output.connected() => {
+                            Err(PlaybackError::NoBackend("audio output disconnected".into()))
+                        }
                         Some(track) => {
                             // 还没起播(等首块)时一律先登记待跳: 此时播放队列是空的,
                             // 直接去重建/跳转没有意义; 起播后 tick 分支会把待跳应用上去
@@ -1756,7 +1818,7 @@ mod backend {
             // P-10 方案 B: 渐进下载完成后, 把待跳位置应用到重建的可 seek 解码器上。
             // 每条待跳只尝试一次: 失败就把原因如实写进 seek_error 并清掉待跳
             // (不每个 tick 反复重建 —— 那会变成持续的爆音源)。
-            if let Some(target) = planner.pending() {
+            if let Some(target) = planner.pending().filter(|_| output.connected()) {
                 match current.as_ref().map(current_status) {
                     Some(SourceStatus::GrowingComplete(_)) => {
                         match apply_rebuild(&player, &mut current, target, &local, &state) {
@@ -1795,7 +1857,9 @@ mod backend {
                         pending.probed_len = len;
                         pending.progressed_at = Instant::now();
                     }
-                    match attempt_pending_play(&player, &mut pending, &local, &state) {
+                    match attempt_pending_play(&player, &mut pending, &local, &state, || {
+                        output.connect(&mut open)
+                    }) {
                         PendingOutcome::Started => {}
                         PendingOutcome::NotReady(e) => {
                             if done {
@@ -2107,7 +2171,7 @@ mod backend {
 
             // 首块还没到: 不建解码器, 也不往播放队列里塞东西
             assert!(matches!(
-                attempt_pending_play(&player, &mut pending, &local, &state),
+                attempt_pending_play(&player, &mut pending, &local, &state, || panic!("no bytes")),
                 PendingOutcome::NotReady(_)
             ));
             assert!(player.empty(), "首块没到就不能开播");
@@ -2118,7 +2182,7 @@ mod backend {
             bytes.extend(std::iter::repeat_n(0u8, 800));
             std::fs::write(&path, bytes).unwrap();
             assert!(matches!(
-                attempt_pending_play(&player, &mut pending, &local, &state),
+                attempt_pending_play(&player, &mut pending, &local, &state, || panic!("paused")),
                 PendingOutcome::Started
             ));
             assert!(!player.empty(), "首块到达后要真的把源塞进队列");
@@ -2228,7 +2292,7 @@ mod backend {
         /// 没有声卡也能让 rodio 的暂停/位置计数/队列切换逻辑真的跑起来;
         /// 抽得比实时快会把 2s 的源瞬间播完, 就测不到"正在播的时候换源"了。
         fn spawn_drainer(
-            mut out: rodio::queue::SourcesQueueOutput,
+            mut out: impl Iterator<Item = Sample> + Send + 'static,
             stop: Arc<std::sync::atomic::AtomicBool>,
             sink: Arc<Mutex<Vec<f32>>>,
         ) -> std::thread::JoinHandle<()> {
@@ -2246,18 +2310,122 @@ mod backend {
             })
         }
 
+        #[test]
+        fn output_is_lazy_and_first_open_failure_is_retryable() {
+            let (dir, path) = full_wav("lazy-output", 16000);
+            let (send, opens) = mpsc::channel();
+            let player = Player::with_backend(move |rx, state, tuning| {
+                let mut available = false;
+                run_commands(rx, state, tuning, |_, queue| {
+                    send.send(()).unwrap();
+                    if std::mem::replace(&mut available, true) {
+                        Ok(queue)
+                    } else {
+                        Err("no device".into())
+                    }
+                });
+                Ok(())
+            });
+            player.configure(PlaybackTuning::default());
+            player.set_volume(0.4);
+            player.resume();
+            // seek 回执确保上面的命令已执行；轮询和空队列 Resume 均不能开设备。
+            assert!(matches!(player.seek(0), Err(PlaybackError::Unsupported(_))));
+            assert_eq!(player.state().volume, 0.4);
+            assert!(!player.state().playing);
+            let bad = dir.join("bad.wav");
+            std::fs::write(&bad, b"not audio").unwrap();
+            assert!(player
+                .play_opened_file(1, bad.to_string_lossy(), File::open(&bad).unwrap())
+                .should_redownload());
+            assert!(opens.try_recv().is_err());
+            let play =
+                || player.play_opened_file(2, path.to_string_lossy(), File::open(&path).unwrap());
+            assert_eq!(
+                play(),
+                PlayOpenOutcome::OutputUnavailable("no device".into())
+            );
+            assert!(!player.state().playing);
+            assert_eq!(player.state().output_error.as_deref(), Some("no device"));
+            assert_eq!(play(), PlayOpenOutcome::Started);
+            assert!(player.state().playing);
+            assert_eq!(player.state().output_error, None);
+            assert_eq!(opens.try_iter().count(), 2);
+            drop(player);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+
+        #[test]
+        fn output_rebuild_failure_preserves_queue_for_explicit_retry() {
+            use rodio::CpalErrorKind::{DeviceChanged, StreamInvalidated};
+            let (dir, path) = full_wav("retry-output", 16000);
+            let (send, opens) = mpsc::channel();
+            let player = Player::with_backend(move |rx, state, tuning| {
+                let mut attempt = 0;
+                run_commands(rx, state, tuning, |signal, queue| {
+                    attempt += 1;
+                    send.send(signal).unwrap();
+                    if attempt == 2 {
+                        Err("reset failed".into())
+                    } else {
+                        // 模拟不再拉样本的设备；若重建中调用 clear()，此测试将超时。
+                        Ok(queue)
+                    }
+                });
+                Ok(())
+            });
+            let signal = || opens.recv_timeout(Duration::from_secs(2)).unwrap();
+            let wait = |ready: fn(PlayerState) -> bool| {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while !ready(player.state()) {
+                    assert!(Instant::now() < deadline, "{:?}", player.state());
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            };
+            assert_eq!(
+                player.play_opened_file(7, path.to_string_lossy(), File::open(&path).unwrap()),
+                PlayOpenOutcome::Started
+            );
+            let old = signal();
+            old.notify(StreamInvalidated);
+            let failed = signal();
+            wait(|s| !s.playing && s.output_error.as_deref() == Some("reset failed"));
+            assert!(matches!(player.seek(0), Err(PlaybackError::NoBackend(_))));
+            player.resume();
+            let live = signal();
+            wait(|s| s.track_id == Some(7) && s.playing && s.output_error.is_none());
+            old.notify(DeviceChanged);
+            failed.notify(DeviceChanged);
+            live.notify(StreamInvalidated);
+            let rebuilt = signal();
+            wait(|s| s.playing && s.track_id == Some(7));
+            // 路由丢失不能自动切换设备重播，且 Stop 不等旧设备。
+            rebuilt.notify(DeviceChanged);
+            wait(|s| !s.playing && s.output_error.is_some());
+            player.stop();
+            assert!(matches!(player.seek(0), Err(PlaybackError::Unsupported(_))));
+            assert!(opens.try_recv().is_err());
+            drop(player);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+
         /// 让命令线程在处理首条 Play 前停住, 确保它直到调用方超时才有机会起播。
         #[test]
         fn late_cached_play_stays_silent_and_does_not_stop_the_next_track() {
             let (dir, path) = half_loud_wav("late-play", 16_000, 0);
-            let (rodio, out) = RodioPlayer::new();
             let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let sink = Arc::new(Mutex::new(Vec::new()));
-            let drainer = spawn_drainer(out, Arc::clone(&stop), Arc::clone(&sink));
+            let drain_stop = Arc::clone(&stop);
+            let drain_sink = Arc::clone(&sink);
+            let (send, drainers) = mpsc::channel();
             let (go, wait) = mpsc::channel();
             let player = Player::with_backend(move |rx, state, tuning| {
                 wait.recv().unwrap();
-                run_commands(rx, state, tuning, rodio);
+                run_commands(rx, state, tuning, |_, out| {
+                    send.send(spawn_drainer(out, drain_stop.clone(), drain_sink.clone()))
+                        .unwrap();
+                    Ok(())
+                });
                 Ok(())
             });
             let outcome = player.play_opened_file_timeout(
@@ -2293,7 +2461,9 @@ mod backend {
             assert!(!player.state().playing);
             drop(player);
             stop.store(true, std::sync::atomic::Ordering::Release);
-            drainer.join().unwrap();
+            for drainer in drainers {
+                drainer.join().unwrap();
+            }
             let _ = std::fs::remove_dir_all(&dir);
         }
 
@@ -2808,9 +2978,13 @@ mod backend {
     }
 }
 
-// 非桌面(Android 等): 没有本地音频引擎, 播放交给平台层(Media3), 这里只保留同名 API 的桩.
-// 注意必须与上面的 `any(linux, windows)` 互斥, 否则 Windows 上会同时命中两个 backend(E0428).
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+// Android 等交给平台层(Media3)，这里只保留同名 API 的桩。
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "ios"
+)))]
 mod backend {
     use super::*;
 
@@ -3136,6 +3310,7 @@ mod tests {
                 seekable: true,
                 seek_error: Some("stale".into()),
                 pending_seek_ms: Some(50),
+                output_error: None,
             };
             assert_eq!(play_test_file(&player), PlayOpenOutcome::ChannelClosed);
             let st = player.state();
