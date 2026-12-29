@@ -21,6 +21,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_settings.dart';
+import 'package:minincm/src/cover_art.dart' show debugImageHttpClient;
 import 'package:minincm/src/home/lyric_controller.dart';
 import 'package:minincm/src/home/playback_coordinator.dart';
 import 'package:minincm/src/playback.dart';
@@ -32,6 +33,21 @@ import 'package:minincm/src/sleep_timer.dart';
 
 import 'support/fakes.dart';
 import 'support/temp_dir.dart';
+
+/// 卡在封面加载处，不发出实际 HTTP 请求。
+class _ArtworkGate implements HttpClient {
+  final gate = Completer<HttpClientRequest>();
+  bool requested = false;
+
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) {
+    requested = true;
+    return gate.future;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
 
 /// Rust 侧替身: 只实现被测代码真的会调的入参。
 ///
@@ -871,6 +887,147 @@ void main() {
       expect(h.playback.plays.single.url, 'http://m801.music.126.net/a.mp3');
       expect(api.songUrlCalls, contains(BigInt.one));
       expect(h.errors, isEmpty);
+    });
+  });
+
+  group('iOS 前台播放', () {
+    test('取链在途切后台：旧请求和后台新意图不播放，前台手动点歌可播', () async {
+      final song = fakeSong();
+      final h = _Harness(songs: [song]);
+      addTearDown(h.dispose);
+      final gate = api.songUrlGates['1'] = Completer<void>();
+      final opening = h.coordinator.playSong(song);
+      await pumpEventQueue();
+      expect(api.songUrlCalls, [song.id]);
+      final seq = PlaybackCoordinator.playActionSeq;
+      final gen = h.coordinator.playGeneration;
+      await h.coordinator.pauseForBackground();
+      expect(h.coordinator.playGeneration, greaterThan(gen));
+      expect(PlaybackCoordinator.playActionSeq, greaterThan(seq));
+      await h.coordinator.toggle();
+      await h.coordinator.playSongsList([fakeSong(id: 2)], 0);
+      await h.coordinator.playSong(fakeSong(id: 2));
+      expect(h.queue.current!.id, song.id);
+      expect(api.songUrlCalls, [song.id]);
+      h.coordinator.clearBackgroundPause();
+      gate.complete();
+      await opening;
+      expect(h.playback.plays, isEmpty);
+      expect(h.playback.resumeCalls, 0);
+      await h.coordinator.toggle();
+      expect(h.playback.plays.single.trackId, song.id);
+    });
+
+    test('恢复现场取链未返回，回到前台后仍可手动重试且旧请求不能重复起播', () async {
+      final h = _Harness(songs: [fakeSong()]);
+      addTearDown(h.dispose);
+      final gate = api.songUrlGates['1'] = Completer<void>();
+      final old = h.coordinator.toggle();
+      await pumpEventQueue();
+      await h.coordinator.pauseForBackground();
+      h.coordinator.clearBackgroundPause();
+      api.songUrlGates.clear();
+      await h.coordinator.toggle();
+      expect(h.playback.plays, hasLength(1));
+      gate.complete();
+      await old;
+      expect(h.playback.plays, hasLength(1));
+      expect(h.playback.current.playing, isTrue);
+    });
+
+    test('已取到直链，封面晚到也不得起播', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final client = _ArtworkGate();
+      debugImageHttpClient = client;
+      addTearDown(() => debugImageHttpClient = null);
+      final opening = h.coordinator.playSong(
+        fakeSong(coverUrl: 'https://example.invalid/p5.jpg'),
+      );
+      await pumpEventQueue();
+      expect(client.requested, isTrue);
+      await h.coordinator.pauseForBackground();
+      client.gate.completeError(const HttpException('offline'));
+      await opening;
+      expect(h.playback.plays, isEmpty);
+      expect(api.rememberPlayCalls, isEmpty);
+    });
+
+    test('后台暂停后原生 play 才落地：补停播放器，回前台不重播', () async {
+      final h = _Harness(songs: [fakeSong()]);
+      addTearDown(h.dispose);
+      final gate = h.playback.playGate = Completer<void>();
+      final opening = h.coordinator.playSong(h.queue.current!);
+      await pumpEventQueue();
+      expect(h.playback.plays, hasLength(1));
+      await h.coordinator.pauseForBackground();
+      expect(h.playback.pauseCalls, 1);
+      h.coordinator.clearBackgroundPause();
+      gate.complete();
+      await opening;
+      expect(h.playback.pauseCalls, 2);
+      expect(h.playback.current.playing, isFalse);
+      expect(h.coordinator.player!.playing, isFalse);
+      expect(h.playback.resumeCalls, 0);
+      expect(api.rememberPlayCalls, isEmpty);
+    });
+
+    test('距末尾 800ms：屏蔽轮询与迟到 ENDED，手动继续后才允许续播', () async {
+      final h = _Harness(songs: [fakeSong(), fakeSong(id: 2)]);
+      addTearDown(h.dispose);
+      h.queue.mode = PlayMode.sequence;
+      h.playback.current = _view(
+        trackId: BigInt.one,
+        playing: true,
+        positionMs: 200,
+      );
+      await h.coordinator.poll();
+      final gate = h.playback.pauseGate = Completer<void>();
+      final pause = h.coordinator.pauseForBackground();
+      await h.coordinator.poll();
+      h.coordinator.onNativeTrackEnded();
+      h.coordinator.clearBackgroundPause();
+      h.coordinator.onNativeTrackEnded();
+      await pumpEventQueue();
+      expect(h.queue.index, 0);
+      expect(h.playback.plays, isEmpty);
+      expect(h.playback.resumeCalls, 0);
+      await h.coordinator.toggle();
+      gate.complete();
+      await pause;
+      expect(h.playback.resumeCalls, 1);
+      expect(h.coordinator.player!.playing, isTrue);
+      h.coordinator.onNativeTrackEnded();
+      await pumpEventQueue();
+      expect(h.playback.plays.single.trackId, BigInt.two);
+    });
+
+    test('定时到点只停播，拦截晚到取链，之后手动点歌不再受旧定时器限制', () async {
+      var now = DateTime(2026);
+      final timer = SleepTimer(now: () => now);
+      final h = _Harness(
+        songs: [fakeSong(), fakeSong(id: 2)],
+        sleepTimer: timer,
+      );
+      addTearDown(h.dispose);
+      h.queue.mode = PlayMode.sequence;
+      timer.onExpire = h.coordinator.stopPlayback;
+      timer.start(duration: const Duration(minutes: 15));
+      final gate = api.songUrlGates['1'] = Completer<void>();
+      final opening = h.coordinator.playSong(h.queue.current!);
+      await pumpEventQueue();
+      now = now.add(const Duration(minutes: 15));
+      await h.coordinator.poll();
+      gate.complete();
+      await opening;
+      expect(timer.fired, isTrue);
+      expect(h.playback.stopCalls, 1);
+      expect(h.playback.plays, isEmpty);
+      await h.coordinator.toggle();
+      expect(timer.fired, isFalse);
+      h.coordinator.onNativeTrackEnded();
+      await pumpEventQueue();
+      expect(h.playback.plays.map((p) => p.trackId), [BigInt.one, BigInt.two]);
     });
   });
 

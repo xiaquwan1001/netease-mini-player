@@ -94,7 +94,7 @@ class HomeStartup {
   final SongActionHost Function() buildActionsHost;
 
   /// 「关闭主窗口」行为的分流点(托盘降级提示挂在它上面)
-  final DesktopCloseObserver desktopClose;
+  final DesktopCloseObserver? desktopClose;
 
   /// 调用瞬间取 BuildContext(本类不持有)
   final BuildContext Function() contextOf;
@@ -155,10 +155,11 @@ class HomeStartup {
       unawaited(search.loadLanding());
       // 「猜你想搜」候选池: 预热一次(进搜索页时会按 10 分钟 TTL 再决定是否重拉)
       unawaited(search.refreshRecommended());
-      // AppImage 首启: 问一次「集成到应用菜单」(deb 安装的走不到这条)
-      unawaited(offerDesktopIntegration(info.dataDir));
-      // Linux 桌面: 把「点关闭 = 退出 / 隐藏到托盘」推给 GTK runner(其它平台 no-op)
-      unawaited(bindDesktopShell());
+      // 仅 Linux 注册了关闭观察者，AppImage 集成和 GTK 托盘也只在这里接入。
+      if (desktopClose case final observer?) {
+        unawaited(offerDesktopIntegration(info.dataDir));
+        unawaited(bindDesktopShell(observer));
+      }
       // 已登录就把账号记进账号簿(老版本登录过的账号也能被记住)
       if (info.loggedIn) {
         unawaited(account.syncAccount());
@@ -177,9 +178,9 @@ class HomeStartup {
   /// 核心价值是"关到托盘不停播放": 隐藏窗口不动进程与 Dart isolate, Rust 音频线程
   /// 继续跑; 只有托盘菜单「退出」才真的终止进程。没有托盘宿主时原生会降级成
   /// "最小化到任务栏"并通过 closeToTaskbarFallback 通知这里提示一次。
-  Future<void> bindDesktopShell() async {
+  Future<void> bindDesktopShell(DesktopCloseObserver observer) async {
     final shell = DesktopShell.instance;
-    desktopClose.onFallbackToTaskbar = () {
+    observer.onFallbackToTaskbar = () {
       if (!isMounted()) return;
       showToast(contextOf(), tr('当前桌面没有托盘, 已最小化到任务栏'));
     };

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../layout.dart';
+import '../platform.dart' show currentProcessPlatform;
 import '../rust/api_all.dart' as rust;
 import '../section_header.dart';
 import 'settings_about_page.dart';
@@ -78,7 +79,9 @@ class SettingsView extends StatelessWidget {
       _SettingsEntry(
         icon: Icons.graphic_eq,
         title: tr('播放与音质'),
-        subtitle: tr('精细音量 · 响度均衡 · 淡入淡出 · 音质与歌词来源 · 定时关闭'),
+        subtitle: currentProcessPlatform == TargetPlatform.iOS
+            ? tr('精细音量 · 响度均衡 · 音质与歌词来源 · 定时停止播放')
+            : tr('精细音量 · 响度均衡 · 淡入淡出 · 音质与歌词来源 · 定时关闭'),
         onTap: () => showAudioSettingsPage(context),
       ),
       _SettingsEntry(
@@ -98,7 +101,9 @@ class SettingsView extends StatelessWidget {
       _SettingsEntry(
         icon: Icons.desktop_windows_outlined,
         title: tr('通知与系统'),
-        subtitle: tr('关闭主窗口行为 · 切到搜索时清空 · 自动检查更新'),
+        subtitle: shouldShowCloseBehaviorTile(currentProcessPlatform)
+            ? tr('关闭主窗口行为 · 切到搜索时清空 · 自动检查更新')
+            : tr('切到搜索时清空 · 自动检查更新'),
         onTap: () => showSystemPage(context),
       ),
       _SettingsEntry(

@@ -296,6 +296,16 @@ const Map<String, String> kEnStrings = <String, String>{
   '删除这条评论?': 'Delete this comment?',
   '判定不可用': 'Marked as unavailable',
   '到期 {0}': 'Expires {0}',
+  '仅限前台播放': 'Foreground playback only',
+  '切到后台会暂停，回到应用后请手动继续播放':
+      'Playback pauses in the background. Tap play when you return to the app.',
+  '到点立刻停止播放': 'Stop playback as soon as the timer ends',
+  '到点后等当前这首播完再停止播放(已暂停则直接停)': 'When the timer ends, finish this song before stopping (stop immediately if paused)',
+  '本曲结束即停止播放，不再续播下一首':
+      'Playback stops after this song. The next song will not play.',
+  '已按设置停止播放': 'Playback stopped as scheduled',
+  '已设置 {0} 分钟后停止播放':
+      'Playback will stop in {0} minute|Playback will stop in {0} minutes',
   '到点后不再续播下一首, 本曲结束即停止播放并退出应用': 'At the set time nothing else starts; when this song ends, playback stops and the app quits',
   '到点后等当前这首播完再停止并退出(已暂停则直接停)': 'At the set time wait for the current song to finish, then stop and quit (if paused, stop immediately)',
   '到点立刻停止播放并退出应用': 'At the set time stop playback immediately and quit the app',
@@ -407,6 +417,11 @@ const Map<String, String> kEnStrings = <String, String>{
   '定位当前播放歌曲': 'Locate the currently playing song',
   '定位正在播放': 'Locate now playing',
   '定时关闭': 'Sleep timer',
+  '定时停止播放': 'Sleep timer',
+  '已取消定时停止播放': 'Sleep timer cancelled',
+  '精细音量 · 响度均衡 · 音质与歌词来源 · 定时停止播放': 'Fine volume · Loudness normalization · Audio quality and lyrics source · Sleep timer',
+  '切到搜索时清空 · 自动检查更新':
+      'Clear when switching to search · Check for updates automatically',
   '定时已到点': 'Timer reached',
   '宿主': 'Host',
   '宿主失败原因': 'Why the host failed',

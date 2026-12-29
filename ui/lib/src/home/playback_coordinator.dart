@@ -202,6 +202,11 @@ class PlaybackCoordinator extends ChangeNotifier {
     // 并发/乱序: 后发起的 poll 已经拿到结果(bump seq), 或期间有显式动作落地
     // (adopt/seek/暂停/起播 bump epoch) ⇒ 这份旧快照作废, 不许回灌。
     if (seq != _pollSeq || epoch != _playerEpoch) return;
+    // 暂停命令失败或原生开流晚到时，不能把一次后台暂停当成新的播放意图。
+    if (_backgroundPaused && state.playing) {
+      if (_pausingGen != _playGen) await _pauseBackend(_playGen);
+      return;
+    }
     // 恢复出来的"未加载现场": 播放器实际是空的, 别用它覆盖恢复出来的播放条
     if (_restoredFromDisk && state.trackId == null) return;
     // 停止请求刚发出: 命令到达服务前 poll 可能仍读到旧曲目, 别把清空的播放条复活。
@@ -288,7 +293,7 @@ class PlaybackCoordinator extends ChangeNotifier {
       }
     }
     // 睡眠定时: 用同一份播放态心跳更新剩余时间, 并在到点(立刻停/播完这首)时
-    // 通过 SleepTimer.onExpire 触发"停播放 + 退出"。不新起轮询。
+    // 通过 SleepTimer.onExpire 停播，是否退出由平台策略决定。不新起轮询。
     sleepTimer?.onPlaybackTick(playing: state.playing);
     // 通知栏图标自愈(P-02): 定时幂等重推一次红心/模式。
     // 值没变时 Playback.setActionState 直接短路(不跨通道/不刷新通知), 所以这里只是
@@ -322,6 +327,7 @@ class PlaybackCoordinator extends ChangeNotifier {
   bool _looksEnded(bool wasPlaying, PlayerView s) {
     // 正在为一次新起播取链/起播: 旧曲此刻到末尾不能触发自动续播(否则会盖掉用户选的新曲)
     if (userStopped ||
+        _backgroundPaused ||
         _advancing ||
         _playLoadingGen != null ||
         dragActive() ||
@@ -379,7 +385,7 @@ class PlaybackCoordinator extends ChangeNotifier {
   }
 
   Future<void> _onTrackEnded() async {
-    if (_advancing) return;
+    if (_backgroundPaused || _advancing) return;
     // 手动起播/切歌在途时, 旧曲的结束事件不能抢跑(否则会把用户的选择取代成自动下一首)
     if (_playLoadingGen != null) return;
     _advancing = true;
@@ -433,7 +439,67 @@ class PlaybackCoordinator extends ChangeNotifier {
     }
   }
 
+  // 回前台只放行手动操作。暂停这一代仍屏蔽迟到的 ENDED 和曲末轮询，
+  // 直到用户明确起播/继续，避免在最后 800ms 切后台被当成自然播完。
+  bool _inBackground = false;
+  int? _backgroundPauseGen;
+  int? _pausingGen;
+  bool get _backgroundPaused =>
+      _inBackground || _backgroundPauseGen == _playGen;
+
+  Future<void> pauseForBackground() async {
+    if (_disposed || _inBackground) return;
+    _inBackground = true;
+    _backgroundPauseGen = ++_playGen;
+    // 旧的取链/继续即使没回包，回前台后也应能立即手动继续。
+    _resumeStarting = null;
+    _toggleGen = null;
+    bumpPlayActionSeq();
+    _playLoadingGen = null;
+    await _pauseBackend(_playGen);
+  }
+
+  void clearBackgroundPause() {
+    _inBackground = false;
+  }
+
+  Future<void> _pauseBackend(int gen) async {
+    _pausingGen = gen;
+    try {
+      final state = await playback.pause();
+      if (_disposed || _superseded(gen)) return;
+      if (_restoredFromDisk && state.trackId == null) return;
+      adoptPlayer(state);
+      _persist(force: true);
+    } catch (_) {
+      // 后端未就绪时保留暂停意图，若轮询仍读到播放中会重试。
+    } finally {
+      if (_pausingGen == gen) _pausingGen = null;
+    }
+  }
+
+  // play/resume 已发到后端，丢弃过期快照还不够：若开流晚于暂停，须再次压停。
+  // 新一代已由用户起播时绝不能补停。
+  Future<void> _silenceLateStart(PlayerView state) async {
+    if (!state.playing) return;
+    if (sleepTimer?.fired == true) {
+      await stopPlayback();
+    } else if (_backgroundPaused) {
+      await _pauseBackend(_playGen);
+    }
+  }
+
   // ---------------- 起播 ----------------
+
+  int _beginPlay() {
+    final gen = ++_playGen;
+    bumpPlayActionSeq();
+    _playLoadingGen = gen;
+    userStopped = false;
+    // iOS 到点不退出。用户再次点歌后，旧计时器不能继续拦截自动续播。
+    if (sleepTimer?.fired == true) sleepTimer!.cancel();
+    return gen;
+  }
 
   /// 用一批曲目重置队列并从 [index] 开始播放(专辑/播客/每日推荐/最近听过共用).
   /// [playlistId]: 来源歌单(歌单详情页"定位正在播放"用), 不传即非歌单队列。
@@ -448,7 +514,7 @@ class PlaybackCoordinator extends ChangeNotifier {
     SongActionSource source = SongActionSource.other,
     LoadMoreSongs? loadMore,
   }) async {
-    if (songs.isEmpty) return;
+    if (_inBackground || songs.isEmpty) return;
     final start = index.clamp(0, songs.length - 1);
     queue.setAll(songs, startAt: start);
     _queueLoadMore = loadMore;
@@ -538,6 +604,7 @@ class PlaybackCoordinator extends ChangeNotifier {
     bool explicit = false,
     bool backward = false,
   }) async {
+    if (_inBackground) return;
     // 本地音频(哨兵 id): 云端取链对它没有意义 —— 上一首/下一首/手动重播都回到同一个文件
     if (isLocalAudioTrackId(song.id)) {
       final local = _localAudio;
@@ -545,10 +612,7 @@ class PlaybackCoordinator extends ChangeNotifier {
       return;
     }
     // 先抢代际: 后发起的这次一进来就让先前那次作废(它的取链结果晚到也不许落地)
-    final gen = ++_playGen;
-    bumpPlayActionSeq();
-    _playLoadingGen = gen;
-    userStopped = false;
+    final gen = _beginPlay();
     // 恢复现场的占位播放条要撑到这次起播真的落地: 取链/取封面期间轮询仍可能读到
     // 空播放器, 提前清 _restoredFromDisk 会让 poll 把恢复出来的进度条冲成 00:00
     // (用户反馈: 续播先回退到开头、闪到记忆点再回到开头)。
@@ -618,6 +682,7 @@ class PlaybackCoordinator extends ChangeNotifier {
   /// 哨兵 [localAudioTrackId])。队列换成这一个文件 —— 播放条的标题读
   /// `queue.current`, 不换队列就会显示上一首的歌名。
   Future<void> playLocalAudio(LocalAudioOpenIntent intent) async {
+    if (_inBackground) return;
     final error = intent.error;
     if (error != null) {
       if (!_disposed) toastError(trArgs('打开音频失败: {0}', <Object?>[error]));
@@ -626,10 +691,7 @@ class PlaybackCoordinator extends ChangeNotifier {
     if (_disposed) return;
     _localAudio = intent;
     // 抢代际: 正在取链的那一次必须作废, 否则它晚到会把播放器改成别的曲目
-    final gen = ++_playGen;
-    bumpPlayActionSeq();
-    _playLoadingGen = gen;
-    userStopped = false;
+    final gen = _beginPlay();
     _restoredFromDisk = false;
     // 本地音频不是分页列表: 上一份队列的续页闭包到此失效
     _clearQueueLoadMore();
@@ -645,7 +707,8 @@ class PlaybackCoordinator extends ChangeNotifier {
         title: intent.title,
         artist: '',
       );
-      if (_disposed || _superseded(gen)) return;
+      if (_disposed) return;
+      if (_superseded(gen)) return await _silenceLateStart(state);
       adoptPlayer(state);
       _armSettleGuard(
         trackId: localAudioTrackId,
@@ -848,7 +911,10 @@ class PlaybackCoordinator extends ChangeNotifier {
       if (_disposed) return true;
       // 代际守卫(adoptPlayer 之前): 播放调用本身也是异步的 —— 它落地期间用户又切歌时,
       // 这份快照属于旧曲, 写回播放条/现场就是「播错歌」。真实状态由 500ms 轮询收敛。
-      if (_superseded(gen)) return false;
+      if (_superseded(gen)) {
+        await _silenceLateStart(state);
+        return false;
+      }
       // 播放真的落地了: 恢复占位态到此结束(失败路径保留它, 别把记忆位置冲掉)
       _restoredFromDisk = false;
       _consumeResumePosition(song.id, resumeMs);
@@ -892,13 +958,14 @@ class PlaybackCoordinator extends ChangeNotifier {
   /// 播放条"播放/暂停"(原 `_toggle`)。启动时恢复的现场 / 空播放器 → 按播放
   /// 等于"从保存的位置续播这一首"。
   Future<void> toggle() async {
+    if (_inBackground) return;
     if (_restoredFromDisk || _player?.trackId == null) {
       final song = queue.current;
       if (song != null) {
         // 恢复现场的起播要取链(几百 ms): 连点两次播放不能并发起播两次
         // (会让两次各自取链、后一次把前一次取代, 还多一轮无谓的原生 play)。
-        if (_resumeStarting) return;
-        _resumeStarting = true;
+        if (_resumeStarting != null) return;
+        final request = _resumeStarting = Object();
         try {
           // 不在 `_resolveAndPlay` 落地前清 _restoredFromDisk: 取链期间轮询会拿空的
           // 播放器状态覆盖恢复出来的播放条。清理由 playSong/_resolveAndPlay 负责。
@@ -906,27 +973,30 @@ class PlaybackCoordinator extends ChangeNotifier {
           // 这样任何起播路径都吃得到, 不必每处记得再 seek 一次。
           await playSong(song, explicit: true);
         } finally {
-          _resumeStarting = false;
+          if (_resumeStarting == request) _resumeStarting = null;
         }
         return;
       }
     }
-    if (_toggleBusy) return;
-    final gen = _playGen;
+    if (_toggleGen != null) return;
+    // 暂停回包可能还在路上，显式继续必须使其失效，不能反被旧快照盖掉。
+    final resumeAfterBackground = _backgroundPaused;
+    final gen = resumeAfterBackground ? ++_playGen : _playGen;
     // 暂停/继续也是用户播放意图: 在飞的心动模式/私人 FM 取数回包靠 playActionSeq
     // 判 stale, 只按暂停/继续若不推进序号, 旧回包到达时仍会整队覆盖并抢播。
     bumpPlayActionSeq();
-    final playing = _player?.playing ?? false;
-    _toggleBusy = true;
+    final playing = !resumeAfterBackground && (_player?.playing ?? false);
+    _toggleGen = gen;
     try {
       final state = playing ? await playback.pause() : await playback.resume();
       // await 期间用户已换歌/起播: 这份旧的暂停/继续回包不能盖掉新状态
-      if (_disposed || _superseded(gen)) return;
+      if (_disposed) return;
+      if (_superseded(gen)) return await _silenceLateStart(state);
       adoptPlayer(state);
       // 状态记忆: 暂停/继续都立刻记一次位置(退出时最多差 5s)
       _persist(force: true);
     } finally {
-      _toggleBusy = false;
+      if (_toggleGen == gen) _toggleGen = null;
     }
   }
 
@@ -961,10 +1031,10 @@ class PlaybackCoordinator extends ChangeNotifier {
   BigInt? _resumeAfterPlayTrackId;
 
   /// 恢复现场的起播在途(连点播放去重)
-  bool _resumeStarting = false;
+  Object? _resumeStarting;
 
   /// 暂停/继续命令在途(连点 toggle 去重)
-  bool _toggleBusy = false;
+  int? _toggleGen;
 
   /// 停止请求刚发出、原生快照还没清空时为 true(防旧曲目被 poll 复活)
   bool _expectStopped = false;

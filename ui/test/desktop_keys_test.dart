@@ -23,6 +23,7 @@ const Key kPushedKey = Key('keys-pushed');
 Future<GlobalKey<NavigatorState>> pumpApp(
   WidgetTester tester, {
   required Widget home,
+  TargetPlatform? platform,
   VoidCallback? Function()? togglePlayback,
   VoidCallback? Function()? focusSearch,
 }) async {
@@ -32,6 +33,7 @@ Future<GlobalKey<NavigatorState>> pumpApp(
       navigatorKey: navKey,
       builder: (context, child) => DesktopKeys(
         navigatorKey: navKey,
+        platform: platform,
         togglePlayback: togglePlayback,
         focusSearch: focusSearch,
         child: child!,
@@ -66,6 +68,69 @@ Future<void> pressCtrlF(WidgetTester tester) async {
 
 void main() {
   tearDown(() => debugForceNonDesktopPlatform = false);
+
+  testWidgets('macOS: Cmd+F 支持文本焦点，输入时不劫持空格与斜杠，也不抢 Cmd+Space', (tester) async {
+    var searches = 0;
+    var toggles = 0;
+    await pumpApp(
+      tester,
+      platform: TargetPlatform.macOS,
+      home: const Scaffold(body: TextField(autofocus: true)),
+      togglePlayback: () =>
+          () => toggles++,
+      focusSearch: () =>
+          () => searches++,
+    );
+    await tester.pumpAndSettle();
+    expect(escapeTargetsTextInput(FocusManager.instance.primaryFocus), isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+    await pressCtrlF(tester);
+    expect((searches, toggles), (0, 0));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    expect(searches, 1);
+    // Ctrl+Cmd+F 留给系统全屏；Cmd+W/Q 也由桌面宿主处理。
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await pressCtrlF(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    expect(searches, 1);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(escapeTargetsTextInput(FocusManager.instance.primaryFocus), isFalse);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    expect(toggles, 0);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    expect(toggles, 1);
+  });
+
+  testWidgets('iOS: 外接键盘也不注册桌面返回、播放和搜索键', (tester) async {
+    var calls = 0;
+    final nav = await pumpApp(
+      tester,
+      platform: TargetPlatform.iOS,
+      home: const Scaffold(),
+      togglePlayback: () =>
+          () => calls++,
+      focusSearch: () =>
+          () => calls++,
+    );
+    await pushPage(tester, nav);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await pressCtrlF(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    expect(find.byKey(kPushedKey), findsOneWidget);
+    expect(calls, 0);
+  });
 
   group('Esc', () {
     testWidgets('退掉栈顶二级页', (tester) async {
@@ -193,6 +258,7 @@ void main() {
       var focused = 0;
       await pumpApp(
         tester,
+        platform: TargetPlatform.linux,
         home: const Scaffold(key: kHomeKey, body: Text('首页')),
         focusSearch: () =>
             () => focused += 1,

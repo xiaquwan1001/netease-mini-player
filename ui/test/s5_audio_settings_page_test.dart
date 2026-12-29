@@ -54,6 +54,21 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('iOS 说明前后台策略，不提供 Android 抢占或后台常播选项', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: AudioSettingsPage(platform: TargetPlatform.iOS)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('仅限前台播放'), findsOneWidget);
+    expect(find.textContaining('手动继续播放'), findsOneWidget);
+    expect(find.text('被其他 App 抢占时'), findsNothing);
+    expect(find.textContaining('总是在后台播放'), findsNothing);
+    await tester.tap(find.text('定时停止播放'));
+    await tester.pumpAndSettle();
+    expect(find.text('到点立刻停止播放'), findsOneWidget);
+    expect(find.textContaining('退出'), findsNothing);
+  });
+
   testWidgets('300dp + 1.25 字号不溢出', (tester) async {
     tester.view.physicalSize = const Size(300, 640);
     tester.view.devicePixelRatio = 1.0;

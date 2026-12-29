@@ -16,19 +16,21 @@ void main() {
     () {
       // Linux: 真开关(直接退出 / 最小化到托盘)
       expect(
-        shouldShowCloseBehaviorTile(isLinux: true, isAndroid: false),
+        shouldShowCloseBehaviorTile(TargetPlatform.linux),
         isTrue,
         reason: 'Linux 有真开关',
       );
       // Android: 整块省略
       expect(
-        shouldShowCloseBehaviorTile(isLinux: false, isAndroid: true),
+        shouldShowCloseBehaviorTile(TargetPlatform.android),
         isFalse,
         reason: 'Android 上「关闭主窗口时」整块不渲染',
       );
+      expect(shouldShowCloseBehaviorTile(TargetPlatform.iOS), isFalse);
+      expect(shouldShowCloseBehaviorTile(TargetPlatform.macOS), isFalse);
       // Windows: 保留「仅 Linux 生效」的说明行
       expect(
-        shouldShowCloseBehaviorTile(isLinux: false, isAndroid: false),
+        shouldShowCloseBehaviorTile(TargetPlatform.windows),
         isTrue,
         reason: 'Windows 保留说明行',
       );

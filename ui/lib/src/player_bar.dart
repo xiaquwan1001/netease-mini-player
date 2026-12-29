@@ -8,8 +8,6 @@
 /// 不传 = 右键没有任何反应(既有行为); 因此它是可选字段, 既有构造点不用改。
 library;
 
-import 'dart:io' show Platform;
-
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
@@ -25,6 +23,8 @@ import 'layout.dart'
         kPlayerBarRoomyWidth,
         kRowTitleGap,
         layoutTierFor;
+import 'platform.dart' show currentProcessPlatform;
+import 'platform_capabilities.dart' show PlatformCapabilities;
 import 'platform_is.dart' show isAndroidPlatform;
 import 'playback.dart';
 import 'player_volume_button.dart';
@@ -219,14 +219,14 @@ bool playerBarShowsAlbum({
 @visibleForTesting
 bool debugForceNonDesktopPlatform = false;
 
-/// 当前进程是不是「桌面版」(Linux / Windows)。
+/// 当前进程是不是「桌面版」(Linux / Windows / macOS)。
 ///
 /// 用户口径(2026-11-18): **桌面版**底部播放栏不要显示当前曲在队列的排位(2/35);
 /// 手机端(Android)保留。判据只看平台, 不看窗口宽度 —— 桌面窗口拖窄了仍然是桌面版。
 bool get isDesktopPlatform =>
     !debugForceNonDesktopPlatform &&
     !kIsWeb &&
-    (Platform.isLinux || Platform.isWindows);
+    PlatformCapabilities.isDesktopTarget(currentProcessPlatform);
 
 /// 播放条是否显示队列排位 `N/M`。
 ///

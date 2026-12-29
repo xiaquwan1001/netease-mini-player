@@ -130,7 +130,45 @@ void main() {
     });
   });
 
+  test('睡眠定时只在原有三端及 macOS 请求退出，不给 iOS 发任何退出命令', () {
+    expect(sleepTimerExitFor(TargetPlatform.iOS), SleepTimerExit.stay);
+    expect(sleepTimerExitFor(TargetPlatform.macOS), SleepTimerExit.macOS);
+    expect(sleepTimerExitFor(TargetPlatform.android), SleepTimerExit.android);
+    expect(sleepTimerExitFor(TargetPlatform.linux), SleepTimerExit.linux);
+    expect(sleepTimerExitFor(TargetPlatform.windows), SleepTimerExit.windows);
+    for (final mode in SleepTimerMode.values) {
+      expect(mode.hint(exitsApp: false), isNot(contains('退出')));
+      expect(mode.hint(exitsApp: true), contains('退出'));
+    }
+  });
+
   group('SleepTimerPage', () {
+    testWidgets('iOS 设置、倒计时、等曲末和到点均不宣称退出', (tester) async {
+      tester.view.physicalSize = const Size(400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final h = harness(mode: SleepTimerMode.finishCurrentSong);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SleepTimerPage(timer: h.timer, platform: TargetPlatform.iOS),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('sleepTimerPreset15')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('退出'), findsNothing);
+      expect(find.textContaining('还剩'), findsOneWidget);
+      h.advance(const Duration(minutes: 15));
+      h.timer.onPlaybackTick(playing: true);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('本曲结束即停止播放'), findsOneWidget);
+      expect(find.textContaining('退出'), findsNothing);
+      h.timer.onTrackEnded();
+      await tester.pumpAndSettle();
+      expect(h.fires(), 1);
+      expect(find.text('已按设置停止播放'), findsOneWidget);
+      expect(find.textContaining('退出'), findsNothing);
+    });
+
     testWidgets('选档开始计时 / 取消 / 300dp+1.25 字号不溢出', (tester) async {
       tester.view.physicalSize = const Size(300, 800);
       tester.view.devicePixelRatio = 1.0;

@@ -1,5 +1,6 @@
 import 'dart:async';
-import 'dart:io' show Platform, exit;
+import 'dart:io' show exit;
+import 'dart:ui' show AppExitType;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -25,8 +26,10 @@ import '../layout.dart'
 import '../library_view.dart';
 import '../net_retry.dart';
 import '../notification_mode.dart';
+import '../platform.dart' show currentProcessPlatform;
 import '../playback.dart';
 import '../playback_bridge.dart';
+import '../playback_lifecycle.dart';
 import '../player_bar.dart';
 import '../queue.dart';
 import '../queue_guide.dart';
@@ -220,8 +223,11 @@ class _HomePageState extends State<HomePage> {
   /// 导航层数、设置监听都在 attach() 里装、detach() 里逐项摘掉。
   late final HomeWiring _wiring;
 
-  /// 「关闭主窗口」行为的最终分流点(didRequestAppExit); 仅 Linux 会有非退出结果。
-  late final DesktopCloseObserver _desktopClose;
+  /// iOS 前后台暂停策略；macOS/Linux/Windows 不挂这条 iOS 生命周期逻辑。
+  late final PlaybackLifecycleController _playbackLifecycle;
+
+  /// 「关闭主窗口」行为的最终分流点(didRequestAppExit); 仅 Linux 会注册。
+  late final DesktopCloseObserver? _desktopClose;
 
   /// 详情面板当前是「歌词」还是「封面」面 —— **唯一真相**, 三处共享:
   /// - DetailFaces 用它当控制器(值变了就跟着翻面, 也会把用户手动切面写回);
@@ -474,13 +480,22 @@ class _HomePageState extends State<HomePage> {
       appendNext: _songActions.appendSongToQueue,
       openPlaylist: _account.openPlaylist,
     );
-    // Linux 桌面「点关闭 = 退出 / 隐藏到托盘」的分流点(Flutter 官方 System.requestAppExit
-    // → WidgetsBindingObserver.didRequestAppExit)。其它平台恒退出, 与旧版一致。
-    _desktopClose = DesktopCloseObserver(
-      shell: DesktopShell.instance,
-      settings: AppSettings.instance,
-    );
-    WidgetsBinding.instance.addObserver(_desktopClose);
+    // iOS 只在真正 paused 时暂停；resumed 只清标记，不恢复播放。
+    _playbackLifecycle = PlaybackLifecycleController(
+      platform: currentProcessPlatform,
+      pauseForBackground: _coordinator.pauseForBackground,
+      onResumed: _coordinator.clearBackgroundPause,
+    )..attach();
+    // Linux 桌面才注册窗口关闭 observer；iOS/macOS 不接 Linux 桌面壳。
+    if (DesktopShell.isSupportedPlatform) {
+      _desktopClose = DesktopCloseObserver(
+        shell: DesktopShell.instance,
+        settings: AppSettings.instance,
+      );
+      WidgetsBinding.instance.addObserver(_desktopClose!);
+    } else {
+      _desktopClose = null;
+    }
     // 主从分栏的右栏由本页渲染(方案 B · S4): 登记"宿主在场", openDetail 才知道
     // 该填右栏还是照旧 push。计数而非 bool —— 换树时新旧页面的 init/dispose 顺序不保证。
     attachDetailPaneHost();
@@ -524,10 +539,13 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    _playbackLifecycle.detach();
+    if (_desktopClose != null) {
+      WidgetsBinding.instance.removeObserver(_desktopClose);
+    }
     detachDetailPaneHost();
     // 睡眠定时的到点动作属于本页面实例: 摘掉, 免得销毁后的 State 被回调
     sleepTimer.onExpire = null;
-    WidgetsBinding.instance.removeObserver(_desktopClose);
     // 断开播放能力: 避免下一个 HomePage 实例/测试用例误用已销毁的实现
     PlaybackBridge.instance.unbind();
     // 逐项摘掉进程级静态钩子(槽位置 null, 不留旧对象); 见 src/home/home_wiring.dart
@@ -661,29 +679,22 @@ class _HomePageState extends State<HomePage> {
           p.volume,
         );
 
-  /// 定时关闭到点: 停止播放 + 退出应用。
-  ///
-  /// 平台分流(2026-11 用户需求「定时停止播放并退出」):
-  /// - Android: [Playback.stop] 先停播放器并清空 MediaItem(服务随之退到空闲),
-  ///   再 [SystemNavigator.pop] 结束界面;
-  /// - Linux: 走桌面壳的 quit(与点窗口关闭选「直接退出」同一条实现);
-  /// - Windows: 没有桌面壳通道, 直接退出进程(播放现场已按 5s 节流落盘)。
+  /// 先让在途起播失效再停播。iOS 留在应用，macOS 交给 Flutter 宿主退出。
   Future<void> _onSleepTimerExpired() async {
-    try {
-      await _playback.stop();
-    } catch (_) {
-      // 播放后端已不可用(未就绪/已停止): 不挡住退出
-    }
+    await _coordinator.stopPlayback();
     if (!mounted) return;
-    if (Platform.isAndroid) {
-      await SystemNavigator.pop();
-      return;
+    switch (sleepTimerExitFor(currentProcessPlatform)) {
+      case SleepTimerExit.stay:
+        return;
+      case SleepTimerExit.android:
+        await SystemNavigator.pop();
+      case SleepTimerExit.linux:
+        await DesktopShell.instance.quit();
+      case SleepTimerExit.macOS:
+        await ServicesBinding.instance.exitApplication(AppExitType.required);
+      case SleepTimerExit.windows:
+        exit(0);
     }
-    if (Platform.isLinux) {
-      await DesktopShell.instance.quit();
-      return;
-    }
-    exit(0);
   }
 
   /// 队列面板状态有变更时重建(与拆分前队列增删/模式切换的 setState 等价)。
@@ -1164,7 +1175,7 @@ class _HomePageState extends State<HomePage> {
         _search.clear();
       case HomeBackAction.exitApp:
         // canPop=true 时由系统退出; 走到这里说明确实无可退层级, 兜底交还系统
-        SystemNavigator.pop();
+        if (currentProcessPlatform != TargetPlatform.iOS) SystemNavigator.pop();
     }
   }
 
@@ -1461,14 +1472,16 @@ class _HomePageState extends State<HomePage> {
           );
     // Linux 系统托盘菜单的按钮态: 文案(播放/暂停、喜欢/取消喜欢)与置灰全由
     // 这里推过去。幂等(值没变不跨通道), 所以每次构建推一次几乎零成本;
-    // 非 Linux 平台直接 return false, 不碰通道。
-    unawaited(
-      DesktopShell.instance.setPlaybackState(
-        playing: showBar && player.playing,
-        liked: _isLiked(current?.id),
-        hasTrack: showBar,
-      ),
-    );
+    // 非 Linux 不初始化托盘单例。
+    if (DesktopShell.isSupportedPlatform) {
+      unawaited(
+        DesktopShell.instance.setPlaybackState(
+          playing: showBar && player.playing,
+          liked: _isLiked(current?.id),
+          hasTrack: showBar,
+        ),
+      );
+    }
     // 快照 + 全局"正在播放"样本(见 src/now_playing.dart): 所有列表行的播放态
     // 高亮都读它 —— 以前各页自己传 currentTrackId, 少接一处(如完整日推歌单)
     // 就不高亮。帧后写, 避免在 build 期间通知下游 setState。

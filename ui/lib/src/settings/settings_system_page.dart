@@ -6,6 +6,7 @@ import '../app_sheet.dart';
 import '../desktop_shell.dart';
 import '../file_pick.dart' show pickDirectory;
 import '../image_io.dart' show defaultImageSaveDir;
+import '../platform.dart' show currentProcessPlatform;
 import '../platform_is.dart' show isAndroidPlatform;
 import '../section_header.dart';
 import '../toast.dart';
@@ -27,11 +28,8 @@ class SystemSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final settings = AppSettings.instance;
-    // Linux: 真开关; Windows: 保留「仅 Linux 生效」说明行;
-    // Android: 整块不渲染(用户 2026-11-18 口径)。见谓词注释。
     final showCloseBehavior = shouldShowCloseBehaviorTile(
-      isLinux: DesktopShell.isSupportedPlatform,
-      isAndroid: isAndroidPlatform,
+      currentProcessPlatform,
     );
     return SettingsPageList(
       title: tr('通知与系统'),
@@ -212,10 +210,9 @@ class _NotificationPermissionTileState
 /// - Windows: 没有托盘语义, 但保留一行如实说明「仅 Linux 生效」(不给假开关);
 /// - Android: 用户 2026-11-18 口径是「直接省略」—— 手机既没有主窗口关闭按钮,
 ///   也没有托盘, 整块(含它后面的分隔线)不该占位, 不是置灰、也不是留说明行。
-bool shouldShowCloseBehaviorTile({
-  required bool isLinux,
-  required bool isAndroid,
-}) => isLinux || !isAndroid;
+/// - Apple 平台不接 GTK 托盘，macOS 由系统管理窗口，iOS 不展示关闭设置。
+bool shouldShowCloseBehaviorTile(TargetPlatform platform) =>
+    platform == TargetPlatform.linux || platform == TargetPlatform.windows;
 
 /// 「关闭主窗口时」设置项: Linux 桌面可选「直接退出 / 最小化到托盘」。
 ///
