@@ -6,10 +6,12 @@ import 'app_settings.dart';
 import 'async_view.dart';
 import 'artist_lookup.dart';
 import 'artist_page.dart';
+import 'copy_title.dart';
 import 'cover_art.dart';
+import 'detail/cover_header.dart';
+import 'detail/detail_shared.dart' show showResourceShareSheet;
 import 'detail/playlist_detail_parts.dart' show PlaylistActionRow;
 import 'error_views.dart' show InlineError;
-import 'expandable_text.dart';
 import 'layout.dart'
     show kTwoColumnGap, kTwoColumnListWidth, listBottomPadding, twoColumnFor;
 import 'net_retry.dart';
@@ -17,7 +19,6 @@ import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
 import 'song_actions.dart';
 import 'song_tile.dart' show SongRow, SongRowLayout, SongRowSubtitle;
-import 'detail/detail_shared.dart' show showResourceShareSheet;
 import 'state_views.dart';
 import 'toast.dart' show showToast;
 import 'i18n/i18n.dart';
@@ -216,24 +217,34 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
 
   @override
   Widget build(BuildContext context) {
-    final name = _album?.name ?? widget.albumName ?? tr('专辑');
+    final name = _album?.name ?? widget.albumName;
+    final canCopy = name != null && name.trim().isNotEmpty;
+    final canShare = widget.albumId > BigInt.zero;
     return Scaffold(
-      // 全页骨架对齐歌单详情: AppBar 自带返回键, 破坏性/长内容不再挤在 Dialog 圈里。
-      // 动作(2026-12-09 审计 c-ia P4): [收藏] [更多▾(分享)] —— 与歌单/播客详情
-      // 的"订阅在图标位"统一形态; 头部卡片里那枚文字收藏按钮同时下线(不留两份)。
       appBar: AppBar(
-        title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: CopyableTitle(
+          title: name,
+          child: Text(
+            name ?? tr('专辑'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
         actions: [
-          // 收藏已收进头部下沿的主行动区(与歌单/播客统一: 三个动作同处一行),
-          // AppBar 只留「更多」；没有专辑 id 的预览态连分享也不给(会复制出
-          // `#/album?id=0` 的失效链接), 菜单里没有第二项可留。
-          if (widget.albumId > BigInt.zero)
+          // 无 id 的预览也能复制名称, 但不能分享失效链接。
+          if (canCopy || canShare)
             PopupMenuButton<String>(
               tooltip: tr('更多'),
               icon: const Icon(Icons.more_vert),
-              onSelected: (_) => _showShareSheet(),
+              onSelected: (value) {
+                if (value == 'copy' && canCopy) copyTitle(context, name);
+                if (value == 'share') _showShareSheet();
+              },
               itemBuilder: (_) => [
-                PopupMenuItem(value: 'share', child: Text(tr('分享'))),
+                if (canCopy)
+                  PopupMenuItem(value: 'copy', child: Text(tr('复制专辑名'))),
+                if (canShare)
+                  PopupMenuItem(value: 'share', child: Text(tr('分享'))),
               ],
             ),
         ],
@@ -366,47 +377,39 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              CoverArt(url: cover, size: coverSide, radius: 10),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // 专辑名只在 AppBar 出现一次(全页后正文不再重复标题)
-                    // 艺人可点: 单艺人直接进主页, 多艺人先弹窗选择(用户要求)
-                    InkWell(
-                      onTap: album == null
+          child: CoverHeader(
+            cover: CoverArt(url: cover, size: coverSide, radius: 10),
+            gap: 16,
+            description: album?.description ?? '',
+            descriptionGap: 6,
+            metadata: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // 专辑名只在 AppBar 出现一次(全页后正文不再重复标题)
+                // 艺人可点: 单艺人直接进主页, 多艺人先弹窗选择(用户要求)
+                InkWell(
+                  onTap: album == null
+                      ? null
+                      : () => _openArtist(context, album),
+                  borderRadius: BorderRadius.circular(4),
+                  child: Text(
+                    album?.artist ?? tr('未知艺人'),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: album == null
                           ? null
-                          : () => _openArtist(context, album),
-                      borderRadius: BorderRadius.circular(4),
-                      child: Text(
-                        album?.artist ?? tr('未知艺人'),
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: album == null
-                              ? null
-                              : Theme.of(context).colorScheme.primary,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                          : Theme.of(context).colorScheme.primary,
                     ),
-                    if (songs.isNotEmpty)
-                      Text(
-                        trArgs('共 {0} 首', <Object?>[songs.length]),
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    // 简介 3 行截断 + 「展开」(与歌单/播客/艺人页同一个组件);
-                    // 原来只截断不展开, 长简介永远看不全。与上文的 6dp 间距
-                    // 改成组件的 topPadding, 不再额外摆一行 SizedBox。
-                    if (album != null && album.description.isNotEmpty)
-                      ExpandableText(text: album.description, topPadding: 6),
-                  ],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-              ),
-            ],
+                if (songs.isNotEmpty)
+                  Text(
+                    trArgs('共 {0} 首', <Object?>[songs.length]),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+              ],
+            ),
           ),
         ),
         if (_subError != null)

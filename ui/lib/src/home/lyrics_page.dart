@@ -3,6 +3,7 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 
 import '../app_settings.dart';
 import '../auth.dart';
+import '../copy_title.dart';
 import '../detail_faces.dart';
 import '../error_views.dart' show InlineError;
 import '../lyric.dart';
@@ -139,12 +140,15 @@ class HomeLyricsPage {
         color: darkBar ? _kBackdropOnDarkForeground : null,
       ),
       // 长歌名横向滚动播放(marquee); 放不下不再 FittedBox 缩成小字
-      title: MarqueeText(
-        lyric.visible
-            ? (lyric.selecting
-                  ? trArgs('已选 {0} 句', <Object?>[lyric.selected.length])
-                  : (current?.name ?? tr('歌词')))
-            : (account.libraryTitle ?? tr('轻音 MiniNCM')),
+      title: CopyableTitle(
+        title: lyric.visible && !lyric.selecting ? current?.name : null,
+        child: MarqueeText(
+          lyric.visible
+              ? (lyric.selecting
+                    ? trArgs('已选 {0} 句', <Object?>[lyric.selected.length])
+                    : (current?.name ?? tr('歌词')))
+              : (account.libraryTitle ?? tr('轻音 MiniNCM')),
+        ),
       ),
       leading: lyric.visible
           ? IconButton(

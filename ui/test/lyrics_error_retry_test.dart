@@ -16,6 +16,9 @@ import 'package:minincm/src/home/lyric_controller.dart';
 import 'package:minincm/src/home/lyrics_page.dart';
 import 'package:minincm/src/playback.dart';
 
+import 'support/clipboard.dart';
+import 'support/fakes.dart';
+
 void main() {
   /// 歌词页正文只读歌单浏览态那几项, 其余回调全给 no-op。
   AccountActions accountActions(BuildContext Function() contextOf) =>
@@ -37,6 +40,57 @@ void main() {
         currentTrackIdOf: () => null,
         touchInteraction: (_, _) {},
       );
+
+  HomeLyricsPage makePage(
+    BuildContext context,
+    LyricController lyric,
+    ValueNotifier<DetailFace> face,
+  ) => HomeLyricsPage(
+    lyric: lyric,
+    account: accountActions(() => context),
+    auth: Auth(),
+    infoOf: () => null,
+    currentOf: () => null,
+    detailFace: face,
+    storedDetailFace: () => DetailFace.lyrics,
+    onDetailFaceChanged: (_) {},
+    shareSong: ({List<String>? lyrics}) async {},
+    shareSelectedLyrics: () async {},
+    openComments: () {},
+  );
+
+  testWidgets('长按详情顶栏只复制当前歌名，多选计数不触发复制', (tester) async {
+    final writes = trackClipboard(tester);
+    final lyric = LyricController(
+      player: () => null,
+      pollPlayer: () async {},
+      itemExtentOf: () => 56,
+      toast: (_) {},
+    )..toggle();
+    addTearDown(lyric.dispose);
+    final face = ValueNotifier<DetailFace>(DetailFace.lyrics);
+    addTearDown(face.dispose);
+    final song = fakeSong(name: '本首曲目 (Live)');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ListenableBuilder(
+          listenable: lyric,
+          builder: (context, _) => Scaffold(
+            appBar: makePage(context, lyric, face).buildTopBar(context, song),
+          ),
+        ),
+      ),
+    );
+    await tester.longPress(find.text(song.name));
+    await tester.pumpAndSettle();
+    expect(writes, [song.name]);
+    lyric.selectLine(0);
+    await tester.pump();
+    await tester.longPress(find.text('已选 1 句'));
+    await tester.pumpAndSettle();
+    expect(writes, [song.name]);
+    lyric.collapse();
+  });
 
   testWidgets('歌词取数失败: 错误态带「重试」, 点了重新发一次请求', (tester) async {
     final lyric = LyricController(
@@ -62,19 +116,7 @@ void main() {
         home: Scaffold(
           body: Builder(
             builder: (context) {
-              final page = HomeLyricsPage(
-                lyric: lyric,
-                account: accountActions(() => context),
-                auth: Auth(),
-                infoOf: () => null,
-                currentOf: () => null,
-                detailFace: face,
-                storedDetailFace: () => DetailFace.lyrics,
-                onDetailFaceChanged: (_) {},
-                shareSong: ({List<String>? lyrics}) async {},
-                shareSelectedLyrics: () async {},
-                openComments: () {},
-              );
+              final page = makePage(context, lyric, face);
               return page.buildBody(context);
             },
           ),

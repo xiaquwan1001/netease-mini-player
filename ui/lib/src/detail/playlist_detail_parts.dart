@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../copy_title.dart';
 import '../cover_art.dart';
 import '../cover_backdrop.dart';
 import '../cover_palette.dart';
-import '../expandable_text.dart';
 import '../format.dart' show formatCountMagnitude;
 import '../layout.dart' show kPagePadding;
 import '../list_order.dart' show ListOrder;
@@ -11,6 +11,7 @@ import '../marquee_text.dart';
 import '../order_toggle.dart' show OrderToggle;
 import '../rust/api_all.dart' as rust;
 import '../i18n/i18n.dart';
+import 'cover_header.dart';
 
 /// 歌单详情的纯视图零件(头部卡片 / 筛选条 / 无版权提示): 只吃入参, 不碰网络.
 
@@ -55,64 +56,63 @@ class PlaylistHeaderCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // 标题用 headlineSmall 级别(之前 titleMedium 显得特别小);
-                        // 长标题单行横向滚动播放, 不再截断/竖排
-                        MarqueeText(
-                          d?.name ?? name,
-                          style: theme.textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
+              CoverHeader(
+                cover: CoverArt(
+                  url: d?.coverUrl ?? fallbackCoverUrl,
+                  size: 120,
+                  radius: 8,
+                ),
+                gap: 12,
+                coverAtEnd: true,
+                description: detailError == null ? d?.description ?? '' : '',
+                metadata: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // 标题用 headlineSmall 级别(之前 titleMedium 显得特别小);
+                    // 长标题单行横向滚动播放, 不再截断/竖排
+                    CopyableTitle(
+                      title: d?.name ?? name,
+                      child: MarqueeText(
+                        d?.name ?? name,
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
                         ),
-                        if (d != null && d.creatorName.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: _CreatorLine(
-                              creatorName: d.creatorName,
-                              onTap: onOpenCreator,
-                            ),
-                          ),
-                        if (d != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text(
-                              // 播放量按量级显示(13840325 → 1384w+); 首数是精确计数,
-                              // 用户要能对上自己的歌单, 保持原样。
-                              trArgs('{0} 首 · 播放 {1} 次', <Object?>[
-                                d.trackCount,
-                                formatCountMagnitude(d.playCount.toInt()),
-                              ]),
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          ),
-                        if (d != null && d.tags.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 6),
-                            child: Wrap(
-                              spacing: 6,
-                              runSpacing: 4,
-                              children: [
-                                for (final t in d.tags)
-                                  _PlaylistTagChip(tag: t),
-                              ],
-                            ),
-                          ),
-                      ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  CoverArt(
-                    url: d?.coverUrl ?? fallbackCoverUrl,
-                    size: 120,
-                    radius: 8,
-                  ),
-                ],
+                    if (d != null && d.creatorName.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: _CreatorLine(
+                          creatorName: d.creatorName,
+                          onTap: onOpenCreator,
+                        ),
+                      ),
+                    if (d != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          // 播放量按量级显示(13840325 → 1384w+); 首数是精确计数,
+                          // 用户要能对上自己的歌单, 保持原样。
+                          trArgs('{0} 首 · 播放 {1} 次', <Object?>[
+                            d.trackCount,
+                            formatCountMagnitude(d.playCount.toInt()),
+                          ]),
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    if (d != null && d.tags.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            for (final t in d.tags) _PlaylistTagChip(tag: t),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
               ),
               if (detailError != null)
                 Align(
@@ -124,9 +124,7 @@ class PlaylistHeaderCard extends StatelessWidget {
                       style: theme.textTheme.labelSmall,
                     ),
                   ),
-                )
-              else if (d != null && d.description.trim().isNotEmpty)
-                ExpandableText(text: d.description),
+                ),
             ],
           ),
         ),

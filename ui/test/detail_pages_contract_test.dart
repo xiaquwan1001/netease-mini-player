@@ -20,6 +20,7 @@ import 'package:minincm/src/layout.dart' show ContentWidthLimit;
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/rust/frb_generated.dart' show RustLib, RustLibApi;
 
+import 'support/clipboard.dart';
 import 'support/fakes.dart';
 
 const int _count = 30;
@@ -162,12 +163,16 @@ class _DetailApi implements RustLibApi {
 class _PageSpec {
   const _PageSpec({
     required this.name,
+    required this.title,
+    required this.copyLabel,
     required this.open,
     required this.appBarIconButtons,
     required this.hasCommentAction,
   });
 
   final String name;
+  final String title;
+  final String copyLabel;
   final void Function(BuildContext context) open;
   final int appBarIconButtons;
   final bool hasCommentAction;
@@ -176,11 +181,13 @@ class _PageSpec {
 final List<_PageSpec> _pages = <_PageSpec>[
   _PageSpec(
     name: '专辑详情',
+    title: '叶惠美',
+    copyLabel: '复制专辑名',
     open: (context) => unawaited(
       showAlbumPreview(
         context,
         albumId: _albumId,
-        albumName: '叶惠美',
+        albumName: '加载前的专辑名',
         loadAlbum: (_) async => rust.AlbumDetailDto(
           id: _albumId,
           name: '叶惠美',
@@ -201,11 +208,13 @@ final List<_PageSpec> _pages = <_PageSpec>[
   ),
   _PageSpec(
     name: '歌单详情',
+    title: '华语流行精选',
+    copyLabel: '复制歌单名',
     open: (context) => unawaited(
       showPlaylistDetail(
         context,
         playlistId: _playlistId,
-        name: '华语流行精选',
+        name: '加载前的歌单名',
         loggedIn: true,
       ),
     ),
@@ -215,7 +224,15 @@ final List<_PageSpec> _pages = <_PageSpec>[
   ),
   _PageSpec(
     name: '播客详情',
-    open: (context) => unawaited(showPodcastDetail(context, radio: _radio)),
+    title: '硬地电台',
+    copyLabel: '复制播客名',
+    open: (context) => unawaited(
+      showPodcastDetail(
+        context,
+        radio: fakeRadio(id: 42666, name: '加载前的播客名'),
+        loadRadioDetail: (_) async => _radio,
+      ),
+    ),
     // AppBar = 返回键 + 评论 + 更多▾
     appBarIconButtons: 3,
     hasCommentAction: true,
@@ -259,6 +276,23 @@ Future<void> _pumpPage(
 
 void main() {
   setUpAll(() => RustLib.initMock(api: _DetailApi()));
+
+  for (final spec in _pages) {
+    testWidgets('${spec.name}: 长按标题和更多菜单都复制加载后的名称', (tester) async {
+      final writes = trackClipboard(tester);
+      await _pumpPage(tester, spec, const Size(360, 800));
+      await tester.longPress(find.text(spec.title));
+      await tester.pumpAndSettle();
+      expect(writes, [spec.title]);
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      expect(find.text('分享'), findsOneWidget);
+      await tester.tap(find.text(spec.copyLabel));
+      await tester.pumpAndSettle();
+      expect(writes, [spec.title, spec.title]);
+      expect(find.text('复制链接'), findsNothing);
+    });
+  }
 
   // 反复出现的窄屏/大字号回归: 300dp @1.25/@1.625 下主行动区必须仍是
   // 「播放/随机/收藏」三短文案同一行、不出屏, AppBar 动作数有上界。

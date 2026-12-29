@@ -5,11 +5,13 @@ import 'package:minincm/src/artist_lookup.dart';
 import 'package:minincm/src/cover_art.dart';
 import 'package:minincm/src/detail/playlist_detail_parts.dart'
     show PlaylistActionRow;
+import 'package:minincm/src/expandable_text.dart';
 import 'package:minincm/src/layout.dart'
     show kTwoColumnGap, kTwoColumnListWidth;
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/song_actions.dart';
 
+import 'support/clipboard.dart';
 import 'support/fakes.dart';
 import 'support/playback_spy.dart';
 
@@ -41,6 +43,12 @@ const longDescription =
     '简介本身的内容并不重要, 重要的是它的长度足以在专辑头部的窄列里排到三行以上, '
     '这样才量得出「超过三行」并渲染出展开按钮。'
     '再补一段冗余文字作为不同字体度量下的安全余量, 保证任何实现里都稳稳超过三行。';
+
+/// 展开态有封面旁和封面下两段正文, 不包括「收起」按钮。
+Finder expandedParagraphs() => find.descendant(
+  of: find.byType(ExpandableText),
+  matching: find.byWidgetPredicate((w) => w is Text && w.data != '收起'),
+);
 
 void main() {
   testWidgets('专辑预览: 展示封面/信息/曲目, 点曲目回调整张专辑', (tester) async {
@@ -313,7 +321,8 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     // 简介要长到「展开后左栏内容高于视口」, 否则左栏根本没有可滚区间。
-    final hugeDesc = List.filled(20, '这张专辑的简介很长, 用来验证双列左栏可以自己滚动。').join();
+    // 封面下改为通栏后同样字数的高度约减半。
+    final hugeDesc = List.filled(40, '这张专辑的简介很长, 用来验证双列左栏可以自己滚动。').join();
     final many = rust.AlbumDetailDto(
       id: BigInt.from(9),
       name: '叶惠美',
@@ -440,7 +449,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('专辑预览: albumId 为 0 时只显示封面标题(无网络请求)', (tester) async {
+  testWidgets('无 id 专辑: 可以复制已有名称，不能分享无效链接，也不取数', (tester) async {
+    final writes = trackClipboard(tester);
     var called = false;
     await tester.pumpWidget(
       host(() {
@@ -459,6 +469,12 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     expect(find.text('未知专辑'), findsOneWidget);
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    expect(find.text('分享'), findsNothing);
+    await tester.tap(find.text('复制专辑名'));
+    await tester.pumpAndSettle();
+    expect(writes, ['未知专辑']);
     expect(called, false);
   });
 
@@ -616,14 +632,23 @@ void main() {
     await tester.tap(find.text('展开'));
     await tester.pumpAndSettle();
     expect(find.text('收起'), findsOneWidget);
-    final expanded = tester.widget<Text>(find.text(longDescription));
-    expect(expanded.maxLines, isNull);
-    expect(expanded.overflow, isNull);
-    expect(
-      tester.getRect(find.text(longDescription)).height,
-      greaterThan(collapsedHeight),
-      reason: '展开后显示完整文本',
-    );
+    final paragraphs = expandedParagraphs();
+    expect(paragraphs, findsNWidgets(2));
+    final parts = tester.widgetList<Text>(paragraphs);
+    expect(parts.map((part) => part.data).join(), longDescription);
+    for (final part in parts) {
+      expect(part.maxLines, isNull);
+      expect(part.overflow, isNull);
+    }
+    final cover = tester.getRect(find.byType(CoverArt));
+    final head = tester.getRect(paragraphs.first);
+    final tail = tester.getRect(paragraphs.last);
+    expect(head.left, greaterThan(cover.right));
+    expect(head.top, lessThan(cover.bottom));
+    expect(tail.top, greaterThanOrEqualTo(cover.bottom));
+    expect(tail.left, cover.left);
+    expect(tail.width, greaterThan(head.width));
+    expect(tail.bottom - head.top, greaterThan(collapsedHeight));
     expect(tester.takeException(), isNull);
   });
 
@@ -665,9 +690,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull, reason: '展开后不得 RenderFlex overflow');
     expect(
-      tester.widget<Text>(find.text(huge)).maxLines,
-      isNull,
-      reason: '展开态不再截断',
+      tester.widgetList<Text>(expandedParagraphs()).map((w) => w.data).join(),
+      huge,
+      reason: '超长简介展开后不截断、不漏字、不重复',
     );
 
     // 「收起」被超长文本推到视口外: 整页滚到它再点
