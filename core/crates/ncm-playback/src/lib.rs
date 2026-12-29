@@ -13,6 +13,7 @@ use std::time::Duration;
 pub mod agc;
 pub mod biquad;
 pub mod loudness;
+pub mod output;
 
 /// 播放期的可调参数(R2/R5/R7 的落点). 全部由设置页写入, 默认值 = 完全不改变现状.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
