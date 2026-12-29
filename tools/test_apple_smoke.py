@@ -1,7 +1,8 @@
 """Apple 启动/目录重启探针的离线夹具测试。运行: python3 tools/test_apple_smoke.py
 
 不接触 Darwin/真机/账号/网络: 用假 flutter/xcrun/probe 驱动 tools/apple-smoke.sh,
-覆盖基本正例(两端)、未完成初始化、路径错误、超时非零退出, 以及不泄漏路径/标识.
+覆盖两端两次启动正例、首个缺标、明确 FAIL 码、空输出、冲突、超时、失败仍非零、
+仅清理自安装应用，以及输出只含静态诊断不泄漏路径/标识/原日志.
 """
 
 import shutil
@@ -12,11 +13,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SMOKE = ROOT / "tools/apple-smoke.sh"
+SIM_UDID = "11111111-1111-1111-1111-111111111111"
 
 FAKE_PROBE = r"""#!/bin/bash
 set -u
 phase=${APPLE_SMOKE_PHASE:-}
 mode=${FAKE_PROBE_MODE:-pass}
+emit_pass_stages() {
+  echo "APPLE_SMOKE_STAGE data_dir PASS"
+  echo "APPLE_SMOKE_STAGE sandbox_write PASS"
+  echo "APPLE_SMOKE_STAGE rust_lib_init PASS"
+  echo "APPLE_SMOKE_STAGE frb_hash PASS"
+  echo "APPLE_SMOKE_STAGE ffi_ping PASS"
+  echo "APPLE_SMOKE_STAGE rust_init PASS"
+  if [ "$phase" = first ]; then
+    echo "APPLE_SMOKE_STAGE device_identity_first_launch PASS"
+  else
+    echo "APPLE_SMOKE_STAGE device_identity_reused PASS"
+  fi
+  echo "APPLE_SMOKE_RESULT PASS phase=$phase"
+}
 case "$mode" in
   pass|stale|conflict)
     test -n "$APPLE_SMOKE_RUN" || exit 3
@@ -26,29 +42,46 @@ case "$mode" in
       grep -Fxq "$APPLE_SMOKE_RUN" "$FAKE_ROOT/run" || exit 4
       if [ "$mode" = stale ]; then phase=first; fi
     fi
-    if [ "$mode" = conflict ]; then echo "APPLE_SMOKE_STAGE rust_init FAIL mismatch"; fi
-    echo "APPLE_SMOKE_STAGE data_dir PASS"
-    echo "APPLE_SMOKE_STAGE sandbox_write PASS"
-    echo "APPLE_SMOKE_STAGE rust_lib_init PASS"
-    echo "APPLE_SMOKE_STAGE frb_hash PASS"
-    echo "APPLE_SMOKE_STAGE ffi_ping PASS"
-    echo "APPLE_SMOKE_STAGE rust_init PASS"
-    if [ "$phase" = first ]; then
-      echo "APPLE_SMOKE_STAGE device_identity_first_launch PASS"
-    else
-      echo "APPLE_SMOKE_STAGE device_identity_reused PASS"
+    if [ "$mode" = conflict ]; then
+      echo "APPLE_SMOKE_STAGE rust_init FAIL rust_init_failed"
     fi
-    echo "APPLE_SMOKE_RESULT PASS phase=$phase"
+    emit_pass_stages
     ;;
   incomplete)
     echo "APPLE_SMOKE_STAGE data_dir PASS"
     echo "APPLE_SMOKE_STAGE sandbox_write PASS"
     echo "APPLE_SMOKE_STAGE rust_lib_init PASS"
     ;;
+  first_missing_data_dir)
+    emit_pass_stages | grep -v 'STAGE data_dir '
+    ;;
+  missing_result)
+    emit_pass_stages | grep -v 'APPLE_SMOKE_RESULT '
+    ;;
   path_error)
     echo "APPLE_SMOKE_STAGE data_dir FAIL data_dir_unavailable"
     echo "APPLE_SMOKE_RESULT FAIL phase=$phase code=data_dir_unavailable"
     exit 0
+    ;;
+  empty)
+    exit 0
+    ;;
+  noise)
+    echo "unrelated raw log $FAKE_ROOT secret_token_123"
+    exit 0
+    ;;
+  fail_dynamic)
+    echo "APPLE_SMOKE_STAGE data_dir FAIL secret_code_987"
+    echo "APPLE_SMOKE_RESULT FAIL phase=$phase code=secret_code_987"
+    exit 0
+    ;;
+  prefixed_fail)
+    printf '2026-01-01 Runner[1:2] APPLE_SMOKE_STAGE rust_init FAIL rust_init_failed\r\n'
+    emit_pass_stages
+    ;;
+  fail_nonzero)
+    echo "APPLE_SMOKE_RESULT FAIL phase=$phase code=rust_init_failed"
+    exit 7
     ;;
   timeout)
     sleep 5
@@ -114,6 +147,7 @@ fi
 if [ "$2" = install ] && [ "$FAKE_PROBE_MODE" = install_error ]; then exit 1; fi
 if [ "$2" = uninstall ]; then touch "$FAKE_ROOT/uninstalled"; exit 0; fi
 if printf '%s\n' "$*" | grep -Fq "simctl launch "; then
+  printf '%s\n' "$*" >> "$FAKE_ROOT/launch.args"
   export APPLE_SMOKE_PHASE="$SIMCTL_CHILD_APPLE_SMOKE_PHASE"
   export APPLE_SMOKE_RUN="$SIMCTL_CHILD_APPLE_SMOKE_RUN"
   exec "$FAKE_PROBE"
@@ -167,29 +201,96 @@ class AppleSmokeFixtureTest(unittest.TestCase):
         cp = self.run_script("pass", ["ios-simulator"])
         self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
         self.assertIn("PASS apple-smoke: ios-simulator", cp.stdout)
+        self.assertIn("ios-simulator: iOS 18.0", cp.stdout)
         self.assertTrue((self.root / "uninstalled").exists())
-        self.assertNotIn("11111111-1111-1111-1111-111111111111",
-                         cp.stdout + cp.stderr)
-        self.assertNotIn(str(self.root), cp.stdout)
+        self.assertNotIn(SIM_UDID, cp.stdout + cp.stderr)
+        self.assertNotIn(str(self.root), cp.stdout + cp.stderr)
+        launch_args = (self.root / "launch.args").read_text().splitlines()
+        self.assertEqual(len(launch_args), 2)
+        for line in launch_args:
+            self.assertIn("--console ", line)
+            self.assertNotIn("--console-pty", line)
+            self.assertIn("--terminate-running-process", line)
+            self.assertIn(SIM_UDID, line)
+            self.assertIn("io.github.xiaquwan1001.minincm.ios.dev", line)
 
-    def test_incomplete_initialization_exits_nonzero(self):
+    def test_first_missing_marker_is_reported_statically(self):
         cp = self.run_script("incomplete", ["macos"])
         self.assertNotEqual(cp.returncode, 0)
         self.assertIn("标记不完整或失败", cp.stderr)
+        self.assertIn("[缺失阶段 frb_hash]", cp.stderr)
 
-    def test_path_error_exits_nonzero_even_with_exit_zero(self):
+        # 即使后面的阶段都在，也优先报告固定顺序里的第一个缺标阶段.
+        cp = self.run_script("first_missing_data_dir", ["macos"])
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("[缺失阶段 data_dir]", cp.stderr)
+        self.assertNotIn("sandbox_write", cp.stderr)
+
+        cp = self.run_script("missing_result", ["macos"])
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("[缺失阶段 result_pass]", cp.stderr)
+
+    def test_explicit_failure_code_is_reported(self):
         cp = self.run_script("path_error", ["macos"])
         self.assertNotEqual(cp.returncode, 0)
-        self.assertIn("标记不完整或失败", cp.stderr)
+        self.assertIn("[明确失败 data_dir_unavailable]", cp.stderr)
+
+    def test_empty_output_exits_nonzero(self):
+        cp = self.run_script("empty", ["macos"])
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("[空输出]", cp.stderr)
+
+    def test_fail_marker_overrides_success(self):
+        cp = self.run_script("conflict", ["macos"])
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("[明确失败 rust_init_failed]", cp.stderr)
+
+    def test_prefixed_crlf_fail_still_vetoes_success(self):
+        cp = self.run_script("prefixed_fail", ["macos"])
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("[明确失败 rust_init_failed]", cp.stderr)
+
+    def test_nonzero_exit_with_fail_marker_is_diagnosed(self):
+        cp = self.run_script("fail_nonzero", ["macos"])
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("探针退出码 7", cp.stderr)
+        self.assertIn("[明确失败 rust_init_failed]", cp.stderr)
+
+    def test_unknown_failure_code_and_raw_log_are_redacted(self):
+        cp = self.run_script("fail_dynamic", ["macos"])
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("[明确失败 unknown_code]", cp.stderr)
+        self.assertNotIn("secret_code_987", cp.stdout + cp.stderr)
+        self.assertNotIn(str(self.root), cp.stdout + cp.stderr)
+
+        cp = self.run_script("noise", ["macos"])
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("[缺失阶段 data_dir]", cp.stderr)
+        self.assertNotIn("secret_token_123", cp.stdout + cp.stderr)
+        self.assertNotIn(str(self.root), cp.stdout + cp.stderr)
 
     def test_first_launch_cannot_stand_in_for_second(self):
         cp = self.run_script("stale", ["macos"])
         self.assertNotEqual(cp.returncode, 0)
         self.assertIn("second", cp.stderr)
+        self.assertIn("[缺失阶段 device_identity_reused]", cp.stderr)
 
-    def test_fail_marker_overrides_success(self):
-        cp = self.run_script("conflict", ["macos"])
-        self.assertNotEqual(cp.returncode, 0)
+    def test_ios_failures_do_not_leak_device_id_or_path(self):
+        for mode, expected in (
+            ("incomplete", "[缺失阶段 frb_hash]"),
+            ("path_error", "[明确失败 data_dir_unavailable]"),
+            ("empty", "[空输出]"),
+            ("conflict", "[明确失败 rust_init_failed]"),
+            ("fail_dynamic", "[明确失败 unknown_code]"),
+        ):
+            with self.subTest(mode=mode):
+                cp = self.run_script(mode, ["ios-simulator"])
+                self.assertNotEqual(cp.returncode, 0)
+                output = cp.stdout + cp.stderr
+                self.assertIn(expected, cp.stderr)
+                self.assertNotIn(SIM_UDID, output)
+                self.assertNotIn(str(self.root), output)
+                self.assertNotIn("secret_code_987", output)
 
     def test_only_our_successful_install_is_removed_on_failure(self):
         for mode in ("occupied", "install_error", "incomplete"):

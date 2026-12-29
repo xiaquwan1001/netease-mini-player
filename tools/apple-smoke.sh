@@ -67,7 +67,8 @@ trap cleanup EXIT
 run_with_timeout() {
   local limit=$1 out=$2
   shift 2
-  "$@" >"$out" 2>&1 &
+  # 关闭标准输入，避免 simctl --console 系交互路径等待终端输入。
+  "$@" </dev/null >"$out" 2>&1 &
   local pid=$!
   local waited=0
   while kill -0 "$pid" 2>/dev/null; do
@@ -84,21 +85,53 @@ run_with_timeout() {
   wait "$pid"
 }
 
-check_markers() {
-  local phase=$1 out=$2 stage
-  for stage in data_dir sandbox_write rust_lib_init frb_hash ffi_ping rust_init; do
-    grep -Fq "APPLE_SMOKE_STAGE $stage PASS" "$out" || return 1
-  done
-  if [ "$phase" = first ]; then
-    stage=device_identity_first_launch
+# 仅允许静态白名单中的失败码进入输出，避免把日志中的任意动态值带出。
+is_known_failure_code() {
+  case "$1" in
+    missing_run|bad_phase|not_apple|data_dir_unavailable|data_dir_invalid|\
+    probe_dir_link|probe_dir_missing|probe_dir_unavailable|\
+    write_probe_mismatch|sandbox_not_writable|rust_lib_init_failed|\
+    ffi_ping_mismatch|ffi_ping_failed|rust_init_failed|missing_device_id|\
+    unexpected_logged_in|rust_data_dir_mismatch|digest_write_failed|\
+    digest_missing|digest_read_failed|device_identity_changed)
+      return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# simctl 可能带时间戳或 CRLF。先查整份日志中的 FAIL，它优先于任何 PASS。
+# 只显示白名单内的失败码或固定的阶段名，不回显原始行。
+run_phase_checks() {
+  local target=$1 phase=$2 rc=$3 out=$4 line code='' stage identity diag=''
+  local fail='APPLE_SMOKE_(RESULT|STAGE [^ ]+) FAIL'
+  if line=$(LC_ALL=C grep -aEm1 "$fail" "$out"); then
+    line=${line%$'\r'}
+    if [[ $line =~ APPLE_SMOKE_STAGE[[:space:]]+[^[:space:]]+[[:space:]]+FAIL[[:space:]]+([^[:space:]]+) ]]; then
+      code=${BASH_REMATCH[1]}
+    elif [[ $line =~ APPLE_SMOKE_RESULT[[:space:]]+FAIL.*code=([^[:space:]]+) ]]; then
+      code=${BASH_REMATCH[1]}
+    fi
+    is_known_failure_code "$code" || code=unknown_code
+    diag="明确失败 $code"
+  elif ! LC_ALL=C grep -aq '[^[:space:]]' "$out"; then
+    diag='空输出'
   else
-    stage=device_identity_reused
+    identity=device_identity_first_launch
+    if [ "$phase" = second ]; then identity=device_identity_reused; fi
+    for stage in data_dir sandbox_write rust_lib_init frb_hash ffi_ping rust_init "$identity"; do
+      if ! grep -aFq "APPLE_SMOKE_STAGE $stage PASS" "$out"; then
+        diag="缺失阶段 $stage"
+        break
+      fi
+    done
+    if [ -z "$diag" ] && ! grep -aFq "APPLE_SMOKE_RESULT PASS phase=$phase" "$out"; then
+      diag='缺失阶段 result_pass'
+    fi
   fi
-  grep -Fq "APPLE_SMOKE_STAGE $stage PASS" "$out" || return 1
-  if grep -Eq 'APPLE_SMOKE_(RESULT FAIL|STAGE [^ ]+ FAIL)' "$out"; then
-    return 1
+  if [ "$rc" -ne 0 ]; then
+    die "$target $phase: 探针退出码 $rc${diag:+ [$diag]}"
   fi
-  grep -Fq "APPLE_SMOKE_RESULT PASS phase=$phase" "$out" || return 1
+  [ -z "$diag" ] || die "$target $phase: 初始化/校验标记不完整或失败 [$diag]"
 }
 
 smoke_macos() {
@@ -116,20 +149,17 @@ smoke_macos() {
     if [ "$rc" -eq 124 ]; then
       die "macos $phase: 探针超时(${timeout_sec}s)"
     fi
-    [ "$rc" -eq 0 ] || die "macos $phase: 探针退出码 $rc"
-    if ! check_markers "$phase" "$tmpdir/macos-$phase.log"; then
-      die "macos $phase: 初始化/校验标记不完整或失败"
-    fi
+    run_phase_checks macos "$phase" "$rc" "$tmpdir/macos-$phase.log"
   done
   echo "PASS apple-smoke: macos (two cold launches, device identity reused)"
 }
 
 smoke_ios_simulator() {
-  local udid="" list app bin phase rc
+  local udid="" list="" app bin phase rc runtime
   if [ -n "${APPLE_SMOKE_IOS_DEVICE:-}" ]; then
     udid=$APPLE_SMOKE_IOS_DEVICE
   else
-    list=$(xcrun simctl list devices available)
+    list=$(xcrun simctl list devices available 2>/dev/null) || die "ios-simulator: 无法列出模拟器"
     udid=$(printf '%s\n' "$list" | sed -n -E \
       's/^[[:space:]]+iPhone[^()]*\(([0-9A-Fa-f-]{36})\)[[:space:]]+\(Booted\).*/\1/p' | head -1)
     if [ -z "$udid" ]; then
@@ -138,6 +168,13 @@ smoke_ios_simulator() {
     fi
   fi
   [ -n "$udid" ] || die "ios-simulator: 找不到可用 arm64 iPhone 模拟器"
+  # 仅报告选中设备所属的数字版本，不输出设备名、UDID 或完整清单。
+  if [ -n "${list:-}" ]; then
+    runtime=$(awk -v id="($udid)" '
+      /^-- / { version = ($2 == "iOS" && $3 ~ /^[0-9]+([.][0-9]+)+$/) ? $3 : "" }
+      index($0, id) { print version; exit }' <<< "$list")
+    if [ -n "$runtime" ]; then echo "ios-simulator: iOS $runtime"; fi
+  fi
   echo "+ flutter build ios --simulator --debug -t integration_test/apple_startup_smoke.dart"
   cd "$ROOT/ui"
   flutter pub get >"$tmpdir/pub.log" 2>&1 || die "ios-simulator: pub get 失败"
@@ -156,16 +193,15 @@ smoke_ios_simulator() {
   for phase in first second; do
     rc=0
     export SIMCTL_CHILD_APPLE_SMOKE_PHASE="$phase"
+    # 非交互采集不依赖 pty：用 --console 保持附加到进程退出并收集 stdout/stderr；
+    # 关闭 stdin 避免等待终端输入。
     run_with_timeout "$timeout_sec" "$tmpdir/ios-$phase.log" \
-      xcrun simctl launch --console-pty --terminate-running-process "$udid" "$bundle_id" || rc=$?
+      xcrun simctl launch --console --terminate-running-process "$udid" "$bundle_id" || rc=$?
     if [ "$rc" -eq 124 ]; then
       xcrun simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
       die "ios-simulator $phase: 探针超时(${timeout_sec}s)"
     fi
-    [ "$rc" -eq 0 ] || die "ios-simulator $phase: 探针退出码 $rc"
-    if ! check_markers "$phase" "$tmpdir/ios-$phase.log"; then
-      die "ios-simulator $phase: 初始化/校验标记不完整或失败"
-    fi
+    run_phase_checks ios-simulator "$phase" "$rc" "$tmpdir/ios-$phase.log"
   done
   xcrun simctl uninstall "$udid" "$bundle_id" >/dev/null 2>&1 || die "ios-simulator: 清理测试包失败"
   installed_device=''
