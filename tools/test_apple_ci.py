@@ -1,7 +1,9 @@
 """Apple CI 门测试。运行: python3 tools/test_apple_ci.py"""
 
 import platform
+import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -62,14 +64,85 @@ class AppleCiGateTest(unittest.TestCase):
         self.assertNotIn("codesign --", text)
         self.assertNotIn("security import", text)
 
+    def test_host_gate_checks_products_from_the_ui_directory(self):
+        # Exercise the real gate with a fake Darwin toolchain, not Xcode. Paths
+        # contain spaces and Debug builds have the Xcode 16 launcher stub.
+        with tempfile.TemporaryDirectory(prefix="apple host ") as tmp:
+            root = Path(tmp)
+            gates = root / "tools/ci-gates.sh"
+            gates.parent.mkdir()
+            shutil.copyfile(GATES, gates)
+            ui = root / "ui"
+            ui.mkdir()
+            tools = root / "bin"
+            tools.mkdir()
+
+            def stub(name, body):
+                path = tools / name
+                path.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
+                path.chmod(0o755)
+                return path
+
+            stub("uname", "echo Darwin")
+            stub("rustup", 'test "$*" = "component add llvm-tools-preview"')
+            stub("rustc", 'if [ "$1" = -vV ]; then echo "host: mock"; else echo "$ROOT"; fi')
+            nm = stub("llvm-nm", 'test "$1" = --arch=arm64; grep -x _frb_get_rust_content_hash "$4"')
+            rust_bin = root / "lib/rustlib/mock/bin"
+            rust_bin.mkdir(parents=True)
+            nm.rename(rust_bin / nm.name)
+            stub("flutter", 'test "$PWD" = "$ROOT/ui"; echo "flutter $*" >> "$ROOT/calls"')
+            stub("xcrun", 'test "$1" = lipo && test -s "$2" && test "$3 $4" = "-verify_arch arm64"')
+            stub("plutil", 'awk -v key="$2" \'$1 == key {print $2}\' "$6"')
+            for product, exe, suffix in (
+                ("ios/Release-iphoneos", "Runner", "ios"),
+                ("ios/Debug-iphonesimulator", "Runner", "ios.dev"),
+                ("macos/Build/Products/Debug", "MiniNCM", "macos.dev"),
+            ):
+                products = ui / "build" / product
+                archive = products / "rust_lib_minincm/libncm_ffi.a"
+                archive.parent.mkdir(parents=True)
+                archive.write_text("_frb_get_rust_content_hash\n")
+                app = products / f"{exe}.app"
+                if suffix == "macos.dev":
+                    app /= "Contents"
+                    binary = app / "MacOS" / exe
+                else:
+                    binary = app / exe
+                binary.parent.mkdir(parents=True)
+                plist = app / "Info.plist"
+                plist.write_text(f"CFBundleExecutable {exe}\n"
+                                 f"CFBundleIdentifier io.github.xiaquwan1001.minincm.{suffix}\n")
+                image = binary
+                if suffix.endswith(".dev"):
+                    binary.write_text("stub")
+                    image = binary.with_suffix(".debug.dylib")
+                shutil.copyfile(archive, image)
+                binary.chmod(0o755)
+
+            def gate(*targets):
+                return subprocess.run(
+                    ["bash", str(gates), "apple-host", "--required", *targets],
+                    cwd=root, capture_output=True, text=True,
+                    env={"CI": "1", "ROOT": tmp, "PATH": f"{tools}:/usr/bin:/bin"})
+
+            cp = gate()
+            self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+            self.assertEqual((root / "calls").read_text().splitlines(), ["flutter pub get", *BUILDS])
+            self.assertEqual(cp.stdout.count("PASS apple-host:"), 3)
+            # Reject a missing symbol in the linked image even if the archive is good.
+            image.write_text("unlinked\n")
+            self.assertNotEqual(gate("macos").returncode, 0)
+            shutil.copyfile(archive, image)
+            plist.write_text(plist.read_text().replace(".dev", ""))
+            self.assertNotEqual(gate("macos").returncode, 0)
+
     @unittest.skipIf(yaml is None, "需要 PyYAML 校验 workflow 语法")
     def test_workflow_syntax_permissions_triggers_and_jobs(self):
         data = yaml.safe_load(WORKFLOW.read_text())
         on = data.get("on", data.get(True))
-        paths = set()
-        for event in ("pull_request", "push"):
-            self.assertIn(event, on)
-            paths.update(on[event]["paths"])
+        self.assertEqual(set(on["push"]["branches"]), {"main", "apple/**"})
+        self.assertEqual(set(on["pull_request"]["paths"]), set(on["push"]["paths"]))
+        paths = set(on["push"]["paths"])
         for required in (
             "core/**", "ui/lib/**", "ui/pubspec.yaml", "ui/pubspec.lock",
             "ui/ios/**", "ui/macos/**", "ui/rust_builder/**",

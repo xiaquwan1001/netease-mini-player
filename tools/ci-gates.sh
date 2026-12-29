@@ -365,29 +365,30 @@ apple_host_verify() {
   local label=$1 sdk=$2 arch=$3 app=$4 archive=$5 bundle_id=$6
   [ -d "$app" ] || die "$label: 未找到 app 产物 $app"
   [ -s "$archive" ] || die "$label: 未找到 Pod 静态库 $archive"
-  local exe bin
-  exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist" 2>/dev/null || true)
-  [ -n "$exe" ] || die "$label: 读不到 $app/Info.plist 的 CFBundleExecutable"
-  if [ "$sdk" = macosx ]; then bin="$app/Contents/MacOS/$exe"; else bin="$app/$exe"; fi
+  local layout="$app" exe bin image plist actual_id
+  if [ "$sdk" = macosx ]; then layout="$app/Contents"; fi
+  plist="$layout/Info.plist"
+  exe=$(plutil -extract CFBundleExecutable raw -o - "$plist")
+  actual_id=$(plutil -extract CFBundleIdentifier raw -o - "$plist")
+  [ "$actual_id" = "$bundle_id" ] || die "$label: bundle ID 与构建配置不符"
+  if [ "$sdk" = macosx ]; then bin="$layout/MacOS/$exe"; else bin="$layout/$exe"; fi
   [ -x "$bin" ] || die "$label: 未找到可执行文件 $bin"
+  # Xcode 16+ 可把 Debug 入口放进同名 dylib，主程序只剩启动桩。
+  image="$bin"
+  if [ -s "$bin.debug.dylib" ]; then image="$bin.debug.dylib"; fi
   run xcrun lipo "$archive" -verify_arch "$arch"
   run xcrun lipo "$bin" -verify_arch "$arch"
-  local actual_arch
-  actual_arch=$(xcrun lipo -archs "$bin")
-  [ "$actual_arch" = "$arch" ] || die "$label: app 架构是 '$actual_arch', 期望 '$arch'"
-  local actual_archive_arch
-  actual_archive_arch=$(xcrun lipo -archs "$archive")
-  [ "$actual_archive_arch" = "$arch" ] || die "$label: Pod 静态库架构是 '$actual_archive_arch', 期望 '$arch'"
-  "$apple_nm" --extern-only --defined-only "$archive" | awk '$NF == "_frb_get_rust_content_hash" { found=1 } END { exit !found }' \
-    || die "$label: Pod 静态库缺少 FRB 导出符号"
-  "$apple_nm" --extern-only --defined-only "$bin" | awk '$NF == "_frb_get_rust_content_hash" { found=1 } END { exit !found }' \
-    || die "$label: app 二进制未链接 FRB 导出符号(force_load 未生效?)"
+  if [ "$image" != "$bin" ]; then run xcrun lipo "$image" -verify_arch "$arch"; fi
+  local artifact
+  for artifact in "$archive" "$image"; do
+    "$apple_nm" --arch="$arch" --extern-only --defined-only "$artifact" | awk '$NF == "_frb_get_rust_content_hash" { found=1 } END { exit !found }' \
+      || die "$label: $artifact 缺少 $arch FRB 导出符号"
+  done
   echo "PASS apple-host: $label ($arch, Pod archive + app binary FRB linked, bundle=$bundle_id)"
 }
 
 apple_host_build() {
   local target=$1
-  cd "$ROOT/ui"
   case "$target" in
     ios-device)
       run flutter build ios --no-codesign
@@ -398,17 +399,17 @@ apple_host_build() {
       ;;
     ios-simulator)
       run flutter build ios --simulator --debug
-      apple_host_verify ios-simulator iphonesimulator "$(uname -m)" \
+      apple_host_verify ios-simulator iphonesimulator arm64 \
         "$ROOT/ui/build/ios/Debug-iphonesimulator/Runner.app" \
         "$ROOT/ui/build/ios/Debug-iphonesimulator/rust_lib_minincm/libncm_ffi.a" \
-        io.github.xiaquwan1001.minincm.ios
+        io.github.xiaquwan1001.minincm.ios.dev
       ;;
     macos)
       run flutter build macos --debug
-      apple_host_verify macos macosx "$(uname -m)" \
+      apple_host_verify macos macosx arm64 \
         "$ROOT/ui/build/macos/Build/Products/Debug/MiniNCM.app" \
         "$ROOT/ui/build/macos/Build/Products/Debug/rust_lib_minincm/libncm_ffi.a" \
-        io.github.xiaquwan1001.minincm.macos
+        io.github.xiaquwan1001.minincm.macos.dev
       ;;
     *) die "未知 apple-host 目标: $target" ;;
   esac
@@ -432,11 +433,12 @@ cmd_apple_host() {
   command -v flutter >/dev/null || die "apple-host: 找不到 flutter"
   command -v xcrun >/dev/null || die "apple-host: 找不到 xcrun"
   run rustup component add llvm-tools-preview
-  local host
+  local host apple_nm
   host=$(rustc -vV | awk '/^host:/ {print $2}')
   apple_nm="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-nm"
   [ -x "$apple_nm" ] || die "找不到 rustc 配套的 llvm-nm"
   [ "${#targets[@]}" -gt 0 ] || targets=(ios-device ios-simulator macos)
+  cd "$ROOT/ui"
   run flutter pub get
   local t
   for t in "${targets[@]}"; do
