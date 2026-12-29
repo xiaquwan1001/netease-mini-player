@@ -37,6 +37,7 @@ class AppleCiGateTest(unittest.TestCase):
         self.assertEqual(cp.returncode, 0, cp.stderr)
         self.assertIn("apple-ffi", cp.stdout)
         self.assertIn("apple-host", cp.stdout)
+        self.assertIn("apple-smoke", cp.stdout)
 
     @unittest.skipIf(platform.system() == "Darwin", "非 Darwin SKIP 语义只在非 Darwin 可验")
     def test_non_darwin_skip_and_required_fail(self):
@@ -50,6 +51,14 @@ class AppleCiGateTest(unittest.TestCase):
         self.assertEqual(cp.returncode, 0, cp.stderr)
         self.assertIn("SKIP apple-ffi", cp.stdout)
         cp = run(["bash", str(GATES), "apple-ffi", "--required"])
+        self.assertNotEqual(cp.returncode, 0)
+        for target in ("macos", "ios-simulator"):
+            cp = run(["bash", str(GATES), "apple-smoke", target])
+            self.assertEqual(cp.returncode, 0, cp.stderr)
+            self.assertIn("SKIP apple-smoke", cp.stdout)
+            cp = run(["bash", str(GATES), "apple-smoke", "--required", target])
+            self.assertNotEqual(cp.returncode, 0)
+        cp = run(["bash", str(GATES), "apple-smoke", "--required"])
         self.assertNotEqual(cp.returncode, 0)
 
     def test_gate_contains_three_unsigned_builds_and_link_checks(self):
@@ -144,9 +153,9 @@ class AppleCiGateTest(unittest.TestCase):
         self.assertEqual(set(on["pull_request"]["paths"]), set(on["push"]["paths"]))
         paths = set(on["push"]["paths"])
         for required in (
-            "core/**", "ui/lib/**", "ui/pubspec.yaml", "ui/pubspec.lock",
+            "core/**", "ui/lib/**", "ui/integration_test/**", "ui/pubspec.yaml", "ui/pubspec.lock",
             "ui/ios/**", "ui/macos/**", "ui/rust_builder/**",
-            "tools/ci-gates.sh", ".github/workflows/apple.yml",
+            "tools/ci-gates.sh", "tools/apple-smoke.sh", ".github/workflows/apple.yml",
         ):
             self.assertIn(required, paths)
         self.assertEqual(data["permissions"], {"contents": "read"})
@@ -168,8 +177,18 @@ class AppleCiGateTest(unittest.TestCase):
             steps = jobs[job]["steps"]
             runs = "\n".join(str(s.get("run", "")) for s in steps)
             self.assertIn(f"bash tools/ci-gates.sh apple-host --required {target}", runs)
+        for job, target in {
+            "apple-smoke-macos": "macos",
+            "apple-smoke-ios-simulator": "ios-simulator",
+        }.items():
+            self.assertIn(job, jobs)
+            self.assertTrue(jobs[job]["runs-on"].startswith("macos-"))
+            runs = "\n".join(str(s.get("run", ""))
+                              for s in jobs[job]["steps"])
+            self.assertIn(f"bash tools/ci-gates.sh apple-smoke --required {target}", runs)
         for cmd in BUILDS:
             self.assertIn(cmd, GATES.read_text())
+        self.assertIn("apple-smoke.sh", GATES.read_text())
 
 
 if __name__ == "__main__":

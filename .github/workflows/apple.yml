@@ -12,10 +12,12 @@ on:
       - 'ui/macos/**'
       - 'ui/rust_builder/**'
       - 'ui/lib/**'
+      - 'ui/integration_test/**'
       - 'ui/pubspec.yaml'
       - 'ui/pubspec.lock'
       - 'tools/ci-gates.sh'
       - 'tools/check-apple-pods.rb'
+      - 'tools/apple-smoke.sh'
       - '.github/workflows/apple.yml'
   push:
     branches: [main, 'apple/**']
@@ -26,10 +28,12 @@ on:
       - 'ui/macos/**'
       - 'ui/rust_builder/**'
       - 'ui/lib/**'
+      - 'ui/integration_test/**'
       - 'ui/pubspec.yaml'
       - 'ui/pubspec.lock'
       - 'tools/ci-gates.sh'
       - 'tools/check-apple-pods.rb'
+      - 'tools/apple-smoke.sh'
       - '.github/workflows/apple.yml'
 
 permissions:
@@ -131,3 +135,53 @@ jobs:
 
       - name: macOS debug build + Pod link/arch check
         run: bash tools/ci-gates.sh apple-host --required macos
+
+  apple-smoke-macos:
+    needs: apple-host-macos
+    name: macOS startup smoke (two cold launches, unsigned)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo (core)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: apple-smoke-macos
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: macOS two-launch startup smoke
+        run: bash tools/ci-gates.sh apple-smoke --required macos
+
+  apple-smoke-ios-simulator:
+    needs: apple-host-ios-simulator
+    name: iOS simulator startup smoke (two cold launches, unsigned)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo (core)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: apple-smoke-ios-simulator
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: iOS simulator two-launch startup smoke
+        run: bash tools/ci-gates.sh apple-smoke --required ios-simulator

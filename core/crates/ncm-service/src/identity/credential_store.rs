@@ -292,6 +292,20 @@ impl CredentialStatus {
 /// - 其它平台: 本 lane 没有钥匙串后端(P1 Android / P2 Linux 由后续 lane 接入),
 ///   走同意门 —— 同意了给 FileStore, 没同意给 None(identity.rs 走旧明文兼容路径).
 pub fn open_backend(dir: &Path) -> (Option<Arc<dyn CredentialStore>>, CredentialStatus) {
+    // 专属 Debug 探针只验证匿名初始化。隔离数据目录不足以隔离进程共享的
+    // Keychain；必须在 available() 之前拦住，且绝不启用明文后端。
+    #[cfg(all(debug_assertions, any(target_vendor = "apple", test)))]
+    if dir
+        .file_name()
+        .is_some_and(|name| name == "apple-smoke-probe")
+    {
+        return (
+            None,
+            CredentialStatus::AppleKeychainUnavailable {
+                reason: "isolated startup probe".into(),
+            },
+        );
+    }
     #[cfg(windows)]
     {
         let dpapi = DpapiStore::new(dir);
@@ -663,6 +677,25 @@ pub use dpapi::DpapiStore;
 mod tests {
     use super::*;
     use crate::lock_ignore_poison;
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn apple_smoke_anonymous_restart_never_opens_credentials() {
+        let root = tmpdir("apple-smoke");
+        let dir = root.join("apple-smoke-probe");
+        let (backend, status) = open_backend(&dir);
+        assert!(backend.is_none());
+        assert!(status.requires_secure_backend());
+        let restart = || {
+            let core = crate::Core::open(&dir).unwrap();
+            assert!(!core.session.is_logged_in());
+            core.session.device_id.clone()
+        };
+        let first = restart();
+        assert!(!first.is_empty());
+        assert!(first == restart());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     fn tmpdir(tag: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!("ncm-cred-{}-{}", tag, std::process::id()));

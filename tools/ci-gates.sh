@@ -49,6 +49,10 @@
 #                                          # 缺省跑三条 flutter build(ios --no-codesign / ios --simulator --debug / macos --debug),
 #                                          # 每条都验实际 Pod 静态库与最终 app 二进制的架构和 FRB 符号(force_load 真链接);
 #                                          # 非 Darwin 默认明确 SKIP(退 0), --required 或 Darwin 缺工具必失败
+#   tools/ci-gates.sh apple-smoke [--required] [macos|ios-simulator ...] # Apple 启动/目录重启冒烟(仅 macOS, 不进 verify):
+#                                          # 用 integration_test/apple_startup_smoke.dart 测试入口冷启动两次,
+#                                          # 校验真实 RustLib.init/FRB hash/rust.init/沙盒可写/设备标识复用;
+#                                          # 非 Darwin 默认明确 SKIP(退 0), --required 或 Darwin 失败必非零
 #   tools/ci-gates.sh verify               # 全部离线门(rust-lint/rust-test + dart 四道(含 golden-line)
 #                                          # + 七道 checker + flutter-test + android-unit + android-lint);
 #                                          # 带 NCM_INSTRUMENTED=1 时额外跑 android-instrumented(DEV 指定设备才真跑)
@@ -415,6 +419,10 @@ apple_host_build() {
   esac
 }
 
+cmd_apple_smoke() {
+  bash "$ROOT/tools/apple-smoke.sh" "$@"
+}
+
 cmd_apple_host() {
   local required=0 targets=()
   while [ "$#" -gt 0 ]; do
@@ -517,6 +525,7 @@ case "$sub" in
   desktop-smoke) cmd_desktop_smoke ;;
   apple-ffi)     cmd_apple_ffi "$@" ;;
   apple-host)    cmd_apple_host "$@" ;;
+  apple-smoke)   cmd_apple_smoke "$@" ;;
   android-lint)  cmd_android_lint ;;
   verify)        cmd_verify ;;
   list)

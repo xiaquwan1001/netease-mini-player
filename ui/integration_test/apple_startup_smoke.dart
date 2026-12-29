@@ -1,0 +1,170 @@
+// Apple 启动/目录重启冒烟测试入口(仅测试构建用, 普通发行入口 lib/main.dart 不引用).
+//
+// 构建方式: flutter build macos --debug -t integration_test/apple_startup_smoke.dart
+//           flutter build ios --simulator --debug -t integration_test/apple_startup_smoke.dart
+// 由 tools/apple-smoke.sh 冷启动两次, 分别通过 APPLE_SMOKE_PHASE=first|second 驱动.
+//
+// 覆盖: 真实 RustLib.init(进程内静态强链符号)、FRB content hash 校验(init 内建,
+// 不匹配会抛错)、真实 rust.ping/rust.init、Apple 沙盒可写、专属测试目录第二次启动
+// 复用设备标识. 只打印阶段名/错误码, 绝不打印路径、设备标识或凭据.
+import 'dart:io' show Directory, File, FileSystemEntity, Platform, exit, stdout;
+
+import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/widgets.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart'
+    show ExternalLibrary;
+
+import 'apple_startup_probe.dart';
+
+import 'package:minincm/src/playback.dart';
+import 'package:minincm/src/rust/api.dart' as rust;
+import 'package:minincm/src/rust/frb_generated.dart';
+
+Future<Never> _fail(String phase, String stage, String code) async {
+  stdout.writeln('APPLE_SMOKE_STAGE $stage FAIL $code');
+  stdout.writeln('APPLE_SMOKE_RESULT FAIL phase=$phase code=$code');
+  await stdout.flush();
+  exit(1);
+}
+
+void _stagePass(String stage) {
+  stdout.writeln('APPLE_SMOKE_STAGE $stage PASS');
+}
+
+Future<Never> _finishPass(String phase) async {
+  stdout.writeln('APPLE_SMOKE_RESULT PASS phase=$phase');
+  await stdout.flush();
+  exit(0);
+}
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final phase = Platform.environment['APPLE_SMOKE_PHASE'] ?? '';
+  final run = Platform.environment['APPLE_SMOKE_RUN'] ?? '';
+  if (run.isEmpty) await _fail('invalid', 'launch', 'missing_run');
+  if (phase != 'first' && phase != 'second') {
+    stdout.writeln('APPLE_SMOKE_RESULT FAIL phase=invalid code=bad_phase');
+    await stdout.flush();
+    exit(2);
+  }
+  if (!kDebugMode || (!Platform.isIOS && !Platform.isMacOS)) {
+    await _fail(phase, 'platform', 'not_apple');
+  }
+
+  String? nativeDir;
+  try {
+    nativeDir = await Playback().dataDir();
+  } catch (_) {
+    await _fail(phase, 'data_dir', 'data_dir_unavailable');
+  }
+  if (!isUsableAppleDataDir(nativeDir, ios: Platform.isIOS)) {
+    await _fail(phase, 'data_dir', 'data_dir_invalid');
+  }
+  final probeDir = appleSmokeProbeDir(nativeDir!);
+  final directory = Directory(probeDir);
+  try {
+    if (await FileSystemEntity.isLink(probeDir)) {
+      await _fail(phase, 'data_dir', 'probe_dir_link');
+    }
+    if (phase == 'first') {
+      if (await directory.exists()) {
+        await directory.delete(recursive: true);
+      }
+      await directory.create(recursive: true);
+    } else if (!await directory.exists()) {
+      await _fail(phase, 'data_dir', 'probe_dir_missing');
+    }
+  } catch (_) {
+    await _fail(phase, 'data_dir', 'probe_dir_unavailable');
+  }
+  _stagePass('data_dir');
+
+  const probeText = 'apple-smoke-write-probe';
+  final probeFile = File('$probeDir/.write_probe');
+  try {
+    await probeFile.writeAsString(probeText, flush: true);
+    final readBack = await probeFile.readAsString();
+    await probeFile.delete();
+    if (readBack != probeText) {
+      await _fail(phase, 'sandbox_write', 'write_probe_mismatch');
+    }
+  } catch (_) {
+    await _fail(phase, 'sandbox_write', 'sandbox_not_writable');
+  }
+  _stagePass('sandbox_write');
+
+  // Apple 目标由 Pod 静态库强链进进程; 与 lib/main.dart 同一方式解析符号.
+  try {
+    await RustLib.init(
+      externalLibrary: ExternalLibrary.process(iKnowHowToUseIt: true),
+    );
+  } catch (_) {
+    await _fail(phase, 'rust_lib_init', 'rust_lib_init_failed');
+  }
+  _stagePass('rust_lib_init');
+  // RustLib.init 默认 forceSameCodegenVersion=true, 会调用 Rust 导出的
+  // frb_get_rust_content_hash 并与 Dart 侧 rustContentHash 比对; 走到这里即一致.
+  _stagePass('frb_hash');
+
+  try {
+    final pong = await rust.ping(name: 'apple-smoke');
+    if (pong != 'pong from rust: apple-smoke') {
+      await _fail(phase, 'ffi_ping', 'ffi_ping_mismatch');
+    }
+  } catch (_) {
+    await _fail(phase, 'ffi_ping', 'ffi_ping_failed');
+  }
+  _stagePass('ffi_ping');
+
+  rust.InitInfo? info;
+  try {
+    info = await rust.init(dataDir: probeDir);
+  } catch (_) {
+    await _fail(phase, 'rust_init', 'rust_init_failed');
+  }
+  final initInfo = info;
+  if (initInfo.deviceId.isEmpty) {
+    await _fail(phase, 'rust_init', 'missing_device_id');
+  }
+  if (initInfo.loggedIn) {
+    await _fail(phase, 'rust_init', 'unexpected_logged_in');
+  }
+  var sameDir = false;
+  try {
+    sameDir =
+        Directory(initInfo.dataDir).resolveSymbolicLinksSync() ==
+        Directory(probeDir).resolveSymbolicLinksSync();
+  } catch (_) {
+    sameDir = false;
+  }
+  if (!sameDir) {
+    await _fail(phase, 'rust_init', 'rust_data_dir_mismatch');
+  }
+  _stagePass('rust_init');
+
+  final digest = appleSmokeDigest('$run\n$probeDir\n${initInfo.deviceId}');
+  final digestFile = File('$probeDir/$appleSmokeDeviceDigestFile');
+  if (phase == 'first') {
+    try {
+      await digestFile.writeAsString(digest, flush: true);
+    } catch (_) {
+      await _fail(phase, 'device_identity', 'digest_write_failed');
+    }
+    _stagePass(appleSmokePhaseStage(phase));
+  } else {
+    var prior = '';
+    try {
+      if (!await digestFile.exists()) {
+        await _fail(phase, 'device_identity', 'digest_missing');
+      }
+      prior = (await digestFile.readAsString()).trim();
+    } catch (_) {
+      await _fail(phase, 'device_identity', 'digest_read_failed');
+    }
+    if (prior != digest) {
+      await _fail(phase, 'device_identity', 'device_identity_changed');
+    }
+    _stagePass(appleSmokePhaseStage(phase));
+  }
+  await _finishPass(phase);
+}
