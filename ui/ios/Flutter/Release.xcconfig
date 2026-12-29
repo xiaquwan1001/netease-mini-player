@@ -1,1 +1,8 @@
 #include "Generated.xcconfig"
+
+// Release and Profile strip unreferenced code even in a -force_load archive.
+// Root FRB 2.13's process lookups without replacing Runner's other exports.
+FRB_DISPATCH = -Wl,-u,_frb_dart_fn_deliver_output -Wl,-u,_frb_get_rust_content_hash -Wl,-u,_frb_init_frb_dart_api_dl -Wl,-u,_frb_pde_ffi_dispatcher_primary -Wl,-u,_frb_pde_ffi_dispatcher_sync -Wl,-u,_store_dart_post_cobject
+FRB_MEMORY = -Wl,-u,_frb_create_shutdown_callback -Wl,-u,_frb_free_wire_sync_rust2dart_dco -Wl,-u,_frb_free_wire_sync_rust2dart_sse -Wl,-u,_frb_rust_vec_u8_free -Wl,-u,_frb_rust_vec_u8_new -Wl,-u,_frb_rust_vec_u8_resize
+FRB_OPAQUE = -Wl,-u,_frb_dart_opaque_dart2rust_encode -Wl,-u,_frb_dart_opaque_drop_thread_box_persistent_handle -Wl,-u,_frb_dart_opaque_rust2dart_decode
+OTHER_LDFLAGS = $(inherited) $(FRB_DISPATCH) $(FRB_MEMORY) $(FRB_OPAQUE)

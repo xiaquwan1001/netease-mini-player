@@ -379,12 +379,18 @@ apple_host_verify() {
   [ -x "$bin" ] || die "$label: 未找到可执行文件 $bin"
   # Xcode 16+ 可把 Debug 入口放进同名 dylib，主程序只剩启动桩。
   image="$bin"
-  if [ -s "$bin.debug.dylib" ]; then image="$bin.debug.dylib"; fi
+  if [ "$label" != ios-device ] && [ -s "$bin.debug.dylib" ]; then image="$bin.debug.dylib"; fi
   run xcrun lipo "$archive" -verify_arch "$arch"
   run xcrun lipo "$bin" -verify_arch "$arch"
   if [ "$image" != "$bin" ]; then run xcrun lipo "$image" -verify_arch "$arch"; fi
   local artifact
   for artifact in "$archive" "$image"; do
+    if [ "$label" = ios-device ] && [ "$artifact" = "$image" ]; then
+      # Release 的入口可能被逐个裁剪。只验 hash 不能证明调用与回调仍在。
+      "$apple_nm" --arch="$arch" --extern-only --defined-only "$artifact" | ruby "$ROOT/tools/check-apple-pods.rb" --check-runner-symbols \
+        || die "$label: Runner 缺少 $arch FRB 导出符号"
+      continue
+    fi
     "$apple_nm" --arch="$arch" --extern-only --defined-only "$artifact" | awk '$NF == "_frb_get_rust_content_hash" { found=1 } END { exit !found }' \
       || die "$label: $artifact 缺少 $arch FRB 导出符号"
   done

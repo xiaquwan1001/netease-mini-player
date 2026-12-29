@@ -26,6 +26,42 @@ module Pod
 end
 
 ROOT = File.expand_path('..', __dir__)
+
+# Dynamic lookups in flutter_rust_bridge 2.13.0 multi_package.dart. Check
+# Runner's release settings separately from the Pod archive contract.
+FRB_ENTRY_SYMBOLS = %w[
+  frb_create_shutdown_callback
+  frb_dart_fn_deliver_output
+  frb_dart_opaque_dart2rust_encode
+  frb_dart_opaque_drop_thread_box_persistent_handle
+  frb_dart_opaque_rust2dart_decode
+  frb_free_wire_sync_rust2dart_dco
+  frb_free_wire_sync_rust2dart_sse
+  frb_get_rust_content_hash
+  frb_init_frb_dart_api_dl
+  frb_pde_ffi_dispatcher_primary
+  frb_pde_ffi_dispatcher_sync
+  frb_rust_vec_u8_free
+  frb_rust_vec_u8_new
+  frb_rust_vec_u8_resize
+  store_dart_post_cobject
+].freeze
+
+release = File.read(File.join(ROOT, 'ui/ios/Flutter/Release.xcconfig'))
+settings = release.scan(/^([A-Z_]+)\s*=\s*(.*)$/).to_h
+flags = settings.fetch('OTHER_LDFLAGS').gsub(/\$\((FRB_[A-Z_]+)\)/) { settings.fetch($1) }
+expected = ['$(inherited)'] + FRB_ENTRY_SYMBOLS.map { |sym| "-Wl,-u,_#{sym}" }
+abort 'ios: Release must inherit Pod flags and root all FRB lookups' unless Shellwords.split(flags).sort == expected.sort
+
+if ARGV == ['--check-runner-symbols']
+  # Read llvm-nm to EOF, even after finding every symbol (pipefail).
+  missing = FRB_ENTRY_SYMBOLS.map { |sym| "_#{sym}" }
+  STDIN.each_line { |line| missing.delete(line.split.last) }
+  abort "ios: missing Runner exports: #{missing.join(', ')}" unless missing.empty?
+  puts "PASS ios: #{FRB_ENTRY_SYMBOLS.size} FRB Runner exports"
+  exit
+end
+
 PLUGIN = 'rust_lib_minincm'
 MANIFEST = File.join(ROOT, 'core/crates/ncm-ffi')
 CRATE = File.read(File.join(MANIFEST, 'Cargo.toml'))[/^name\s*=\s*"([^"]+)"/, 1] or abort 'missing crate name'

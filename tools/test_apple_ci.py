@@ -1,6 +1,7 @@
 """Apple CI 门测试。运行: python3 tools/test_apple_ci.py"""
 
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -61,6 +62,11 @@ class AppleCiGateTest(unittest.TestCase):
         cp = run(["bash", str(GATES), "apple-smoke", "--required"])
         self.assertNotEqual(cp.returncode, 0)
 
+    def test_ios_release_preserves_frb_lookups(self):
+        cp = run(["ruby", "tools/check-apple-pods.rb"])
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+        self.assertEqual(cp.stdout.count("PASS "), 3, cp.stdout)
+
     def test_gate_contains_three_unsigned_builds_and_link_checks(self):
         text = GATES.read_text()
         for cmd in BUILDS:
@@ -83,6 +89,11 @@ class AppleCiGateTest(unittest.TestCase):
             shutil.copyfile(GATES, gates)
             ui = root / "ui"
             ui.mkdir()
+            shutil.copyfile(ROOT / "tools/check-apple-pods.rb", gates.with_name("check-apple-pods.rb"))
+            config = Path("ui/ios/Flutter/Release.xcconfig")
+            (root / config).parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / config, root / config)
+            symbols = re.findall(r"-Wl,-u,(_[a-z0-9_]+)", (root / config).read_text())
             tools = root / "bin"
             tools.mkdir()
 
@@ -95,7 +106,7 @@ class AppleCiGateTest(unittest.TestCase):
             stub("uname", "echo Darwin")
             stub("rustup", 'test "$*" = "component add llvm-tools-preview"')
             stub("rustc", 'if [ "$1" = -vV ]; then echo "host: mock"; else echo "$ROOT"; fi')
-            nm = stub("llvm-nm", 'test "$1" = --arch=arm64; grep -x _frb_get_rust_content_hash "$4"')
+            nm = stub("llvm-nm", 'test "$1" = --arch=arm64; grep "^_" "$4"')
             rust_bin = root / "lib/rustlib/mock/bin"
             rust_bin.mkdir(parents=True)
             nm.rename(rust_bin / nm.name)
@@ -110,7 +121,7 @@ class AppleCiGateTest(unittest.TestCase):
                 products = ui / "build" / product
                 archive = products / "rust_lib_minincm/libncm_ffi.a"
                 archive.parent.mkdir(parents=True)
-                archive.write_text("_frb_get_rust_content_hash\n")
+                archive.write_text("\n".join(symbols) + "\n")
                 app = products / f"{exe}.app"
                 if suffix == "macos.dev":
                     app /= "Contents"
@@ -138,6 +149,14 @@ class AppleCiGateTest(unittest.TestCase):
             self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
             self.assertEqual((root / "calls").read_text().splitlines(), ["flutter pub get", *BUILDS])
             self.assertEqual(cp.stdout.count("PASS apple-host:"), 3)
+            # A hash alone (or a stray Debug dylib) cannot prove a Release link.
+            runner = ui / "build/ios/Release-iphoneos/Runner.app/Runner"
+            shutil.copyfile(runner, runner.with_suffix(".debug.dylib"))
+            runner.write_text("_frb_get_rust_content_hash\n")
+            cp = gate("ios-device")
+            self.assertNotEqual(cp.returncode, 0)
+            self.assertIn("_frb_pde_ffi_dispatcher_primary", cp.stderr)
+            self.assertIn("_store_dart_post_cobject", cp.stderr)
             # Reject a missing symbol in the linked image even if the archive is good.
             image.write_text("unlinked\n")
             self.assertNotEqual(gate("macos").returncode, 0)
