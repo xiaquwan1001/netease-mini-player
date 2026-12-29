@@ -45,6 +45,10 @@
 #                                          # ruby podspec 夹具 → macOS 12 arm64 / iOS 15 arm64(device+sim)
 #                                          # 逐 SDK rustup target add + cargo build + lipo/nm 验产物;
 #                                          # 非 Darwin 默认明确 SKIP(退 0), --required 或 Darwin 缺工具必失败
+#   tools/ci-gates.sh apple-host [--required] [ios-device|ios-simulator|macos ...] # 无签名 Apple Runner 构建(仅 macOS + Flutter/Xcode/Pods, 不进 verify):
+#                                          # 缺省跑三条 flutter build(ios --no-codesign / ios --simulator --debug / macos --debug),
+#                                          # 每条都验实际 Pod 静态库与最终 app 二进制的架构和 FRB 符号(force_load 真链接);
+#                                          # 非 Darwin 默认明确 SKIP(退 0), --required 或 Darwin 缺工具必失败
 #   tools/ci-gates.sh verify               # 全部离线门(rust-lint/rust-test + dart 四道(含 golden-line)
 #                                          # + 七道 checker + flutter-test + android-unit + android-lint);
 #                                          # 带 NCM_INSTRUMENTED=1 时额外跑 android-instrumented(DEV 指定设备才真跑)
@@ -355,6 +359,91 @@ cmd_apple_ffi() {
   apple_build_target aarch64-apple-ios-sim iphonesimulator
 }
 
+# 无签名 Apple Runner 构建门: 只编 debug/无签名(不碰签名凭据), 并核对实际 Pod
+# 静态库与最终 app 二进制里的架构和 FRB 导出符号(证明 -force_load 真进了 app 镜像)。
+apple_host_verify() {
+  local label=$1 sdk=$2 arch=$3 app=$4 archive=$5 bundle_id=$6
+  [ -d "$app" ] || die "$label: 未找到 app 产物 $app"
+  [ -s "$archive" ] || die "$label: 未找到 Pod 静态库 $archive"
+  local exe bin
+  exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist" 2>/dev/null || true)
+  [ -n "$exe" ] || die "$label: 读不到 $app/Info.plist 的 CFBundleExecutable"
+  if [ "$sdk" = macosx ]; then bin="$app/Contents/MacOS/$exe"; else bin="$app/$exe"; fi
+  [ -x "$bin" ] || die "$label: 未找到可执行文件 $bin"
+  run xcrun lipo "$archive" -verify_arch "$arch"
+  run xcrun lipo "$bin" -verify_arch "$arch"
+  local actual_arch
+  actual_arch=$(xcrun lipo -archs "$bin")
+  [ "$actual_arch" = "$arch" ] || die "$label: app 架构是 '$actual_arch', 期望 '$arch'"
+  local actual_archive_arch
+  actual_archive_arch=$(xcrun lipo -archs "$archive")
+  [ "$actual_archive_arch" = "$arch" ] || die "$label: Pod 静态库架构是 '$actual_archive_arch', 期望 '$arch'"
+  "$apple_nm" --extern-only --defined-only "$archive" | awk '$NF == "_frb_get_rust_content_hash" { found=1 } END { exit !found }' \
+    || die "$label: Pod 静态库缺少 FRB 导出符号"
+  "$apple_nm" --extern-only --defined-only "$bin" | awk '$NF == "_frb_get_rust_content_hash" { found=1 } END { exit !found }' \
+    || die "$label: app 二进制未链接 FRB 导出符号(force_load 未生效?)"
+  echo "PASS apple-host: $label ($arch, Pod archive + app binary FRB linked, bundle=$bundle_id)"
+}
+
+apple_host_build() {
+  local target=$1
+  cd "$ROOT/ui"
+  case "$target" in
+    ios-device)
+      run flutter build ios --no-codesign
+      apple_host_verify ios-device iphoneos arm64 \
+        "$ROOT/ui/build/ios/Release-iphoneos/Runner.app" \
+        "$ROOT/ui/build/ios/Release-iphoneos/rust_lib_minincm/libncm_ffi.a" \
+        io.github.xiaquwan1001.minincm.ios
+      ;;
+    ios-simulator)
+      run flutter build ios --simulator --debug
+      apple_host_verify ios-simulator iphonesimulator "$(uname -m)" \
+        "$ROOT/ui/build/ios/Debug-iphonesimulator/Runner.app" \
+        "$ROOT/ui/build/ios/Debug-iphonesimulator/rust_lib_minincm/libncm_ffi.a" \
+        io.github.xiaquwan1001.minincm.ios
+      ;;
+    macos)
+      run flutter build macos --debug
+      apple_host_verify macos macosx "$(uname -m)" \
+        "$ROOT/ui/build/macos/Build/Products/Debug/MiniNCM.app" \
+        "$ROOT/ui/build/macos/Build/Products/Debug/rust_lib_minincm/libncm_ffi.a" \
+        io.github.xiaquwan1001.minincm.macos
+      ;;
+    *) die "未知 apple-host 目标: $target" ;;
+  esac
+}
+
+cmd_apple_host() {
+  local required=0 targets=()
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --required) required=1 ;;
+      ios-device|ios-simulator|macos) targets+=("$1") ;;
+      *) die "用法: $0 apple-host [--required] [ios-device|ios-simulator|macos ...]" ;;
+    esac
+    shift
+  done
+  if [ "$(uname -s)" != Darwin ]; then
+    [ "$required" -eq 0 ] || die "apple-host 需要 macOS + Xcode/Flutter/CocoaPods"
+    echo "SKIP apple-host: 需要 macOS + Xcode/Flutter/CocoaPods"
+    return 0
+  fi
+  command -v flutter >/dev/null || die "apple-host: 找不到 flutter"
+  command -v xcrun >/dev/null || die "apple-host: 找不到 xcrun"
+  run rustup component add llvm-tools-preview
+  local host
+  host=$(rustc -vV | awk '/^host:/ {print $2}')
+  apple_nm="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-nm"
+  [ -x "$apple_nm" ] || die "找不到 rustc 配套的 llvm-nm"
+  [ "${#targets[@]}" -gt 0 ] || targets=(ios-device ios-simulator macos)
+  run flutter pub get
+  local t
+  for t in "${targets[@]}"; do
+    apple_host_build "$t"
+  done
+}
+
 # 应用图标复现门(2026-12-02): 图标不是手拖进仓库的 PNG, 而是 tools/gen-icon.py 的产物。
 # `--check` 在内存里重画一遍再逐字节比对 ⇒ 有人手工改图标/脚本漂移会当场红。
 cmd_icons() {
@@ -425,6 +514,7 @@ case "$sub" in
   android-instrumented) cmd_android_instrumented "$@" ;;
   desktop-smoke) cmd_desktop_smoke ;;
   apple-ffi)     cmd_apple_ffi "$@" ;;
+  apple-host)    cmd_apple_host "$@" ;;
   android-lint)  cmd_android_lint ;;
   verify)        cmd_verify ;;
   list)

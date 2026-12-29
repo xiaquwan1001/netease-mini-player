@@ -1,12 +1,19 @@
-name: Apple FFI
+name: Apple CI
 
-# 无签名的 Rust 静态库预检，不依赖 Flutter Runner，不生成应用包。
+# 无签名 Apple 门: Rust FFI 预检 + 无签名 Runner 构建。不使用任何签名/发布凭据，
+# 普通 push/PR 只读权限，不产出发布包。
 on:
   workflow_dispatch:
   pull_request:
     paths:
       - 'core/**'
+      - 'rust-toolchain.toml'
+      - 'ui/ios/**'
+      - 'ui/macos/**'
       - 'ui/rust_builder/**'
+      - 'ui/lib/**'
+      - 'ui/pubspec.yaml'
+      - 'ui/pubspec.lock'
       - 'tools/ci-gates.sh'
       - 'tools/check-apple-pods.rb'
       - '.github/workflows/apple.yml'
@@ -14,7 +21,13 @@ on:
     branches: [main, 'apple/**']
     paths:
       - 'core/**'
+      - 'rust-toolchain.toml'
+      - 'ui/ios/**'
+      - 'ui/macos/**'
       - 'ui/rust_builder/**'
+      - 'ui/lib/**'
+      - 'ui/pubspec.yaml'
+      - 'ui/pubspec.lock'
       - 'tools/ci-gates.sh'
       - 'tools/check-apple-pods.rb'
       - '.github/workflows/apple.yml'
@@ -23,7 +36,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: apple-ffi-${{ github.workflow }}-${{ github.ref }}
+  group: apple-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -46,3 +59,75 @@ jobs:
 
       - name: Apple FFI gate (podspec fixture + 3-target build + lipo/nm)
         run: bash tools/ci-gates.sh apple-ffi --required
+
+  apple-host-ios-device:
+    name: iOS device unsigned build (no codesign)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo (core)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: apple-host-ios-device
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: iOS device build + Pod link/arch check (unsigned)
+        run: bash tools/ci-gates.sh apple-host --required ios-device
+
+  apple-host-ios-simulator:
+    name: iOS simulator debug build (unsigned)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo (core)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: apple-host-ios-simulator
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: iOS simulator build + Pod link/arch check
+        run: bash tools/ci-gates.sh apple-host --required ios-simulator
+
+  apple-host-macos:
+    name: macOS debug build (unsigned)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo (core)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: apple-host-macos
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: macOS debug build + Pod link/arch check
+        run: bash tools/ci-gates.sh apple-host --required macos
