@@ -22,6 +22,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/auth.dart';
+import 'package:minincm/src/web_cookie.dart' show accountCapabilitiesFor;
 import 'package:minincm/src/home/account_actions.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/rust/frb_generated.dart';
@@ -157,6 +158,8 @@ class _FakeApi implements RustLibApi {
 
 /// 登录门面替身(桌面分支, 不碰 WebView/通道)。
 class _FakeAuth extends Auth {
+  _FakeAuth()
+    : super(capabilities: accountCapabilitiesFor(TargetPlatform.linux));
   int logoutCalls = 0;
 
   @override
@@ -172,7 +175,10 @@ class _FakeAuth extends Auth {
   Future<String?> loginWeb() async => null;
 
   @override
-  Future<bool> commitCookie(String cookie) async => true;
+  Future<bool> commitCookie(
+    String cookie, {
+    bool Function()? isCurrent,
+  }) async => true;
 }
 
 /// 模拟 HomePage 的接线: 页面态(登录态快照 / 红心集合)仍在"页面"这一侧。

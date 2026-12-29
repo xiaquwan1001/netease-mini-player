@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:minincm/src/auth.dart';
+import 'package:minincm/src/web_cookie.dart' show accountCapabilitiesFor;
 import 'package:minincm/src/login_sheet.dart';
 import 'package:minincm/src/platform.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
@@ -167,10 +168,13 @@ void main() {
         null,
       ),
     );
-    expect(await Auth().webViewAvailable(), isTrue);
+    final auth = Auth(
+      capabilities: accountCapabilitiesFor(TargetPlatform.linux),
+    );
+    expect(await auth.webViewAvailable(), isTrue);
 
     messenger.setMockMethodCallHandler(const MethodChannel('ncm/auth'), null);
-    expect(await Auth().webViewAvailable(), isFalse);
+    expect(await auth.webViewAvailable(), isFalse);
   });
 
   test('年度报告 H5: 桌面打开前把 Rust 当前会话 cookie 传给原生 WebView', () async {
@@ -191,7 +195,10 @@ void main() {
       ),
     );
 
-    await PlatformBridge.openWebPage(url: kAnnualReportUrl);
+    await PlatformBridge.openWebPage(
+      url: kAnnualReportUrl,
+      capabilities: accountCapabilitiesFor(TargetPlatform.linux),
+    );
     expect(calls, hasLength(1));
     expect(calls.single.method, 'openWebPage');
     final args = (calls.single.arguments as Map).cast<String, Object?>();

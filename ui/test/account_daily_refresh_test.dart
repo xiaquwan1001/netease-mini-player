@@ -14,6 +14,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart'
     show Uint64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/auth.dart';
+import 'package:minincm/src/web_cookie.dart' show accountCapabilitiesFor;
 import 'package:minincm/src/daily_cache.dart';
 import 'package:minincm/src/daily_refresh.dart';
 import 'package:minincm/src/discover/daily_songs_tab.dart';
@@ -149,7 +150,8 @@ class _FakeApi implements RustLibApi {
 }
 
 class _FakeAuth extends Auth {
-  _FakeAuth(this.api);
+  _FakeAuth(this.api)
+    : super(capabilities: accountCapabilitiesFor(TargetPlatform.android));
 
   final _FakeApi api;
 
@@ -160,7 +162,7 @@ class _FakeAuth extends Auth {
   Future<String?> loginWeb() async => 'MUSIC_U=new_cookie';
 
   @override
-  Future<bool> commitCookie(String cookie) async {
+  Future<bool> commitCookie(String cookie, {bool Function()? isCurrent}) async {
     // login_session 清空旧 profile: 同步资料前 myUid=0
     api.currentUid = BigInt.zero;
     api.loggedIn = true;

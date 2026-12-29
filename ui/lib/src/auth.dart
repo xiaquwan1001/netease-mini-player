@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter/services.dart';
 
 import 'keystore.dart' show checkLoginStorage;
@@ -6,6 +5,15 @@ import 'platform_capabilities.dart';
 import 'rust/api_all.dart' as rust;
 import 'web_cookie.dart';
 import 'i18n/i18n.dart';
+
+/// 只向登录弹层或提示条提供本地文案，不携带底层错误详情。
+class _LoginError implements Exception {
+  _LoginError(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
 
 /// 登录门面: 平台差异只出现在这一层。
 ///
@@ -38,7 +46,7 @@ class Auth {
 
   Future<void> requireLoginStorage() async {
     if (await checkLoginStorage(capabilities) is! PlatformOk<void>) {
-      throw tr('安全存储不可用，暂时无法登录或切换账号');
+      throw _LoginError(tr('安全存储不可用，暂时无法登录或切换账号'));
     }
   }
 
@@ -52,14 +60,23 @@ class Auth {
     final result = await capabilities.request<String?>(
       PlatformCapability.loginWeb,
       () async {
+        final epoch = capabilities.isApple ? await rust.authEpoch() : null;
         final value = await _channel.invokeMethod<Object?>(
           'loginWeb',
           usesLoginSheet ? {'title': tr('登录网易云音乐')} : null,
         );
-        if (value is String && value.trim().isNotEmpty)
+        if (value is String && value.trim().isNotEmpty) {
+          if (epoch != null && await rust.authEpoch() != epoch) {
+            return const PlatformFailed(
+              PlatformFailureKind.notReady,
+              retryable: true,
+            );
+          }
           return PlatformOk(value);
-        if (value == null && usesLoginSheet)
+        }
+        if (value == null && usesLoginSheet) {
           return const PlatformOk<String?>(null);
+        }
         return const PlatformFailed(
           PlatformFailureKind.hostError,
           retryable: false,
@@ -69,16 +86,19 @@ class Auth {
     return switch (result) {
       PlatformOk(:final value) => value,
       PlatformCancelled() => null,
-      PlatformUnsupported() => throw tr('当前平台不支持内嵌网页登录'),
-      PlatformFailed(kind: PlatformFailureKind.denied) => throw tr('网页登录请求被拒绝'),
-      PlatformFailed() => throw tr('未获取到登录态'),
+      PlatformUnsupported() => throw _LoginError(tr('当前平台不支持内嵌网页登录')),
+      PlatformFailed(kind: PlatformFailureKind.denied) => throw _LoginError(
+        tr('网页登录请求被拒绝'),
+      ),
+      PlatformFailed() => throw _LoginError(tr('未获取到登录态')),
     };
   }
 
   /// 把网页登录拿到的 cookie 与设备指纹合并后落盘(device_id 永久复用).
   /// 成功即把 Rust 当前会话投影到 Android WebView(登录成功后 WEBVIEW 跟账号一致).
-  Future<bool> commitCookie(String cookie) async {
+  Future<bool> commitCookie(String cookie, {bool Function()? isCurrent}) async {
     if (capabilities.isApple) await requireLoginStorage();
+    if (isCurrent != null && !isCurrent()) return false;
     final ok = await rust.loginWithCookie(cookie: cookie);
     if (ok) await WebCookieProjector.sync(capabilities: capabilities);
     return ok;

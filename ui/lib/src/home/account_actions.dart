@@ -266,7 +266,7 @@ class AccountActions extends ChangeNotifier {
     // (Linux WebKitGTK / Windows WebView2, 支持短信验证码与易盾交互).
     // 本机缺 WebView 依赖时原生探测返回 false, 登录弹层里「网页登录」页签
     // 显示降级文案并引导扫码/导入 Cookie.
-    final gen = _sessionGeneration;
+    var gen = _sessionGeneration;
     if (auth.usesLoginSheet) {
       final webViewAvailable = await auth.webViewAvailable();
       if (!isMounted() || gen != _sessionGeneration) return;
@@ -294,7 +294,10 @@ class AccountActions extends ChangeNotifier {
       if (cookie == null || !isMounted() || gen != _sessionGeneration) return;
       // 提交前先作废旧会话在飞回包(旧账号 auth 错不能把新登录踢下线)。
       _invalidateInFlightSession();
-      final ok = await auth.commitCookie(cookie);
+      gen = _sessionGeneration;
+      bool isCurrent() => isMounted() && gen == _sessionGeneration;
+      final ok = await auth.commitCookie(cookie, isCurrent: isCurrent);
+      if (!isCurrent()) return;
       if (ok) {
         // 同上: 先落定新账号资料(记住 uid/昵称) → 刷新页面态 → 最后换代 + 日推刷新。
         await syncAccount();
@@ -307,7 +310,7 @@ class AccountActions extends ChangeNotifier {
       if (!isMounted()) return;
       toast(ok ? tr('登录成功, 账号已记住') : tr('cookie 里没有 MUSIC_U, 登录未生效'));
     } catch (e) {
-      if (!isMounted()) return;
+      if (!isMounted() || gen != _sessionGeneration) return;
       toastError(trArgs('登录失败: {0}', <Object?>[friendlyError(e)]));
     }
   }
@@ -366,9 +369,11 @@ class AccountActions extends ChangeNotifier {
         ? account.userId.toString()
         : account.nickname;
     try {
+      final gen = _sessionGeneration;
+      if (auth.capabilities.isApple) await auth.requireLoginStorage();
       // 切号前先记下**上一个账号**的缓存键: accountSwitch 之后就变成新账号了。
       final previousKey = await DailySongsCache.resolveAccountKey();
-      if (auth.capabilities.isApple) await auth.requireLoginStorage();
+      if (gen != _sessionGeneration) return false;
       final ok = await rust.accountSwitch(userId: account.userId);
       // 切号后把 Rust 当前会话投影到 WebView(年度报告等活动页立即用新账号).
       if (ok) await WebCookieProjector.sync(capabilities: auth.capabilities);

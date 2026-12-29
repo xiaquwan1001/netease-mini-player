@@ -21,6 +21,11 @@ PlatformCapabilities get accountCapabilities {
     'windows' => TargetPlatform.windows,
     _ => TargetPlatform.fuchsia,
   };
+  return accountCapabilitiesFor(platform);
+}
+
+/// 既有宿主适配，在不同测试机上也可明确指定要验证的进程平台。
+PlatformCapabilities accountCapabilitiesFor(TargetPlatform platform) {
   return PlatformCapabilities(
     platform: platform,
     probe: (target, capability) async {
@@ -56,7 +61,13 @@ class WebCookieProjector {
   }) async {
     final caps = capabilities ?? accountCapabilities;
     if (!caps.isApple && caps.platform != TargetPlatform.android) return true;
-    return await _project(caps, requireLogin: requireLogin) is PlatformOk<void>;
+    try {
+      return await _project(caps, requireLogin: requireLogin)
+          is PlatformOk<void>;
+    } catch (_) {
+      // 启动/登录后的投影是尽力而为，桥尚未初始化也不能影响 Rust 会话。
+      return false;
+    }
   }
 
   /// 先探测页面与投影，再读 Rust 会话；只给投影通道凭据，
@@ -92,6 +103,7 @@ class WebCookieProjector {
           caps.platform == _lastPlatform) {
         return const PlatformOk<void>(null);
       }
+      if (gen != _generation) return stale;
       final cookie = await rust.sessionWebCookie();
       if (requireLogin && (cookie == null || cookie.isEmpty)) return stale;
       if (await rust.authEpoch() != epoch || gen != _generation) return stale;

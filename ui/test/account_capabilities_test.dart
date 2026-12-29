@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/auth.dart';
@@ -113,8 +112,9 @@ void main() {
           messenger.setMockMethodCallHandler(channel, (call) async {
             calls.add(call.method);
             if (call.method == 'projectCookies') return true;
-            if (error != null)
+            if (error != null) {
               throw PlatformException(code: error!, message: 'private');
+            }
             if (call.method == 'loginWeb') return 'synthetic';
             expect(call.method, 'openWebPage');
             expect(call.arguments, {'url': kAnnualReportUrl});
@@ -154,12 +154,70 @@ void main() {
           expect(errors.removeLast(), contains('安全存储不可用'));
           await expectLater(
             auth.commitCookie('synthetic'),
-            throwsA(contains('安全存储不可用')),
+            throwsA(
+              isA<Exception>().having(
+                (e) => e.toString(),
+                'message',
+                contains('安全存储不可用'),
+              ),
+            ),
           );
           await expectLater(report(), rejected);
         }
         expect(calls, isEmpty);
         expect(session.reads, 0);
+        expect(session.commits, 0);
+      });
+
+      test('未接入 Apple 原生宿主时显式禁用，不误用桌面通道', () async {
+        final defaults = accountCapabilitiesFor(platform);
+        final current = Auth(capabilities: defaults);
+        expect(current.usesLoginSheet, isFalse);
+        expect(await current.webViewAvailable(), isFalse);
+        await expectLater(current.loginWeb(), throwsA(isA<Exception>()));
+        await expectLater(
+          PlatformBridge.openWebPage(
+            url: kAnnualReportUrl,
+            capabilities: defaults,
+          ),
+          rejected,
+        );
+        expect(session.reads, 0);
+        expect(calls, isEmpty);
+      });
+
+      test('登录页返回时会话变更、提交前存储失效或账号切换均不提交', () async {
+        messenger.setMockMethodCallHandler(authChannel, (_) async {
+          session.epoch += BigInt.one;
+          return 'synthetic';
+        });
+        await actions.login();
+        expect(errors.removeLast(), contains('未获取到登录态'));
+        messenger.setMockMethodCallHandler(authChannel, (_) async {
+          session.kind = 'apple_keychain_unavailable';
+          return 'synthetic';
+        });
+        await actions.login();
+        expect(errors.removeLast(), contains('安全存储不可用'));
+        expect(
+          await actions.switchAccount(
+            rust.AccountDto(
+              userId: BigInt.one,
+              nickname: '',
+              active: false,
+              vip: false,
+            ),
+          ),
+          isFalse,
+        );
+        expect(errors.removeLast(), contains('安全存储不可用'));
+        session.kind = 'secure';
+        messenger.setMockMethodCallHandler(authChannel, (_) async {
+          actions.bumpAccountEpoch();
+          return 'synthetic';
+        });
+        await actions.login();
+        expect(errors, isEmpty);
         expect(session.commits, 0);
       });
 
@@ -196,6 +254,7 @@ void main() {
         for (final code in ['permission_denied', 'timeout', 'unknown']) {
           error = code;
           await actions.login();
+          expect(errors.single, isNot(contains('private')));
           expect(
             errors.removeLast(),
             contains(code == 'permission_denied' ? '被拒绝' : '未获取到登录态'),
