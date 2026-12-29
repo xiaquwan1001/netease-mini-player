@@ -1,12 +1,18 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/comment_thread.dart';
 import 'package:minincm/src/feed_share.dart';
 import 'package:minincm/src/feed_view.dart';
+import 'package:minincm/src/file_platform.dart';
+import 'package:minincm/src/platform_capabilities.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
+import 'package:minincm/src/song_share.dart';
 import 'package:minincm/src/theme.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+
+import 'support/fakes.dart';
 
 /// 动态/评论分享面板回归: 预览卡片、水印开关、长按转发、评论长按分享.
 
@@ -178,6 +184,98 @@ void main() {
     // 水印仍在
     expect(find.text(kShareWatermarkText), findsOneWidget);
   });
+
+  for (final (name, platform, error, message) in [
+    ('动态', TargetPlatform.iOS, 'permission_denied', '访问被拒绝，请检查权限或重新授权'),
+    ('转发', TargetPlatform.macOS, 'missing', '系统暂不支持此操作'),
+    ('评论', TargetPlatform.iOS, 'host_error', '系统未能完成此操作'),
+    ('歌曲', TargetPlatform.macOS, null, '已保存到 gallery'),
+  ]) {
+    testWidgets('$name面板: 取消保存不弹提示，手动重试才再次请求宿主', (tester) async {
+      final files = FilePlatform(platform: platform);
+      final calls = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const channel = MethodChannel('ncm/files');
+      final previousDir = AppSettings.instance.imageSaveDir;
+      AppSettings.instance.imageSaveDir = '/chosen';
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(channel, null);
+        AppSettings.instance.imageSaveDir = previousDir;
+      });
+      var retry = false;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        if (call.method == 'probe') {
+          if (retry && error == 'missing') {
+            throw MissingPluginException();
+          }
+          return {
+            'protocolVersion': PlatformCapabilities.protocolVersion,
+            'supported': true,
+          };
+        }
+        expect(call.arguments['directory'], '/chosen');
+        if (!retry) throw PlatformException(code: 'cancelled');
+        if (error != null) throw PlatformException(code: error);
+        return 'gallery';
+      });
+      trackClipboard(tester);
+      await tester.pumpWidget(
+        host(switch (name) {
+          '动态' => FeedShareSheet(event: event(), saveFiles: files),
+          '转发' => FeedForwardSheet(event: event(), saveFiles: files),
+          '评论' => CommentShareSheet(comment: comment(), saveFiles: files),
+          _ => Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showSongShareSheet(
+                context,
+                song: fakeSong(),
+                saveFiles: files,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        }),
+      );
+      if (name == '歌曲') await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      Future<void> save() async {
+        final button = find.ancestor(
+          of: find.byIcon(Icons.download_outlined),
+          matching: find.bySubtype<OutlinedButton>(),
+        );
+        await tester.tap(button);
+        await tester.pump();
+        // 引擎在 FakeAsync 之外截图、编码，等到面板真正解除忙碌再检查提示。
+        for (var i = 0; i < 100; i++) {
+          if (tester.widget<OutlinedButton>(button).onPressed != null) return;
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump();
+        }
+        fail('保存按钮未恢复');
+      }
+
+      await save();
+      expect(calls, ['probe', 'saveImage']);
+      expect(find.byKey(const ValueKey('sheet-toast')), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+
+      retry = true;
+      await save();
+      expect(calls, [
+        'probe',
+        'saveImage',
+        'probe',
+        if (error != 'missing') 'saveImage',
+      ]);
+      expect(find.textContaining(message), findsOneWidget);
+      expect(_clipboardGetter(), isNull);
+      expect(AppSettings.instance.imageSaveDir, '/chosen');
+    });
+  }
 
   testWidgets('分享面板: 复制链接写入剪贴板', (tester) async {
     trackClipboard(tester);

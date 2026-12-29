@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'app_sheet.dart';
 import 'cover_art.dart';
 import 'feed_detail_page.dart' show feedRelativeTime;
+import 'file_platform.dart';
 import 'net_retry.dart';
 import 'rust/api_all.dart' as rust;
 import 'share_qr.dart';
@@ -527,8 +528,14 @@ Future<void> showCommentShareSheet(
 
 /// 分享面板(动态). 公开是为了让测试能直接按类型定位.
 class FeedShareSheet extends StatefulWidget {
-  const FeedShareSheet({super.key, required this.event, this.forwardEvent});
+  const FeedShareSheet({
+    super.key,
+    required this.event,
+    this.forwardEvent,
+    @visibleForTesting this.saveFiles,
+  });
 
+  final FilePlatform? saveFiles;
   final rust.FeedEventDto event;
   final FeedForwardHook? forwardEvent;
 
@@ -562,6 +569,8 @@ class _FeedShareSheetState extends State<FeedShareSheet> {
     try {
       final msg = await action();
       notify(msg);
+    } on FileActionException catch (e) {
+      if (!e.cancelled) notify(e.toString(), isError: true);
     } catch (e) {
       notify(trArgs('分享失败: {0}', <Object?>[describeError(e)]), isError: true);
     } finally {
@@ -582,7 +591,11 @@ class _FeedShareSheetState extends State<FeedShareSheet> {
   Future<String> _saveImage() async {
     final png = await capturePng(_boundary, pixelRatio: 2);
     if (png == null) return tr('生成图片失败');
-    final path = await SongShare.saveImage(png, filename: _filename);
+    final path = await SongShare.saveImage(
+      png,
+      filename: _filename,
+      files: widget.saveFiles,
+    );
     return trArgs('已保存到 {0}', <Object?>[path]);
   }
 
@@ -656,8 +669,14 @@ class _FeedShareSheetState extends State<FeedShareSheet> {
 
 /// 转发面板(动态). 公开是为了让测试能直接按类型定位.
 class FeedForwardSheet extends StatefulWidget {
-  const FeedForwardSheet({super.key, required this.event, this.forwardEvent});
+  const FeedForwardSheet({
+    super.key,
+    required this.event,
+    this.forwardEvent,
+    @visibleForTesting this.saveFiles,
+  });
 
+  final FilePlatform? saveFiles;
   final rust.FeedEventDto event;
   final FeedForwardHook? forwardEvent;
 
@@ -767,9 +786,14 @@ class _FeedForwardSheetState extends State<FeedForwardSheet> {
     try {
       final png = await capturePng(_boundary, pixelRatio: 2);
       if (png == null) return;
-      final path = await SongShare.saveImage(png, filename: _filename);
+      final path = await SongShare.saveImage(
+        png,
+        filename: _filename,
+        files: widget.saveFiles,
+      );
       notify(trArgs('已保存到 {0}', <Object?>[path]));
     } catch (e) {
+      if (e is FileActionException && e.cancelled) return;
       notify(trArgs('保存失败: {0}', <Object?>[describeError(e)]), isError: true);
     }
   }
@@ -860,8 +884,10 @@ class CommentShareSheet extends StatefulWidget {
     required this.comment,
     this.sourceTitle = '',
     this.sourceKindLabel = '动态',
+    @visibleForTesting this.saveFiles,
   });
 
+  final FilePlatform? saveFiles;
   final rust.Comment comment;
   final String sourceTitle;
 
@@ -897,6 +923,8 @@ class _CommentShareSheetState extends State<CommentShareSheet> {
     try {
       final msg = await action();
       notify(msg);
+    } on FileActionException catch (e) {
+      if (!e.cancelled) notify(e.toString(), isError: true);
     } catch (e) {
       notify(trArgs('分享失败: {0}', <Object?>[describeError(e)]), isError: true);
     } finally {
@@ -965,6 +993,7 @@ class _CommentShareSheetState extends State<CommentShareSheet> {
                   final path = await SongShare.saveImage(
                     png,
                     filename: _filename,
+                    files: widget.saveFiles,
                   );
                   return trArgs('已保存到 {0}', <Object?>[path]);
                 }),

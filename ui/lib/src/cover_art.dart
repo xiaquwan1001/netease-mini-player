@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_settings.dart';
 import 'app_sheet.dart';
+import 'file_platform.dart' show FileActionException;
 import 'image/url_rewrite.dart';
 import 'image_io.dart';
 import 'lru.dart';
@@ -622,7 +623,7 @@ class _ImageViewerState extends State<_ImageViewer> {
       if (!mounted) return;
       showToast(context, trArgs('原图已保存: {0}', <Object?>[where]));
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || (e is FileActionException && e.cancelled)) return;
       showToast(context, trArgs('保存失败: {0}', <Object?>[describeError(e)]));
     } finally {
       if (mounted) setState(() => _saving = false);

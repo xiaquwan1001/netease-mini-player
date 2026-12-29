@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -5,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/detail_faces.dart';
+import 'package:minincm/src/file_platform.dart';
+import 'package:minincm/src/platform_capabilities.dart';
 
 /// 歌曲详情页「歌词 ⇄ 封面」切换(U1, 2026-11-18 用户需求:
 /// 「详情页点击一次用于歌曲/播客图片与歌词之间切换, 支持查看原图和保存」)。
@@ -224,6 +227,51 @@ void main() {
     expect(savedName, startsWith('MiniNCM_cover_'));
     expect(find.textContaining('封面已保存'), findsOneWidget);
   });
+
+  for (final label in ['保存封面', '保存原图']) {
+    testWidgets('$label: 取消静默解锁，手动重试才再次保存', (tester) async {
+      final pending = Completer<String>();
+      var calls = 0;
+      await tester.pumpWidget(
+        _app(
+          DetailFaces(
+            trackId: BigInt.one,
+            coverUrl: _cover,
+            initialFace: DetailFace.cover,
+            lyrics: _lyrics(),
+            fetchImage: (_) async => _png1x1,
+            saveImage: (_, {required String filename}) async {
+              calls++;
+              if (calls == 1) return pending.future;
+              throw const FileActionException(
+                PlatformFailed(PlatformFailureKind.denied, retryable: false),
+              );
+            },
+          ),
+        ),
+      );
+      if (label == '保存原图') {
+        await tester.tap(find.byKey(const ValueKey('detail-cover-view')));
+        await tester.pumpAndSettle();
+      }
+      final save = find.byWidgetPredicate(
+        (w) => w is IconButton && w.tooltip == label,
+      );
+      await tester.tap(save);
+      await tester.pump();
+      expect(tester.widget<IconButton>(save).onPressed, isNull);
+      pending.completeError(const FileActionException(PlatformCancelled()));
+      await tester.pumpAndSettle();
+      expect(calls, 1);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(tester.widget<IconButton>(save).onPressed, isNotNull);
+
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(calls, 2);
+      expect(find.textContaining('访问被拒绝，请检查权限或重新授权'), findsOneWidget);
+    });
+  }
 
   testWidgets('保存失败给可读文案, 不崩', (tester) async {
     await tester.pumpWidget(
