@@ -607,7 +607,9 @@ impl IdentityStore {
                 Err(_) => AccountBook::default(),
             };
             if let Some(acct) = book.active.and_then(|uid| book.find(uid)) {
-                if has_login_cookie(&acct.cookie) {
+                if has_login_cookie(&acct.cookie)
+                    && (!secure_required || music_u(&acct.cookie).is_some())
+                {
                     login = Some(acct.cookie.clone());
                     // 凭据来源就是 active Account(uid): 元数据必须与凭据同账号,
                     // 覆盖 identity.json 里可能属于上个账号的 profile。
@@ -624,7 +626,10 @@ impl IdentityStore {
                 }
             }
         }
-        if secure_required && login.is_none() && session.profile.is_some() {
+        if secure_required
+            && login.as_deref().and_then(music_u).is_none()
+            && session.profile.is_some()
+        {
             // Apple fail-closed: 恢复不到任何登录凭据时不能保留上个账号的 UID/资料。
             session.profile = None;
             dirty = true;
@@ -802,64 +807,57 @@ impl IdentityStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error),
         };
-        let marker: SwitchMarker = match serde_json::from_slice(&bytes) {
-            Ok(marker) => marker,
-            Err(_) => {
-                let _ = fs::remove_file(&marker_path);
-                return Ok(());
+        // 读取失败不等于未提交。保留标记和两份骨架，解锁后重试，
+        // 否则可能将已提交的 B 凭据与回滚后的 A 资料一起返回。
+        let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
+        let marker: SwitchMarker = serde_json::from_slice(&bytes).map_err(invalid)?;
+        let creds = self
+            .credential_backend()
+            .ok_or_else(|| io::Error::other(self.credential_status().note()))?;
+        let read = |key| {
+            creds.get(key).map_err(|error| {
+                self.note_secure_failure(&error.to_string());
+                error.into_io()
+            })
+        };
+        // Session 会补默认伴随键、调整顺序，不能与 Account 的原始字符串比较。
+        let committed = match read(CredentialKey::Session)?.as_deref().and_then(music_u) {
+            Some(login) => {
+                let target = read(CredentialKey::Account(marker.target))?;
+                let target = target
+                    .as_deref()
+                    .and_then(music_u)
+                    .ok_or_else(|| io::Error::other("切号恢复缺少目标账号凭据"))?;
+                login == target
             }
+            None => false,
         };
-        let creds = self.credential_backend();
-        let read = |key: CredentialKey| creds.as_ref().and_then(|c| c.get(key).ok().flatten());
-        let committed = match (
-            read(CredentialKey::Session),
-            read(CredentialKey::Account(marker.target)),
-        ) {
-            (Some(session), Some(target)) => {
-                let target = extract_login_cookie(&target);
-                !target.is_empty() && extract_login_cookie(&session) == target
-            }
-            _ => false,
-        };
-        let mut book: AccountBook = match fs::read(self.dir.join(ACCOUNTS_FILE)) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => AccountBook::default(),
-            Err(error) => return Err(error),
-        };
-        book.active = if committed {
-            Some(marker.target)
-        } else {
-            marker.previous_active
-        };
-        let target_profile = if committed {
-            book.find(marker.target).map(|account| ncm_domain::Profile {
+        let mut book: AccountBook =
+            serde_json::from_slice(&fs::read(self.dir.join(ACCOUNTS_FILE))?).map_err(invalid)?;
+        let mut session: Session =
+            serde_json::from_slice(&fs::read(self.path())?).map_err(invalid)?;
+        if committed {
+            let account = book
+                .find(marker.target)
+                .ok_or_else(|| io::Error::other("切号恢复缺少目标账号资料"))?;
+            session.profile = Some(ncm_domain::Profile {
                 user_id: account.user_id,
                 nickname: account.nickname.clone(),
                 avatar_url: account.avatar_url.clone(),
                 vip: account.vip,
-            })
+            });
+            book.active = Some(marker.target);
         } else {
-            None
-        };
+            session.profile = marker.previous_profile;
+            book.active = marker.previous_active;
+        }
         for account in &mut book.accounts {
             account.cookie.clear();
         }
-        if let Ok(bytes) = fs::read(self.path()) {
-            if let Ok(mut session) = serde_json::from_slice::<Session>(&bytes) {
-                session.cookie = clear_login_cookie(&session.cookie);
-                if committed {
-                    if let Some(profile) = target_profile {
-                        session.profile = Some(profile);
-                    }
-                } else {
-                    session.profile = marker.previous_profile;
-                }
-                self.save_skeleton(&session)?;
-            }
-        }
+        session.cookie = clear_login_cookie(&session.cookie);
+        self.save_skeleton(&session)?;
         self.write_accounts_skeleton(&book)?;
-        let _ = fs::remove_file(&marker_path);
+        fs::remove_file(&marker_path)?;
         Ok(())
     }
 
@@ -2136,7 +2134,9 @@ mod tests {
             account.cookie.clear();
         }
         store.write_accounts_skeleton(&skeleton_book).unwrap();
-        fake.seed(CredentialKey::Session, "MUSIC_U=secret-2; __csrf=csrf-2");
+        // 使用真正的切号写入格式：Session 有默认伴随键。
+        let (_, next) = prepare_switch(&current, book.clone(), 2).unwrap();
+        fake.seed(CredentialKey::Session, &extract_login_cookie(&next.cookie));
         write_marker(
             &store,
             &SwitchMarker {
@@ -2152,6 +2152,41 @@ mod tests {
         let restored = restarted.load_or_create().unwrap();
         assert!(!restarted.dir.join(SWITCH_MARKER_FILE).exists());
         check_switch(&restarted, &fake, &current, &book, &restored);
+    }
+
+    #[test]
+    fn apple_switch_locked_restart_preserves_marker_until_retry() {
+        let (store, fake, current, mut book) = switch_fixture("switch-locked");
+        let next = store.switch_account(&current, 2).unwrap().unwrap();
+        book.active = Some(2);
+        write_marker(
+            &store,
+            &SwitchMarker {
+                target: 2,
+                previous_active: Some(1),
+                previous_profile: current.profile.clone(),
+            },
+        );
+        let restart = IdentityStore::open(&store.dir).unwrap();
+        attach_apple_fake(&restart, Arc::new(FakeStore::new().with_get_err()));
+        assert!(restart.load_or_create().is_err());
+        assert!(restart.dir.join(SWITCH_MARKER_FILE).exists());
+        assert_eq!(restart.identity_profile_on_disk().unwrap(), next.profile);
+        assert_apple_skeletons(&restart, &current, &book);
+        check_switch(&store, &fake, &current, &book, &next);
+        assert!(!restart.dir.join(SWITCH_MARKER_FILE).exists());
+    }
+
+    #[test]
+    fn apple_switch_anonymous_credentials_do_not_restore_profile() {
+        for key in [CredentialKey::Session, CredentialKey::Account(1)] {
+            let (store, fake, _, _) = switch_fixture("switch-anon");
+            fake.remove(CredentialKey::Session).unwrap();
+            fake.seed(key, "MUSIC_A=guest");
+            let restored = store.load_or_create().unwrap();
+            assert!(restored.profile.is_none());
+            assert!(!restored.is_logged_in());
+        }
     }
 
     fn no_apple_backend(store: &IdentityStore) {
