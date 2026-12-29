@@ -10,7 +10,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/main.dart' show MiniNcmApp;
-import 'package:minincm/src/app_shell.dart' show playerBarData, playerBarSlot;
+import 'package:minincm/src/app_shell.dart'
+    show pageDepth, playerBarData, playerBarSlot;
 import 'package:minincm/src/platform_is.dart' show debugForceAndroid;
 import 'package:minincm/src/playback.dart';
 
@@ -26,6 +27,9 @@ void main() {
 
   setUp(() {
     position = 0;
+    // 销毁上一例的 Navigator 不会发 didPop。新根路由从 0 计数，
+    // 否则 Android 会以为二级页仍压在首页上，按移动端策略隐藏底部导航。
+    pageDepth.value = 0;
     debugForceAndroid = true;
     Playback.debugResetUserAgentCache();
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -45,6 +49,7 @@ void main() {
   });
 
   tearDown(() {
+    pageDepth.value = 0;
     debugForceAndroid = false;
     Playback.debugResetUserAgentCache();
     messenger.setMockMethodCallHandler(channel, null);
@@ -94,6 +99,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     addTearDown(() => playerBarSlot.value = null);
 
+    expect(pageDepth.value, 1);
     final navBefore = playerBarSlot.value;
     expect(navBefore, isA<NavigationBar>(), reason: '根页面应有底部导航');
 
