@@ -6,11 +6,11 @@
 
 ## 总览
 - active=45 archived=1 ready=1 doing=0 blocked=0 overdue=0 stale=0
-- 状态：done=36 failed=1 todo=8
-- 等级（未终态）：p1=8
+- 状态：done=39 todo=6
+- 等级（未终态）：p1=6
 
 ## 待领取（ready，按 priority/level/seq）
-- t-20261228-10fd13 [p1｜P72] P5 · iOS 不挂桌面壳，前后台策略可测试 · 验收=cd ui && dart analyze；注入平台、焦点和生命周期测试覆盖 iOS 不退出/不启动桌面命令、后台暂停及 macOS 桌面分流，原三端既有测试…
+- t-20261228-12a60a [p1｜P75] M2 验收 · 五平台能力分流与降级回归 · 验收=只核对 P1–P5 和 M1 集成结果，不重新实现。cd ui && dart analyze 零问题；Flutter 测试仅排 network、保留 gol…
 
 ## 进行中 / 阻塞
 - （无）
@@ -19,6 +19,9 @@
 - （无）
 
 ## 最近完成（最近 10 条，轮回窗口外已归档）
+- t-20261228-10fd13 [p1] done 2026-12-29T12:37:49.785Z P5 · iOS 不挂桌面壳，前后台策略可测试 — P5 已整合本地 main：iOS 只在 paused 暂停，拦截在途起播/曲末续播，回前台需手动继续；定时只停不退出，隐藏桌面壳与后台选项。macOS 使用桌面布局、Cmd+F 与系统退出，不走 …
+- t-20261228-a32380 [p1] done 2026-12-29T12:11:57.382Z M2 验收 · Apple 输出、恢复与 Darwin 回归 — M2 共享音频核证通过（A1a–A1d + ADR，非设备可用性）：两端编入真实 rodio/CPAL，离线假输出与 Darwin 回归通过。iOS 未注册 AVAudioSession 激活器，当…
+- t-20261228-8d1ff7 [p1] done 2026-12-29T12:01:25.813Z A1d · 验证 Darwin 播放构建与共享状态回归 — PASS · P-10 同步修复后同 SHA Apple 独立验证 7/7，替代旧 cbabf0d 失败。https://github.com/xiaquwan1001/netease-mini-p…
 - t-20261228-c67f80 [p1] done 2026-12-29T11:48:14.792Z P4 · 外链、MV 与更新按实际平台分流 — 外链与 MV 按进程平台走显式能力；Apple 缺宿主明确提示，无适配资产不提示更新。Linux 双架构按 ABI 选包。1e0f248 合入本地 main 85a5306。
 - t-20261229-0e0b21 [p1] done 2026-12-29T11:48:14.709Z A1d-P10 · 隔离 Darwin 渐进换源保持播放回归 — 换源后等待实际消费 2800 个样本，保留位置、相对进度、内容、播放与暂停断言；淡入按单调时钟精确验 5 个采样点。Darwin 同 SHA 通过，合入本地 main 873d005。
 - t-20261229-6481f3 [p1] done 2026-12-29T11:06:02.497Z A1d-link · 修复 iOS/macOS Runner 的 Rust 静态音频框架链接 — A1d-link peer fabfc7d5-402b-4cc0-bd88-a11ced1ded20，apple/a1d-link 0022c0e → cbabf0d4f75bc6a28f7afc9…
@@ -26,7 +29,4 @@
 - t-20261228-333e4e [p1] done 2026-12-29T10:43:16.409Z P2 · 登录、活动页与安全存储缺失时的明确降级 — P2 主树 e36f315、0022c0e：Apple 登录/切号核实 secure + apple-keychain，活动页受控，缺 WebView 不外跳，丢弃过期结果。
 - t-20261228-da6d4b [p1] done 2026-12-29T09:28:49.788Z A1c · 接通 Apple rodio/CPAL 输出与按需重建 — apple/a1c 基线 18df0b0 → d51203c；只改 ncm-playback。解码就绪才按需接输出，iOS 未注册 IOS_SESSION_ACTIVATOR 拒绝建流。回调原子投递…
 - t-20261228-bcac6e [p1] done 2026-12-29T09:26:32.944Z P1 · 定义五平台能力与可注入的调用结果 — P1 apple/p1 基线 18df0b0 提交 43bdfa8；仅加 ui/lib/src/platform_capabilities.dart 和 ui/test/platform_capab…
-- t-20261228-c81636 [p1] done 2026-12-29T07:24:21.053Z M1 验收 · 两端 Runner 构建、实启与 FRB 证据（非真机） — M1 无签名宿主验收通过：03ae08e 同一版 Apple CI 首次运行 7/7，三项构建、macOS 及 iOS 模拟器各两次冷启与 Linux 既有回归均通过。非真机、出声、签名或发布验收。
-- t-20261229-565ef1 [p1] done 2026-12-29T07:24:02.090Z R2d · 避免 iOS 模拟器探针退出时截断控制台阶段 — 03ae08e 仅在 iOS 冒烟探针 flush 后延迟 1 秒退出，保留控制台及回执双校验。iOS 18.5 两次冷启通过。
-- t-20261228-77f819 [p1] done 2026-12-29T07:24:01.973Z E2 · 给 Darwin 增加共享 Rust 和 Dart 回归测试 — Darwin 共享回归通过。ab8fb0c 隔离身份与增加真实 dylib 测试，140805e 修正 3 个回环夹具继承非阻塞模式；7 项原失败全部恢复。
 <!-- END generated:taskboard-pointer -->
