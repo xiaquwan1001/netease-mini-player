@@ -143,6 +143,15 @@ pub fn bump_auth_epoch() -> u64 {
 }
 
 const ACCOUNTS_FILE: &str = "accounts.json";
+/// Apple 切号中间态标记(只含 uid 与旧 profile, 无任何凭据).
+const SWITCH_MARKER_FILE: &str = "switch_pending.json";
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct SwitchMarker {
+    target: u64,
+    previous_active: Option<u64>,
+    previous_profile: Option<ncm_domain::Profile>,
+}
 
 /// 记住的一个账号: **只存登录凭据**, 设备指纹(deviceId/_ntes_nuid/WNMCID/NMTID)在 identity.json 里共享.
 /// 这样切换账号不用重新登录, 也不会让同一台设备看起来像多台设备.
@@ -252,19 +261,30 @@ pub fn prepare_remember(
     (book, next)
 }
 
-/// 切到已保存的账号: 账号簿置 active + 下一份会话. 纯内存; 账号簿里没这个 uid ⇒ `None`.
+// MUSIC_A 和伴随键可以存档，但不能据此切换/恢复用户身份。
+fn music_u(cookie: &str) -> Option<&str> {
+    cookie
+        .split(';')
+        .filter_map(|pair| pair.trim().strip_prefix("MUSIC_U="))
+        .map(str::trim)
+        .rfind(|v| !v.is_empty())
+}
+
+/// 切到已保存的账号: 账号簿置 active + 下一份会话. 纯内存; 账号不存在或不可登录 ⇒ None.
 pub fn prepare_switch(
     session: &Session,
     mut book: AccountBook,
     user_id: u64,
 ) -> Option<(AccountBook, Session)> {
     let account = book.switch(user_id)?;
-    if !has_login_cookie(&account.cookie) {
-        return None;
-    }
+    music_u(&account.cookie)?;
     // 设备指纹取自当前会话(与账号无关), 登录凭据换成目标账号的
     let device_only = clear_login_cookie(&session.cookie);
-    let cookie = merge_device_cookie(&device_only, &account.cookie, &session.device_id);
+    let cookie = merge_device_cookie(
+        &device_only,
+        &extract_login_cookie(&account.cookie),
+        &session.device_id,
+    );
     let mut next = session.clone();
     next.cookie = cookie;
     next.profile = Some(ncm_domain::Profile {
@@ -283,6 +303,8 @@ pub struct IdentityStore {
     creds: Mutex<Option<Arc<dyn CredentialStore>>>,
     /// 最近一次后端选择/迁移/降级的状态(给 FFI credential_status 上报用)
     cred_status: Mutex<CredentialStatus>,
+    #[cfg(test)]
+    fail_write: Mutex<Option<&'static str>>,
 }
 
 impl IdentityStore {
@@ -291,6 +313,8 @@ impl IdentityStore {
         Ok(Self {
             dir: dir.to_path_buf(),
             creds: Mutex::new(None),
+            #[cfg(test)]
+            fail_write: Mutex::new(None),
             cred_status: Mutex::new(CredentialStatus::PlaintextFallback {
                 reason: "尚未选择后端(直接 open, 未经 Core::open)".into(),
             }),
@@ -463,6 +487,10 @@ impl IdentityStore {
     /// identity.json 里的 cookie 是"设备指纹骨架"(迁移后)或旧明文全量(未迁移);
     /// 登录凭据部分从 CredentialStore 回填合并.
     pub fn load_or_create(&self) -> io::Result<Session> {
+        let secure_required = self.credential_status().requires_secure_backend();
+        if secure_required {
+            self.recover_interrupted_switch()?;
+        }
         let (mut session, mut dirty, existed) = match fs::read(self.path()) {
             Ok(bytes) => {
                 let mut session: Session = serde_json::from_slice(&bytes)
@@ -491,7 +519,6 @@ impl IdentityStore {
         //    旧的 Session 也不能覆盖它; 成功后回写后端并写回骨架自愈。
         // 2) 否则读后端 Session(区分 Ok(None) 与 Err, Err 不删任何凭据)。
         // 3) Session 都拿不到时回落账号簿 active + Account(uid), 连元数据一起恢复。
-        let secure_required = self.credential_status().requires_secure_backend();
         let inline_login = if has_login_cookie(&session.cookie) {
             extract_login_cookie(&session.cookie)
         } else {
@@ -582,19 +609,25 @@ impl IdentityStore {
             if let Some(acct) = book.active.and_then(|uid| book.find(uid)) {
                 if has_login_cookie(&acct.cookie) {
                     login = Some(acct.cookie.clone());
-                    // 只有凭据来源就是 active Account(uid) 时才用它的元数据补
-                    // profile; Session 来源缺 profile 时不借用可能过期的 active。
-                    if session.profile.is_none() {
-                        session.profile = Some(ncm_domain::Profile {
-                            user_id: acct.user_id,
-                            nickname: acct.nickname.clone(),
-                            avatar_url: acct.avatar_url.clone(),
-                            vip: acct.vip,
-                        });
+                    // 凭据来源就是 active Account(uid): 元数据必须与凭据同账号,
+                    // 覆盖 identity.json 里可能属于上个账号的 profile。
+                    let profile = ncm_domain::Profile {
+                        user_id: acct.user_id,
+                        nickname: acct.nickname.clone(),
+                        avatar_url: acct.avatar_url.clone(),
+                        vip: acct.vip,
+                    };
+                    if session.profile.as_ref() != Some(&profile) {
+                        session.profile = Some(profile);
                         dirty = true;
                     }
                 }
             }
+        }
+        if secure_required && login.is_none() && session.profile.is_some() {
+            // Apple fail-closed: 恢复不到任何登录凭据时不能保留上个账号的 UID/资料。
+            session.profile = None;
+            dirty = true;
         }
         if let Some(login) = login {
             let merged = merge_device_cookie(&session.cookie, &login, &session.device_id);
@@ -675,6 +708,159 @@ impl IdentityStore {
             }
         }
         Ok(book)
+    }
+
+    /// 锁外切号；仅返回 Some 时调用方才可提交内存态。
+    pub fn switch_account(&self, current: &Session, uid: u64) -> io::Result<Option<Session>> {
+        let book = self.load_accounts()?;
+        let previous_active = book.active;
+        let Some((mut book, next)) = prepare_switch(current, book, uid) else {
+            return Ok(None);
+        };
+        if !self.credential_status().requires_secure_backend() {
+            self.save(&next)?;
+            self.save_accounts(&book)?;
+            return Ok(Some(next));
+        }
+
+        // 普通 save/save_accounts 即使 Keychain 失败也必须脱敏落盘，不能用它们
+        // 发布切号。只回写刚读出的目标条目，不改其它账号；Session 是最后的提交点。
+        let creds = self
+            .credential_backend()
+            .ok_or_else(|| io::Error::other(self.credential_status().note()))?;
+        let put = |key, secret: &str| {
+            creds.put(key, secret).map_err(|e| {
+                self.note_secure_failure(&e.to_string());
+                e.into_io()
+            })
+        };
+        put(CredentialKey::Account(uid), &book.find(uid).unwrap().cookie)?;
+        // 先写无凭据标记：即使后续任一步失败/进程中断，下次启动也能恢复一致。
+        let marker = SwitchMarker {
+            target: uid,
+            previous_active,
+            previous_profile: self.identity_profile_on_disk()?,
+        };
+        let marker_bytes = serde_json::to_vec_pretty(&marker)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        self.write_private(SWITCH_MARKER_FILE, &marker_bytes)?;
+        for account in &mut book.accounts {
+            account.cookie.clear();
+        }
+        let write_profile = |session: &Session| {
+            let mut skeleton = session.clone();
+            skeleton.cookie = clear_login_cookie(&session.cookie);
+            self.save_skeleton(&skeleton)
+        };
+        if let Err(error) = write_profile(&next) {
+            self.clear_switch_marker();
+            return Err(error);
+        }
+        if let Err(error) = self.write_accounts_skeleton(&book) {
+            if write_profile(current).is_ok() {
+                self.clear_switch_marker();
+            }
+            return Err(error);
+        }
+        if let Err(error) = put(CredentialKey::Session, &extract_login_cookie(&next.cookie)) {
+            book.active = previous_active;
+            // 即使其中一处回滚失败，也必须尝试恢复另一处；回滚未完成时保留
+            // 标记，下次启动由 recover_interrupted_switch 收敛。
+            let account_result = self.write_accounts_skeleton(&book);
+            let profile_result = write_profile(current);
+            if account_result.is_ok() && profile_result.is_ok() {
+                self.clear_switch_marker();
+            }
+            account_result?;
+            profile_result?;
+            return Err(error);
+        }
+        self.clear_switch_marker();
+        Ok(Some(next))
+    }
+
+    fn clear_switch_marker(&self) {
+        let _ = fs::remove_file(self.dir.join(SWITCH_MARKER_FILE));
+    }
+
+    fn identity_profile_on_disk(&self) -> io::Result<Option<ncm_domain::Profile>> {
+        match fs::read(self.path()) {
+            Ok(bytes) => Ok(serde_json::from_slice::<Session>(&bytes)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+                .profile),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// 收敛被中断/回滚失败的 Apple 切号：标记里没有凭据，用 `Session` 与目标
+    /// `Account(uid)` 的凭据是否一致判定切号已提交，再修正两份骨架保持一致。
+    fn recover_interrupted_switch(&self) -> io::Result<()> {
+        let marker_path = self.dir.join(SWITCH_MARKER_FILE);
+        let bytes = match fs::read(&marker_path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let marker: SwitchMarker = match serde_json::from_slice(&bytes) {
+            Ok(marker) => marker,
+            Err(_) => {
+                let _ = fs::remove_file(&marker_path);
+                return Ok(());
+            }
+        };
+        let creds = self.credential_backend();
+        let read = |key: CredentialKey| creds.as_ref().and_then(|c| c.get(key).ok().flatten());
+        let committed = match (
+            read(CredentialKey::Session),
+            read(CredentialKey::Account(marker.target)),
+        ) {
+            (Some(session), Some(target)) => {
+                let target = extract_login_cookie(&target);
+                !target.is_empty() && extract_login_cookie(&session) == target
+            }
+            _ => false,
+        };
+        let mut book: AccountBook = match fs::read(self.dir.join(ACCOUNTS_FILE)) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => AccountBook::default(),
+            Err(error) => return Err(error),
+        };
+        book.active = if committed {
+            Some(marker.target)
+        } else {
+            marker.previous_active
+        };
+        let target_profile = if committed {
+            book.find(marker.target).map(|account| ncm_domain::Profile {
+                user_id: account.user_id,
+                nickname: account.nickname.clone(),
+                avatar_url: account.avatar_url.clone(),
+                vip: account.vip,
+            })
+        } else {
+            None
+        };
+        for account in &mut book.accounts {
+            account.cookie.clear();
+        }
+        if let Ok(bytes) = fs::read(self.path()) {
+            if let Ok(mut session) = serde_json::from_slice::<Session>(&bytes) {
+                session.cookie = clear_login_cookie(&session.cookie);
+                if committed {
+                    if let Some(profile) = target_profile {
+                        session.profile = Some(profile);
+                    }
+                } else {
+                    session.profile = marker.previous_profile;
+                }
+                self.save_skeleton(&session)?;
+            }
+        }
+        self.write_accounts_skeleton(&book)?;
+        let _ = fs::remove_file(&marker_path);
+        Ok(())
     }
 
     pub fn save_accounts(&self, book: &AccountBook) -> io::Result<()> {
@@ -925,6 +1111,14 @@ impl IdentityStore {
     }
 
     fn write_private(&self, name: &str, data: &[u8]) -> io::Result<()> {
+        #[cfg(test)]
+        {
+            let mut failure = lock_ignore_poison(&self.fail_write);
+            if *failure == Some(name) {
+                *failure = None;
+                return Err(io::Error::other(format!("injected failure: {name}")));
+            }
+        }
         crate::fs::fsutil::write_atomic_private(&self.dir, name, data)
     }
 }
@@ -1383,6 +1577,7 @@ mod tests {
         inner: Mutex<std::collections::BTreeMap<String, String>>,
         get_err: bool,
         put_err: bool,
+        fail_put: Mutex<Option<CredentialKey>>,
         remove_err: bool,
         removed: Mutex<Vec<String>>,
     }
@@ -1393,6 +1588,7 @@ mod tests {
                 inner: Mutex::new(std::collections::BTreeMap::new()),
                 get_err: false,
                 put_err: false,
+                fail_put: Mutex::new(None),
                 remove_err: false,
                 removed: Mutex::new(Vec::new()),
             }
@@ -1423,7 +1619,8 @@ mod tests {
             key: CredentialKey,
             secret: &str,
         ) -> Result<(), crate::credential_store::CredentialError> {
-            if self.put_err {
+            let failed = lock_ignore_poison(&self.fail_put).take_if(|k| *k == key);
+            if self.put_err || failed.is_some() {
                 return Err(crate::credential_store::CredentialError::Backend(
                     "put err".into(),
                 ));
@@ -1758,6 +1955,203 @@ mod tests {
             serde_json::from_slice::<serde_json::Value>(&accounts).unwrap()
                 == serde_json::to_value(expected).unwrap()
         );
+    }
+
+    fn switch_fixture(tag: &str) -> (IdentityStore, Arc<FakeStore>, Session, AccountBook) {
+        let store = IdentityStore::open(&tmpdir(tag)).unwrap();
+        let fake = Arc::new(FakeStore::new());
+        attach_apple_fake(&store, fake.clone());
+        let base = store.load_or_create().unwrap();
+        let mut book = AccountBook::default();
+        for uid in [2, 1] {
+            book.upsert(StoredAccount {
+                user_id: uid,
+                nickname: format!("user-{uid}"),
+                avatar_url: Some(format!("avatar-{uid}")),
+                vip: uid == 2,
+                cookie: format!("MUSIC_U=secret-{uid}; __csrf=csrf-{uid}"),
+            });
+        }
+        let (book, current) = prepare_switch(&base, book, 1).unwrap();
+        store.save_accounts(&book).unwrap();
+        store.save(&current).unwrap();
+        (store, fake, current, book)
+    }
+
+    fn check_switch(
+        store: &IdentityStore,
+        fake: &Arc<FakeStore>,
+        original: &Session,
+        book: &AccountBook,
+        current: &Session,
+    ) {
+        let (.., expected) = prepare_switch(original, book.clone(), book.active.unwrap()).unwrap();
+        let restarted = IdentityStore::open(&store.dir).unwrap();
+        attach_apple_fake(&restarted, fake.clone());
+        for pass in [store, &restarted] {
+            let restored;
+            let session = if std::ptr::eq(pass, store) {
+                current
+            } else {
+                restarted.migrate_legacy_cleartext().unwrap();
+                restored = restarted.load_or_create().unwrap();
+                &restored
+            };
+            assert!(session.is_logged_in());
+            assert_eq!(session.profile, expected.profile);
+            assert_eq!(session.device_id, original.device_id);
+            assert_eq!(session.cookie, expected.cookie);
+            assert_eq!(
+                fake.value(CredentialKey::Session),
+                Some(extract_login_cookie(&expected.cookie))
+            );
+            let disk: Session = serde_json::from_slice(&fs::read(pass.path()).unwrap()).unwrap();
+            assert_eq!(disk.profile, expected.profile);
+            assert_apple_skeletons(pass, original, book);
+            assert_eq!(pass.load_accounts().unwrap().active, book.active);
+        }
+    }
+
+    #[test]
+    fn apple_switch_success_commits_and_restarts_as_target() {
+        let (store, fake, original, mut book) = switch_fixture("switch-success");
+        fake.seed(
+            CredentialKey::Account(2),
+            "MUSIC_U=secret-2; __csrf=csrf-2; deviceId=other; NMTID=other",
+        );
+        let next = store.switch_account(&original, 2).unwrap().unwrap();
+        book.active = Some(2);
+        check_switch(&store, &fake, &original, &book, &next);
+    }
+
+    #[test]
+    fn apple_switch_key_failure_preserves_current_and_restart() {
+        for key in [CredentialKey::Session, CredentialKey::Account(2)] {
+            let (store, fake, current, book) = switch_fixture("switch-key-failure");
+            *lock_ignore_poison(&fake.fail_put) = Some(key);
+            assert!(store.switch_account(&current, 2).is_err());
+            assert!(lock_ignore_poison(&fake.fail_put).is_none());
+            check_switch(&store, &fake, &current, &book, &current);
+        }
+    }
+
+    #[test]
+    fn apple_switch_metadata_failure_preserves_current_and_restart() {
+        for name in [IDENTITY_FILE, ACCOUNTS_FILE] {
+            let (store, fake, current, book) = switch_fixture("switch-metadata-failure");
+            *lock_ignore_poison(&store.fail_write) = Some(name);
+            assert!(store.switch_account(&current, 2).is_err());
+            assert!(lock_ignore_poison(&store.fail_write).is_none());
+            check_switch(&store, &fake, &current, &book, &current);
+        }
+    }
+
+    #[test]
+    fn apple_switch_rejects_unknown_or_unusable_account_without_writes() {
+        let (store, fake, current, book) = switch_fixture("switch-unusable");
+        *lock_ignore_poison(&fake.fail_put) = Some(CredentialKey::Session);
+        assert!(store.switch_account(&current, 404).unwrap().is_none());
+        for cookie in [
+            "",
+            "__remember_me=true",
+            "MUSIC_A=anon",
+            "MUSIC_U= ; MUSIC_A=anon",
+            "NOT_MUSIC_U=x",
+        ] {
+            fake.seed(CredentialKey::Account(2), cookie);
+            assert!(store.switch_account(&current, 2).unwrap().is_none());
+        }
+        assert!(lock_ignore_poison(&fake.fail_put).take().is_some());
+        check_switch(&store, &fake, &current, &book, &current);
+    }
+
+    #[test]
+    fn apple_switch_failed_restore_never_exposes_previous_profile() {
+        let (store, fake, current, book) = switch_fixture("switch-no-login");
+        fake.remove(CredentialKey::Session).unwrap();
+        fake.remove(CredentialKey::Account(1)).unwrap();
+        let restarted = IdentityStore::open(&store.dir).unwrap();
+        attach_apple_fake(&restarted, fake);
+        restarted.migrate_legacy_cleartext().unwrap();
+        let restored = restarted.load_or_create().unwrap();
+        assert!(!restored.is_logged_in());
+        assert!(restored.profile.is_none());
+        assert_apple_skeletons(&restarted, &current, &book);
+    }
+
+    #[test]
+    fn apple_switch_active_fallback_replaces_stale_profile() {
+        let (store, fake, current, mut book) = switch_fixture("switch-active");
+        fake.remove(CredentialKey::Session).unwrap();
+        book.active = Some(2);
+        store.save_accounts(&book).unwrap();
+        let restored = store.load_or_create().unwrap();
+        check_switch(&store, &fake, &current, &book, &restored);
+    }
+
+    fn write_marker(store: &IdentityStore, marker: &SwitchMarker) {
+        fs::write(
+            store.dir.join(SWITCH_MARKER_FILE),
+            serde_json::to_vec(marker).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn apple_switch_crash_before_commit_restores_previous_account() {
+        let (store, fake, current, book) = switch_fixture("switch-crash-before");
+        let (target_book, next) = prepare_switch(&current, book.clone(), 2).unwrap();
+        write_marker(
+            &store,
+            &SwitchMarker {
+                target: 2,
+                previous_active: Some(1),
+                previous_profile: current.profile.clone(),
+            },
+        );
+        // 模拟已写完目标 profile/active，但 Session 仍属于旧账号。
+        let mut skeleton = next.clone();
+        skeleton.cookie = clear_login_cookie(&next.cookie);
+        store.save_skeleton(&skeleton).unwrap();
+        let mut target_skeleton = target_book.clone();
+        for account in &mut target_skeleton.accounts {
+            account.cookie.clear();
+        }
+        store.write_accounts_skeleton(&target_skeleton).unwrap();
+
+        let restarted = IdentityStore::open(&store.dir).unwrap();
+        attach_apple_fake(&restarted, fake.clone());
+        restarted.migrate_legacy_cleartext().unwrap();
+        let restored = restarted.load_or_create().unwrap();
+        assert!(!restarted.dir.join(SWITCH_MARKER_FILE).exists());
+        check_switch(&restarted, &fake, &current, &book, &restored);
+    }
+
+    #[test]
+    fn apple_switch_crash_after_commit_finishes_target_profile() {
+        let (store, fake, current, mut book) = switch_fixture("switch-crash-after");
+        book.active = Some(2);
+        let mut skeleton_book = book.clone();
+        for account in &mut skeleton_book.accounts {
+            account.cookie.clear();
+        }
+        store.write_accounts_skeleton(&skeleton_book).unwrap();
+        fake.seed(CredentialKey::Session, "MUSIC_U=secret-2; __csrf=csrf-2");
+        write_marker(
+            &store,
+            &SwitchMarker {
+                target: 2,
+                previous_active: Some(1),
+                previous_profile: current.profile.clone(),
+            },
+        );
+
+        let restarted = IdentityStore::open(&store.dir).unwrap();
+        attach_apple_fake(&restarted, fake.clone());
+        restarted.migrate_legacy_cleartext().unwrap();
+        let restored = restarted.load_or_create().unwrap();
+        assert!(!restarted.dir.join(SWITCH_MARKER_FILE).exists());
+        check_switch(&restarted, &fake, &current, &book, &restored);
     }
 
     fn no_apple_backend(store: &IdentityStore) {

@@ -538,18 +538,12 @@ pub async fn account_sync_active() -> Result<AccountDto, FfiError> {
 pub async fn account_switch(user_id: u64) -> Result<bool, FfiError> {
     let session = session_snapshot()?;
     let store = store_handle()?;
-    let book = store.load_accounts().map_err(FfiError::from)?;
-    if let Some(account) = book.find(user_id) {
-        if !ncm_service::identity::has_login_cookie(&account.cookie) {
-            return Ok(false);
-        }
-    }
-    let Some((book, next)) = ncm_service::identity::prepare_switch(&session, book, user_id) else {
+    let Some(next) = store
+        .switch_account(&session, user_id)
+        .map_err(FfiError::from)?
+    else {
         return Ok(false);
     };
-    // 先落会话再落账号簿(与旧 apply_session → save_accounts 的顺序一致)
-    store.save(&next).map_err(FfiError::from)?;
-    store.save_accounts(&book).map_err(FfiError::from)?;
     core()?.lock().map_err(FfiError::from)?.commit_session(next);
     ncm_service::identity::bump_auth_epoch();
     // 切完顺手同步一次昵称/头像(失败不影响切换)
