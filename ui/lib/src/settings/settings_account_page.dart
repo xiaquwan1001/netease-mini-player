@@ -23,7 +23,7 @@ import '../i18n/i18n.dart';
 Future<void> showAccountPage(
   BuildContext context, {
   required rust.InitInfo? info,
-  required bool isAndroid,
+  required bool usesLoginSheet,
   required VoidCallback onLogin,
   required Future<bool> Function() onLogout,
 
@@ -45,7 +45,7 @@ Future<void> showAccountPage(
     MaterialPageRoute<void>(
       builder: (_) => AccountPage(
         info: info,
-        isAndroid: isAndroid,
+        usesLoginSheet: usesLoginSheet,
         onLogin: onLogin,
         onLogout: onLogout,
         loadAccounts: loadAccounts,
@@ -61,7 +61,7 @@ class AccountPage extends StatefulWidget {
   const AccountPage({
     super.key,
     required this.info,
-    required this.isAndroid,
+    required this.usesLoginSheet,
     required this.onLogin,
     required this.onLogout,
     this.loadAccounts,
@@ -71,7 +71,7 @@ class AccountPage extends StatefulWidget {
   });
 
   final rust.InitInfo? info;
-  final bool isAndroid;
+  final bool usesLoginSheet;
   final VoidCallback onLogin;
   final Future<bool> Function() onLogout;
   final Future<List<rust.AccountDto>> Function()? loadAccounts;
@@ -169,7 +169,7 @@ class _AccountPageState extends State<AccountPage> {
         title: Text(tr('清除本机登录凭据?')),
         content: Text(
           tr(
-            '会退出登录并删除本机保存的全部账号凭据(MUSIC_U), 之后需要重新扫码。\n'
+            '会退出登录并删除本机保存的全部账号凭据(MUSIC_U), 之后需要重新登录。\n'
             '同时清掉本机的每日推荐缓存(所有账号与匿名), 不留推荐痕迹; '
             '音频文件与播放历史不受影响。\n'
             '设备指纹(device_id)会保留, 以免下次登录看起来像换了一台设备。',
@@ -249,7 +249,7 @@ class _AccountPageState extends State<AccountPage> {
                   ),
           ),
         ),
-        if (!widget.isAndroid && !_loggedIn) ...[
+        if (widget.usesLoginSheet && !_loggedIn) ...[
           const SizedBox(height: 8),
           Card(
             margin: EdgeInsets.zero,

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart'
+    show MissingPluginException, PlatformException;
 import 'package:material_ui/material_ui.dart';
 
 import '../adaptive_text.dart';
@@ -229,9 +231,15 @@ class _MineViewState extends State<MineView> {
   Future<void> _openAnnualReport() async {
     try {
       await PlatformBridge.openWebPage(url: kAnnualReportUrl);
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
-      showToast(context, tr('年度听歌报告打开失败，请重试或重新登录'), isError: true);
+      final message = switch (error) {
+        PlatformException(code: 'cancelled') => null,
+        PlatformException(code: 'web_page_unavailable') ||
+        MissingPluginException() => tr('当前平台暂不支持查看年度听歌报告'),
+        _ => tr('年度听歌报告打开失败，请重试或重新登录'),
+      };
+      if (message != null) showToast(context, message, isError: true);
     }
   }
 
@@ -278,7 +286,7 @@ class _MineViewState extends State<MineView> {
           onTap: widget.onOpenVip!,
         ),
       // 年度听歌报告是官方 H5 活动页(非公开 API): Android / 桌面内嵌 WebView
-      // 打开前注入 Rust 当前会话 cookie; 桌面缺 WebView 依赖时退回系统浏览器。
+      // 打开前注入 Rust 当前会话 cookie; 仅 Linux / Windows 缺 WebView 时回退到系统浏览器。
       _AssetTile(
         icon: Icons.insights_outlined,
         title: tr('年度听歌报告'),

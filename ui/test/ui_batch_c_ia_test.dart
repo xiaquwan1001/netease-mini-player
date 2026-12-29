@@ -269,7 +269,7 @@ void main() {
         showAccountPage(
           tester.element(find.text('open')),
           info: info(),
-          isAndroid: true,
+          usesLoginSheet: false,
           onLogin: () => logins++,
           onLogout: () async {
             logouts++;

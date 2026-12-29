@@ -321,7 +321,7 @@ class AccountActions extends ChangeNotifier {
     return showAccountPage(
       contextOf(),
       info: infoOf(),
-      isAndroid: auth.isAndroid,
+      usesLoginSheet: auth.usesLoginSheet,
       onLogin: login,
       onLogout: () => logout(),
       onSwitchAccount: switchAccount,

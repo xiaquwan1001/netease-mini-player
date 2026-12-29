@@ -180,7 +180,7 @@ const Map<String, String> kEnStrings = <String, String>{
   '优先硬件解码': 'Prefer hardware decoding',
   '会从插件目录删除「{0}」这个子目录: 脚本、清单, 以及它自己的本地数据 data/。\n如果音源路由正指向它, 会自动回到「自动」; 内置音源不受影响。': 'Deletes the "{0}" subdirectory from the plugin directory: scripts, manifest, and its own local data under data/.\nIf the routing source currently points to it, it goes back to "Auto"; built-in routing sources are unaffected.',
   '会删掉账号 {0} 的全部日期记录(含今天)。\n下次打开推荐页要重新联网; 其它账号的缓存不受影响。\n不涉及音频文件、登录凭据与云端歌单/收藏。': 'Deletes all date records for account {0}(including today).\nThe Recommendations page will need the network again next time; other accounts\' caches are unaffected.\nDoes not touch audio files, sign-in credentials, or cloud playlists/saves.',
-  '会退出登录并删除本机保存的全部账号凭据(MUSIC_U), 之后需要重新扫码。\n同时清掉本机的每日推荐缓存(所有账号与匿名), 不留推荐痕迹; 音频文件与播放历史不受影响。\n设备指纹(device_id)会保留, 以免下次登录看起来像换了一台设备。': 'Signs out and deletes all account credentials saved on this device (MUSIC_U); you will need to scan the QR code again.\nIt also clears the local daily-recommendation cache (for all accounts and anonymous), leaving no recommendation traces; audio files and play history are unaffected.\nThe device fingerprint (device_id) is kept so the next login does not look like a different device.',
+  '会退出登录并删除本机保存的全部账号凭据(MUSIC_U), 之后需要重新登录。\n同时清掉本机的每日推荐缓存(所有账号与匿名), 不留推荐痕迹; 音频文件与播放历史不受影响。\n设备指纹(device_id)会保留, 以免下次登录看起来像换了一台设备。': 'Signs out and deletes all account credentials saved on this device (MUSIC_U); you will need to sign in again.\nIt also clears the local daily-recommendation cache (for all accounts and anonymous), leaving no recommendation traces; audio files and play history are unaffected.\nThe device fingerprint (device_id) is kept so the next login does not look like a different device.',
   '作者还没配置接收端, 先只支持本地生成': 'The author has not configured a receiver yet, so only local generation is supported',
   '保存': 'Save',
   '保存到数据目录的 debug/ 下, 由你自己决定发给谁':
@@ -1335,6 +1335,8 @@ const Map<String, String> kEnStrings = <String, String>{
   '年度听歌报告改为 2026 年官方入口，Android 打开前会核对当前账号': 'The annual report now opens the official 2026 page. Android checks your account before opening it.',
   '年度听歌报告': 'Annual Listening Report',
   '{0} 年 · 官方活动页': '{0} · Official event page',
+  '当前平台暂不支持查看年度听歌报告':
+      'The annual listening report is currently unavailable on this platform.',
   '年度听歌报告打开失败，请重试或重新登录':
       'Could not open your annual report. Try again or sign in again.',
   '「我的资产」新增「年度听歌报告」入口: Android 在应用内打开官方年度报告页并共享登录态, 桌面端用系统浏览器打开': 'My Assets now includes an Annual Listening Report entry: on Android it opens the official report page in-app with your signed-in session, and on desktop it opens in your system browser',

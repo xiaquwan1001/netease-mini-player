@@ -38,7 +38,7 @@ void main() {
       host(
         AccountPage(
           info: info(loggedIn: false),
-          isAndroid: false,
+          usesLoginSheet: true,
           onLogin: () {},
           onLogout: () async => true,
           loadAccounts: () async => [account(1822714196, '下去玩', active: true)],
@@ -63,7 +63,7 @@ void main() {
       host(
         AccountPage(
           info: info(loggedIn: true),
-          isAndroid: false,
+          usesLoginSheet: true,
           onLogin: () {},
           onLogout: () async => true,
           loadAccounts: () async => [account(1, '小明', active: true)],
@@ -85,7 +85,7 @@ void main() {
       host(
         AccountPage(
           info: info(loggedIn: false),
-          isAndroid: false,
+          usesLoginSheet: true,
           onLogin: () {},
           onLogout: () async => true,
           loadAccounts: () async => [account(1822714196, '下去玩', active: true)],
@@ -113,7 +113,7 @@ void main() {
       host(
         AccountPage(
           info: info(loggedIn: true),
-          isAndroid: true,
+          usesLoginSheet: false,
           onLogin: () {},
           onLogout: () async => true,
           loadAccounts: () async => [account(1, '小明', active: true)],
@@ -131,7 +131,7 @@ void main() {
       host(
         AccountPage(
           info: info(loggedIn: false),
-          isAndroid: false,
+          usesLoginSheet: true,
           onLogin: () {},
           onLogout: () async => true,
           loadAccounts: () async => const [],
@@ -148,7 +148,7 @@ void main() {
       host(
         AccountPage(
           info: info(loggedIn: true),
-          isAndroid: false,
+          usesLoginSheet: false,
           onLogin: () {},
           onLogout: () async => true,
           loadAccounts: () async => [account(1, '小明', active: true)],
@@ -164,6 +164,7 @@ void main() {
     await tester.tap(find.text('清除本机登录凭据'));
     await tester.pumpAndSettle();
     expect(find.text('清除本机登录凭据?'), findsOneWidget);
+    expect(find.textContaining('重新扫码'), findsNothing);
 
     // 取消: 不执行
     await tester.tap(find.text('取消'));
@@ -182,7 +183,7 @@ void main() {
       tester,
       AccountPage(
         info: info(loggedIn: true),
-        isAndroid: false,
+        usesLoginSheet: true,
         onLogin: () {},
         onLogout: () async => true,
         loadAccounts: () async => [
