@@ -297,6 +297,8 @@ impl CountingHttp {
             while !stop_t.load(Ordering::Acquire) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        // Darwin 接受的连接会继承监听端的非阻塞模式，读请求前恢复阻塞。
+                        stream.set_nonblocking(false).expect("设阻塞");
                         let _cap = read_request(&mut stream);
                         hits_t.fetch_add(1, Ordering::AcqRel);
                         write_response(&mut stream, status, response_body);

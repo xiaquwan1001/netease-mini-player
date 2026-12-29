@@ -262,6 +262,8 @@ fn serve_one(
     plan: &Plan,
     calls: &Arc<Mutex<Vec<Call>>>,
 ) -> std::io::Result<()> {
+    // Darwin 接受的连接会继承监听端的非阻塞模式，读请求前恢复阻塞。
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     let mut raw = Vec::new();
     let mut buf = [0u8; 4096];
