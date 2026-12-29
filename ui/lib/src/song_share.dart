@@ -310,19 +310,28 @@ Future<void> showSongShareSheet(
   BuildContext context, {
   required rust.SongDto song,
   List<String> lyricLines = const [],
+  @visibleForTesting FilePlatform? saveFiles,
 }) {
   return showAppSheet<void>(
     context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (sheetContext) =>
-        _SongShareSheet(song: song, lyricLines: lyricLines),
+    builder: (sheetContext) => _SongShareSheet(
+      song: song,
+      lyricLines: lyricLines,
+      saveFiles: saveFiles,
+    ),
   );
 }
 
 class _SongShareSheet extends StatefulWidget {
-  const _SongShareSheet({required this.song, required this.lyricLines});
+  const _SongShareSheet({
+    required this.song,
+    required this.lyricLines,
+    this.saveFiles,
+  });
 
+  final FilePlatform? saveFiles;
   final rust.SongDto song;
   final List<String> lyricLines;
 
@@ -368,7 +377,7 @@ class _SongShareSheetState extends State<_SongShareSheet> {
       final msg = await action();
       notify(msg);
     } on FileActionException catch (e) {
-      notify(e.toString(), isError: !e.cancelled);
+      if (!e.cancelled) notify(e.toString(), isError: true);
     } catch (e) {
       notify(trArgs('分享失败: {0}', <Object?>[describeError(e)]), isError: true);
     } finally {
@@ -474,6 +483,7 @@ class _SongShareSheetState extends State<_SongShareSheet> {
                               final path = await SongShare.saveImage(
                                 png,
                                 filename: _filename,
+                                files: widget.saveFiles,
                               );
                               return trArgs('已保存到 {0}', <Object?>[path]);
                             }),

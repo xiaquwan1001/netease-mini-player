@@ -12,6 +12,7 @@ import 'cover_art.dart'
         fetchImageBytes,
         httpsImageUrl,
         showImageViewer;
+import 'file_platform.dart' show FileActionException;
 import 'format.dart' show formatDurationShort;
 import 'image_io.dart';
 import 'lru.dart';
@@ -345,7 +346,7 @@ class _DetailFacesState extends State<DetailFaces>
       if (!mounted) return;
       showToast(context, trArgs('封面已保存: {0}', <Object?>[where]));
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || (e is FileActionException && e.cancelled)) return;
       showToast(
         context,
         trArgs('保存失败: {0}', <Object?>[describeError(e)]),
