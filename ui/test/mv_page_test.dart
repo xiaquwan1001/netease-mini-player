@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/mv_page.dart';
 import 'package:minincm/src/mv_playback.dart';
+import 'package:minincm/src/platform.dart' show OpenPlatform;
 import 'package:minincm/src/rust/api_all.dart' as rust;
 
 /// MV 详情/播放页(C3)测试: 假 loader + 假通道, 不触网络/平台。
@@ -46,6 +47,7 @@ List<Map<Object?, Object?>> recordMvCalls(WidgetTester tester) {
       if (call.method == 'play') {
         final args = call.arguments;
         if (args is Map) calls.add(args.cast<Object?, Object?>());
+        return true;
       }
       return null;
     },
@@ -61,12 +63,12 @@ List<Map<Object?, Object?>> recordMvCalls(WidgetTester tester) {
 
 /// 冒充某平台分支(Android=内嵌播放 / 桌面=外链), 不依赖真实平台
 class _FakePlayback extends MvPlayback {
-  _FakePlayback({required this.android});
-
-  final bool android;
-
-  @override
-  bool get supportsInlinePlayback => android;
+  _FakePlayback({required bool android})
+    : super(
+        host: OpenPlatform(
+          platform: android ? TargetPlatform.android : TargetPlatform.linux,
+        ),
+      );
 
   // 这些用例不关心"歌曲让路"(U-04 另有 mv_song_duck_test.dart), 且宿主上没有真播放器
   @override

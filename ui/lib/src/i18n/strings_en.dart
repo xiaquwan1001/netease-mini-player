@@ -1294,6 +1294,10 @@ const Map<String, String> kEnStrings = <String, String>{
       'This platform does not support copying images to the clipboard',
   '图片为空, 无法复制': 'The image is empty and cannot be copied',
   '操作已取消': 'Action cancelled',
+  '当前平台暂不支持此打开方式': 'This option is not available on your platform',
+  '系统拒绝打开此链接': 'The system refused to open this link',
+  '没有可打开此链接的应用': 'No app can open this link',
+  '打开链接失败，请稍后重试': 'Could not open the link. Try again later.',
   '系统分享不可用，请尝试先保存图片':
       'System sharing is unavailable. Try saving the image first.',
   '系统暂不支持此操作': 'This action is not available on your system',

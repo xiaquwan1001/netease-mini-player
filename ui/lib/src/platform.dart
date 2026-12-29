@@ -7,6 +7,7 @@ import 'file_platform.dart';
 import 'platform_capabilities.dart';
 import 'platform_is.dart' show isAndroidPlatform;
 import 'rust/api_all.dart' as rust;
+import 'toast.dart' show showGlobalToast;
 import 'web_cookie.dart' show WebCookieProjector, accountCapabilities;
 import 'i18n/i18n.dart';
 
@@ -28,14 +29,116 @@ const int kAnnualReportYear = 2026;
 const String kAnnualReportUrl =
     'https://sg.music.163.com/ur/year$kAnnualReportYear?full_screen=true&nm_style=sbt';
 
+/// 复用文件适配器的进程平台映射，保留已有 Android 测试入口。不看主题平台。
+TargetPlatform get currentProcessPlatform => isAndroidPlatform
+    ? TargetPlatform.android
+    : FilePlatform.current.capabilities.platform;
+
+/// 外链与 MV 的宿主适配。Apple 的 `ncm/open` v1 仅接收 URL，
+/// probe({capability}) → {protocolVersion, supported}；打开成功必须返回 true。
+/// Android 原有通道无 probe；只有 Linux / Windows 有命令行实现。
+final class OpenPlatform {
+  OpenPlatform({
+    required TargetPlatform platform,
+    MethodChannel channel = const MethodChannel('ncm/open'),
+    this.runProcess = Process.run,
+  }) : _channel = channel,
+       capabilities = PlatformCapabilities(
+         platform: platform,
+         probe: (target, capability) async {
+           if (capability == PlatformCapability.openUrl &&
+               (target == TargetPlatform.iOS ||
+                   target == TargetPlatform.macOS)) {
+             final reply = await channel
+                 .invokeMethod<Object?>('probe', {
+                   'capability': capability.name,
+                 })
+                 .timeout(const Duration(seconds: 5));
+             if (reply case {
+               'protocolVersion': int version,
+               'supported': bool ok,
+             }) {
+               return (protocolVersion: version, supported: ok);
+             }
+             throw PlatformException(code: 'protocol_mismatch');
+           }
+           return (
+             protocolVersion: PlatformCapabilities.protocolVersion,
+             supported: switch (capability) {
+               PlatformCapability.openUrl => true,
+               PlatformCapability.embeddedMv =>
+                 target == TargetPlatform.android,
+               _ => false,
+             },
+           );
+         },
+       );
+
+  static OpenPlatform get current =>
+      OpenPlatform(platform: currentProcessPlatform);
+
+  final PlatformCapabilities capabilities;
+  final MethodChannel _channel;
+  final Future<ProcessResult> Function(String, List<String>) runProcess;
+
+  Future<PlatformResult<void>> openUrl(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        !(uri.isScheme('https') || uri.isScheme('http')) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        url.contains(RegExp(r'[\x00-\x1f]'))) {
+      return const PlatformFailed(PlatformFailureKind.denied, retryable: false);
+    }
+    return capabilities.request(PlatformCapability.openUrl, () async {
+      final opened = switch (capabilities.platform) {
+        TargetPlatform.android || TargetPlatform.iOS || TargetPlatform.macOS =>
+          await _channel
+                  .invokeMethod<Object?>('openUrl', {'url': url})
+                  .timeout(const Duration(seconds: 10)) ==
+              true,
+        TargetPlatform.linux =>
+          (await runProcess('xdg-open', [url])).exitCode == 0,
+        TargetPlatform.windows =>
+          (await runProcess('rundll32', [
+                'url.dll,FileProtocolHandler',
+                url,
+              ])).exitCode ==
+              0,
+        TargetPlatform.fuchsia => false,
+      };
+      return opened
+          ? const PlatformOk<void>(null)
+          : const PlatformFailed(
+              PlatformFailureKind.hostError,
+              retryable: false,
+            );
+    });
+  }
+}
+
+/// 不透传宿主错误、命令参数或带签名的 MV 直链。
+final class OpenActionException implements Exception {
+  const OpenActionException(this.result);
+  final PlatformResult<void> result;
+
+  @override
+  String toString() => switch (result) {
+    PlatformCancelled() => tr('操作已取消'),
+    PlatformUnsupported() => tr('当前平台暂不支持此打开方式'),
+    PlatformFailed(kind: PlatformFailureKind.denied) => tr('系统拒绝打开此链接'),
+    PlatformFailed(kind: PlatformFailureKind.noHandler) => tr('没有可打开此链接的应用'),
+    PlatformFailed(kind: PlatformFailureKind.timeout) => tr('操作超时，请稍后重试'),
+    _ => tr('打开链接失败，请稍后重试'),
+  };
+}
+
 /// 平台能力桥: 打开外部链接 / 下载到系统下载目录.
 /// Android 走 `ncm/open` 通道(DownloadManager 免存储权限);
 /// Linux 用系统 xdg-open / curl 落到 ~/Downloads;
 /// Windows 用 `rundll32 url.dll,FileProtocolHandler` 打开链接、curl 落到 %USERPROFILE%\Downloads.
 class PlatformBridge {
   static const MethodChannel _channel = MethodChannel('ncm/open');
-
-  static bool get _windows => !kIsWeb && Platform.isWindows;
 
   /// 当前系统的下载目录(仅 Linux / Windows)
   static String _downloadDir(bool windows) {
@@ -48,20 +151,13 @@ class PlatformBridge {
     return '$home/Downloads';
   }
 
-  /// 用系统浏览器/播放器打开链接(动态里的视频等)
-  static Future<void> openUrl(String url) async {
+  /// 按钮回调不一定 await；失败在这里提示，明确取消则保持安静。
+  static Future<void> openUrl(String url, {OpenPlatform? host}) async {
     if (url.isEmpty) return;
-    if (isAndroidPlatform) {
-      await _channel.invokeMethod<void>('openUrl', {'url': url});
-      return;
+    final result = await (host ?? OpenPlatform.current).openUrl(url);
+    if (result is PlatformFailed || result is PlatformUnsupported) {
+      showGlobalToast(OpenActionException(result).toString(), isError: true);
     }
-    if (kIsWeb) return;
-    if (_windows) {
-      // rundll32 是 Windows 上最稳的"用默认程序打开 URL"方式(不需要 start cmd)
-      await Process.run('rundll32', ['url.dll,FileProtocolHandler', url]);
-      return;
-    }
-    await Process.run('xdg-open', [url]);
   }
 
   /// 在应用内 WebView 打开网页(Android / 桌面), 打开前把 Rust 当前会话 cookie

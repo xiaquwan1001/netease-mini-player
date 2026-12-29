@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'app_settings.dart' show AppSettings, AudioFocusPolicy;
 import 'platform.dart';
-import 'platform_is.dart' show isAndroidPlatform;
+import 'platform_capabilities.dart';
 import 'playback.dart';
 import 'i18n/i18n.dart';
 
@@ -121,18 +121,21 @@ class PlaybackSongGate extends MvSongGate {
 }
 
 /// MV 播放通道: Android 走 `ncm/mv` MethodChannel 起独立 VideoView Activity;
-/// 其他平台(Linux 桌面)没有内嵌视频能力, 用系统播放器/浏览器打开直链。
+/// 其余平台只提供显式的「用系统播放器打开」，不在内嵌播放失败后自动外跳。
 class MvPlayback {
   MvPlayback({
     MethodChannel? channel,
+    OpenPlatform? host,
     this.playOverride,
     MvSongGate? songGate,
     AudioFocusPolicy Function()? focusMode,
   }) : _channel = channel ?? const MethodChannel('ncm/mv'),
+       _host = host ?? OpenPlatform.current,
        songGate = songGate ?? const PlaybackSongGate(),
        focusMode = focusMode ?? _configuredFocusMode;
 
   final MethodChannel _channel;
+  final OpenPlatform _host;
 
   /// 歌曲侧接口(MV 起播前让路; 测试可注入)
   final MvSongGate songGate;
@@ -149,7 +152,8 @@ class MvPlayback {
   final Future<void> Function(String url, String title)? playOverride;
 
   /// Android 是否支持内嵌播放(决定 UI 显示「播放」还是「外链」)
-  bool get supportsInlinePlayback => isAndroidPlatform;
+  bool get supportsInlinePlayback =>
+      _host.capabilities.platform == TargetPlatform.android;
 
   /// 起播前让歌曲让路(U-04): 需要时暂停歌曲, 返回「之前是否真的在播(即真暂停过)」。
   ///
@@ -208,10 +212,24 @@ class MvPlayback {
   Future<void> play(String url, String title) async {
     if (playOverride != null) return playOverride!(url, title);
     if (url.isEmpty) throw Exception(tr('MV 链接为空'));
-    if (supportsInlinePlayback) {
-      await _channel.invokeMethod<void>('play', {'url': url, 'title': title});
-      return;
-    }
-    await PlatformBridge.openUrl(url);
+    // 不能用按钮版 PlatformBridge.openUrl 吞掉失败：未起播（含取消）时页面要恢复歌曲。
+    final result = supportsInlinePlayback
+        ? await _host.capabilities.request<void>(
+            PlatformCapability.embeddedMv,
+            () async {
+              final opened = await _channel.invokeMethod<Object?>('play', {
+                'url': url,
+                'title': title,
+              });
+              return opened == true
+                  ? const PlatformOk<void>(null)
+                  : const PlatformFailed(
+                      PlatformFailureKind.hostError,
+                      retryable: false,
+                    );
+            },
+          )
+        : await _host.openUrl(url);
+    if (result is! PlatformOk<void>) throw OpenActionException(result);
   }
 }

@@ -24,7 +24,7 @@ const String kLatestReleaseApi =
 const Duration kUpdateCheckTimeout = Duration(seconds: 8);
 
 /// 检查结果。latest 为 tag(去掉 v 前缀保留原样展示), isNewer 由
-/// [compareVersions] 判断; downloadUrl 为当前平台资产, 无匹配时回退 html_url。
+/// [compareVersions] 和平台可用性判断。Apple 无适用资产时不提供下载或弹窗。
 class UpdateInfo {
   final String latest;
   final String current;
@@ -161,45 +161,46 @@ bool _hostPrefersDeb() {
   }
 }
 
-/// 从 release JSON 里挑当前平台资产:
-/// android => `-android-*.apk`;
-/// linux arm64 + Debian 系 => `minincm_<ver>_arm64.deb`;
-/// 其余 linux => `-linux-*.tar.gz`。没有匹配资产时回退 `html_url`。
-/// [preferAndroid] / [preferDeb] 供测试注入平台(生产自动判断)。
+/// 按实际进程平台选择，不把「非 Android」视为 Linux。
+/// iOS 走商店/TestFlight，不从 GitHub 安装。macOS 只认明确标出的 arm64 包；
+/// 无匹配时不回退到混合平台的发布页。原三端保留发布页兜底。
 String? pickDownloadUrl(
   Map<Object?, Object?> release, {
-  bool? preferAndroid,
+  TargetPlatform? platform,
   bool? preferDeb,
+  Abi? abi,
 }) {
-  final android =
-      preferAndroid ??
-      (!kIsWeb &&
-          !Platform.isWindows &&
-          !Platform.isMacOS &&
-          Platform.isAndroid);
+  final target = platform ?? currentProcessPlatform;
   final assets = release['assets'];
-  // 想要的资产, 按优先级: 首个命中即返回。
-  final wants = <(String, String)>[];
-  if (android) {
-    wants.add(('-android-', '.apk'));
-  } else {
-    if (preferDeb ?? _hostPrefersDeb()) wants.add(('_arm64', '.deb'));
-    wants.add(('-linux-', '.tar.gz'));
-  }
+  // 同一版同时发布两种 Linux tar.gz，不能依赖 GitHub 的资产顺序。
+  final suffixes = switch (target) {
+    TargetPlatform.android => ['-android-arm64.apk'],
+    TargetPlatform.linux => switch (abi ?? Abi.current()) {
+      Abi.linuxArm64 => [
+        if (preferDeb ?? _hostPrefersDeb()) '_arm64.deb',
+        '-linux-arm64.tar.gz',
+      ],
+      Abi.linuxX64 => ['-linux-x64.tar.gz'],
+      _ => <String>[],
+    },
+    TargetPlatform.windows => ['-windows-x64.zip'],
+    TargetPlatform.macOS => ['-macos-arm64.dmg', '-macos-arm64.zip'],
+    TargetPlatform.iOS || TargetPlatform.fuchsia => null,
+  };
+  if (suffixes == null) return null;
   if (assets is List) {
-    for (final (marker, suffix) in wants) {
+    for (final suffix in suffixes) {
       for (final raw in assets) {
         if (raw is! Map) continue;
         final name = raw['name'];
-        if (name is String &&
-            name.contains(marker) &&
-            name.toLowerCase().endsWith(suffix)) {
+        if (name is String && name.toLowerCase().endsWith(suffix)) {
           final url = raw['browser_download_url'];
           if (url is String && url.isNotEmpty) return url;
         }
       }
     }
   }
+  if (target == TargetPlatform.macOS) return null;
   final html = release['html_url'];
   return html is String && html.isNotEmpty ? html : null;
 }
@@ -208,8 +209,9 @@ String? pickDownloadUrl(
 UpdateInfo? parseReleaseResponse(
   String body, {
   required String currentVersion,
-  bool? preferAndroid,
+  TargetPlatform? platform,
   bool? preferDeb,
+  Abi? abi,
 }) {
   Object? raw;
   try {
@@ -225,16 +227,26 @@ UpdateInfo? parseReleaseResponse(
   final notes = notesBody is String && notesBody.trim().isNotEmpty
       ? notesBody
       : (name.isNotEmpty ? name : null);
+  final target = platform ?? currentProcessPlatform;
+  final url = pickDownloadUrl(
+    raw,
+    platform: target,
+    preferDeb: preferDeb,
+    abi: abi,
+  );
+  // 「前往下载」在 URL 为空时会打开仓库首页；不为没有适用包的平台发布提示。
+  final available = switch (target) {
+    TargetPlatform.macOS ||
+    TargetPlatform.iOS ||
+    TargetPlatform.fuchsia => url != null,
+    _ => true,
+  };
   return UpdateInfo(
     latest: tag,
     current: currentVersion,
     notes: notes,
-    isNewer: compareVersions(tag, currentVersion) > 0,
-    downloadUrl: pickDownloadUrl(
-      raw,
-      preferAndroid: preferAndroid,
-      preferDeb: preferDeb,
-    ),
+    isNewer: available && compareVersions(tag, currentVersion) > 0,
+    downloadUrl: url,
   );
 }
 
@@ -242,13 +254,13 @@ UpdateInfo? parseReleaseResponse(
 
 /// 检查 latest release。任何错误返回 null 不抛异常。
 /// [client] / [apiBase] / [fetch] 供测试注入(测试绝不真联网);
-/// [preferAndroid] / [preferDeb] 注入平台选择(生产自动判断)。
+/// [platform] / [preferDeb] 注入平台选择(生产自动判断)。
 Future<UpdateInfo?> checkForUpdate({
   required String currentVersion,
   HttpClient? client,
   String? apiBase,
   UpdateFetcher? fetch,
-  bool? preferAndroid,
+  TargetPlatform? platform,
   bool? preferDeb,
 }) async {
   try {
@@ -274,7 +286,7 @@ Future<UpdateInfo?> checkForUpdate({
     return parseReleaseResponse(
       result.body,
       currentVersion: currentVersion,
-      preferAndroid: preferAndroid,
+      platform: platform,
       preferDeb: preferDeb,
     );
   } on Object {
