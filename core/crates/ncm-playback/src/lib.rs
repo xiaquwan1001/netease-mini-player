@@ -1414,11 +1414,11 @@ mod backend {
     /// 恢复淡入的斜坡比例(0→1 线性, 纯函数便于单测): `None` = 无斜坡(=1.0);
     /// 已到时自动清空并返回 1.0, 中间线性过渡。盖在最终音量上(乘法),
     /// 所以对用户音量/增益限速都是透明的。
-    fn ramp_scale(ramp: &mut Option<(Instant, Duration)>) -> f32 {
+    fn ramp_scale(ramp: &mut Option<(Instant, Duration)>, now: Instant) -> f32 {
         let Some((start, dur)) = ramp else {
             return 1.0;
         };
-        let elapsed = start.elapsed();
+        let elapsed = now.saturating_duration_since(*start);
         if elapsed >= *dur || *dur == Duration::ZERO {
             *ramp = None;
             return 1.0;
@@ -1784,7 +1784,7 @@ mod backend {
                     // 恢复淡入期间按斜坡比例缩放
                     player.set_volume(
                         effective_volume_db(user_volume, limiter.current_db())
-                            * ramp_scale(&mut resume_ramp),
+                            * ramp_scale(&mut resume_ramp, Instant::now()),
                     );
                     if let Ok(mut st) = state.lock() {
                         st.volume = v;
@@ -1812,7 +1812,7 @@ mod backend {
             let applied_gain = limiter.step(local.gain_db, dt);
             // 恢复淡入斜坡: 线性 0→1 盖在最终音量上; 斜坡结束(或不存在)时 = 1.0 无影响
             player.set_volume(
-                effective_volume_db(user_volume, applied_gain) * ramp_scale(&mut resume_ramp),
+                effective_volume_db(user_volume, applied_gain) * ramp_scale(&mut resume_ramp, now),
             );
 
             // P-10 方案 B: 渐进下载完成后, 把待跳位置应用到重建的可 seek 解码器上。
@@ -2310,6 +2310,21 @@ mod backend {
             })
         }
 
+        /// 等待 drainer 实际消费到指定数量的样本，而不是用固定墙钟延时猜测
+        /// 音频线程何时完成换源。超时仍然使测试失败，不改变任何语义断言。
+        fn wait_for_samples(sink: &Mutex<Vec<f32>>, minimum: usize) -> bool {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                if sink.lock().unwrap().len() >= minimum {
+                    return true;
+                }
+                if Instant::now() >= deadline {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+
         #[test]
         fn output_is_lazy_and_first_open_failure_is_retryable() {
             let (dir, path) = full_wav("lazy-output", 16000);
@@ -2521,7 +2536,16 @@ mod backend {
                 &state,
             )
             .expect("完整文件应该能换源");
-            std::thread::sleep(Duration::from_millis(160));
+            // 以换源返回时的样本计数作为新源观测起点, 避免旁路探测/重建耗时
+            // 被算进换源后的相对进度或内容窗口。
+            let after_upgrade = sink.lock().unwrap().len();
+            // 以内容样本数推进到断言所需的完整窗口(400..2800), 不以固定墙钟
+            // 延时假定 Darwin 音频队列已经开始消费。这样既保留位置范围断言,
+            // 也保留换源后的内容断言, 只消除调度/起播延迟造成的偶发红。
+            assert!(
+                wait_for_samples(&sink, after_upgrade + 2_800),
+                "换源后必须实际消费完内容断言所需的样本窗口"
+            );
 
             // ② 位置 == 待跳位置(进度条不会弹回原处)
             let st = state.lock().unwrap().clone();
@@ -2541,16 +2565,19 @@ mod backend {
             assert!(!player.is_paused(), "换源不能把播放变成暂停");
             assert!(st.playing, "state 也要报在播");
 
-            // 内容: 跳过 25ms 换源淡入后应该立刻有声音(证明从 1.2s 开始, 不是从 0)
-            let samples = sink.lock().unwrap();
-            let after = &samples[before.min(samples.len())..];
-            assert!(
-                after.iter().skip(400).take(2_400).any(|s| s.abs() > 0.1),
-                "换源后必须从待跳位置(有声段)开始解码"
-            );
-
+            // 停止并 join 后再取样本快照: 不让断言持有 sink 锁阻塞 drainer。
             stop.store(true, std::sync::atomic::Ordering::Release);
             drainer.join().unwrap();
+
+            // 内容: 跳过 25ms 换源淡入后应该立刻有声音(证明从 1.2s 开始, 不是从 0)
+            {
+                let samples = sink.lock().unwrap();
+                let after = &samples[after_upgrade.min(samples.len())..];
+                assert!(
+                    after.iter().skip(400).take(2_400).any(|s| s.abs() > 0.1),
+                    "换源后必须从待跳位置(有声段)开始解码"
+                );
+            }
             let _ = std::fs::remove_dir_all(&dir);
         }
 
@@ -2937,26 +2964,23 @@ mod backend {
         /// 线性 0→1 over fade_ms, 结束后固化在 1.0。
         #[test]
         fn resume_ramp_goes_linearly_from_zero_to_full_over_fade_ms() {
-            // 用 200ms 斜坡, 直接量比例(不依赖声卡)
-            let mut ramp = Some((Instant::now(), Duration::from_millis(200)));
-            assert!(ramp_scale(&mut ramp) < 0.05, "刚恢复时应接近 0");
-            std::thread::sleep(Duration::from_millis(100));
-            let mid = ramp_scale(&mut ramp);
-            assert!(
-                (mid - 0.5).abs() < 0.2,
-                "半程应约 0.5, 实测 {mid}(tick 粒度允许宽松 ±0.2)"
-            );
-            std::thread::sleep(Duration::from_millis(130));
-            assert_eq!(ramp_scale(&mut ramp), 1.0, "到时应回到满幅");
+            // 按同一时钟的明确采样点测包络，避免把线程唤醒延迟算进半程。
+            let start = Instant::now();
+            let mut ramp = Some((start, Duration::from_millis(200)));
+            for (ms, expected) in [(0, 0.0), (50, 0.25), (100, 0.5), (150, 0.75), (200, 1.0)] {
+                let now = start + Duration::from_millis(ms);
+                assert_eq!(ramp_scale(&mut ramp, now), expected, "淡入 {ms}ms");
+            }
             assert!(ramp.is_none(), "斜坡结束后应被清空");
-            assert_eq!(ramp_scale(&mut ramp), 1.0, "无斜坡时恒为 1.0");
+            let later = start + Duration::from_millis(230);
+            assert_eq!(ramp_scale(&mut ramp, later), 1.0, "无斜坡时恒为 1.0");
         }
 
         /// fade_ms=0 ⇒ 恢复也不淡入(瞬时); 斜坡从未被建立。
         #[test]
         fn zero_fade_means_no_resume_ramp() {
             let mut no_ramp: Option<(Instant, Duration)> = None;
-            assert_eq!(ramp_scale(&mut no_ramp), 1.0);
+            assert_eq!(ramp_scale(&mut no_ramp, Instant::now()), 1.0);
         }
 
         /// 防爆音不回归: 换源用的 [`SWAP_FADE`](25ms)即使和用户的长淡入无关, 也必须
