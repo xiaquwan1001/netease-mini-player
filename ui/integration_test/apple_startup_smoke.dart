@@ -2,7 +2,8 @@
 //
 // 构建方式: flutter build macos --debug -t integration_test/apple_startup_smoke.dart
 //           flutter build ios --simulator --debug -t integration_test/apple_startup_smoke.dart
-// 由 tools/apple-smoke.sh 冷启动两次, 分别通过 APPLE_SMOKE_PHASE=first|second 驱动.
+// 由 tools/apple-smoke.sh 冷启动两次。iOS 用编译期 run 和本轮首启回执识别阶段，
+// macOS 由 APPLE_SMOKE_PHASE=first|second 驱动。
 //
 // 覆盖: 真实 RustLib.init(进程内静态强链符号)、FRB content hash 校验(init 内建,
 // 不匹配会抛错)、真实 rust.ping/rust.init、Apple 沙盒可写、专属测试目录第二次启动
@@ -86,10 +87,39 @@ Future<Never> _finishPass(String phase) async {
   exit(0);
 }
 
+String? _iosPhase(String run) {
+  // 宿主拒绝已装开发包的模拟器。只有全新容器或本轮完整首启回执才可运行。
+  try {
+    final file = File('${Directory.systemTemp.path}/$appleSmokeReceiptFile');
+    if (FileSystemEntity.isLinkSync(file.path)) return null;
+    if (!file.existsSync()) return 'first';
+    if (file.lengthSync() > 4096) return null;
+    final expected = appleSmokeReceiptContent(
+      run: run,
+      phase: 'first',
+      steps: [
+        ...appleSmokeReceiptStartupSteps,
+        ...appleSmokeRequiredStages('first'),
+      ],
+      result: 'PASS',
+    );
+    return file.readAsStringSync() == expected ? 'second' : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 Future<void> main() async {
-  final phase = Platform.environment['APPLE_SMOKE_PHASE'] ?? '';
-  final run = Platform.environment['APPLE_SMOKE_RUN'] ?? '';
+  final run = Platform.isIOS
+      ? const String.fromEnvironment('APPLE_SMOKE_RUN')
+      : Platform.environment['APPLE_SMOKE_RUN'] ?? '';
   if (run.isEmpty) await _fail('invalid', 'launch', 'missing_run');
+  final phase = Platform.isIOS
+      ? _iosPhase(run)
+      : Platform.environment['APPLE_SMOKE_PHASE'] ?? '';
+  if (phase == null) {
+    await _fail('invalid', 'launch', 'invalid_prior_receipt');
+  }
   if (phase != 'first' && phase != 'second') {
     stdout.writeln('APPLE_SMOKE_RESULT FAIL phase=invalid code=bad_phase');
     await stdout.flush();

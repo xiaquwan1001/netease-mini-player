@@ -51,7 +51,6 @@ esac
 tmpdir=$(mktemp -d)
 # 每次执行使用同一对随机标记，避免第二个目录中残留的上次摘要误过门。
 export APPLE_SMOKE_RUN="${tmpdir##*/}"
-export SIMCTL_CHILD_APPLE_SMOKE_RUN="$APPLE_SMOKE_RUN"
 bundle_id=io.github.xiaquwan1001.minincm.ios.dev
 installed_device=''
 cleanup() {
@@ -88,7 +87,7 @@ run_with_timeout() {
 # 仅允许静态白名单中的失败码进入输出，避免把日志中的任意动态值带出。
 is_known_failure_code() {
   case "$1" in
-    missing_run|bad_phase|not_apple|data_dir_unavailable|data_dir_invalid|\
+    missing_run|bad_phase|invalid_prior_receipt|not_apple|data_dir_unavailable|data_dir_invalid|\
     probe_dir_link|probe_dir_missing|probe_dir_unavailable|\
     write_probe_mismatch|sandbox_not_writable|rust_lib_init_failed|\
     ffi_ping_mismatch|ffi_ping_failed|rust_init_failed|missing_device_id|\
@@ -349,7 +348,10 @@ smoke_ios_simulator() {
   echo "+ flutter build ios --simulator --debug -t integration_test/apple_startup_smoke.dart"
   cd "$ROOT/ui"
   flutter pub get >"$tmpdir/pub.log" 2>&1 || die "ios-simulator: pub get 失败"
-  flutter build ios --simulator --debug -t integration_test/apple_startup_smoke.dart >"$tmpdir/ios-build.log" 2>&1 || die "ios-simulator: 测试入口构建失败"
+  # simctl 子进程的环境变量未必能传到 Dart。两次冷启动复用同一个带本轮标记的包，
+  # Dart 仅凭完整的首轮回执进入第二阶段；宿主仍独立逐轮校验输出与回执。
+  flutter build ios --simulator --debug -t integration_test/apple_startup_smoke.dart \
+    --dart-define="APPLE_SMOKE_RUN=$APPLE_SMOKE_RUN" >"$tmpdir/ios-build.log" 2>&1 || die "ios-simulator: 测试入口构建失败"
   app="$ROOT/ui/build/ios/Debug-iphonesimulator/Runner.app"
   bin="$app/Runner"
   [ -d "$app" ] && [ -x "$bin" ] || die "ios-simulator: 未找到模拟器产物"
@@ -364,7 +366,6 @@ smoke_ios_simulator() {
   local receipt_status
   for phase in first second; do
     rc=0
-    export SIMCTL_CHILD_APPLE_SMOKE_PHASE="$phase"
     # 非交互采集不依赖 pty：用 --console 保持附加到进程退出并收集 stdout/stderr；
     # 关闭 stdin 避免等待终端输入。
     run_with_timeout "$timeout_sec" "$tmpdir/ios-$phase.log" \

@@ -213,6 +213,12 @@ if [ "$1" = build ] && [ "$2" = macos ]; then
 fi
 if [ "$1" = build ] && [ "$2" = ios ]; then
   app="$FAKE_ROOT/ui/build/ios/Debug-iphonesimulator/Runner.app"
+  for arg in "$@"; do
+    case "$arg" in
+      --dart-define=APPLE_SMOKE_RUN=*) printf '%s\n' "${arg#--dart-define=APPLE_SMOKE_RUN=}" > "$FAKE_ROOT/compiled-run" ;;
+    esac
+  done
+  test -s "$FAKE_ROOT/compiled-run" || exit 6
   mkdir -p "$app"
   cp "$FAKE_PROBE" "$app/Runner"
   chmod +x "$app/Runner"
@@ -246,13 +252,27 @@ if [ "$2" = get_app_container ]; then
   exit 1
 fi
 if [ "$2" = install ] && [ "$FAKE_PROBE_MODE" = install_error ]; then exit 1; fi
-if [ "$2" = uninstall ]; then touch "$FAKE_ROOT/uninstalled"; exit 0; fi
+if [ "$2" = uninstall ]; then
+  rm -f "$FAKE_ROOT/container/tmp/apple_smoke_receipt.txt"
+  touch "$FAKE_ROOT/uninstalled"
+  exit 0
+fi
 if printf '%s\n' "$*" | grep -Fq "simctl launch "; then
   printf '%s\n' "$*" >> "$FAKE_ROOT/launch.args"
   mkdir -p "$FAKE_ROOT/container/tmp"
   export FAKE_RECEIPT_PATH="$FAKE_ROOT/container/tmp/apple_smoke_receipt.txt"
-  export APPLE_SMOKE_PHASE="$SIMCTL_CHILD_APPLE_SMOKE_PHASE"
-  export APPLE_SMOKE_RUN="$SIMCTL_CHILD_APPLE_SMOKE_RUN"
+  # No inherited simctl or parent environment: use the build input and the
+  # prior launch's receipt, independently of the host's expected phase.
+  unset APPLE_SMOKE_PHASE APPLE_SMOKE_RUN
+  read -r APPLE_SMOKE_RUN < "$FAKE_ROOT/compiled-run" || exit 6
+  APPLE_SMOKE_PHASE=first
+  if [ -f "$FAKE_RECEIPT_PATH" ]; then
+    grep -Fxq "run=$APPLE_SMOKE_RUN" "$FAKE_RECEIPT_PATH" || exit 7
+    grep -Fxq 'phase=first' "$FAKE_RECEIPT_PATH" || exit 7
+    grep -Fxq 'result=PASS' "$FAKE_RECEIPT_PATH" || exit 7
+    APPLE_SMOKE_PHASE=second
+  fi
+  export APPLE_SMOKE_PHASE APPLE_SMOKE_RUN
   exec "$FAKE_PROBE"
 fi
 if printf '%s\n' "$*" | grep -Fq "simctl "; then exit 0; fi
