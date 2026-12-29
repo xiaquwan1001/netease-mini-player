@@ -10,7 +10,7 @@ use security_framework::access_control::{ProtectionMode, SecAccessControl};
 use security_framework::passwords::PasswordOptions;
 
 /// Stable service name shared by the iOS and macOS targets.
-pub const KEYCHAIN_SERVICE: &str = "io.github.xiaquwan1001.minincm";
+const KEYCHAIN_SERVICE: &str = "io.github.xiaquwan1001.minincm";
 
 /// Security.framework status for a missing item.
 const ERR_SEC_ITEM_NOT_FOUND: i32 = -25_300;
@@ -22,14 +22,14 @@ const ERR_SEC_NOT_AVAILABLE: i32 = -25_291;
 /// Security.framework status for authentication failure.
 const ERR_SEC_AUTH_FAILED: i32 = -25_293;
 /// Do not let a locked keychain stall application startup indefinitely.
-pub const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Rust wrapper around Security.framework's generic-password APIs.
 #[derive(Debug, Default)]
-pub struct AppleKeychainStore;
+pub(super) struct AppleKeychainStore;
 
 impl AppleKeychainStore {
-    pub fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self
     }
 
