@@ -7,9 +7,8 @@ class MainFlutterWindow: NSWindow {
   private let openBridge = OpenBridge()
   // ncm/auth v1 完整宿主：loginWeb + webCookie/projectCookies + openWebPage。
   private let authBridge = AccountWebBridge()
-  // macOS 前台默认输出边界：只在系统事件到达时读取代次/按代次投递，不发号
-  // iOS AVAudioSession 激活器；默认输出仍由 Rust/rodio/CPAL 在首次真实播放时按需建立。
-  let audioDevice = AudioDeviceHost()
+  // 只监听系统事件；实际输出仍由 Rust/rodio/CPAL 首次播放时按需建立。
+  private let audioEvents = AudioEvents()
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -17,6 +16,7 @@ class MainFlutterWindow: NSWindow {
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
 
+    audioEvents.start()
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     let channel = FlutterMethodChannel(
