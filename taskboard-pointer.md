@@ -5,17 +5,17 @@
 > 时间口径：UTC（到期/过期按当前时刻现算；块内不含生成时间，重复生成幂等）。
 
 ## 总览
-- active=95 archived=1 ready=3 doing=0 blocked=1 overdue=0 stale=0
-- 状态：blocked=1 done=53 new=4 todo=37
+- active=95 archived=1 ready=1 doing=2 blocked=1 overdue=0 stale=0
+- 状态：blocked=1 doing=2 done=53 new=4 todo=35
 - 等级（未终态）：p1=42
 
 ## 待领取（ready，按 priority/level/seq）
-- t-20261230-2dea86 [p1｜P83] S3b · 异步输出错误可见、可重试且不误删缓存 · 验收=执行 AGENTS.md FRB codegen → cd core && cargo build -p ncm_ffi → Flutter 全测只排 net…
-- t-20261230-09d906 [p1｜P81] D2 · macOS 隔离核验系统 Keychain 后端 · 验收=写/读/重启/移除，拒绝与锁定不得退明文；未实际进入系统后端不算通过，禁止输出敏感值。 交付含可运行原生测试与 git diff --check；source…
 - t-20261230-f710e8 [p1｜P54] R0 · Apple 无凭据时默认禁发及原三端资产回归 · 验收=python3 tools/test_apple_ci.py；bash tools/ci-gates.sh list；模拟过期 SHA/版本不匹配、无环境授权…
 
 ## 进行中 / 阻塞
+- t-20261230-2dea86 [p1｜P83] doing 5% S3b · 异步输出错误可见、可重试且不误删缓存 · 验收=执行 AGENTS.md FRB codegen → cd core && cargo build -p ncm_ffi → Flutter 全测只排 net… — 已从 5174c4f 派发独立 worktree apple/m3-s3b，父持租约，复验后再整合。
 - t-20261230-b46bdb [p1｜P81] blocked 85% C2 · iOS 隔离核验系统 Keychain 后端 · 验收=写/读/重启/移除，拒绝与锁定不得退明文；未实际进入系统后端不算通过，禁止输出敏感值。 交付含可运行原生测试与 git diff --check；source… · needs=定位 S5 隔离后端失败阶段（仅返回枚举；不输出原始值），核验模拟器测试宿主权限和写读、重开、清理，修复后须同 SHA 重验。不启用明文回退或签名。 — c33aa20 Apple CI 52680480019 job 163033209375：iOS 模拟器构建通过，RunnerTests exit 65，p…
+- t-20261230-09d906 [p1｜P81] doing 5% D2 · macOS 隔离核验系统 Keychain 后端 · 验收=写/读/重启/移除，拒绝与锁定不得退明文；未实际进入系统后端不算通过，禁止输出敏感值。 交付含可运行原生测试与 git diff --check；source… — 已从 5174c4f 派发独立 worktree apple/m3-d2，父持租约，复验后再整合。
 
 ## 到期 / 过期（时效性）
 - （无）
