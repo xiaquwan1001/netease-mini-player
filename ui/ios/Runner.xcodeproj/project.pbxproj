@@ -16,6 +16,11 @@
 		751AC8022D778A8800C19E24 /* AuthWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 751AC8052D778A8800C19E24 /* AuthWebView.swift */; };
 		751AC8032D778A8800C19E24 /* AuthWebViewHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 751AC8062D778A8800C19E24 /* AuthWebViewHost.swift */; };
 		751AC8042D778A8800C19E24 /* AuthWebViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 751AC8072D778A8800C19E24 /* AuthWebViewTests.swift */; };
+		7C0A10062D80000100C4A006 /* WebCookieProjector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A10012D80000100C4A001 /* WebCookieProjector.swift */; };
+		7C0A10072D80000100C4A007 /* WebCookieHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A10022D80000100C4A002 /* WebCookieHost.swift */; };
+		7C0A10082D80000100C4A008 /* ActivityWebBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A10032D80000100C4A003 /* ActivityWebBridge.swift */; };
+		7C0A10092D80000100C4A009 /* ActivityWebHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A10042D80000100C4A004 /* ActivityWebHost.swift */; };
+		7C0A100A2D80000100C4A00A /* ActivityWebTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A10052D80000100C4A005 /* ActivityWebTests.swift */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
@@ -59,6 +64,11 @@
 		751AC8052D778A8800C19E24 /* AuthWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthWebView.swift; sourceTree = "<group>"; };
 		751AC8062D778A8800C19E24 /* AuthWebViewHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthWebViewHost.swift; sourceTree = "<group>"; };
 		751AC8072D778A8800C19E24 /* AuthWebViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthWebViewTests.swift; sourceTree = "<group>"; };
+		7C0A10012D80000100C4A001 /* WebCookieProjector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebCookieProjector.swift; sourceTree = "<group>"; };
+		7C0A10022D80000100C4A002 /* WebCookieHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebCookieHost.swift; sourceTree = "<group>"; };
+		7C0A10032D80000100C4A003 /* ActivityWebBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityWebBridge.swift; sourceTree = "<group>"; };
+		7C0A10042D80000100C4A004 /* ActivityWebHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityWebHost.swift; sourceTree = "<group>"; };
+		7C0A10052D80000100C4A005 /* ActivityWebTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityWebTests.swift; sourceTree = "<group>"; };
 		7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
@@ -89,6 +99,7 @@
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
 				A2B3C4D5E6F708192A3B4C5D /* KeychainTests.swift */,
 				751AC8072D778A8800C19E24 /* AuthWebViewTests.swift */,
+				7C0A10052D80000100C4A005 /* ActivityWebTests.swift */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -137,6 +148,10 @@
 				751AC8002D778A8800C19E24 /* OpenBridge.swift */,
 				751AC8052D778A8800C19E24 /* AuthWebView.swift */,
 				751AC8062D778A8800C19E24 /* AuthWebViewHost.swift */,
+				7C0A10012D80000100C4A001 /* WebCookieProjector.swift */,
+				7C0A10022D80000100C4A002 /* WebCookieHost.swift */,
+				7C0A10032D80000100C4A003 /* ActivityWebBridge.swift */,
+				7C0A10042D80000100C4A004 /* ActivityWebHost.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -291,6 +306,7 @@
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
 				A2B3C4D5E6F708192A3B4C5E /* KeychainTests.swift in Sources */,
 				751AC8042D778A8800C19E24 /* AuthWebViewTests.swift in Sources */,
+				7C0A100A2D80000100C4A00A /* ActivityWebTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -302,6 +318,10 @@
 				751AC8012D778A8800C19E24 /* OpenBridge.swift in Sources */,
 				751AC8022D778A8800C19E24 /* AuthWebView.swift in Sources */,
 				751AC8032D778A8800C19E24 /* AuthWebViewHost.swift in Sources */,
+				7C0A10062D80000100C4A006 /* WebCookieProjector.swift in Sources */,
+				7C0A10072D80000100C4A007 /* WebCookieHost.swift in Sources */,
+				7C0A10082D80000100C4A008 /* ActivityWebBridge.swift in Sources */,
+				7C0A10092D80000100C4A009 /* ActivityWebHost.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);

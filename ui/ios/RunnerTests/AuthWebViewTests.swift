@@ -135,11 +135,37 @@ private final class Harness {
 }
 
 @MainActor
+private final class DisabledCookieStore: WebCookieStoreHandle {
+  func loadCookies() async -> [WebCookieRecord] { [] }
+  func storeCookie(_ cookie: WebCookieRecord) async {}
+  func removeCookie(_ cookie: WebCookieRecord) async {}
+}
+
+@MainActor
+private func unavailableActivityBridge(for harness: Harness) -> ActivityWebBridge {
+  ActivityWebBridge(
+    authBridge: harness.bridge,
+    cookieStore: DisabledCookieStore(),
+    loginWebAvailable: { [weak harness] in harness?.available ?? false },
+    cookieHostAvailable: { false },
+    activityAvailable: { false },
+    makeSession: { _ in nil },
+    timeout: 30,
+    scheduleTimeout: { _, _ in ActivityWebTimeout {} }
+  )
+}
+
+@MainActor
 private func attach(_ harness: Harness) -> FlutterMethodChannel {
   let channels = RunnerChannels()
   harness.channels = channels
   let open = OpenBridge(canOpen: { _ in false }, open: { _, _ in })
-  channels.register(on: harness.messenger, openBridge: open, authBridge: harness.bridge) {}
+  channels.register(
+    on: harness.messenger,
+    openBridge: open,
+    authBridge: harness.bridge,
+    activityBridge: unavailableActivityBridge(for: harness)
+  ) {}
   return FlutterMethodChannel(name: "ncm/auth", binaryMessenger: harness.messenger)
 }
 
@@ -248,7 +274,8 @@ struct AuthWebViewTests {
       let probe = try #require(value as? [String: Any])
       #expect((probe["supported"] as? NSNumber)?.boolValue == false)
     }
-    let unknown = try invoke(client, "projectCookies", ["cookie": "x"]).single()
+    try invoke(client, "projectCookies", ["cookie": "x"]).checkError("invalid_arguments")
+    let unknown = try invoke(client, "missingMethod").single()
     #expect(unknown as AnyObject === FlutterMethodNotImplemented)
 
     h.available = false
@@ -411,7 +438,12 @@ struct AuthWebViewTests {
     let channels = try #require(h.channels)
     let replacement = AuthLoopbackMessenger()
     let open = OpenBridge(canOpen: { _ in false }, open: { _, _ in })
-    channels.register(on: replacement, openBridge: open, authBridge: h.bridge) {}
+    channels.register(
+      on: replacement,
+      openBridge: open,
+      authBridge: h.bridge,
+      activityBridge: unavailableActivityBridge(for: h)
+    ) {}
 
     try active.checkError("cancelled")
     #expect(session.closeCount == 1)
