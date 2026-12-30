@@ -13,6 +13,10 @@ import UIKit
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    // 只在引擎注册阶段把进程期回调交给 Rust 的会话激活槽（每进程一次）；
+    // setCategory(.playback, mode: .default) 与 setActive(true) 由 Rust 控制线程
+    // 在首次建流或重建输出前回调执行，不在启动/探测/空闲阶段抢占其他 App 音频。
+    AudioSessionBootstrap.registerOnEngineSetup()
     let authBridge = AuthWebViewBridge.system
     channels.register(
       on: engineBridge.applicationRegistrar.messenger(),
