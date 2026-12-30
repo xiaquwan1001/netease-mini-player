@@ -53,9 +53,18 @@ flags = settings.fetch('OTHER_LDFLAGS').gsub(/\$\((FRB_[A-Z_]+)\)/) { settings.f
 expected = ['$(inherited)'] + FRB_ENTRY_SYMBOLS.map { |sym| "-Wl,-u,_#{sym}" }
 abort 'ios: Release must inherit Pod flags and root all FRB lookups' unless Shellwords.split(flags).sort == expected.sort
 
-if ARGV == ['--check-runner-symbols'] || ARGV == ['--check-host-symbols']
+# Swift 通过头文件直接链接；未接线前 Release 可能裁掉未引用的函数。
+# 在每个 SDK 的静态库上核对 ABI，而不是要求宿主永远保留未用符号。
+AUDIO_ENTRY_SYMBOLS = %w[
+  minincm_apple_audio_register_ios_session_activator
+  minincm_apple_audio_output_generation
+  minincm_apple_audio_post_output_event
+].freeze
+
+if ARGV.length == 1 && %w[--check-runner-symbols --check-host-symbols --check-archive-symbols].include?(ARGV.first)
   # 普通构建（包括 Debug）都不能导出 RunnerTests 的专用入口。
   required = ARGV.first == '--check-runner-symbols' ? FRB_ENTRY_SYMBOLS : %w[frb_get_rust_content_hash]
+  required += AUDIO_ENTRY_SYMBOLS if ARGV.first == '--check-archive-symbols'
   missing = required.map { |sym| "_#{sym}" }
   test_export = false
   # Read llvm-nm to EOF, even after finding every symbol (pipefail).
@@ -66,7 +75,7 @@ if ARGV == ['--check-runner-symbols'] || ARGV == ['--check-host-symbols']
   end
   abort 'Apple: unexpected RunnerTests export' if test_export
   abort "Apple: missing Runner exports: #{missing.join(', ')}" unless missing.empty?
-  puts "PASS Apple: #{required.size} required FRB exports, no RunnerTests export"
+  puts "PASS Apple: #{required.size} required exports (#{ARGV.first}), no RunnerTests export"
   exit
 end
 

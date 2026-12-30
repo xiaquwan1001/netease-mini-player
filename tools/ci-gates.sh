@@ -328,7 +328,7 @@ apple_build_target() (
     --target "$triple" --target-dir "$ROOT/core/target"
   [ -s "$lib" ] || die "$triple: 本次未生成 $lib"
   run xcrun lipo "$lib" -verify_arch arm64
-  "$apple_nm" --extern-only --defined-only "$lib" | ruby "$ROOT/tools/check-apple-pods.rb" --check-host-symbols \
+  "$apple_nm" --extern-only --defined-only "$lib" | ruby "$ROOT/tools/check-apple-pods.rb" --check-archive-symbols \
     || die "$triple: FFI 导出符号异常"
   echo "PASS apple-ffi: $triple (arm64, FRB)"
 )
@@ -377,7 +377,9 @@ apple_host_verify() {
   local artifact check
   for artifact in "$archive" "$image"; do
     check=--check-host-symbols
-    if [ "$label" = ios-device ] && [ "$artifact" = "$image" ]; then
+    if [ "$artifact" = "$archive" ]; then
+      check=--check-archive-symbols
+    elif [ "$label" = ios-device ]; then
       # Release 的入口可能被逐个裁剪。只验 hash 不能证明调用与回调仍在。
       check=--check-runner-symbols
     fi

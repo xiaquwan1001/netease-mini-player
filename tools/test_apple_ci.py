@@ -170,6 +170,7 @@ class AppleCiGateTest(unittest.TestCase):
         self.assertIn("--no-codesign", text)
         self.assertIn("libncm_ffi.a", text)
         self.assertIn("--check-host-symbols", text)
+        self.assertIn("--check-archive-symbols", text)
         self.assertIn("--check-runner-symbols", text)
         self.assertIn("frb_get_rust_content_hash", (ROOT / "tools/check-apple-pods.rb").read_text())
         self.assertIn("xcrun lipo", text)
@@ -192,6 +193,9 @@ class AppleCiGateTest(unittest.TestCase):
             (root / config).parent.mkdir(parents=True)
             shutil.copyfile(ROOT / config, root / config)
             symbols = re.findall(r"-Wl,-u,(_[a-z0-9_]+)", (root / config).read_text())
+            audio_symbols = ["_minincm_apple_audio_register_ios_session_activator",
+                             "_minincm_apple_audio_output_generation",
+                             "_minincm_apple_audio_post_output_event"]
             tools = root / "bin"
             tools.mkdir()
 
@@ -235,6 +239,9 @@ class AppleCiGateTest(unittest.TestCase):
                     binary.write_text("stub")
                     image = binary.with_suffix(".debug.dylib")
                 shutil.copyfile(archive, image)
+                with archive.open("a") as lib:
+                    for symbol in audio_symbols:
+                        print(symbol, file=lib)
                 binary.chmod(0o755)
 
             def gate(*targets):
@@ -257,6 +264,14 @@ class AppleCiGateTest(unittest.TestCase):
                     self.assertNotEqual(cp.returncode, 0)
                     self.assertIn("unexpected RunnerTests export", cp.stderr)
                     artifact.write_bytes(original)
+            for symbol in audio_symbols:
+                with self.subTest(missing=symbol):
+                    original = archive.read_text()
+                    archive.write_text(original.replace(symbol, symbol + "_other"))
+                    cp = gate("macos")
+                    self.assertNotEqual(cp.returncode, 0)
+                    self.assertIn(symbol, cp.stderr)
+                    archive.write_text(original)
             # A hash alone (or a stray Debug dylib) cannot prove a Release link.
             shutil.copyfile(runner, runner.with_suffix(".debug.dylib"))
             runner.write_text("_frb_get_rust_content_hash\n")
