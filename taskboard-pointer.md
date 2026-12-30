@@ -5,16 +5,16 @@
 > 时间口径：UTC（到期/过期按当前时刻现算；块内不含生成时间，重复生成幂等）。
 
 ## 总览
-- active=94 archived=1 ready=2 doing=0 blocked=0 overdue=0 stale=0
-- 状态：done=46 new=4 todo=44
+- active=94 archived=1 ready=0 doing=2 blocked=0 overdue=0 stale=0
+- 状态：doing=2 done=46 new=4 todo=42
 - 等级（未终态）：p1=48
 
 ## 待领取（ready，按 priority/level/seq）
-- t-20261230-8225f5 [p1｜P90] C1 · iOS 注册原生外链桥，验证 ncm/open v1 与 MV 降级 · 验收=验证探测版本、未知能力、重复注册、成功/拒绝/无处理程序、重复回调与恶意 URL；只允许有 host 无用户信息的 HTTP(S)，不记 URL，不静默跳转或…
-- t-20261230-bbad49 [p1｜P89] D1 · macOS 注册原生外链桥，验证 ncm/open v1 与 MV 降级 · 验收=验证探测版本、未知能力、重复注册、成功/拒绝/无处理程序、重复回调与恶意 URL；只允许有 host 无用户信息的 HTTP(S)，不记 URL，不静默跳转或…
+- （无）
 
 ## 进行中 / 阻塞
-- （无）
+- t-20261230-8225f5 [p1｜P90] doing 15% C1 · iOS 注册原生外链桥，验证 ncm/open v1 与 MV 降级 · 验收=验证探测版本、未知能力、重复注册、成功/拒绝/无处理程序、重复回调与恶意 URL；只允许有 host 无用户信息的 HTTP(S)，不记 URL，不静默跳转或… — 已派独立 worktree apple/c1@1b6e95d。主仓契约、MV 回滚、启动与工具接线定向 68/68，Apple CI 脚本 9/9；等待原生实…
+- t-20261230-bbad49 [p1｜P89] doing 15% D1 · macOS 注册原生外链桥，验证 ncm/open v1 与 MV 降级 · 验收=验证探测版本、未知能力、重复注册、成功/拒绝/无处理程序、重复回调与恶意 URL；只允许有 host 无用户信息的 HTTP(S)，不记 URL，不静默跳转或… — 已派独立 worktree apple/d1@1b6e95d。主仓契约、MV 回滚、启动与工具接线定向 68/68，Apple CI 脚本 9/9；等待原生实…
 
 ## 到期 / 过期（时效性）
 - （无）
