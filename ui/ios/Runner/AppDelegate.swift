@@ -4,6 +4,7 @@ import UIKit
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let channels = RunnerChannels()
+  private let audioEvents = AudioEventObservers()
 
   override func application(
     _ application: UIApplication,
@@ -17,6 +18,8 @@ import UIKit
     // setCategory(.playback, mode: .default) 与 setActive(true) 由 Rust 控制线程
     // 在首次建流或重建输出前回调执行，不在启动/探测/空闲阶段抢占其他 App 音频。
     AudioSessionBootstrap.registerOnEngineSetup()
+    // 进程共用一个 Rust Player；引擎重建时不能重复订阅系统事件。
+    audioEvents.registerOnce()
     let authBridge = AuthWebViewBridge.system
     channels.register(
       on: engineBridge.applicationRegistrar.messenger(),
