@@ -124,7 +124,7 @@ for report in summary tests; do
 done
 
 # Swift Testing 和 XCTest 可在同一日志中分别报告非零和零测试。只数结果树中
-# RunnerTests bundle → RunnerTests suite 的实际通过用例，钉住 C1/D1 基线。
+# RunnerTests bundle 中对应套件的实际通过用例；导出存在不代表自检已执行。
 count=$(python3 - "$platform" "$scratch" 2>/dev/null <<'PY'
 import json, re, sys
 from pathlib import Path
@@ -153,6 +153,10 @@ if not required <= checked:
     print(f'RunnerTests source matched={len(required & checked)}/{len(required)}')
     sys.exit(1)
 
+required = {('RunnerTests', method) for method in required}
+if platform == 'ios':
+    required.add(('KeychainTests', 'isolatedKeychainSelfTestSucceeds'))
+
 summary = json.loads(Path(path, 'summary.json').read_text())
 counts = [summary[k] for k in ('totalTestCount', 'passedTests', 'skippedTests', 'failedTests')]
 if not all(type(n) is int and n >= 0 for n in counts):
@@ -164,21 +168,21 @@ if summary['result'] != 'Passed' or skipped or failed or successes != total or t
 
 passed = set()
 
-def visit(node, bundle=False, suite=False):
+def visit(node, bundle=False, suite=None):
     kind = node['nodeType'].lower()
     name = node['name']
     if node.get('result') in ('Failed', 'Skipped'):
         sys.exit(1)
     if kind.endswith('test bundle'):
         bundle = kind in ('unit test bundle', 'test bundle') and name in ('RunnerTests', 'RunnerTests.xctest')
-        suite = False
+        suite = None
     elif kind == 'test suite':
-        suite = name == 'RunnerTests'
+        suite = name
     elif kind == 'test case':
         if node['result'] != 'Passed':
             sys.exit(1)
         if bundle and suite:
-            passed.add(re.sub(r'\(\)$', '', name))
+            passed.add((suite, re.sub(r'\(\)$', '', name)))
         return 1
     return sum(visit(child, bundle, suite) for child in node.get('children', []))
 
@@ -187,7 +191,8 @@ cases = sum(visit(root) for root in tree['testNodes'])
 if not required <= passed or cases != total:
     print(f'xcresult total={total} cases={cases} RunnerTests={len(passed)} matched={len(required & passed)}')
     sys.exit(1)
-print(f'({len(passed)} passed) xcresult total={total} skipped={skipped} failed={failed}')
+evidence = ' KeychainTests passed' if platform == 'ios' else ''
+print(f'({len(passed)} passed) xcresult total={total} skipped={skipped} failed={failed}{evidence}')
 PY
 ) || die "RunnerTests 为空、缺少桥接用例、未全部通过或结果无效${count:+: $count}"
 trap - EXIT

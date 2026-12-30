@@ -436,7 +436,18 @@ class NativeGateTest(unittest.TestCase):
         self.suite = {"nodeType": "Test Suite", "name": "RunnerTests", "children": self.cases}
         self.bundle = {"nodeType": "Unit test bundle", "name": "RunnerTests", "children": [self.suite]}
         self.tree = {"testNodes": [{"nodeType": "Test Plan", "name": "Runner", "children": [self.bundle]}]}
-        self.summary = {"result": "Passed", "passedTests": len(methods), "totalTestCount": len(methods),
+        total = len(methods)
+        if target == "ios-simulator":
+            keychain = (ROOT / rel.with_name("KeychainTests.swift")).read_text()
+            names = re.findall(r"@Test func (\w+)\(", keychain)
+            self.assertIn("isolatedKeychainSelfTestSucceeds", names)
+            self.bundle["children"].append({
+                "nodeType": "Test Suite", "name": "KeychainTests",
+                "children": [{"nodeType": "Test Case", "name": name + "()", "result": "Passed"}
+                             for name in names],
+            })
+            total += len(names)
+        self.summary = {"result": "Passed", "passedTests": total, "totalTestCount": total,
                         "skippedTests": 0, "failedTests": 0}
 
     def gate(self, *, fail="", success=False):
@@ -473,7 +484,8 @@ class NativeGateTest(unittest.TestCase):
                 self.fixture(target)
                 self.assertGreaterEqual(len(self.cases), minimum)
                 output = self.gate(success=True)
-                self.assertIn(f"{target} RunnerTests ({len(self.cases)} passed)", output)
+                self.assertIn(f"{target} RunnerTests ({self.summary['passedTests']} passed)", output)
+                self.assertEqual("KeychainTests passed" in output, target == "ios-simulator")
                 self.assertIn("isolated test export linked", output)
                 self.assertIn("RUSTFLAGS=--cfg=minincm_apple_keychain_tests", self.calls)
                 self.assertIn(f"flutter build {build} --debug --config-only", self.calls)
@@ -487,6 +499,18 @@ class NativeGateTest(unittest.TestCase):
                 else:
                     self.assertIn("-destination platform=macOS", self.calls)
                     self.assertNotIn("simctl", self.calls)
+
+    def test_ios_requires_the_keychain_case_in_its_own_suite(self):
+        self.fixture("ios-simulator")
+        keychain = self.bundle["children"][-1]
+        keychain["name"] = "OtherTests"
+        self.gate()
+        keychain["name"] = "KeychainTests"
+        keychain["children"][0]["name"] = "unrelated()"
+        self.gate()
+        self.bundle["children"].pop()
+        self.summary.update(passedTests=len(self.cases), totalTestCount=len(self.cases))
+        self.gate()
 
     def test_missing_sdk_runtime_and_failed_commands_are_fatal(self):
         self.fixture("ios-simulator")
