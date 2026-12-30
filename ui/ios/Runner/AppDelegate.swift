@@ -3,8 +3,7 @@ import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
-  /// 仅目录用途的原生桥(见 ui/lib/src/playback.dart `applePathsChannelName`).
-  private var applePathsChannel: FlutterMethodChannel?
+  private let channels = RunnerChannels()
 
   override func application(
     _ application: UIApplication,
@@ -14,18 +13,36 @@ import UIKit
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
-    GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    let channel = FlutterMethodChannel(
-      name: "ncm/apple_paths",
-      binaryMessenger: engineBridge.applicationRegistrar.messenger()
-    )
+    channels.register(on: engineBridge.applicationRegistrar.messenger(), openBridge: .system) {
+      GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    }
+  }
+}
+
+@MainActor
+final class RunnerChannels {
+  private weak var messenger: FlutterBinaryMessenger?
+  private var applePathsChannel: FlutterMethodChannel?
+  private var openChannel: FlutterMethodChannel?
+
+  func register(
+    on messenger: FlutterBinaryMessenger, openBridge: OpenBridge, registerPlugins: () -> Void
+  ) {
+    // 同一引擎不重复注册插件或通道；重建时只解绑自己持有的旧连接。
+    guard self.messenger !== messenger else { return }
+    self.messenger = messenger
+    applePathsChannel?.setMethodCallHandler(nil)
+    openChannel?.setMethodCallHandler(nil)
+    registerPlugins()
+
+    let channel = FlutterMethodChannel(name: "ncm/apple_paths", binaryMessenger: messenger)
     channel.setMethodCallHandler { call, result in
       guard call.method == "dataDir" else {
         result(FlutterMethodNotImplemented)
         return
       }
       do {
-        result(try AppDelegate.applicationSupportDataDir())
+        result(try RunnerChannels.applicationSupportDataDir())
       } catch {
         result(FlutterError(
           code: "data_dir_unavailable",
@@ -35,6 +52,12 @@ import UIKit
       }
     }
     applePathsChannel = channel
+
+    let open = FlutterMethodChannel(name: "ncm/open", binaryMessenger: messenger)
+    open.setMethodCallHandler { call, result in
+      openBridge.handle(call, result: result)
+    }
+    openChannel = open
   }
 
   /// iOS 沙盒的 Application Support 数据根目录.
