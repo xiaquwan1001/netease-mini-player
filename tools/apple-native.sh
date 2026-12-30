@@ -101,9 +101,30 @@ env -u CARGO_ENCODED_RUSTFLAGS xcrun xcodebuild test -workspace "$platform/Runne
   'RUSTFLAGS=--cfg=minincm_apple_keychain_tests' \
   "FLUTTER_TARGET=$entry_dir/main.dart" >"$scratch/build.log" 2>&1 || {
     rc=$?
-    # 只保留静态文件名和行列；不转发编译器源码片段、参数或断言内容。
-    location=$(grep -aEo 'RunnerTests[.]swift:[0-9]+:[0-9]+: error:' "$scratch/build.log" | sed -n '1p' || true)
-    die "xcodebuild 构建或测试失败 (exit=$rc)${location:+ $location}"
+    # 仅匹配白名单标记；禁止把编译参数、测试断言或设备日志直接转发给 CI。
+    phase=build-or-launch
+    if grep -aEq '(RunnerTests|KeychainTests)[.]swift:[0-9]+:[0-9]+: error:' "$scratch/build.log"; then
+      phase=swift-compile
+    elif xcrun xcresulttool get test-results summary --path "$result" >"$scratch/failure.json" 2>/dev/null; then
+      phase=$(python3 - "$scratch/failure.json" 2>/dev/null <<'PY'
+import json, sys
+with open(sys.argv[1]) as stream:
+    report = json.load(stream)
+failures = json.dumps(report.get('testFailures', []))
+if 'missing minincm_apple_keychain_self_test' in failures:
+    print('keychain-symbol')
+elif 'minincm_apple_keychain_self_test failed with status' in failures:
+    print('keychain-roundtrip')
+elif 'isolatedKeychainSelfTestSucceeds' in failures:
+    print('keychain-case')
+elif report.get('failedTests'):
+    print('native-case')
+else:
+    print('build-or-launch')
+PY
+      ) || phase=unreadable-result
+    fi
+    die "xcodebuild 构建或测试失败 (exit=$rc, phase=$phase)"
   }
 # 查实际链接的宿主镜像，不用 Rust 静态库代替；此处不调用系统 Keychain。
 products="$scratch/DerivedData/Build/Products"

@@ -536,6 +536,17 @@ class NativeGateTest(unittest.TestCase):
         self.gate()
         self.assertNotIn("xcodebuild", self.calls)
 
+    def test_failed_hosted_run_reports_only_fixed_stage(self):
+        self.fixture("ios-simulator")
+        for message, stage in (
+            ("missing minincm_apple_keychain_self_test", "keychain-symbol"),
+            ("minincm_apple_keychain_self_test failed with status 1", "keychain-roundtrip"),
+            ("isolatedKeychainSelfTestSucceeds", "keychain-case"),
+            ("other", "native-case"),
+        ):
+            self.summary.update(failedTests=1, testFailures=[{"failureText": message + " PRIVATE"}])
+            self.assertIn("phase=" + stage, self.gate(fail="build"))
+
     def test_test_export_required_in_linked_image_not_just_archive(self):
         for target in ("macos", "ios-simulator"):
             for stage in ("missing_symbol", "nm"):
