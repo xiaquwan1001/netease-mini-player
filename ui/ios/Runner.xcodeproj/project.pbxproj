@@ -22,7 +22,11 @@
 		7C0A10092D80000100C4A009 /* ActivityWebHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A10042D80000100C4A004 /* ActivityWebHost.swift */; };
 		7C0A100A2D80000100C4A00A /* ActivityWebTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A10052D80000100C4A005 /* ActivityWebTests.swift */; };
 		7C0A100D2D80000100C4A00D /* AudioSessionActivator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A100C2D80000100C4A00C /* AudioSessionActivator.swift */; };
+		A3C6A0010000000000000002 /* AudioEventsBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3C6A0010000000000000001 /* AudioEventsBridge.swift */; };
+		A3C6A0020000000000000002 /* AudioEventsMapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3C6A0020000000000000001 /* AudioEventsMapper.swift */; };
+		A3C6A0030000000000000002 /* AudioEventsObservers.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3C6A0030000000000000001 /* AudioEventsObservers.swift */; };
 		7C0A100F2D80000100C4A00F /* AudioSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A100E2D80000100C4A00E /* AudioSessionTests.swift */; };
+		A3C6A0090000000000000002 /* AudioEventsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3C6A0090000000000000001 /* AudioEventsTests.swift */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
@@ -72,7 +76,11 @@
 		7C0A10042D80000100C4A004 /* ActivityWebHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityWebHost.swift; sourceTree = "<group>"; };
 		7C0A10052D80000100C4A005 /* ActivityWebTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityWebTests.swift; sourceTree = "<group>"; };
 		7C0A100C2D80000100C4A00C /* AudioSessionActivator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSessionActivator.swift; sourceTree = "<group>"; };
+		A3C6A0010000000000000001 /* AudioEventsBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEventsBridge.swift; sourceTree = "<group>"; };
+		A3C6A0020000000000000001 /* AudioEventsMapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEventsMapper.swift; sourceTree = "<group>"; };
+		A3C6A0030000000000000001 /* AudioEventsObservers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEventsObservers.swift; sourceTree = "<group>"; };
 		7C0A100E2D80000100C4A00E /* AudioSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSessionTests.swift; sourceTree = "<group>"; };
+		A3C6A0090000000000000001 /* AudioEventsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEventsTests.swift; sourceTree = "<group>"; };
 		7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
@@ -105,6 +113,7 @@
 				751AC8072D778A8800C19E24 /* AuthWebViewTests.swift */,
 				7C0A10052D80000100C4A005 /* ActivityWebTests.swift */,
 				7C0A100E2D80000100C4A00E /* AudioSessionTests.swift */,
+				A3C6A0090000000000000001 /* AudioEventsTests.swift */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -158,6 +167,9 @@
 				7C0A10032D80000100C4A003 /* ActivityWebBridge.swift */,
 				7C0A10042D80000100C4A004 /* ActivityWebHost.swift */,
 				7C0A100C2D80000100C4A00C /* AudioSessionActivator.swift */,
+				A3C6A0010000000000000001 /* AudioEventsBridge.swift */,
+				A3C6A0020000000000000001 /* AudioEventsMapper.swift */,
+				A3C6A0030000000000000001 /* AudioEventsObservers.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -314,6 +326,7 @@
 				751AC8042D778A8800C19E24 /* AuthWebViewTests.swift in Sources */,
 				7C0A100A2D80000100C4A00A /* ActivityWebTests.swift in Sources */,
 				7C0A100F2D80000100C4A00F /* AudioSessionTests.swift in Sources */,
+				A3C6A0090000000000000002 /* AudioEventsTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -330,6 +343,9 @@
 				7C0A10082D80000100C4A008 /* ActivityWebBridge.swift in Sources */,
 				7C0A10092D80000100C4A009 /* ActivityWebHost.swift in Sources */,
 				7C0A100D2D80000100C4A00D /* AudioSessionActivator.swift in Sources */,
+				A3C6A0010000000000000002 /* AudioEventsBridge.swift in Sources */,
+				A3C6A0020000000000000002 /* AudioEventsMapper.swift in Sources */,
+				A3C6A0030000000000000002 /* AudioEventsObservers.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);
