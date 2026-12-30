@@ -19,6 +19,8 @@ on:
       - 'tools/ci-gates.sh'
       - 'tools/check-apple-pods.rb'
       - 'tools/apple-smoke.sh'
+      - 'tools/apple-native*.sh'
+      - 'tools/test_apple_ci.py'
       - '.github/workflows/apple.yml'
   push:
     branches: [main, 'apple/**']
@@ -36,6 +38,8 @@ on:
       - 'tools/ci-gates.sh'
       - 'tools/check-apple-pods.rb'
       - 'tools/apple-smoke.sh'
+      - 'tools/apple-native*.sh'
+      - 'tools/test_apple_ci.py'
       - '.github/workflows/apple.yml'
 
 permissions:
@@ -133,6 +137,9 @@ jobs:
       - name: iOS simulator build + Pod link/arch check
         run: bash tools/ci-gates.sh apple-host --required ios-simulator
 
+      - name: iOS simulator native RunnerTests (unsigned)
+        run: bash tools/ci-gates.sh apple-native --required ios-simulator
+
   apple-host-macos:
     name: macOS debug build (unsigned)
     runs-on: macos-15
@@ -156,6 +163,9 @@ jobs:
 
       - name: macOS debug build + Pod link/arch check
         run: bash tools/ci-gates.sh apple-host --required macos
+
+      - name: macOS native RunnerTests (unsigned)
+        run: bash tools/ci-gates.sh apple-native --required macos
 
   apple-smoke-macos:
     needs: apple-host-macos
