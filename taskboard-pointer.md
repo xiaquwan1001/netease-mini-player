@@ -5,17 +5,16 @@
 > 时间口径：UTC（到期/过期按当前时刻现算；块内不含生成时间，重复生成幂等）。
 
 ## 总览
-- active=97 archived=1 ready=3 doing=0 blocked=0 overdue=0 stale=0
-- 状态：done=59 new=4 todo=34
+- active=97 archived=1 ready=1 doing=2 blocked=0 overdue=0 stale=0
+- 状态：doing=2 done=59 new=4 todo=32
 - 等级（未终态）：p1=38
 
 ## 待领取（ready，按 priority/level/seq）
-- t-20261230-b46bdb [p1｜P81] C2 · iOS 隔离核验系统 Keychain 后端 · 验收=凭据策略回滚（见 .pi/plans/credential-storage-policy.md）：系统 Keychain 优先；探测不可用/拒绝/锁定时状态可… — c33aa20 Apple CI 52680480019 job 163033209375：iOS 模拟器构建通过，RunnerTests exit 65，p…
-- t-20261230-09d906 [p1｜P81] D2 · macOS 隔离核验系统 Keychain 后端 · 验收=凭据策略回滚（见 .pi/plans/credential-storage-policy.md）：macOS 系统后端优先文件型(legacy) keycha… — 97df776 Apple CI https://github.com/xiaquwan1001/netease-mini-player/actions/ru…
 - t-20261230-b5bf98 [p1｜P50] R4 · 逐平台可发或禁发清单与回退验收 · 验收=bash tools/ci-gates.sh check-version <tag>，gh release view <tag> --json assets；…
 
 ## 进行中 / 阻塞
-- （无）
+- t-20261230-b46bdb [p1｜P81] doing 10% C2 · iOS 隔离核验系统 Keychain 后端 · 验收=凭据策略回滚（见 .pi/plans/credential-storage-policy.md）：系统 Keychain 优先；探测不可用/拒绝/锁定时状态可… — 12ea47c 基线：按凭据策略回滚，父持租约在 apple/m3-c2 独立 worktree 实施 C2（共享 Rust 同意门与 Apple 回退策略）…
+- t-20261230-09d906 [p1｜P81] doing 10% D2 · macOS 隔离核验系统 Keychain 后端 · 验收=凭据策略回滚（见 .pi/plans/credential-storage-policy.md）：macOS 系统后端优先文件型(legacy) keycha… — 12ea47c 基线：按凭据策略回滚，父持租约在 apple/m3-d2 独立 worktree 实施 D2（macOS 文件型 keychain、无 ent…
 
 ## 到期 / 过期（时效性）
 - （无）
