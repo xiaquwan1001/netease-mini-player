@@ -1,6 +1,6 @@
-//! 输出事件与播放请求代次(ADR A1 第 3 条): 纯可测逻辑 + 假输出.
+//! 输出事件与播放请求代次(ADR A1 第 3 条): 生产控制线程与无设备测试共用。
 //!
-//! 平台适配器(Swift/CPAL 回调, A1c 接线)只把系统事件交进来, 由这里按**请求代次**
+//! 平台适配器(Swift/CPAL 回调)只把系统事件交进来, 由这里按**请求代次**
 //! 决定要不要暂停/恢复、是否忽略过期回调、失败如何落到显式非播放态。本模块不碰
 //! 音频设备、线程、FFI, 因此无设备即可离线测试。
 //!
@@ -10,7 +10,123 @@
 //! - 中断开始/结束重复投递只生效一次(去重), 系统禁止恢复时不恢复。
 //! - 用户暂停、拔耳机之后都不自动续播; 拔耳机绝不自动切扬声器续播。
 //! - 失败必须返回显式非播放态(`MarkUnavailable`), 不能留下假播放。
-//! - 旧下载完成不会改变播放意图(不自动续播); 只有当前代次且仍在播放时才交给换源/待跳。
+//! - 旧下载完成不会改变播放意图(不自动续播); 当前代次的待跳可以在暂停中换源。
+
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+/// S3a 宿主通知。中断结束须使用开始时捕获的代次，不能重新查询当前曲目。
+#[derive(Debug, Clone, Copy)]
+pub enum HostOutputEvent {
+    /// 前台限定：进入后台即撤销恢复意图；回前台只能由用户手动继续。
+    Backgrounded,
+    InterruptionBegan,
+    InterruptionEnded {
+        allow_resume: bool,
+    },
+    RouteDisconnected,
+    RouteConnected,
+    MediaServicesReset,
+    OutputFailed,
+}
+
+// 高位是代次，低位合并尚未消费的通知；换代与清空必须是同一个原子操作。
+// 不能在回调中分配、等命令线程或获取 PlayerState 锁。拔出即使随后接回也必须先暂停；
+// 同批重复结束取更严格的许可，最后一次是开始则不能因先前的结束而恢复。
+const BEGAN: u64 = 1;
+const ENDED: u64 = 2;
+const DENIED: u64 = 4;
+const LOST: u64 = 8;
+const CONNECTED: u64 = 16;
+const RESET: u64 = 32;
+const FAILED: u64 = 64;
+const BACKGROUND: u64 = 128;
+const SHIFT: u32 = 8;
+const EVENTS: u64 = (1 << SHIFT) - 1;
+
+#[derive(Default)]
+pub(crate) struct OutputMailbox {
+    word: AtomicU64,
+    // 控制线程可能正在重建设备，排队的撤销操作必须在开放新流之前生效。
+    cancellations: AtomicUsize,
+}
+
+impl OutputMailbox {
+    pub(crate) fn generation(&self) -> u64 {
+        self.word.load(Ordering::Acquire) >> SHIFT
+    }
+
+    pub(crate) fn publish(&self, generation: RequestGeneration) -> Option<bool> {
+        let old = self
+            .word
+            .swap(generation.value() << SHIFT, Ordering::AcqRel);
+        // 切歌瞬间刚刚到达的路由变化仍然是设备事实，不能被清空邮箱吞掉。
+        (old & (LOST | CONNECTED) != 0).then_some(old & CONNECTED != 0)
+    }
+
+    pub(crate) fn cancelling(&self) {
+        self.cancellations.fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn cancelled(&self) {
+        self.cancellations.fetch_sub(1, Ordering::Release);
+    }
+
+    pub(crate) fn pending(&self) -> bool {
+        self.word.load(Ordering::Acquire) & EVENTS != 0
+    }
+
+    pub(crate) fn post(&self, generation: u64, event: HostOutputEvent) -> bool {
+        use HostOutputEvent::*;
+        let (set, clear) = match event {
+            Backgrounded => (BACKGROUND, 0),
+            InterruptionBegan => (BEGAN, ENDED),
+            InterruptionEnded { allow_resume: true } => (ENDED, 0),
+            InterruptionEnded {
+                allow_resume: false,
+            } => (ENDED | DENIED, 0),
+            RouteDisconnected => (LOST, CONNECTED),
+            RouteConnected => (CONNECTED, 0),
+            MediaServicesReset => (RESET, 0),
+            OutputFailed => (FAILED, 0),
+        };
+        self.word
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |word| {
+                (generation != 0 && word >> SHIFT == generation).then_some((word & !clear) | set)
+            })
+            .is_ok()
+    }
+
+    /// 旧流以及尚未由控制线程处理的停播通知都只能输出静音。
+    pub(crate) fn muted(&self, generation: RequestGeneration) -> bool {
+        let word = self.word.load(Ordering::Acquire);
+        word >> SHIFT != generation.value()
+            || word & (BEGAN | LOST | FAILED | BACKGROUND) != 0
+            || self.cancellations.load(Ordering::Acquire) != 0
+    }
+
+    pub(crate) fn take(&self) -> impl Iterator<Item = OutputEvent> {
+        let word = self.word.fetch_and(!EVENTS, Ordering::AcqRel);
+        let generation = RequestGeneration(word >> SHIFT);
+        let has = |flag| word & flag != 0;
+        [
+            has(BACKGROUND).then_some(OutputEvent::Backgrounded { generation }),
+            has(LOST).then_some(OutputEvent::RouteDisconnected { generation }),
+            has(CONNECTED).then_some(OutputEvent::RouteConnected { generation }),
+            has(BEGAN).then_some(OutputEvent::InterruptionBegan { generation }),
+            has(ENDED).then_some(OutputEvent::InterruptionEnded {
+                generation,
+                allow_resume: !has(DENIED),
+            }),
+            has(FAILED).then(|| OutputEvent::OutputFailed {
+                generation,
+                detail: "host audio output failed".into(),
+            }),
+            has(RESET).then_some(OutputEvent::MediaServicesReset { generation }),
+        ]
+        .into_iter()
+        .flatten()
+    }
+}
 
 /// 播放请求代次. `0` = 尚无请求; 每次新播放请求 +1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -37,6 +153,8 @@ pub struct RebuildId {
 /// 系统/输出侧投递的事件, 必须携带发起时的请求代次.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutputEvent {
+    /// 前台播放器进后台：等同用户暂停，不能由中断结束或唤醒自动恢复。
+    Backgrounded { generation: RequestGeneration },
     /// 系统中断开始(来电/系统告警等)
     InterruptionBegan { generation: RequestGeneration },
     /// 系统中断结束; `allow_resume` = 系统是否允许恢复
@@ -80,6 +198,7 @@ pub enum OutputAction {
 enum Intent {
     #[default]
     Inactive,
+    Unavailable,
     Playing,
     UserPaused,
     Paused,
@@ -112,7 +231,7 @@ impl OutputCoordinator {
     }
 
     pub fn is_active(&self) -> bool {
-        self.intent != Intent::Inactive
+        !matches!(self.intent, Intent::Inactive | Intent::Unavailable)
     }
 
     /// 显式切歌/重播使旧回调失效；换歌不能假定已重新接上耳机。
@@ -134,7 +253,7 @@ impl OutputCoordinator {
     }
 
     pub fn user_resume(&mut self) -> OutputAction {
-        if !self.is_active()
+        if self.intent == Intent::Inactive
             || self.is_playing()
             || self.interrupted
             || self.route_lost
@@ -155,7 +274,8 @@ impl OutputCoordinator {
     pub fn handle(&mut self, event: OutputEvent) -> OutputAction {
         use OutputEvent::*;
         let generation = match &event {
-            InterruptionBegan { generation }
+            Backgrounded { generation }
+            | InterruptionBegan { generation }
             | InterruptionEnded { generation, .. }
             | RouteDisconnected { generation }
             | RouteConnected { generation }
@@ -178,7 +298,14 @@ impl OutputCoordinator {
                 }
             }
             RouteConnected { .. } => self.route_lost = false,
-            _ if !self.is_active() => {}
+            _ if self.intent == Intent::Inactive => {}
+            Backgrounded { .. } => {
+                let was_playing = self.is_playing();
+                self.user_pause();
+                if was_playing {
+                    return OutputAction::Pause;
+                }
+            }
             InterruptionBegan { .. } if !self.interrupted => {
                 self.interrupted = true;
                 if self.is_playing() {
@@ -199,8 +326,10 @@ impl OutputCoordinator {
                     }
                 }
             }
-            OutputFailed { detail, .. } => {
-                self.user_stop();
+            OutputFailed { detail, .. } if self.is_active() => {
+                // 保留原队列给显式 Resume 重试，不能因重置或中断结束自动重试。
+                self.intent = Intent::Unavailable;
+                self.pending_rebuild = None;
                 return OutputAction::MarkUnavailable { detail };
             }
             MediaServicesReset { .. } if self.is_playing() => {
@@ -213,7 +342,7 @@ impl OutputCoordinator {
                 self.intent = Intent::ResumeOnRebuild;
                 return OutputAction::RebuildOutput(id);
             }
-            DownloadCompleted { .. } if self.is_playing() => {
+            DownloadCompleted { .. } if self.is_active() && self.pending_rebuild.is_none() => {
                 return OutputAction::ApplyDeferredUpgrade
             }
             _ => {}
@@ -519,7 +648,7 @@ mod tests {
         // 暂停期间当前代次下载完成: 不自动续播
         assert_eq!(
             out.dispatch(OutputEvent::DownloadCompleted { generation: old }),
-            OutputAction::Ignored
+            OutputAction::ApplyDeferredUpgrade
         );
         assert!(!out.is_playing());
 
