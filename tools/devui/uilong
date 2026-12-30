@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
-# 按关键词长按（薄封装 → 全局 `dev long`）
-set -uo pipefail
-exec dev long "${1:?usage: uilong <关键词>}"
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+source "$here/lease.sh"
+ncm_lease ui "$here/uilong" "$@"
+exec atouch tap-on "${1:?需要关键词}" --hold 900

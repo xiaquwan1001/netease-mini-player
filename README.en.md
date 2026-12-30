@@ -222,7 +222,7 @@ See [`docs/README.md`](docs/README.md) for the public documentation and asset in
 | Path | Content |
 |---|---|
 | [`packaging/`](packaging/) | deb / AppImage / Windows installer scripts |
-| [`tools/devui/`](tools/devui/README.md) | headless emulator automation helpers |
+| [`tools/devui/`](tools/devui/README.md) | Android test device helpers |
 
 ## License
 

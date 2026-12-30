@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
-# 按 text/content-desc/rid 关键词点一下（薄封装 → 全局 `dev tap`）
-set -uo pipefail
-exec dev tap "${1:?usage: uitap <关键词>}"
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+source "$here/lease.sh"
+ncm_lease ui "$here/uitap" "$@"
+exec atouch tap-on "${1:?需要关键词}"

@@ -57,13 +57,10 @@ void main() {
     expect(source.contains('LOGIN_URL'), isTrue);
   });
 
-  test('D3: verify-ui-resolutions 头部标注退役并给出替代入口', () {
-    final header = _src('../tools/verify-ui-resolutions.sh')
-        .split('\n')
-        .take(25)
-        .join('\n');
-    expect(header.contains('退役'), isTrue);
-    expect(header.contains('tools/devui/androidtest'), isTrue);
-    expect(header.contains('dev-lease'), isTrue);
+  test('D3: 移除模拟器脚本，设备入口共用租约', () {
+    expect(File('../tools/verify-ui-resolutions.sh').existsSync(), isFalse);
+    for (final script in ['androidtest', 'notif-slots', 'shot', 'uix']) {
+      expect(_src('../tools/devui/$script'), contains('ncm_lease'));
+    }
   });
 }

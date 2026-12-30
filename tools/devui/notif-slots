@@ -3,8 +3,7 @@
 #   上一首 -> 播放/暂停 -> 下一首 -> 喜欢/取消喜欢 -> 播放顺序   (见 .pi/memory/media-notification-custom-buttons.md)
 #
 # 用法:
-#   DEV=MDX5T20730009849 tools/devui/notif-slots              # 从真机 P40 Pro 读 dumpsys notification
-#   DEV=MDX5T20730009849 tools/devui/notif-slots --pkg com.minincm.minincm
+#   tools/devui/notif-slots [--pkg com.minincm.minincm.dev]
 #   tools/devui/notif-slots --dump saved.txt                   # 解析已保存的 dump(离线)
 #   tools/devui/notif-slots --selftest                         # 用内置离线样例自测解析器
 #
@@ -15,15 +14,11 @@
 #   而 notification 里 actions=[N] 就是 SystemUI 真拿去画的那一份。
 #
 # 限制(务必先读):
-#   - 只允许本项目设备(真机 P40 Pro `MDX5T20730009849` 或 emulator-*): 别的真机(含用户
-#     日常机)不装/不点/不读通知, 脚本对此硬拒。模拟器已于 2026-12-09 退役。
 #   - 必须先有**正在播放**的媒体会话(通知只在播放/暂停态存在; 停了就没有 NotificationRecord)。
 #   - Android 13+ 需要 App 已授予 POST_NOTIFICATIONS, 否则通知被丢弃, 脚本会报「没找到记录」。
-#   - 部分 ROM 的 dumpsys 排版不同(少了 actions 段); 那时用 --dump 存原文人工核对。
+#   - --dump 仅用于离线读取已有文件。
 set -uo pipefail
-export PATH="${ANDROID_HOME:-$HOME/android-dev/sdk}/platform-tools:$PATH"
-
-DEV=${DEV:-MDX5T20730009849}
+original=("$@")
 PKG=""
 DUMP=""
 MODE=device
@@ -33,12 +28,12 @@ PARSER="$SELF_DIR/notif_slots_parser.py"
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --pkg) PKG=${2:-}; shift 2 ;;
-    --pkg=*) PKG=${1#--pkg=}; shift ;;
-    --dump) DUMP=${2:-}; shift 2 ;;
-    --dump=*) DUMP=${1#--dump=}; shift ;;
+    --pkg) [[ -n ${2:-} ]] || exit 2; PKG=$2; shift 2 ;;
+    --pkg=*) PKG=${1#--pkg=}; [[ -n $PKG ]] || exit 2; shift ;;
+    --dump) [[ -n ${2:-} ]] || exit 2; DUMP=$2; shift 2 ;;
+    --dump=*) DUMP=${1#--dump=}; [[ -n $DUMP ]] || exit 2; shift ;;
     --selftest) MODE=selftest; shift ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "未知参数: $1(见 --help)" >&2; exit 2 ;;
   esac
 done
@@ -56,13 +51,13 @@ if [ "$MODE" = selftest ]; then
       *expect-fail*) want=1 ;;
       *) want=0 ;;
     esac
-    python3 "$PARSER" "$f" >/tmp/notif-slots-selftest.out 2>&1
+    output=$(python3 "$PARSER" "$f" 2>&1)
     got=$?
     if [ "$got" = "$want" ]; then
       echo "SELFTEST ok    $base (exit=$got)"
     else
       echo "SELFTEST FAIL  $base (exit=$got, 期望 $want)"
-      sed 's/^/    /' /tmp/notif-slots-selftest.out
+      printf '%s\n' "$output"
       rc=1
     fi
   done
@@ -71,20 +66,17 @@ if [ "$MODE" = selftest ]; then
 fi
 
 if [ -z "$DUMP" ]; then
-  case "$DEV" in
-    emulator-* | MDX5T20730009849) ;;
-    *) echo "拒绝: 只允许本项目设备(MDX5T20730009849)或 emulator-*, 当前 DEV=$DEV" >&2; exit 2 ;;
+  case "$PKG" in
+    ''|com.minincm.minincm|com.minincm.minincm.dev) ;;
+    *) echo '仅检查本应用的通知' >&2; exit 2 ;;
   esac
-  if ! adb devices | tr -d '\r' | grep -q "^$DEV[[:space:]]*device$"; then
-    echo "设备 $DEV 不在线(adb devices 里没有)" >&2
-    exit 3
-  fi
-  DUMP=$(mktemp /tmp/notif-slots-dump.XXXXXX.txt)
-  if ! adb -s "$DEV" shell dumpsys notification --noredact > "$DUMP" 2>/dev/null; then
-    echo "dumpsys notification 失败($DEV)" >&2
-    exit 3
-  fi
-  echo "# dump 已存 $DUMP"
+  source "$SELF_DIR/lease.sh"
+  ncm_lease read "$SELF_DIR/notif-slots" "${original[@]}"
+  ncm_online || { echo "设备 $ANDROID_SERIAL 不在线" >&2; exit 3; }
+  adb -s "$ANDROID_SERIAL" shell dumpsys notification --noredact | python3 "$PARSER" - "$PKG"
+  codes=("${PIPESTATUS[@]}")
+  [[ ${codes[0]} == 0 ]] || exit 3
+  exit "${codes[1]}"
 fi
 
 if [ ! -f "$DUMP" ]; then

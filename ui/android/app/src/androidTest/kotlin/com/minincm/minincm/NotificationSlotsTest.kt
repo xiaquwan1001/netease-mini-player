@@ -27,9 +27,7 @@ import org.junit.runner.RunWith
  *   tools/devui/notif-slots(读 dumpsys notification --noredact)负责, 两者互补。
  * - 不需要登录、不需要联网、不需要解码音频: 只创建 Service(ExoPlayer 空转)+ 拼一条通知对象。
  *
- * 运行(本机唯一设备 = 真机 P40 Pro; 模拟器已于 2026-12-09 退役):
- *   DEV=MDX5T20730009849 tools/devui/androidtest  (见该脚本)
- *   或 CI 上由 runner 自建 AVD 跑 (见 .github/workflows)
+ * 真机运行: tools/devui/androidtest (由 dev-lease 选机并持有独占租约)。
  */
 @RunWith(AndroidJUnit4::class)
 class NotificationSlotsTest {

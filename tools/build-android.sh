@@ -4,10 +4,7 @@
 #         bash tools/build-android.sh release    # 正式签名 release(需要 ui/android/key.properties)
 #
 # debug 用 --split-per-abi 产两个小包(不再出 170MB 的 universal 包):
-#   app-arm64-v8a-debug.apk 真机(默认: P40 Pro `MDX5T20730009849`), ≈99MB
-#   app-x86_64-debug.apk    模拟器用, ≈88MB —— **模拟器已于 2026-12-09 退役**, 这包只作历史能力
-# 装到真机: adb -s MDX5T20730009849 install --no-streaming -r \
-#   ui/build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
+#   真机安装与启动日志见 tools/install-android.sh。
 #
 # release 签名来自 ui/android/key.properties(git 忽略, 600):
 #   storeFile / storePassword / keyAlias / keyPassword
@@ -57,7 +54,7 @@ else
   flutter build apk --debug --split-per-abi --target-platform android-arm64,android-x64
   echo "OK -> ui/build/app/outputs/flutter-apk/app-x86_64-debug.apk    (模拟器 x86_64)"
   echo "OK -> ui/build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk  (真机 arm64)"
-  APK=build/app/outputs/flutter-apk/app-x86_64-debug.apk
+  APK=build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
 fi
 echo "OK -> ui/$APK"
 # ABI 自检(2026-11-28 构建链审计): 产物只允许 64 位 ABI。

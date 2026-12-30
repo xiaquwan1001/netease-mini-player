@@ -15,14 +15,18 @@ CUSTOM_TITLES = {"上一首", "上一曲", "下一首", "喜欢", "取消喜欢"
 def main():
     path = sys.argv[1]
     pkg_want = sys.argv[2] if len(sys.argv) > 2 else ""
-    text = open(path, encoding="utf-8", errors="replace").read()
+    if path == "-":
+        text = sys.stdin.read()
+    else:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
 
     # 记录按 AOSP NotificationRecord.dump 的排版切块:
     #   NotificationRecord(0x..: pkg=<pkg> user=0 id=1001 tag=null importance=2 key=.. : Notification(channel=.. actions=5 ..))
     #     ...
     #     notification=
     #         [i] "<title>" -> PendingIntent{...}
-    starts = list(re.finditer(r"^\s*NotificationRecord\(", text, re.M))
+    starts = list(re.finditer(r"^[ \t]*NotificationRecord\(", text, re.M))
     blocks = []
     for i, m in enumerate(starts):
         end = starts[i + 1].start() if i + 1 < len(starts) else len(text)
@@ -32,6 +36,8 @@ def main():
     for b in blocks:
         head = b.splitlines()[0] if b.splitlines() else ""
         pkg = re.search(r"pkg=(\S+)", head)
+        if path == "-" and (not pkg or pkg.group(1) not in ("com.minincm.minincm", "com.minincm.minincm.dev")):
+            continue
         chan = re.search(r"channel=(\S+)", head)
         imp = re.search(r"importance=(-?\d+)", head)
         title = re.search(r"android\.title=String \((.*)\)", b)

@@ -32,9 +32,7 @@
 #   tools/ci-gates.sh golden-line          # tools/golden-line.py check(最优线: 接线完整性 + 回归棘轮; 只读≈2s)
 #   tools/ci-gates.sh flutter-test         # flutter test --exclude-tags network(**含 golden**)
 #   tools/ci-gates.sh android-unit         # :app:testDebugUnitTest(Android JVM 单测, 不用设备/NDK)
-#   tools/ci-gates.sh android-instrumented # 设备级 androidTest(自动只挑 emulator-*; 没设备就 SKIP 退 0)。
-#                                          # 模拟器已退役(2026-12-09) ⇒ 在真机上跑用 DEV=<serial> 显式指定:
-#                                          #   DEV=MDX5T20730009849 bash tools/ci-gates.sh android-instrumented
+#   tools/ci-gates.sh android-instrumented # 真机测试，目标离线则 SKIP。
 #   tools/ci-gates.sh android-lint         # :app:lintDebug(AGP 自带 lint; 已 0 error, 在 verify 里)
 #   tools/ci-gates.sh desktop-smoke        # 桌面无头冒烟(headless sway = vscreen profile `ncm-ui` + dbus;
 #                                          # 没 bundle / 缺 vscreen 或工具就 SKIP 退 0)
@@ -56,7 +54,7 @@
 #                                          # 非 Darwin 默认明确 SKIP(退 0), --required 或 Darwin 失败必非零
 #   tools/ci-gates.sh verify               # 全部离线门(rust-lint/rust-test + dart 四道(含 golden-line)
 #                                          # + 七道 checker + flutter-test + android-unit + android-lint);
-#                                          # 带 NCM_INSTRUMENTED=1 时额外跑 android-instrumented(DEV 指定设备才真跑)
+#                                          # 带 NCM_INSTRUMENTED=1 时额外跑 android-instrumented
 #
 # 口径约定(改之前先读 .pi/memory/notes-build.md):
 #   · 测试标签: 只排除 network(需要真实凭据)。golden **必须跑** —— 它靠 CI 的
@@ -278,29 +276,21 @@ cmd_android_lint() {
 }
 
 # ---- Android(设备侧: instrumented test) ----
-# P-11 完整版第 ① 步: 设备级案例接进**唯一门禁实现**(之前只能在会话里手跑)。
-#
-# 为什么默认不进 verify: 要一台在线设备(本机口径 = 真机 P40 Pro `MDX5T20730009849`;
-# 模拟器/AVD 已于 2026-12-09 全部退役), 一轮 5~10 分钟,
-# 会重建 debug APK + 编 ndk —— 本机硬件不稳的时段不该带在常跑门禁上。
-# 约定:
-#   ① 本项目真机不在线 => SKIP(退 0), 接线方不需要写分支;
-#   ② `verify` 里只有显式 `NCM_INSTRUMENTED=1` 才跑;
-#   ③ 设备纪律复用 `tools/devui/androidtest`(默认钉本项目真机, 别的 serial 一律拒绝 ——
-#      connected* 任务会枚举所有在线设备, 绝不因为插着用户的日常手机就往它上面装测试包)。
-cmd_android_instrumented() {
-  local dev=${DEV:-MDX5T20730009849}
+# Subshell: lease re-entry must not replace the rest of verify.
+cmd_android_instrumented() (
   command -v adb >/dev/null || {
-    echo "SKIP android-instrumented: PATH 里没有 adb(先 source tools/env.sh)"
-    return 0
+    echo "SKIP android-instrumented: PATH 里没有 adb"
+    exit 0
   }
-  if ! adb devices | tr -d '\r' | awk -v d="$dev" '$1 == d && $2 == "device" {found=1} END {exit !found}'; then
-    echo "SKIP android-instrumented: $dev 不在线(真机 P40 Pro 插 USB; 模拟器已于 2026-12-09 退役)"
-    return 0
+  source "$ROOT/tools/devui/lease.sh"
+  ncm_lease exclusive "$ROOT/tools/ci-gates.sh" android-instrumented "$@"
+  if ! ncm_online; then
+    echo "SKIP android-instrumented: $ANDROID_SERIAL 不在线"
+    exit 0
   fi
   cmd_android_prepare
-  run env DEV="$dev" bash tools/devui/androidtest "$@"
-}
+  run bash tools/devui/androidtest "$@"
+)
 
 cmd_desktop_smoke() {
   echo "+ bash tools/smoke-desktop-headless(含交互级断言, 本机 ≈60s)"
