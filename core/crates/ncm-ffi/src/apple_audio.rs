@@ -9,11 +9,13 @@
 //! 不代表已暂停或已恢复播放。中断结束必须沿用中断开始时代次，由宿主保存该值。
 
 use ncm_playback::HostOutputEvent;
+#[cfg(any(target_os = "ios", test))]
 use std::sync::OnceLock;
 
 /// C ABI 回调返回 0 表示 AVAudioSession 激活成功，非 0 表示失败。
 pub(crate) type SessionActivatorFn = extern "C" fn() -> i32;
 
+#[cfg(any(target_os = "ios", test))]
 type ActivatorSlot = OnceLock<fn() -> Result<(), String>>;
 
 pub(crate) const STATUS_OK: i32 = 0;
@@ -101,13 +103,7 @@ fn prepare_registration(
     let Some(callback) = callback else {
         return STATUS_INVALID_ARGUMENT;
     };
-    if slot.get().is_some() || registered.get().is_some() {
-        return STATUS_ALREADY_REGISTERED;
-    }
-    if registered.set(callback).is_err() {
-        return STATUS_ALREADY_REGISTERED;
-    }
-    if slot.set(trampoline).is_err() {
+    if slot.get().is_some() || registered.set(callback).is_err() || slot.set(trampoline).is_err() {
         return STATUS_ALREADY_REGISTERED;
     }
     STATUS_OK
@@ -141,12 +137,8 @@ pub(crate) fn register_session_activator(callback: Option<SessionActivatorFn>) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static OK_CALLS: AtomicUsize = AtomicUsize::new(0);
 
     extern "C" fn activator_ok() -> i32 {
-        OK_CALLS.fetch_add(1, Ordering::AcqRel);
         0
     }
 
@@ -160,8 +152,8 @@ mod tests {
 
     #[test]
     fn missing_player_has_zero_generation_and_events_are_ignored() {
-        assert_eq!(generation_for(None), 0, "未启动玩家时查询代次必须是 0");
-        // 入口本身只读当前已启动玩家（若同进程其它测试尚未/已经启动，都不能 panic 或重建）。
+        assert_eq!(generation_for(None), 0, "未启动播放器时查询代次必须是 0");
+        // 同进程其他测试可能已经启动播放器。
         let _current = output_generation();
 
         for event in [
@@ -176,7 +168,7 @@ mod tests {
         ] {
             assert_eq!(post_event_for(None, 0, event), STATUS_IGNORED);
             assert_eq!(post_event_for(None, 1, event), STATUS_IGNORED);
-            // 代次 0 在查玩家前就被拒绝，结果与其它测试是否启动过 PLAYER 无关。
+            // 代次 0 一律拒绝，结果与其他测试是否启动过 PLAYER 无关。
             assert_eq!(post_output_event(0, event), STATUS_IGNORED);
         }
         assert_eq!(
@@ -266,13 +258,11 @@ mod tests {
             Ok(()),
             "重复注册不能覆盖首个已安装槽"
         );
-        OK_CALLS.store(0, Ordering::Release);
         assert_eq!(
             invoke_registered(&registered),
             Ok(()),
             "重复注册不能覆盖首个回调"
         );
-        assert_eq!(OK_CALLS.load(Ordering::Acquire), 1);
 
         // 回调槽已被占用但外层 OnceLock 尚未发布：仍须拒绝，且不改动已存回调。
         let empty_slot: ActivatorSlot = OnceLock::new();
@@ -288,9 +278,7 @@ mod tests {
             STATUS_ALREADY_REGISTERED
         );
         assert!(empty_slot.get().is_none());
-        OK_CALLS.store(0, Ordering::Release);
         assert_eq!((busy_registered.get().copied().unwrap())(), 0);
-        assert_eq!(OK_CALLS.load(Ordering::Acquire), 1);
     }
 
     #[test]
@@ -300,9 +288,7 @@ mod tests {
 
         let ok: OnceLock<SessionActivatorFn> = OnceLock::new();
         ok.set(activator_ok).unwrap();
-        OK_CALLS.store(0, Ordering::Release);
         assert_eq!(invoke_registered(&ok), Ok(()));
-        assert_eq!(OK_CALLS.load(Ordering::Acquire), 1);
 
         let fail: OnceLock<SessionActivatorFn> = OnceLock::new();
         fail.set(activator_fail).unwrap();

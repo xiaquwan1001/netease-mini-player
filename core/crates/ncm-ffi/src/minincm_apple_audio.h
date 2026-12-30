@@ -15,9 +15,9 @@ extern "C" {
  * playback truth stays in Rust PlayerState, and Swift only reports system
  * events with an explicit generation.
  *
- * Threading: all three functions may be called from any thread, including
- * system callbacks, and never initialize the Rust Player, open an audio
- * device, wait for a command reply, or block on a player mutex.
+ * Register once during host setup, outside any real-time callback. Generation
+ * queries and event posts only read the existing Player and its atomic
+ * mailbox; they never initialize a Player, open audio or wait for a reply.
  */
 
 /* Return codes (int32_t). */
@@ -50,8 +50,8 @@ enum {
  * C callback configured by the Swift host for iOS AVAudioSession.
  * Return 0 when the session was configured (.playback) and activated, or a
  * non-zero status code on failure. It runs synchronously on the playback
- * control thread before opening or reopening audio output. It must be
- * non-blocking, thread-safe, must not unwind/throw, and must not call
+ * control thread before opening or reopening audio output. It must remain
+ * valid for the lifetime of the process, be thread-safe, never throw or call
  * blocking player APIs or own Flutter/Swift UI state.
  */
 typedef int32_t (*minincm_apple_audio_session_activator_fn)(void);
@@ -61,9 +61,8 @@ typedef int32_t (*minincm_apple_audio_session_activator_fn)(void);
  * - NULL callback: returns INVALID_ARGUMENT and installs nothing.
  * - First non-null registration: returns OK; later calls (including other
  *   function pointers) return ALREADY_REGISTERED without replacing it.
- * - When the callback later returns non-zero, output open/rebuild fails
- *   visibly instead of playing silently.
- * - Without any registration, iOS playback open fails visibly.
+ * - Without a callback or if it returns non-zero, opening or rebuilding the
+ *   output fails in Rust. UI error presentation is separate.
  * macOS: NULL returns INVALID_ARGUMENT; non-null returns UNSUPPORTED.
  */
 int32_t minincm_apple_audio_register_ios_session_activator(
