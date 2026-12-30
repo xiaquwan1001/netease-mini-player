@@ -5,16 +5,18 @@
 > 时间口径：UTC（到期/过期按当前时刻现算；块内不含生成时间，重复生成幂等）。
 
 ## 总览
-- active=95 archived=1 ready=1 doing=0 blocked=2 overdue=0 stale=0
-- 状态：blocked=2 done=54 new=4 todo=35
-- 等级（未终态）：p1=41
+- active=96 archived=1 ready=0 doing=2 blocked=2 overdue=0 stale=0
+- 状态：blocked=2 doing=2 done=54 new=4 todo=34
+- 等级（未终态）：p1=42
 
 ## 待领取（ready，按 priority/level/seq）
-- t-20261230-f710e8 [p1｜P54] R0 · Apple 无凭据时默认禁发及原三端资产回归 · 验收=python3 tools/test_apple_ci.py；bash tools/ci-gates.sh list；模拟过期 SHA/版本不匹配、无环境授权…
+- （无）
 
 ## 进行中 / 阻塞
+- t-20261230-541abd [p1｜P82] doing 5% K6 · 诊断 Apple Keychain 无签名准入失败并定出修复契约 · 验收=产出只读诊断：明确根因、1-2 个可行方案与风险、下一张实现卡的文件范围及验证命令；不承诺未实际验证的签名路径，不输出敏感信息。 — 只读诊断 97df776 无签名宿主 Keychain errSecMissingEntitlement；与 R0 并行。
 - t-20261230-b46bdb [p1｜P81] blocked 85% C2 · iOS 隔离核验系统 Keychain 后端 · 验收=写/读/重启/移除，拒绝与锁定不得退明文；未实际进入系统后端不算通过，禁止输出敏感值。 交付含可运行原生测试与 git diff --check；source… · needs=定位 S5 隔离后端失败阶段（仅返回枚举；不输出原始值），核验模拟器测试宿主权限和写读、重开、清理，修复后须同 SHA 重验。不启用明文回退或签名。 — c33aa20 Apple CI 52680480019 job 163033209375：iOS 模拟器构建通过，RunnerTests exit 65，p…
 - t-20261230-09d906 [p1｜P81] blocked 80% D2 · macOS 隔离核验系统 Keychain 后端 · 验收=写/读/重启/移除，拒绝与锁定不得退明文；未实际进入系统后端不算通过，禁止输出敏感值。 交付含可运行原生测试与 git diff --check；source… · needs=无签名 Apple 宿主调用现有数据保护 Keychain 返回 errSecMissingEntitlement(-34018)：iOS 在 availab… — 97df776 Apple CI https://github.com/xiaquwan1001/netease-mini-player/actions/ru…
+- t-20261230-f710e8 [p1｜P54] doing 5% R0 · Apple 无凭据时默认禁发及原三端资产回归 · 验收=python3 tools/test_apple_ci.py；bash tools/ci-gates.sh list；模拟过期 SHA/版本不匹配、无环境授权… — 已从 ab926fb 开独立 worktree apple-m3-r0，核对禁发与原三端发布回归门。
 
 ## 到期 / 过期（时效性）
 - （无）
