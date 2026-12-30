@@ -82,7 +82,7 @@ struct RunnerTests {
   private let media = "https://media.invalid/mv%20sample.mp4?x=a%2Fb%3D&y=1+2"
 
   init() {
-    channels.register(on: messenger, openBridge: app.bridge) {}
+    channels.register(on: messenger, openBridge: app.bridge, authBridge: .system) {}
   }
 
   private func call(_ method: String, _ arguments: Any?, channel: String = "ncm/open") -> Replies {
@@ -93,18 +93,18 @@ struct RunnerTests {
   }
 
   @Test func registrationIsIdempotentAndKeepsPathsSeparate() throws {
-    channels.register(on: messenger, openBridge: app.bridge) {
+    channels.register(on: messenger, openBridge: app.bridge, authBridge: .system) {
       Issue.record("Plugins registered twice for one engine")
     }
-    #expect(messenger.registrations.sorted() == ["ncm/apple_paths", "ncm/open"])
+    #expect(messenger.registrations.sorted() == ["ncm/apple_paths", "ncm/auth", "ncm/open"])
     let value = try call("openUrl", ["url": media], channel: "ncm/apple_paths").single()
     #expect(value as AnyObject === FlutterMethodNotImplemented)
     #expect(app.checks == 0)
 
     let replacement = LoopbackMessenger()
-    channels.register(on: replacement, openBridge: app.bridge) {}
+    channels.register(on: replacement, openBridge: app.bridge, authBridge: .system) {}
     #expect(messenger.handlers.isEmpty)
-    #expect(replacement.registrations.sorted() == ["ncm/apple_paths", "ncm/open"])
+    #expect(replacement.registrations.sorted() == ["ncm/apple_paths", "ncm/auth", "ncm/open"])
   }
 
   @Test func probeOnlyAdvertisesOpenUrlAndDoesNotQuerySystem() throws {

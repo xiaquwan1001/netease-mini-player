@@ -13,7 +13,11 @@ import UIKit
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
-    channels.register(on: engineBridge.applicationRegistrar.messenger(), openBridge: .system) {
+    channels.register(
+      on: engineBridge.applicationRegistrar.messenger(),
+      openBridge: .system,
+      authBridge: .system
+    ) {
       GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     }
   }
@@ -24,15 +28,23 @@ final class RunnerChannels {
   private weak var messenger: FlutterBinaryMessenger?
   private var applePathsChannel: FlutterMethodChannel?
   private var openChannel: FlutterMethodChannel?
+  private var authChannel: FlutterMethodChannel?
+  private var authBridge: AuthWebViewBridge?
 
   func register(
-    on messenger: FlutterBinaryMessenger, openBridge: OpenBridge, registerPlugins: () -> Void
+    on messenger: FlutterBinaryMessenger,
+    openBridge: OpenBridge,
+    authBridge: AuthWebViewBridge,
+    registerPlugins: () -> Void
   ) {
     // 同一引擎不重复注册插件或通道；重建时只解绑自己持有的旧连接。
     guard self.messenger !== messenger else { return }
     self.messenger = messenger
     applePathsChannel?.setMethodCallHandler(nil)
     openChannel?.setMethodCallHandler(nil)
+    authChannel?.setMethodCallHandler(nil)
+    self.authBridge?.cancelActive()
+    self.authBridge = authBridge
     registerPlugins()
 
     let channel = FlutterMethodChannel(name: "ncm/apple_paths", binaryMessenger: messenger)
@@ -58,6 +70,12 @@ final class RunnerChannels {
       openBridge.handle(call, result: result)
     }
     openChannel = open
+
+    let auth = FlutterMethodChannel(name: "ncm/auth", binaryMessenger: messenger)
+    auth.setMethodCallHandler { call, result in
+      authBridge.handle(call, result: result)
+    }
+    authChannel = auth
   }
 
   /// iOS 沙盒的 Application Support 数据根目录.
