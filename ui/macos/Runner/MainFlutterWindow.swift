@@ -5,7 +5,8 @@ class MainFlutterWindow: NSWindow {
   /// 仅目录用途的原生桥(见 ui/lib/src/playback.dart `applePathsChannelName`).
   private var applePathsChannel: FlutterMethodChannel?
   private let openBridge = OpenBridge()
-  private let authBridge = AuthWebBridge()
+  // ncm/auth v1 完整宿主：loginWeb + webCookie/projectCookies + openWebPage。
+  private let authBridge = AccountWebBridge()
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
