@@ -53,12 +53,20 @@ flags = settings.fetch('OTHER_LDFLAGS').gsub(/\$\((FRB_[A-Z_]+)\)/) { settings.f
 expected = ['$(inherited)'] + FRB_ENTRY_SYMBOLS.map { |sym| "-Wl,-u,_#{sym}" }
 abort 'ios: Release must inherit Pod flags and root all FRB lookups' unless Shellwords.split(flags).sort == expected.sort
 
-if ARGV == ['--check-runner-symbols']
+if ARGV == ['--check-runner-symbols'] || ARGV == ['--check-host-symbols']
+  # 普通构建（包括 Debug）都不能导出 RunnerTests 的专用入口。
+  required = ARGV.first == '--check-runner-symbols' ? FRB_ENTRY_SYMBOLS : %w[frb_get_rust_content_hash]
+  missing = required.map { |sym| "_#{sym}" }
+  test_export = false
   # Read llvm-nm to EOF, even after finding every symbol (pipefail).
-  missing = FRB_ENTRY_SYMBOLS.map { |sym| "_#{sym}" }
-  STDIN.each_line { |line| missing.delete(line.split.last) }
-  abort "ios: missing Runner exports: #{missing.join(', ')}" unless missing.empty?
-  puts "PASS ios: #{FRB_ENTRY_SYMBOLS.size} FRB Runner exports"
+  STDIN.each_line do |line|
+    symbol = line.split.last
+    test_export = true if symbol == '_minincm_apple_keychain_self_test'
+    missing.delete(symbol)
+  end
+  abort 'Apple: unexpected RunnerTests export' if test_export
+  abort "Apple: missing Runner exports: #{missing.join(', ')}" unless missing.empty?
+  puts "PASS Apple: #{required.size} required FRB exports, no RunnerTests export"
   exit
 end
 

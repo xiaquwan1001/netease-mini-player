@@ -92,16 +92,32 @@ fi
 # 结果、日志和 DerivedData 均只属于本次运行，禁止将原始日志/设备信息回显到 CI。
 echo "+ apple-native: $target RunnerTests (Debug)"
 result="$scratch/native.xcresult"
-xcrun xcodebuild test -workspace "$platform/Runner.xcworkspace" -scheme Runner \
+# 只对这一轮 hosted test 启用隔离自检；不写入 Pod 配置、普通 Debug 或 smoke。
+# Cargo 中 encoded 设置的优先级高于 RUSTFLAGS，因此在这一个子进程内移除它。
+env -u CARGO_ENCODED_RUSTFLAGS xcrun xcodebuild test -workspace "$platform/Runner.xcworkspace" -scheme Runner \
   -configuration Debug -sdk "$sdk" -destination "$destination" -parallel-testing-enabled NO \
   -only-testing:RunnerTests -derivedDataPath "$scratch/DerivedData" -resultBundlePath "$result" \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= \
+  'RUSTFLAGS=--cfg=minincm_apple_keychain_tests' \
   "FLUTTER_TARGET=$entry_dir/main.dart" >"$scratch/build.log" 2>&1 || {
     rc=$?
     # 只保留静态文件名和行列；不转发编译器源码片段、参数或断言内容。
     location=$(grep -aEo 'RunnerTests[.]swift:[0-9]+:[0-9]+: error:' "$scratch/build.log" | sed -n '1p' || true)
     die "xcodebuild 构建或测试失败 (exit=$rc)${location:+ $location}"
   }
+# 查实际链接的宿主镜像，不用 Rust 静态库代替；此处不调用系统 Keychain。
+products="$scratch/DerivedData/Build/Products"
+if [ "$platform" = ios ]; then
+  host="$products/Debug-iphonesimulator/Runner.app/Runner"
+else
+  host="$products/Debug/MiniNCM.app/Contents/MacOS/MiniNCM"
+fi
+[ -s "$host" ] || die '缺少测试宿主'
+if [ -s "$host.debug.dylib" ]; then host="$host.debug.dylib"; fi
+xcrun nm -arch arm64 -gU "$host" 2>/dev/null | awk '
+  $NF == "_minincm_apple_keychain_self_test" { found=1 }
+  END { exit !found }
+' || die '未确认原生测试宿主的隔离自检入口'
 for report in summary tests; do
   xcrun xcresulttool get test-results "$report" --path "$result" >"$scratch/$report.json" 2>/dev/null ||
     die "无法读取 xcresult $report"
@@ -176,4 +192,4 @@ PY
 ) || die "RunnerTests 为空、缺少桥接用例、未全部通过或结果无效${count:+: $count}"
 trap - EXIT
 cleanup
-echo "PASS apple-native: $target RunnerTests $count"
+echo "PASS apple-native: $target RunnerTests $count; isolated test export linked"

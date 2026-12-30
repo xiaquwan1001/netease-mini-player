@@ -169,7 +169,9 @@ class AppleCiGateTest(unittest.TestCase):
             self.assertIn(cmd, text)
         self.assertIn("--no-codesign", text)
         self.assertIn("libncm_ffi.a", text)
-        self.assertIn("_frb_get_rust_content_hash", text)
+        self.assertIn("--check-host-symbols", text)
+        self.assertIn("--check-runner-symbols", text)
+        self.assertIn("frb_get_rust_content_hash", (ROOT / "tools/check-apple-pods.rb").read_text())
         self.assertIn("xcrun lipo", text)
         self.assertIn("apple_host_verify", text)
         self.assertNotIn("codesign --", text)
@@ -245,8 +247,17 @@ class AppleCiGateTest(unittest.TestCase):
             self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
             self.assertEqual((root / "calls").read_text().splitlines(), ["flutter pub get", *BUILDS])
             self.assertEqual(cp.stdout.count("PASS apple-host:"), 3)
-            # A hash alone (or a stray Debug dylib) cannot prove a Release link.
             runner = ui / "build/ios/Release-iphoneos/Runner.app/Runner"
+            # The FRB entries are still present. Even a trailing test-only export is fatal.
+            for target, artifact in (("ios-device", runner), ("macos", image), ("macos", archive)):
+                with self.subTest(target=target, artifact=artifact.name):
+                    original = artifact.read_bytes()
+                    artifact.write_bytes(original + b"_minincm_apple_keychain_self_test\n")
+                    cp = gate(target)
+                    self.assertNotEqual(cp.returncode, 0)
+                    self.assertIn("unexpected RunnerTests export", cp.stderr)
+                    artifact.write_bytes(original)
+            # A hash alone (or a stray Debug dylib) cannot prove a Release link.
             shutil.copyfile(runner, runner.with_suffix(".debug.dylib"))
             runner.write_text("_frb_get_rust_content_hash\n")
             cp = gate("ios-device")
@@ -356,24 +367,44 @@ class NativeGateTest(unittest.TestCase):
                 esac ;;
               xcodebuild)
                 test "$2" = test
+                test -z "${CARGO_ENCODED_RUSTFLAGS:-}"
                 while [ "$#" -gt 0 ]; do
                   case "$1" in
+                    -derivedDataPath) products="$2/Build/Products" ;;
+                    -sdk) sdk=$2 ;;
                     -resultBundlePath) result=$2 ;;
                     FLUTTER_TARGET=*) entry=${1#*=} ;;
                   esac
                   shift
                 done
                 test "$(cat "$entry")" = 'void main() {}'
-                if [ -d macos/Flutter/ephemeral ]; then
+                if [ "$sdk" = macosx ]; then
                     for list in FlutterInputs FlutterOutputs; do
                         echo "$entry" > "macos/Flutter/ephemeral/$list.xcfilelist"
                     done
+                fi
+                if [ "$sdk" = iphonesimulator ]; then
+                    host="$products/Debug-iphonesimulator/Runner.app/Runner"
+                else
+                    host="$products/Debug/MiniNCM.app/Contents/MacOS/MiniNCM"
+                fi
+                mkdir -p "$(dirname "$host")"
+                echo stub > "$host"
+                if [ "$sdk" = macosx ]; then host="$host.debug.dylib"; fi
+                if [ "$FAIL" = missing_symbol ]; then
+                    echo '0000 T _minincm_apple_keychain_self_test_other' > "$host"
+                else
+                    echo '0000 T _minincm_apple_keychain_self_test' > "$host"
                 fi
                 test ! -e "$result"
                 mkdir "$result"
                 echo 'Executed 99 tests, with 0 failures'
                 echo '** TEST SUCCEEDED **'
                 test "$FAIL" != build ;;
+              nm)
+                test "$2 $3 $4" = '-arch arm64 -gU'
+                cat "$5"
+                test "$FAIL" != nm ;;
               xcresulttool)
                 test "$2 $3" = 'get test-results'
                 test "$5" = --path && test -d "$6"
@@ -417,7 +448,8 @@ class NativeGateTest(unittest.TestCase):
             ["bash", "tools/ci-gates.sh", "apple-native", "--required", self.target],
             cwd=self.root, capture_output=True, text=True,
             env={"CI": "1", "ROOT": str(self.root), "TMPDIR": str(self.root / "scratch"),
-                 "FAIL": fail, "SIM": self.sim, "PATH": f"{self.root}/bin:/usr/bin:/bin"})
+                 "FAIL": fail, "SIM": self.sim, "CARGO_ENCODED_RUSTFLAGS": "conflict",
+                 "PATH": f"{self.root}/bin:/usr/bin:/bin"})
         output = cp.stdout + cp.stderr
         for private in ("PRIVATE", self.sim, str(self.root), "Executed 99", "TEST SUCCEEDED"):
             self.assertNotIn(private, output)
@@ -442,6 +474,8 @@ class NativeGateTest(unittest.TestCase):
                 self.assertGreaterEqual(len(self.cases), minimum)
                 output = self.gate(success=True)
                 self.assertIn(f"{target} RunnerTests ({len(self.cases)} passed)", output)
+                self.assertIn("isolated test export linked", output)
+                self.assertIn("RUSTFLAGS=--cfg=minincm_apple_keychain_tests", self.calls)
                 self.assertIn(f"flutter build {build} --debug --config-only", self.calls)
                 self.assertIn(f"--sdk {sdk} --show-sdk-path", self.calls)
                 self.assertIn(f"-workspace {target.split('-')[0]}/Runner.xcworkspace", self.calls)
@@ -462,6 +496,14 @@ class NativeGateTest(unittest.TestCase):
         (self.root / "devices").write_text('{"devices": {}}')
         self.gate()
         self.assertNotIn("xcodebuild", self.calls)
+
+    def test_test_export_required_in_linked_image_not_just_archive(self):
+        for target in ("macos", "ios-simulator"):
+            for stage in ("missing_symbol", "nm"):
+                with self.subTest(target=target, stage=stage):
+                    self.fixture(target)
+                    self.gate(fail=stage)
+                    self.assertNotIn("xcresulttool", self.calls)
 
     def test_template_or_absent_source_cannot_pass_even_with_good_results(self):
         self.fixture("macos")
