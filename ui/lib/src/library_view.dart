@@ -22,7 +22,17 @@ class LikedPreview {
       return songs.isEmpty ? null : LikedPreview._(songs, songs.length, null);
     }
     final uid = await rust.myUid();
-    final page = await _page(0);
+    final rust.PlaylistSongPageDto page;
+    try {
+      page = await _page(0);
+    } catch (e) {
+      // 旧 provider 可能只实现 liked_songs_ordered, 没有按 ID 分页能力。
+      // 网络、鉴权等其他错误绝不放大为整单请求。
+      if (errorKind(e) != 'unsupported') rethrow;
+      final songs = await rust.likedSongs();
+      if (songs.isEmpty || uid != await rust.myUid()) return null;
+      return LikedPreview._(songs, songs.length, null);
+    }
     if (page.songs.isEmpty || uid != await rust.myUid()) return null;
     return LikedPreview._(page.songs, page.total, page.hasMore ? uid : null);
   }
