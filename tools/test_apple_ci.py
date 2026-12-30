@@ -1,5 +1,6 @@
 """Apple CI 门测试。运行: python3 tools/test_apple_ci.py"""
 
+import fnmatch
 import json
 import platform
 import re
@@ -18,6 +19,8 @@ ROOT = Path(__file__).resolve().parent.parent
 GATES = ROOT / "tools/ci-gates.sh"
 NATIVE = ROOT / "tools/apple-native.sh"
 WORKFLOW = ROOT / ".github/workflows/apple.yml"
+RELEASE_WORKFLOW = ROOT / ".github/workflows/release.yml"
+CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
 BUILDS = [
     "flutter build ios --no-codesign",
     "flutter build ios --simulator --debug",
@@ -285,6 +288,191 @@ class AppleCiGateTest(unittest.TestCase):
             shutil.copyfile(archive, image)
             plist.write_text(plist.read_text().replace(".dev", ""))
             self.assertNotEqual(gate("macos").returncode, 0)
+
+    def _release_gate_fixture(self):
+        tmp = tempfile.TemporaryDirectory(prefix="apple release ")
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for rel in ("tools/ci-gates.sh", "ui/pubspec.yaml", "ui/lib/src/app_meta.dart"):
+            dest = root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / rel, dest)
+        version = re.search(r"^version: ([0-9.]+)\+", (ROOT / "ui/pubspec.yaml").read_text(), re.M).group(1)
+        return root, version
+
+    def _run_release_gate(self, root, *args):
+        return subprocess.run(
+            ["bash", str(root / "tools/ci-gates.sh"), "apple-release-gate", *args],
+            cwd=root, capture_output=True, text=True,
+            env={"PATH": "/usr/bin:/bin", "CI": "1", "HOME": "/tmp"})
+
+    def test_apple_release_gate_defaults_to_deny_per_platform(self):
+        root, version = self._release_gate_fixture()
+        sha = "a" * 40
+        common = ["--tag", f"v{version}", "--sha", sha, "--approved-sha", sha]
+        before = sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+        # 显式证据通过只代表 readiness；另一端未就绪不影响本端。
+        for platform in ("ios", "macos"):
+            with self.subTest(platform=platform):
+                cp = self._run_release_gate(
+                    root, "--platform", platform, *common,
+                    f"--env-authorized-{platform}", "1",
+                    f"--m3-{platform}", "pass",
+                    f"--credentials-{platform}", "present")
+                self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+                self.assertIn(f"ALLOW apple-release readiness: {platform}", cp.stdout)
+                self.assertIn("no build/sign/upload", cp.stdout)
+        # 默认（缺授权/M3/凭据）与每项缺失都固定原因拒绝。
+        cases = [
+            ("stale-sha", ["--approved-sha", "b" * 40], "sha-mismatch"),
+            ("malformed-sha", ["--sha", "abc", "--approved-sha", "abc"], "sha-mismatch"),
+            ("version-mismatch", ["--tag", "v999.999.999"], "version-mismatch"),
+            ("no-env-auth", ["--env-authorized-ios", "0"], "no-environment-authorization"),
+            ("no-m3", ["--m3-ios", "missing"], "m3-missing"),
+            ("missing-credentials", ["--credentials-ios", "missing"], "credentials-missing"),
+        ]
+        base_evidence = [
+            "--env-authorized-ios", "1", "--m3-ios", "pass",
+            "--credentials-ios", "present",
+        ]
+        for name, extra, reason in cases:
+            with self.subTest(case=name):
+                cp = self._run_release_gate(root, "--platform", "ios", *common, *base_evidence, *extra)
+                self.assertNotEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+                expected = reason if reason in ("sha-mismatch", "version-mismatch") else f"ios {reason}"
+                self.assertIn(f"DENY apple-release: {expected}", cp.stdout)
+        cp = self._run_release_gate(root, "--platform", "ios", *common)
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("DENY apple-release: ios no-environment-authorization", cp.stdout)
+        # --platform all 需要两端都满足；只缺一端仍拒绝整体，但不会伪造另一端的通过。
+        cp = self._run_release_gate(
+            root, "--platform", "all", *common,
+            "--env-authorized-ios", "1", "--m3-ios", "pass", "--credentials-ios", "present",
+            "--env-authorized-macos", "1", "--m3-macos", "missing", "--credentials-macos", "present")
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("ALLOW apple-release readiness: ios", cp.stdout)
+        self.assertIn("DENY apple-release: macos m3-missing", cp.stdout)
+        # 纯判定门不产生任何文件/可分发物。
+        after = sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+        self.assertEqual(before, after)
+        self.assertFalse((root / "dist").exists())
+
+    @unittest.skipIf(yaml is None, "需要 PyYAML 校验 workflow 语法")
+    def test_release_workflow_is_three_platform_only_without_apple(self):
+        data = yaml.safe_load(RELEASE_WORKFLOW.read_text())
+        on = data.get("on", data.get(True))
+        self.assertEqual(set(on), {"push", "workflow_dispatch"})
+        self.assertNotIn("pull_request", on)
+        self.assertEqual(set(on["push"]), {"tags"})
+        self.assertEqual(on["push"]["tags"], ["v*"])
+        jobs = data["jobs"]
+        self.assertEqual(set(jobs), {
+            "verify-rust", "verify-flutter", "verify-android",
+            "build-android", "build-linux-x64", "build-linux-arm64",
+            "build-windows", "publish",
+        })
+        for name, job in jobs.items():
+            self.assertNotRegex(name.lower(), r"apple|ios|macos")
+            self.assertNotIn("environment", job, name)
+        self.assertEqual(set(jobs["publish"]["needs"]), {
+            "build-android", "build-linux-x64", "build-windows", "build-linux-arm64",
+        })
+        self.assertEqual(jobs["publish"].get("if"), "startsWith(github.ref, 'refs/tags/')")
+        publish_step = next(
+            step for step in jobs["publish"]["steps"]
+            if str(step.get("uses", "")).startswith("softprops/action-gh-release"))
+        patterns = [line.strip() for line in publish_step["with"]["files"].splitlines() if line.strip()]
+        self.assertEqual(set(patterns), {
+            "dist/*.apk", "dist/*.tar.gz", "dist/*.deb", "dist/*.AppImage",
+            "dist/*.zip", "dist/*.exe", "dist/SHA256SUMS.txt",
+        })
+        raw = RELEASE_WORKFLOW.read_text().lower()
+        for forbidden in (
+            "flutter build ios", "flutter build macos", "xcodebuild", "codesign",
+            "notarytool", "app_store_connect", "testflight", "altool",
+            "apple-ffi", "apple-host", "apple-test", "apple-native",
+            "apple-smoke", "apple-release",
+        ):
+            self.assertNotIn(forbidden, raw)
+        for ext in (".ipa", ".dmg", ".pkg"):
+            self.assertFalse(any(fnmatch.fnmatch("dist/MiniNCM-1.2.3-ios" + ext, p) for p in patterns), ext)
+
+    @unittest.skipIf(yaml is None, "需要 PyYAML 校验 workflow 语法")
+    def test_ordinary_branch_and_pr_have_no_signing_or_release_permission(self):
+        apple = yaml.safe_load(WORKFLOW.read_text())
+        on = apple.get("on", apple.get(True))
+        self.assertEqual(set(on), {"push", "pull_request", "workflow_dispatch"})
+        self.assertEqual(on["push"]["branches"], ["main", "apple/**"])
+        self.assertIn("pull_request", on)
+        self.assertNotIn("pull_request_target", on)
+        self.assertEqual(apple["permissions"], {"contents": "read"})
+        raw = WORKFLOW.read_text()
+        for forbidden in (
+            "secrets.", "write", "codesign --", "notarytool", "APP_STORE_CONNECT",
+            "environment:", "upload-artifact", "action-gh-release", "exportArchive",
+            "xcodebuild archive",
+        ):
+            self.assertNotIn(forbidden, raw)
+        for name, job in apple["jobs"].items():
+            self.assertNotIn("permissions", job, name)
+            self.assertNotIn("environment", job, name)
+        # 普通 PR/push 的另一条主 CI 也不带签名/发布凭据；发布 workflow 不监听 PR/分支。
+        ci_raw = CI_WORKFLOW.read_text()
+        for forbidden in ("secrets.", "codesign", "notarytool", "APP_STORE_CONNECT", "action-gh-release"):
+            self.assertNotIn(forbidden, ci_raw)
+        release = yaml.safe_load(RELEASE_WORKFLOW.read_text())
+        release_on = release.get("on", release.get(True))
+        self.assertNotIn("pull_request", release_on)
+        self.assertNotIn("branches", release_on["push"])
+
+    def test_negative_apple_release_paths_leave_three_platform_assets_publishable(self):
+        root, version = self._release_gate_fixture()
+        sha = "a" * 40
+        common = ["--tag", f"v{version}", "--sha", sha, "--approved-sha", sha]
+        data = yaml.safe_load(RELEASE_WORKFLOW.read_text()) if yaml else None
+        if data is None:
+            self.skipTest("需要 PyYAML 校验 workflow 语法")
+        publish_step = next(
+            step for step in data["jobs"]["publish"]["steps"]
+            if str(step.get("uses", "")).startswith("softprops/action-gh-release"))
+        patterns = [line.strip() for line in publish_step["with"]["files"].splitlines() if line.strip()]
+        three_platform_assets = [
+            f"MiniNCM-{version}-android-arm64.apk",
+            f"MiniNCM-{version}-linux-x64.tar.gz",
+            f"MiniNCM-{version}-linux-x64.deb",
+            f"MiniNCM-{version}-linux-x64.AppImage",
+            f"MiniNCM-{version}-linux-arm64.tar.gz",
+            f"MiniNCM-{version}-linux-arm64.deb",
+            f"MiniNCM-{version}-windows-x64.zip",
+            f"MiniNCM-{version}-windows-x64-setup.exe",
+            "SHA256SUMS.txt",
+        ]
+        staged = [f"dist/{name}" for name in three_platform_assets]
+        published = [p for p in staged if any(fnmatch.fnmatch(p, pat) for pat in patterns)]
+        self.assertEqual(published, staged)
+        # 同一组负例下 Apple 门均拒绝，且拒绝路径不写 dist/、不产可分发物。
+        negatives = [
+            ("expired-sha", ["--approved-sha", "b" * 40], "sha-mismatch"),
+            ("version-mismatch", ["--tag", "v999.999.999"], "version-mismatch"),
+            ("no-environment-authorization", ["--env-authorized-ios", "0"],
+             "no-environment-authorization"),
+            ("no-m3", ["--m3-ios", "missing"], "m3-missing"),
+            ("missing-credentials", ["--credentials-ios", "missing"], "credentials-missing"),
+        ]
+        for name, extra, reason in negatives:
+            with self.subTest(case=name):
+                cp = self._run_release_gate(
+                    root, "--platform", "ios", *common,
+                    "--env-authorized-ios", "1", "--m3-ios", "pass",
+                    "--credentials-ios", "present", *extra)
+                self.assertNotEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+                expected = reason if reason in ("sha-mismatch", "version-mismatch") else f"ios {reason}"
+                self.assertIn(f"DENY apple-release: {expected}", cp.stdout)
+                self.assertFalse((root / "dist").exists())
+                # 原三端产物仍在 release.yml 白名单内，可照常发布。
+                self.assertEqual(
+                    [p for p in staged if any(fnmatch.fnmatch(p, pat) for pat in patterns)],
+                    staged)
 
     @unittest.skipIf(yaml is None, "需要 PyYAML 校验 workflow 语法")
     def test_workflow_syntax_permissions_triggers_and_jobs(self):

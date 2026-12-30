@@ -53,6 +53,9 @@
 #                                          # 用 integration_test/apple_startup_smoke.dart 测试入口冷启动两次,
 #                                          # 校验真实 RustLib.init/FRB hash/rust.init/沙盒可写/设备标识复用;
 #                                          # 非 Darwin 默认明确 SKIP(退 0), --required 或 Darwin 失败必非零
+#   tools/ci-gates.sh apple-release-gate --platform ios|macos|all --tag <vX.Y.Z> --sha <40hex> --approved-sha <40hex> [--env-authorized-ios 1|0] [--env-authorized-macos 1|0] [--m3-ios pass|missing] [--m3-macos pass|missing] [--credentials-ios present|missing] [--credentials-macos present|missing]
+#                                          # 只读发布就绪判定, 默认 deny; 缺授权/M3/凭据或 SHA/版本不符固定原因拒绝,
+#                                          # 不构建、不签名、不上传、不读取密钥(不进 verify)
 #   tools/ci-gates.sh verify               # 全部离线门(rust-lint/rust-test + dart 四道(含 golden-line)
 #                                          # + 七道 checker + flutter-test + android-unit + android-lint);
 #                                          # 带 NCM_INSTRUMENTED=1 时额外跑 android-instrumented
@@ -458,6 +461,66 @@ cmd_apple_smoke() {
   bash "$ROOT/tools/apple-smoke.sh" "$@"
 }
 
+# Apple 发布就绪判定(默认 deny): 只吃显式证据参数, 不读密钥/环境秘密, 不构建/签名/上传。
+# 任何一项不满足都输出固定原因并退 1; 满足也只输出 readiness, 不代表已签名或可上传。
+apple_release_gate() {
+  local platform="" tag="" sha="" approved_sha=""
+  local env_auth_ios=0 m3_ios=missing cred_ios=missing
+  local env_auth_macos=0 m3_macos=missing cred_macos=missing
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --platform) [ "$#" -ge 2 ] || die "apple-release-gate: --platform 缺值"; platform=$2; shift 2 ;;
+      --tag) [ "$#" -ge 2 ] || die "apple-release-gate: --tag 缺值"; tag=$2; shift 2 ;;
+      --sha) [ "$#" -ge 2 ] || die "apple-release-gate: --sha 缺值"; sha=$2; shift 2 ;;
+      --approved-sha) [ "$#" -ge 2 ] || die "apple-release-gate: --approved-sha 缺值"; approved_sha=$2; shift 2 ;;
+      --env-authorized-ios) [ "$#" -ge 2 ] || die "apple-release-gate: --env-authorized-ios 缺值"; env_auth_ios=$2; shift 2 ;;
+      --env-authorized-macos) [ "$#" -ge 2 ] || die "apple-release-gate: --env-authorized-macos 缺值"; env_auth_macos=$2; shift 2 ;;
+      --m3-ios) [ "$#" -ge 2 ] || die "apple-release-gate: --m3-ios 缺值"; m3_ios=$2; shift 2 ;;
+      --m3-macos) [ "$#" -ge 2 ] || die "apple-release-gate: --m3-macos 缺值"; m3_macos=$2; shift 2 ;;
+      --credentials-ios) [ "$#" -ge 2 ] || die "apple-release-gate: --credentials-ios 缺值"; cred_ios=$2; shift 2 ;;
+      --credentials-macos) [ "$#" -ge 2 ] || die "apple-release-gate: --credentials-macos 缺值"; cred_macos=$2; shift 2 ;;
+      *) die "用法: $0 apple-release-gate --platform ios|macos|all --tag vX.Y.Z --sha <40hex> --approved-sha <40hex> [证据参数]" ;;
+    esac
+  done
+  case "$platform" in
+    ios|macos|all) : ;;
+    *) die "用法: $0 apple-release-gate --platform ios|macos|all --tag vX.Y.Z --sha <40hex> --approved-sha <40hex> [证据参数]" ;;
+  esac
+  local bad_sha=0
+  case "$sha" in ""|*[!0-9a-f]*) bad_sha=1 ;; esac
+  case "$approved_sha" in ""|*[!0-9a-f]*) bad_sha=1 ;; esac
+  [ "${#sha}" -eq 40 ] || bad_sha=1
+  [ "${#approved_sha}" -eq 40 ] || bad_sha=1
+  if [ "$bad_sha" -eq 1 ] || [ "$sha" != "$approved_sha" ]; then
+    echo "DENY apple-release: sha-mismatch"
+    return 1
+  fi
+  if [ -z "$tag" ] || ! ( cmd_check_version "$tag" ) >/dev/null 2>&1; then
+    echo "DENY apple-release: version-mismatch"
+    return 1
+  fi
+  local failed=0 p env_auth m3 cred platforms=()
+  if [ "$platform" = all ]; then platforms=(ios macos); else platforms=("$platform"); fi
+  for p in "${platforms[@]}"; do
+    if [ "$p" = ios ]; then
+      env_auth=$env_auth_ios; m3=$m3_ios; cred=$cred_ios
+    else
+      env_auth=$env_auth_macos; m3=$m3_macos; cred=$cred_macos
+    fi
+    if [ "$env_auth" != 1 ]; then
+      echo "DENY apple-release: $p no-environment-authorization"; failed=1; continue
+    fi
+    if [ "$m3" != pass ]; then
+      echo "DENY apple-release: $p m3-missing"; failed=1; continue
+    fi
+    if [ "$cred" != present ]; then
+      echo "DENY apple-release: $p credentials-missing"; failed=1; continue
+    fi
+    echo "ALLOW apple-release readiness: $p (decision only; no build/sign/upload)"
+  done
+  [ "$failed" -eq 0 ]
+}
+
 cmd_apple_host() {
   local required=0 targets=()
   while [ "$#" -gt 0 ]; do
@@ -563,6 +626,7 @@ case "$sub" in
   apple-host)    cmd_apple_host "$@" ;;
   apple-native)  bash "$ROOT/tools/apple-native.sh" "$@" ;;
   apple-smoke)   cmd_apple_smoke "$@" ;;
+  apple-release-gate) apple_release_gate "$@" ;;
   android-lint)  cmd_android_lint ;;
   verify)        cmd_verify ;;
   list)
