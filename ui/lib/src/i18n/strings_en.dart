@@ -10,6 +10,169 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '更新日志': 'Changelog',
+  '当前版本': 'Current version',
+  '搜索版本号或关键词': 'Search by version or keyword',
+  '「设置 → 关于」新增更新日志，可离线按版本号或关键词查找历次更新': 'Browse the changelog offline in Settings → About and search by version or keyword.',
+  '修复使用共享代理时，GitHub 接口限流导致检查更新失败的问题': 'Update checks now fall back to the release page when a shared proxy hits the GitHub API rate limit.',
+  '改进 Android 测试和安装工具，避免多台设备连接时选错设备': 'Android test and install tools now target the intended device when several are connected.',
+  '修复取消播放 MV 或保存图片时误报失败的问题，更新下载会匹配设备架构': 'Cancelling MV playback or an image save no longer reports an error. Update downloads match your device architecture.',
+  '支持复制完整标题，展开简介时文字会根据剩余空间绕排封面': 'Copy full titles. Expanded descriptions wrap around the cover when space allows.',
+  '搜索分类、二级页签和筛选栏随列表滚动收起或展开':
+      'Search categories, tabs and filters hide or reappear as you scroll.',
+  '补齐 Apple 平台的构建和兼容性检查，未新增安装包': 'Added Apple build and compatibility checks. No new installer is available for those platforms.',
+  '修复 Linux 年度报告窗口标题栏残影，移除重复的窗口标题': 'Fixed title bar ghosting in the Linux annual report and removed redundant window titles.',
+  '修复 Android 升级后打开年度报告可能出现的 1B301 错误': 'Fixed error 1B301 when opening the annual report after an Android app update.',
+  '修复 Android 和 Windows 年度报告页面按钮无响应的问题':
+      'Fixed unresponsive annual report buttons on Android and Windows.',
+  '修复 Linux 网页窗口标题栏闪烁和年度报告授权跳转报错': 'Fixed Linux web window flicker and authorization errors in the annual report.',
+  'Android 网页留出返回手势区域，Linux 网页窗口适配屏幕高度并支持缩放': 'Web pages leave room for Android back gestures. Linux web windows adapt to screen height and support zoom.',
+  'Linux 安装包加入内嵌网页支持，年度报告直接打开报告页面': 'Linux packages now include the web viewer. Annual report links open the report directly.',
+  '修复 Windows 内嵌网页组件的编译问题': 'Fixed a build issue in the Windows web viewer.',
+  '修复桌面端打包内嵌网页组件时的兼容问题':
+      'Fixed packaging compatibility for the desktop web viewer.',
+  '桌面端新增内嵌网页登录和年度报告，改进登录状态同步': 'Added embedded sign-in and annual reports on desktop and improved sign-in synchronization.',
+  '补充详情页跳转、历史日推和评论排序的回归测试': 'Added regression tests for detail page navigation, past daily picks and comment sorting.',
+  '修复快速切歌、切换账号或调整音效时旧请求覆盖新状态的问题': 'Fixed stale results overwriting newer state when switching tracks or accounts or adjusting audio effects.',
+  '修复续播后进度条短暂跳回开头的问题': 'Fixed the progress bar briefly jumping to the start when resuming playback.',
+  '修复 Android 续播没有从上次位置开始的问题':
+      'Fixed Android playback not resuming from the saved position.',
+  '修复按时间查看评论时的翻页问题，隐藏无效的喜欢数': 'Fixed pagination for chronological comments and hid invalid like counts.',
+  '修复 Windows 安装包在构建环境中无法生成的问题': 'Fixed a build issue preventing the Windows installer from being created.',
+  '修复艺人页多余留白和评论排序问题，提高动态图片清晰度': 'Removed extra space on artist pages, fixed comment sorting and improved feed image quality.',
+  '支持从多位艺人中选择要查看的主页，简介可展开': 'Choose which artist profile to open on collaborations and expand descriptions.',
+  '点击搜索联想中的单曲即可播放，修复艺人动态翻页问题': 'Play a song directly from search suggestions. Fixed pagination in artist feeds.',
+  '修正喜欢列表缓存测试的格式检查，应用行为不变': 'Fixed formatting checks for liked-song cache tests. No change to app behavior.',
+  '统一 Android 各模块的构建工具版本':
+      'Aligned Android build tool versions across modules.',
+  '更新 Android 构建工具，提高打包兼容性':
+      'Updated Android build tools for better packaging compatibility.',
+  '升级界面框架，修复 Linux arm64 设备上的字体问题':
+      'Updated the UI framework to fix font issues on Linux arm64 devices.',
+  '修复自动测试偶尔无法清理临时目录的问题': 'Fixed occasional failures when automated tests cleaned up temporary folders.',
+  '改进 Android 发布构建，减少依赖下载中断造成的失败': 'Made Android release builds more resilient to interrupted dependency downloads.',
+  '宽屏播放条增加音量控制，修复 Android 旋转屏幕后 MV 画面尺寸异常': 'Added volume controls to the wide player bar and fixed MV sizing after rotation on Android.',
+  '改进 Android 通知权限提示、桌面窗口尺寸恢复和播放条按钮的点击区域': 'Improved Android notification prompts, desktop window sizing and player bar touch targets.',
+  '修复二级页点歌单无响应、在搜索页返回直接退出应用的问题': 'Fixed unresponsive playlist links on subpages and Back unexpectedly closing the app from search.',
+  '桌面端按空格播放或暂停，按 Ctrl+F 或 / 聚焦搜索': 'On desktop, press Space to play or pause and Ctrl+F or / to focus search.',
+  'Linux 和 Windows 支持按 Esc 逐层返回':
+      'Use Esc to go back one level on Linux and Windows.',
+  '修复桌面端打开二级页时界面闪烁和播放条重新排版的问题': 'Fixed flicker and player bar layout shifts when opening desktop subpages.',
+  '修复部分异常响应被误判为成功的问题，补充错误提示': 'Unexpected server responses are no longer treated as success. Improved error messages.',
+  '遇到访问限制时显示可操作的建议，不再直接显示内部错误码': 'Access restrictions now show practical advice instead of an internal error code.',
+  '小窗口不再显示多余的应用标题栏，封面背景颜色更清晰': 'Removed the redundant title bar in compact layouts and improved cover background colors.',
+  '正确区分访问限制与普通服务异常':
+      'Access restrictions are now distinguished from other service errors.',
+  '评论区增加按时间排序，去掉单条评论的热门标签':
+      'Added chronological sorting and removed individual hot-comment badges.',
+  '修复 Linux arm64 播放失败和中文字体缺失的问题':
+      'Fixed playback failures and missing Chinese fonts on Linux arm64.',
+  '修复 Android 淡出时的播放状态和续播位置，封面页增加进度提示': 'Fixed Android fade-out state and resume position. Added progress feedback on the cover view.',
+  '歌单和播客详情支持查看评论和访问创建者主页，改进 Android 淡入淡出': 'Open comments and creator profiles from playlists and podcasts. Improved Android audio fades.',
+  '统一歌曲长按和右键菜单，详情页可直接搜索，改进常听排行展示': 'Unified song menus for long press and right click, added search on detail pages and improved listening charts.',
+  '设置按主题拆分为多个页面，用户主页增加常听排行': 'Organized settings by topic and added listening charts to user profiles.',
+  '补充登录凭据导入步骤，Android 重新登录时记住上次使用的账号': 'Added sign-in import instructions. Android remembers the last account when signing in again.',
+  '修复 Android 播放设置刷新时打断淡入的问题':
+      'Refreshing Android playback settings no longer interrupts a fade-in.',
+  '「猜你想搜」只展示服务端提供的默认搜索词': 'Suggested searches now use only the default terms provided by the service.',
+  '选择音源时使用已加载的插件信息，减少等待': 'Source selection now uses already loaded plugin information to reduce waiting.',
+  '加载音源插件时不再阻塞其他核心操作':
+      'Loading source plugins no longer blocks other core operations.',
+  '合并同一首歌的重复音源请求，限制插件等待时间': 'Combined duplicate source requests for the same track and limited plugin wait times.',
+  '支持从文件或网址导入音源插件，也可以在列表中卸载': 'Import source plugins from files or URLs and uninstall them from the list.',
+  '支持粘贴脚本文本导入音源插件': 'Import source plugins by pasting script text.',
+  '补充 Android 真机音源插件运行测试': 'Added source plugin tests on Android devices.',
+  '补齐 Android 音源插件的打包依赖':
+      'Added missing build dependencies for Android source plugins.',
+  '修复 Android 插件构建与调试包生成问题':
+      'Fixed Android plugin builds and debug package creation.',
+  'Android 加入音源插件运行支持': 'Added support for running source plugins on Android.',
+  '插件页显示各插件支持的音源平台':
+      'The plugin page lists the platforms supported by each plugin.',
+  '可以在插件页查看插件运行日志': 'View plugin logs on the plugin page.',
+  '音源插件查询播放地址时可获取歌曲信息':
+      'Source plugins receive track details when looking up playback URLs.',
+  '设置中可选择自动匹配、仅用内置音源或指定插件': 'Choose automatic selection, the built-in source only or a specific plugin in settings.',
+  '搜索和播放支持按音源设置选择插件，改进插件兼容性': 'Search and playback now respect source selection. Improved plugin compatibility.',
+  '新增音源插件管理页，可启用、查看和重新扫描插件':
+      'Added a page to enable, inspect and rescan source plugins.',
+  '为音源插件加入网络请求和本地存储支持':
+      'Added networking and local storage support for source plugins.',
+  '扫码登录适配不同平台，并显示需要额外验证的提示': 'QR sign-in adapts to each platform and indicates when extra verification is needed.',
+  '推荐页增加歌单广场入口，支持按语种、风格和场景等条件筛选': 'Added Playlist Square to recommendations, with filters for language, genre, mood and more.',
+  '推荐页支持自定义顶部入口，播放详情记住上次显示的封面或歌词': 'Customize recommendation shortcuts. Track details remember whether you last viewed the cover or lyrics.',
+  '修复切换详情页时播放条刷新引发的界面错误':
+      'Fixed a player bar refresh error when switching detail pages.',
+  '宽屏支持在右侧打开歌单详情，同时保留左侧列表': 'Open playlist details on the right while keeping the list visible on wide screens.',
+  '音源插件加入运行时间和内存限制': 'Added time and memory limits for source plugins.',
+  '支持云盘大文件分片上传和进度显示，修复部分上传失败的问题': 'Added chunked cloud uploads with progress for large files and fixed upload failures.',
+  '修复 Linux AppImage 自动测试使用相对路径时报错的问题':
+      'Fixed relative path errors in Linux AppImage tests.',
+  '补充试听和音质降级提示的显示测试':
+      'Added tests for preview and reduced audio quality notices.',
+  '播放详情可以切换歌词和封面、保存原图，播放条显示试听和音质降级提示': 'Switch between lyrics and cover art, save original images and see preview and quality notices on the player bar.',
+  '播客详情支持宽屏双栏，统一弹窗和底部面板的交互': 'Added a two-column podcast view on wide screens and unified dialogs and bottom sheets.',
+  '歌单详情支持宽屏双栏，动态刷新时保留已有内容': 'Added a two-column playlist view on wide screens. Feed refreshes keep existing posts visible.',
+  '新增 Linux 托盘播放控制和定时关闭选项，导入均衡器配置前会先校验': 'Added Linux tray controls, sleep timer options and validation for imported equalizer settings.',
+  '修复 Android 播放 MV 时歌曲同时出声、切换页面后浮层未收起的问题': 'Fixed overlapping song and MV audio on Android and popups remaining open after switching tabs.',
+  '横屏和宽屏布局随窗口宽度调整，宽窗口改用侧边导航': 'Landscape layouts adapt to window width, with side navigation on wide screens.',
+  '超长歌词自动横向滚动，修复 Android 逐字歌词对齐问题': 'Long lyric lines scroll horizontally. Fixed word-by-word lyric alignment on Android.',
+  '启动恢复播放时预先加载歌词，Linux AppImage 首次启动可添加到应用菜单': 'Preload lyrics when restoring playback. Linux AppImage users can add the app to their menu on first launch.',
+  '边下载边播放时记住拖动的目标位置，下载完成后跳转': 'Seeking during a download now remembers the target position and jumps there when ready.',
+  '修复窄屏下列表文字和右侧操作按钮相互挤压的问题':
+      'Fixed text and action buttons crowding each other in narrow lists.',
+  '限制 Android 明文网络请求的范围，整理首页加载逻辑': 'Restricted cleartext requests on Android and reorganized home screen loading.',
+  '无法拖动播放进度时给出提示，Android 登录和 MV 页面跟随系统深浅色': 'Added feedback when seeking is unavailable. Android sign-in and MV screens follow the system theme.',
+  'Android 切换应用时自动暂停或恢复 MV，统一桌面窗口的初始尺寸': 'Android pauses or resumes MVs as you switch apps. Desktop windows use consistent initial sizes.',
+  '修复 Android 清理最近任务后通知栏和耳机按键失效的问题': 'Fixed notification and headset controls after dismissing the Android app from recent tasks.',
+  '整理播放进度同步、续播和播放现场恢复逻辑':
+      'Reorganized playback position syncing and session restoration.',
+  '统一各页面的点歌流程，整理搜索联想和热搜逻辑': 'Unified track selection across pages and reorganized search suggestions and trending searches.',
+  '每日推荐缓存按账号隔离，修复切换账号后显示上一账号内容的问题': 'Daily recommendations are cached separately for each account to avoid showing another account’s picks.',
+  '默认采用 AMLL 逐字歌词，统一签到信息来源': 'Made AMLL the default word-by-word lyrics source and unified check-in information.',
+  '整理播放队列排版，移除正在播放页重复的队列': 'Refined the queue layout and removed the duplicate queue on Now Playing.',
+  '冷启动进入推荐页，历史日推标注本地内容，修复 Linux 启动卡住的问题': 'Cold starts open recommendations. Past daily picks mark local items. Fixed a Linux startup hang.',
+  '搜索分类改为单行横向滑动，常用分类排在前面': 'Search categories scroll horizontally in a single row, with common categories first.',
+  '调整分类栏间距，移除重复的字号档位按钮':
+      'Adjusted category spacing and removed redundant font size presets.',
+  '字号可以精细调节，列表高亮正在播放的歌曲，个人主页整合动态': 'Fine-tune text size, see the playing track highlighted and view posts on your profile.',
+  '修复动态加载异常和登录未成功却显示已登录的问题':
+      'Fixed feed loading and sign-in incorrectly appearing to succeed.',
+  '支持上传音乐到云盘、编辑个人简介和搜索 MV':
+      'Upload music to the cloud, edit your bio and search for MVs.',
+  '恢复上次播放现场，改进通知栏控制和搜索缓存': 'Restore the previous playback session. Improved notification controls and search caching.',
+  '新增匿名诊断提交和「我的」页排序，统一个人主页布局': 'Added anonymous diagnostic reports and sorting in My Music. Unified profile layouts.',
+  '新增私信和消息页，支持切换账号、隐藏热搜和调整网格列数': 'Added direct messages and notifications, account switching, a trending search toggle and grid column settings.',
+  '改进逐字歌词高亮，用户主页增加关注、粉丝和歌单入口': 'Improved word-by-word highlighting. Profiles now link to following, followers and playlists.',
+  '修复歌词截断和播放队列重叠问题，优化长标题滚动': 'Fixed clipped lyrics and overlapping queues. Improved scrolling for long titles.',
+  '调整播放条和队列入口，支持选择歌单搜索结果的播放方式': 'Reorganized player and queue controls and added playback options for playlist search results.',
+  '支持设置自动检查更新的频率，启动时可提示新版本': 'Choose how often to check for updates and see new version prompts at startup.',
+  '排行榜移到搜索页，收藏单独成页，减少「我的」页滚动时的重复加载': 'Moved charts to search, gave favorites a separate page and reduced reloads in My Music.',
+  'Android 和 Linux 支持通过系统安全存储保存登录凭据': 'Android and Linux can now save sign-in credentials in secure system storage.',
+  '登录凭据由核心模块管理，不再传回界面层': 'Sign-in credentials are managed by the core and no longer passed back to the UI.',
+  '打包时下载依赖失败会自动重试': 'Package builds now retry failed dependency downloads.',
+  '提高红色主题的饱和度，便于区分红色和粉色':
+      'Increased red theme saturation to distinguish it from pink.',
+  '调整 Linux arm64 打包流程，修复构建工具安装问题':
+      'Fixed build tool installation when packaging for Linux arm64.',
+  '新增红、绿、蓝、橙、粉五种主题色': 'Added red, green, blue, orange and pink themes.',
+  '二级页面也能操作播放条，风格推荐增加配图': 'Keep player controls on subpages and see artwork in style recommendations.',
+  '统一弹层交互，改进窄屏排版，Windows 安装向导支持中文': 'Unified popups, improved narrow layouts and added Chinese to the Windows installer.',
+  '评论支持行内回复预览，动态列表可直接点赞、评论和分享': 'Preview replies inline and like, comment on or share posts directly from the feed.',
+  '桌面端支持扫码登录，可查看其他用户主页和公开歌单':
+      'Added QR sign-in on desktop, user profiles and public playlists.',
+  '支持设置封面清晰度、查看大图和保存原图':
+      'Choose cover quality, view larger images and save originals.',
+  '新增 Linux 的 deb 和 AppImage 包，以及 Windows 安装向导':
+      'Added Linux deb and AppImage packages and a Windows installer.',
+  '支持管理歌单并将当前播放队列保存为歌单':
+      'Manage playlists and save the current queue as a playlist.',
+  '新增 MV 播放和自动检查更新，播放队列支持拖动排序和一键清空': 'Added MV playback and automatic update checks. Drag to reorder the queue or clear it in one tap.',
+  '支持设置逐字歌词来源偏好，改进小屏幕上的文字显示': 'Choose a preferred word-by-word lyrics source. Improved text on small screens.',
+  '新增 AMLL 逐字歌词来源，播放背景跟随封面颜色，艺人页按标签分组': 'Added AMLL lyrics, cover-based background colors and tabs on artist pages.',
+  '修复窄屏下设置选项文字溢出的问题，统一安装包签名和版本号': 'Fixed settings text overflowing on narrow screens and standardized package signing and versioning.',
+  '首个版本，支持音乐播放、歌词翻译和分享卡片':
+      'First release with music playback, lyric translations and share cards.',
   '修复: 分享图片后的「已保存到 …」提示不再被分享面板遮挡': 'Fix: the “Saved to …” toast after sharing an image is no longer covered by the share sheet',
   '分享面板的「分享」按钮在桌面端（Linux/Windows）改为把图片复制到系统剪贴板': 'The Share button in the share sheet now copies the image to the system clipboard on desktop (Linux/Windows)',
   '设置里可以自定义图片默认保存目录（包括分享图、看大图保存、截图），留空恢复默认': 'You can now set a custom default folder for saved images (shared images, saving full-size artwork, screenshots) in Settings; leave it empty to restore the default',

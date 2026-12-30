@@ -47,7 +47,7 @@ export 'settings_system_page.dart'
 /// - 通知与系统 → settings_system_page.dart(关闭主窗口时/切到搜索清空/自动检查更新)。
 /// - 插件与音源 → settings_plugins_page.dart(总开关/插件清单/音源路由)。
 /// - 数据与诊断 → settings_diagnostics_page.dart(日推缓存/匿名诊断/设备 ID/数据目录)。
-/// - 关于 → settings_about_page.dart(版本与许可/开源仓库/检查更新/凭据存储)。
+/// - 关于 → settings_about_page.dart(版本与许可/开源仓库/检查更新/更新日志/凭据存储)。
 ///
 /// 「清空搜索历史」仍然只在动作发生处(搜索落地页, 审查 P1-7.11), 不进设置。
 ///
