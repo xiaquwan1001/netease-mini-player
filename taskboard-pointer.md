@@ -5,16 +5,16 @@
 > 时间口径：UTC（到期/过期按当前时刻现算；块内不含生成时间，重复生成幂等）。
 
 ## 总览
-- active=94 archived=1 ready=2 doing=0 blocked=0 overdue=0 stale=0
-- 状态：done=48 new=4 todo=42
+- active=94 archived=1 ready=0 doing=2 blocked=0 overdue=0 stale=0
+- 状态：doing=2 done=48 new=4 todo=40
 - 等级（未终态）：p1=46
 
 ## 待领取（ready，按 priority/level/seq）
-- t-20261230-2d8c37 [p1｜P88] S4 · 原生测试门：拒绝空测试、失败和缺 SDK 的假绿 · 验收=python3 tools/test_apple_ci.py；bash tools/ci-gates.sh list 和新增 apple-native --r…
-- t-20261230-5cd185 [p1｜P86] S1 · Apple 账号能力按宿主逐项探测，默认关闭 · 验收=source tools/env.sh && cd ui && dart analyze && flutter test --exclude-tags net…
+- （无）
 
 ## 进行中 / 阻塞
-- （无）
+- t-20261230-2d8c37 [p1｜P88] doing 10% S4 · 原生测试门：拒绝空测试、失败和缺 SDK 的假绿 · 验收=python3 tools/test_apple_ci.py；bash tools/ci-gates.sh list 和新增 apple-native --r… — 4b59e4b 上独立工作树 apple/m3-s4 交付；父持租约复审与验证。
+- t-20261230-5cd185 [p1｜P86] doing 10% S1 · Apple 账号能力按宿主逐项探测，默认关闭 · 验收=source tools/env.sh && cd ui && dart analyze && flutter test --exclude-tags net… — 4b59e4b 上独立工作树 apple/m3-s1 交付；父持租约复审与验证。
 
 ## 到期 / 过期（时效性）
 - （无）
