@@ -200,6 +200,12 @@ class _FakePlayback extends Playback {
   /// 每次 play 带的起播位置(F7: 恢复现场后续播不该是 null/0)
   final List<BigInt?> startPositions = [];
 
+  /// 非 null = play() 直接抛这个错(模拟无输出设备/失效流等同步失败)。
+  Object? playError;
+
+  /// 非 null = 下一次 resume() 返回这份状态(默认成功恢复并清掉 outputError)。
+  PlayerView? nextResumeState;
+
   int pauseCalls = 0;
   int resumeCalls = 0;
   int stopCalls = 0;
@@ -227,6 +233,8 @@ class _FakePlayback extends Playback {
     plays.add((trackId: trackId, url: url, title: title));
     // F7: 恢复现场的续播位置必须随"起播"一起传到原生(不再靠起播后再 seek 一次)
     startPositions.add(startPositionMs);
+    final err = playError;
+    if (err != null) throw err;
     final gate = playGate;
     if (gate != null) await gate.future;
     current =
@@ -257,7 +265,10 @@ class _FakePlayback extends Playback {
   @override
   Future<PlayerView> resume() async {
     resumeCalls += 1;
-    final result = _copy(current, playing: true);
+    final result =
+        nextResumeState ??
+        _copy(current, playing: true, clearOutputError: true);
+    nextResumeState = null;
     current = result;
     final gate = resumeGate;
     if (gate != null) {
@@ -274,14 +285,20 @@ class _FakePlayback extends Playback {
     return current;
   }
 
-  static PlayerView _copy(PlayerView v, {required bool playing}) => PlayerView(
+  static PlayerView _copy(
+    PlayerView v, {
+    required bool playing,
+    bool clearOutputError = false,
+  }) => PlayerView(
     trackId: v.trackId,
     playing: playing,
     positionMs: v.positionMs,
     durationMs: v.durationMs,
     volume: v.volume,
     seekable: v.seekable,
+    seekError: v.seekError,
     pendingSeekMs: v.pendingSeekMs,
+    outputError: clearOutputError ? null : v.outputError,
   );
 }
 
@@ -290,12 +307,14 @@ PlayerView _view({
   bool playing = false,
   int positionMs = 0,
   int durationMs = 1000,
+  rust.PlaybackFailure? outputError,
 }) => PlayerView(
   trackId: trackId,
   playing: playing,
   positionMs: BigInt.from(positionMs),
   durationMs: BigInt.from(durationMs),
   volume: 1.0,
+  outputError: outputError,
 );
 
 /// 模拟页面的接线: 真 PlayQueue + 真 LyricController + 记录侧效应。
@@ -1108,6 +1127,198 @@ void main() {
       expect(h.playback.plays.map((p) => p.trackId), [BigInt.two]);
       expect(h.queue.index, 1, reason: '旧代不许把队列往后跳(那是给别人跳的)');
       expect(h.playback.startPositions.length, 1);
+    });
+  });
+
+  group('输出失败可见与重试', () {
+    test('异步输出失败只提示一次且不误判自然曲终/自动跳下一首', () async {
+      final h = _Harness(songs: [fakeSong(id: 1), fakeSong(id: 2)]);
+      addTearDown(h.dispose);
+      h.queue.mode = PlayMode.sequence;
+      h.playback.current = _view(
+        trackId: BigInt.one,
+        playing: true,
+        positionMs: 200,
+        durationMs: 1000,
+      );
+      await h.coordinator.poll();
+      expect(h.errors, isEmpty);
+
+      final failing = _view(
+        trackId: BigInt.one,
+        playing: false,
+        positionMs: 1000,
+        durationMs: 1000,
+        outputError: rust.PlaybackFailure.outputUnavailable,
+      );
+      h.playback.current = failing;
+      await h.coordinator.poll();
+      await pumpEventQueue();
+      expect(h.errors, hasLength(1));
+      expect(h.errors.single, contains('音频输出不可用'));
+      expect(
+        h.coordinator.player!.outputError,
+        rust.PlaybackFailure.outputUnavailable,
+      );
+      expect(h.playback.plays, isEmpty, reason: '输出失败不是自然播完');
+      expect(h.queue.index, 0);
+
+      await h.coordinator.poll();
+      await pumpEventQueue();
+      expect(h.errors, hasLength(1), reason: '同一故障轮询不重复提示');
+
+      h.coordinator.onNativeTrackEnded();
+      await pumpEventQueue();
+      expect(h.playback.plays, isEmpty, reason: '原生结束也不能把输出失败当曲终跳过');
+    });
+
+    test('显式重试成功后清除错误，下一次新故障可再次提示', () async {
+      final h = _Harness(songs: [fakeSong(id: 1)]);
+      addTearDown(h.dispose);
+      h.playback.current = _view(
+        trackId: BigInt.one,
+        playing: false,
+        outputError: rust.PlaybackFailure.outputLost,
+      );
+      await h.coordinator.poll();
+      expect(h.errors, hasLength(1));
+      expect(h.errors.single, contains('音频输出已中断'));
+
+      // 用户点播放重试: resume 成功时 Rust 侧清除 output_error。
+      await h.coordinator.toggle();
+      await pumpEventQueue();
+      expect(h.playback.resumeCalls, 1);
+      expect(h.coordinator.player!.outputError, isNull);
+      await h.coordinator.poll();
+      expect(h.errors, hasLength(1), reason: '恢复成功不重复提示');
+
+      h.playback.current = _view(
+        trackId: BigInt.one,
+        playing: false,
+        outputError: rust.PlaybackFailure.outputLost,
+      );
+      await h.coordinator.poll();
+      expect(h.errors, hasLength(2), reason: '错误清除后的新故障再次可见');
+    });
+
+    test('新起播回执带旧曲错误快照不提示，也不污染新曲后续曲终判定', () async {
+      final h = _Harness(
+        songs: [fakeSong(id: 1), fakeSong(id: 2), fakeSong(id: 3)],
+      );
+      addTearDown(h.dispose);
+      h.queue.mode = PlayMode.sequence;
+      h.queue.jumpTo(1);
+      // 新曲 2 起播，但 play() 返回旧曲 1 的输出失败快照。
+      h.playback.playState = _view(
+        trackId: BigInt.one,
+        playing: false,
+        positionMs: 1000,
+        durationMs: 1000,
+        outputError: rust.PlaybackFailure.outputUnavailable,
+      );
+      await h.coordinator.playSong(fakeSong(id: 2));
+      await pumpEventQueue();
+      expect(h.errors, isEmpty, reason: '旧曲快照的错误不属于新曲');
+
+      // 轮询仍旧快照: settle guard 拦住，仍不得提示。
+      h.playback.current = _view(
+        trackId: BigInt.one,
+        playing: false,
+        positionMs: 1000,
+        durationMs: 1000,
+        outputError: rust.PlaybackFailure.outputUnavailable,
+      );
+      await h.coordinator.poll();
+      expect(h.errors, isEmpty);
+
+      // 新曲正常落地: 输出错误已清，自然播完仍能续到下一首。
+      h.playback.current = _view(
+        trackId: BigInt.two,
+        playing: true,
+        positionMs: 200,
+        durationMs: 1000,
+      );
+      await h.coordinator.poll();
+      expect(h.coordinator.player!.trackId, BigInt.two);
+      expect(h.coordinator.player!.outputError, isNull);
+      expect(h.errors, isEmpty);
+
+      h.playback.current = _view(
+        trackId: BigInt.two,
+        playing: false,
+        positionMs: 1000,
+        durationMs: 1000,
+      );
+      await h.coordinator.poll();
+      await pumpEventQueue();
+      expect(h.playback.plays.map((p) => p.trackId), [
+        BigInt.two,
+        BigInt.from(3),
+      ]);
+      expect(h.queue.index, 2);
+    });
+
+    test('同步输出失败留在当前曲目并可重试，不跳过整队', () async {
+      final h = _Harness(songs: [fakeSong(id: 1), fakeSong(id: 2)]);
+      addTearDown(h.dispose);
+      h.queue.mode = PlayMode.sequence;
+      h.playback.playError = rust.FfiError(
+        kind: 'playback',
+        retryable: true,
+        detail: 'output_unavailable',
+      );
+      await h.coordinator.playSong(fakeSong(id: 1));
+      await pumpEventQueue();
+      expect(h.errors, hasLength(1));
+      expect(h.errors.single, contains('音频输出不可用'));
+      expect(h.playback.plays.map((p) => p.trackId), [
+        BigInt.one,
+      ], reason: '输出失败不跳到下一首');
+      expect(h.queue.index, 0);
+
+      h.playback.playError = null;
+      h.playback.playState = _view(
+        trackId: BigInt.one,
+        playing: true,
+        durationMs: 1000,
+      );
+      await h.coordinator.toggle();
+      await pumpEventQueue();
+      expect(h.playback.plays.map((p) => p.trackId), [BigInt.one, BigInt.one]);
+      expect(h.coordinator.player!.playing, isTrue);
+      expect(h.errors, hasLength(1), reason: '重试成功不新增错误');
+    });
+
+    test('稳定失败码映射不暴露原始错误文本', () async {
+      expect(
+        playbackFailureFromError(
+          rust.FfiError(
+            kind: 'playback',
+            retryable: true,
+            detail: 'output_lost',
+          ),
+        ),
+        rust.PlaybackFailure.outputLost,
+      );
+      expect(
+        playbackFailureFromError(
+          rust.FfiError(
+            kind: 'internal',
+            retryable: false,
+            detail: 'output_lost',
+          ),
+        ),
+        isNull,
+      );
+      expect(
+        playbackFailureFromCode('cache_unreadable'),
+        rust.PlaybackFailure.cacheUnreadable,
+      );
+      expect(playbackFailureFromCode('/secret/path'), isNull);
+      expect(
+        playbackFailureMessage(rust.PlaybackFailure.outputSuspended),
+        contains('系统暂停'),
+      );
     });
   });
 

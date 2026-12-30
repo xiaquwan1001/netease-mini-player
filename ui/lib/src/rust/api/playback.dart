@@ -8,8 +8,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `audio_cache`, `bump_download_epoch`, `download_slots`, `finish_cached_play`, `loudness_dto`, `loudness_store`, `now_ms`, `play_cached`, `player`, `remove_broken_cache_file`, `state_dto`, `tuning_dto`
+// These functions are ignored because they are not marked as `pub`: `audio_cache`, `bump_download_epoch`, `code`, `download_slots`, `finish_cached_play`, `loudness_dto`, `loudness_store`, `now_ms`, `play_cached`, `playback_failure_error`, `player`, `project_output_error`, `remove_broken_cache_file`, `retryable`, `state_dto`, `tuning_dto`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CacheStatsDto`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `eq`, `fmt`
 // These functions are ignored (category: IgnoreBecauseExplicitAttribute): `cache_stats`, `eq_profile_normalize`, `player_tuning`
 
 /// 播放器与取链**共用的客户端 UA**(唯一来源 = `ncm_service::identity::platform_profile().ua`).
@@ -237,6 +238,25 @@ class LoudnessDto {
           measuredAtMs == other.measuredAtMs;
 }
 
+/// 播放失败稳定分类(跨桥 DTO)。
+///
+/// `PlayerState.output_error` 的原始文本可能带设备名、文件路径或 OS 原文, 不能原样透给 Dart;
+/// 这里只投影成固定枚举(原始细节只留在 Rust 日志)。同时把缓存失败与输出失败分开:
+/// 只有缓存不可读才允许回落重新获取, 输出失败绝不能触发重下或删缓存。
+enum PlaybackFailure {
+  /// 缓存音频打不开/解不出来(仅此类允许重新下载并播)。
+  cacheUnreadable,
+
+  /// 没有可用的音频输出设备/会话(含启动激活与重建失败)。
+  outputUnavailable,
+
+  /// 播放中输出流失效(设备丢失、路由断开、宿主报告输出失败)。
+  outputLost,
+
+  /// 输出被系统中断挂起, 等待用户恢复。
+  outputSuspended,
+}
+
 /// 当前生效的播放参数(回显给 UI, 便于确认设置真的落地了)
 class PlaybackTuningDto {
   /// 精细音量增益(dB, -40..=0)
@@ -302,6 +322,10 @@ class PlayerStateDto {
   /// None = 没有挂起的跳转。UI 可以据此显示「已排队, 缓存完成后自动跳转」(P-10 方案 B)。
   final BigInt? pendingSeekMs;
 
+  /// 最近一次输出失败/缓存失败的稳定分类(None = 当前没有失败)。
+  /// 原始错误文本不跨桥; 输出失败清除后此字段回到 None。
+  final PlaybackFailure? outputError;
+
   const PlayerStateDto({
     this.trackId,
     required this.playing,
@@ -311,6 +335,7 @@ class PlayerStateDto {
     required this.seekable,
     this.seekError,
     this.pendingSeekMs,
+    this.outputError,
   });
 
   @override
@@ -322,7 +347,8 @@ class PlayerStateDto {
       volume.hashCode ^
       seekable.hashCode ^
       seekError.hashCode ^
-      pendingSeekMs.hashCode;
+      pendingSeekMs.hashCode ^
+      outputError.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -336,5 +362,6 @@ class PlayerStateDto {
           volume == other.volume &&
           seekable == other.seekable &&
           seekError == other.seekError &&
-          pendingSeekMs == other.pendingSeekMs;
+          pendingSeekMs == other.pendingSeekMs &&
+          outputError == other.outputError;
 }

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
     show debugPrint, kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart';
 
+import 'i18n/i18n.dart';
 import 'local_audio.dart';
 import 'platform_is.dart' show isAndroidPlatform;
 import 'rust/api_all.dart' as rust;
@@ -20,6 +21,7 @@ class PlayerView {
     this.seekable = true,
     this.seekError,
     this.pendingSeekMs,
+    this.outputError,
   });
 
   final BigInt? trackId;
@@ -45,6 +47,22 @@ class PlayerView {
   /// null = 没有挂起的跳转; 非 null 时 UI 显示「已排队→mm:ss」并把拇指停在这里。
   final BigInt? pendingSeekMs;
 
+  /// 当前播放输出/缓存的稳定失败分类(Rust 侧投影, 不含原始错误文本)。
+  /// null = 当前没有输出失败; 用户重试成功后 Rust 会清回 null。
+  final rust.PlaybackFailure? outputError;
+
+  /// 去掉旧快照携带的 outputError(新起播回执可能仍是上一首的快照)。
+  PlayerView withoutOutputError() => PlayerView(
+    trackId: trackId,
+    playing: playing,
+    positionMs: positionMs,
+    durationMs: durationMs,
+    volume: volume,
+    seekable: seekable,
+    seekError: seekError,
+    pendingSeekMs: pendingSeekMs,
+  );
+
   static final empty = PlayerView(
     playing: false,
     positionMs: BigInt.zero,
@@ -52,6 +70,35 @@ class PlayerView {
     volume: 1.0,
   );
 }
+
+/// 跨桥播放失败错误的稳定 kind(与 Rust 侧 `playback_failure_error` 同源)。
+const String playbackFailureErrorKind = 'playback';
+
+/// 从 FFI 错误识别播放失败: 只接受稳定 kind + 稳定码, 绝不读取/展示原始 detail。
+rust.PlaybackFailure? playbackFailureFromError(Object error) {
+  if (error is! rust.FfiError || error.kind != playbackFailureErrorKind) {
+    return null;
+  }
+  return playbackFailureFromCode(error.detail);
+}
+
+/// 稳定失败码 → 枚举(与 Rust `PlaybackFailure::code` 一致)。
+rust.PlaybackFailure? playbackFailureFromCode(String? code) => switch (code) {
+  'cache_unreadable' => rust.PlaybackFailure.cacheUnreadable,
+  'output_unavailable' => rust.PlaybackFailure.outputUnavailable,
+  'output_lost' => rust.PlaybackFailure.outputLost,
+  'output_suspended' => rust.PlaybackFailure.outputSuspended,
+  _ => null,
+};
+
+/// 稳定分类 → 用户可读文案(不展示后端原始错误文本/路径/设备名)。
+String playbackFailureMessage(rust.PlaybackFailure failure) =>
+    switch (failure) {
+      rust.PlaybackFailure.cacheUnreadable => tr('缓存音频无法读取，请重新播放'),
+      rust.PlaybackFailure.outputUnavailable => tr('音频输出不可用，请检查输出设备后重试'),
+      rust.PlaybackFailure.outputLost => tr('音频输出已中断，请点播放重试'),
+      rust.PlaybackFailure.outputSuspended => tr('音频输出被系统暂停，请点播放重试'),
+    };
 
 /// 网易 CDN 直链默认是明文 http；模拟器 NAT / 公司网 / 部分运营商只放行 443,
 /// 明文 80 会被中间设备回 502(空 body), ExoPlayer 侧表现为
@@ -606,6 +653,7 @@ class Playback {
     seekable: s.seekable,
     seekError: s.seekError,
     pendingSeekMs: s.pendingSeekMs,
+    outputError: s.outputError,
   );
 
   PlayerView _fromMap(Map<String, Object?>? map) {
@@ -623,6 +671,10 @@ class Playback {
       pendingSeekMs: map['pendingSeekMs'] == null
           ? null
           : toBig(map['pendingSeekMs']),
+      outputError: switch (map['outputError']) {
+        final String code => playbackFailureFromCode(code),
+        _ => null,
+      },
     );
   }
 }

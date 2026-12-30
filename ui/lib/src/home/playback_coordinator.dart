@@ -19,6 +19,12 @@ import '../stream_note.dart' show StreamNote, publishStreamNote;
 import 'lyric_controller.dart';
 import '../i18n/i18n.dart';
 
+/// 一次起播尝试的结果。
+///
+/// [playbackFailed] 与 [skipped] 必须分开: 取不到直链/无版权可以跳到下一首,
+/// 但输出不可用/失效流不是"这首歌不能播", 必须停在当前曲目等用户重试。
+enum _StartOutcome { started, skipped, playbackFailed }
+
 /// 播放协调器(从 main.dart 的 `_HomePageState` 搬出, 2026-11 拆壳 S4)。
 ///
 /// 搬的是什么(逐行等价搬运, 不改时序/不改阈值):
@@ -248,10 +254,14 @@ class PlaybackCoordinator extends ChangeNotifier {
         prev.seekable != state.seekable ||
         // 待跳登记/生效同样必须重建: 否则「已排队→mm:ss」与拇指位置会停在旧值,
         // 直到下一次位置变化才更新(P-10 方案 B 的 UI 面)。
-        prev.pendingSeekMs != state.pendingSeekMs) {
+        prev.pendingSeekMs != state.pendingSeekMs ||
+        // 输出错误出现/清除同样必须通知: 失败可见与重试清除都要立刻反映。
+        prev.outputError != state.outputError) {
       _player = state;
       notifyListeners();
     }
+    // 异步输出失败: 同一故障不重复提示; 旧曲/新起播快照不弹。
+    _reportOutputFailure(state);
     // R2b: 曲目一换就按新曲目的响度给一次增益(未测则后台补测, 先按 0 dB 播)
     final playingId = state.trackId?.toInt();
     // 本地音频(ACTION_VIEW 打开的文件)没有封面主色/红心/响度缓存这些云端状态要跟:
@@ -332,7 +342,9 @@ class PlaybackCoordinator extends ChangeNotifier {
         _playLoadingGen != null ||
         dragActive() ||
         !wasPlaying ||
-        s.playing) {
+        s.playing ||
+        // 输出失败不是自然播完: 停在当前曲目等用户重试, 不自动续播下一首。
+        s.outputError != null) {
       return false;
     }
     if (s.durationMs == BigInt.zero) return false;
@@ -359,6 +371,39 @@ class PlaybackCoordinator extends ChangeNotifier {
 
   /// 正在取链/起播的代际(null = 当前没有起播在途); 用于抑制旧曲播完的自动续播。
   int? _playLoadingGen;
+
+  /// 已提示过的输出故障(同一曲/同一故障只提示一次; 新起播或错误清除后重置)。
+  ({BigInt trackId, rust.PlaybackFailure failure})? _reportedOutputFailure;
+
+  /// 同一曲的同一输出故障只弹一次错误提示(轮询每 500ms 会重复读到同一快照)。
+  void _reportPlaybackFailure(BigInt trackId, rust.PlaybackFailure failure) {
+    final last = _reportedOutputFailure;
+    if (last != null && last.trackId == trackId && last.failure == failure) {
+      return;
+    }
+    _reportedOutputFailure = (trackId: trackId, failure: failure);
+    if (!_disposed) toastError(playbackFailureMessage(failure));
+  }
+
+  /// 轮询到的输出失败只属于当前曲目: 新起播在途/旧曲快照/停止/后台/恢复占位期
+  /// 一律不提示, 避免旧曲错误污染新曲或打断新起播回执。
+  void _reportOutputFailure(PlayerView state) {
+    final failure = state.outputError;
+    final current = queue.current?.id;
+    if (failure == null) {
+      if (state.trackId == current) _reportedOutputFailure = null;
+      return;
+    }
+    final trackId = state.trackId;
+    if (trackId == null || trackId != current) return;
+    if (_playLoadingGen != null ||
+        _expectStopped ||
+        _backgroundPaused ||
+        _restoredFromDisk) {
+      return;
+    }
+    _reportPlaybackFailure(trackId, failure);
+  }
 
   /// 当前起播代际(getter 给页面入口做 await 前后的代际守卫)。
   int get playGeneration => _playGen;
@@ -388,6 +433,12 @@ class PlaybackCoordinator extends ChangeNotifier {
     if (_backgroundPaused || _advancing) return;
     // 手动起播/切歌在途时, 旧曲的结束事件不能抢跑(否则会把用户的选择取代成自动下一首)
     if (_playLoadingGen != null) return;
+    // 输出失败不是自然播完: 保留当前曲目等用户重试, 不自动跳下一首。
+    final currentPlayer = _player;
+    if (currentPlayer?.outputError != null &&
+        currentPlayer?.trackId == queue.current?.id) {
+      return;
+    }
     _advancing = true;
     final endGen = _playGen;
     try {
@@ -495,6 +546,7 @@ class PlaybackCoordinator extends ChangeNotifier {
     final gen = ++_playGen;
     bumpPlayActionSeq();
     _playLoadingGen = gen;
+    _reportedOutputFailure = null;
     userStopped = false;
     // iOS 到点不退出。用户再次点歌后，旧计时器不能继续拦截自动续播。
     if (sleepTimer?.fired == true) sleepTimer!.cancel();
@@ -659,11 +711,17 @@ class PlaybackCoordinator extends ChangeNotifier {
         if (!allowVip && _skipVip(target)) {
           skippedVip += 1;
         } else {
-          final started = await _resolveAndPlay(target, gen);
+          final outcome = await _resolveAndPlay(target, gen);
           // 已经被后一次起播取代: 既不继续往后跳(那是给别人跳的), 也不落盘/提示 ——
           // 播放器、队列与现场此刻都属于新的那一次。
           if (_superseded(gen)) return;
-          if (started) {
+          if (outcome == _StartOutcome.playbackFailed) {
+            // 输出不可用/失效流不是"这首歌没直链": 保留当前曲目与队列位置，
+            // 等用户重试，不跳到下一首也不把整队跳过。
+            reportSkipped();
+            return;
+          }
+          if (outcome == _StartOutcome.started) {
             reportSkipped();
             _persist(force: true);
             return;
@@ -743,7 +801,10 @@ class PlaybackCoordinator extends ChangeNotifier {
       if (_disposed || _superseded(gen)) return;
       // 原生侧失败(控制器未就绪/数据源报错)必须留痕: 这个入口没有可见的调用栈
       debugPrint('[NCM-PLAYER] 本地音频起播失败(${intent.title}): $e');
-      toastError(friendlyError(e));
+      final failure = playbackFailureFromError(e);
+      toastError(
+        failure != null ? playbackFailureMessage(failure) : friendlyError(e),
+      );
     } finally {
       if (_playLoadingGen == gen) _playLoadingGen = null;
     }
@@ -863,9 +924,9 @@ class PlaybackCoordinator extends ChangeNotifier {
   ///
   /// 取链优先用预取结果, 没有才真的去取(retryNetwork: 移动网络切网偶发
   /// connection reset, 取链幂等所以值得重试)。
-  Future<bool> _resolveAndPlay(rust.SongDto song, int gen) async {
+  Future<_StartOutcome> _resolveAndPlay(rust.SongDto song, int gen) async {
     // 没版权的曲目连取链都不用试; 自动续播时静默跳过(点列表才提示, 否则一路弹窗)
-    if (!song.playable) return false;
+    if (!song.playable) return _StartOutcome.skipped;
     try {
       // 先用预取的直链(有就用, 省掉几百毫秒); 没有才真的去取。
       final level = AppSettings.instance.audioLevel;
@@ -890,7 +951,7 @@ class PlaybackCoordinator extends ChangeNotifier {
       }
       // 代际守卫(第一个 await 之后): 取链期间用户又点了别的歌 ⇒ 这次结果作废,
       // 不提示、不改提示条、不上播放器、不动队列、不落盘。
-      if (_superseded(gen)) return false;
+      if (_superseded(gen)) return _StartOutcome.skipped;
       if (url == null) {
         // 没拿到直链 ⇒ 清掉提示(不能让上一条曲目的「试听」标签挂在别的曲子上)
         publishStreamNote(null, null);
@@ -899,7 +960,7 @@ class PlaybackCoordinator extends ChangeNotifier {
             trArgs('《{0}》没有可用直链(会员曲目需先登录), 已跳过', <Object?>[song.name]),
           );
         }
-        return false;
+        return _StartOutcome.skipped;
       }
       // Android 的响度均衡要靠这条直链去 Media3 的 SimpleCache 里找缓存文件;
       // 注意必须用**播放时实际用的**URL(playback.play 会把 http 升级成 https),
@@ -918,7 +979,7 @@ class PlaybackCoordinator extends ChangeNotifier {
       // 封面是第二个真实 await(命中缓存时是微任务级, 未命中要下载): 期间可能又被点歌
       final artwork = await _artworkFor(song);
       // 代际守卫(上播放器之前): 旧代绝不能把播放器改成自己要播的那首
-      if (_superseded(gen)) return false;
+      if (_superseded(gen)) return _StartOutcome.skipped;
       final resumeMs = _resumePositionFor(song.id);
       final state = await playback.play(
         trackId: song.id,
@@ -932,22 +993,31 @@ class PlaybackCoordinator extends ChangeNotifier {
         // Android: 直接按这个位置起播(MediaItem 的起播位置, 不依赖 seek 通道的时序)
         startPositionMs: resumeMs > 0 ? BigInt.from(resumeMs) : null,
       );
-      if (_disposed) return true;
+      if (_disposed) return _StartOutcome.started;
       // 代际守卫(adoptPlayer 之前): 播放调用本身也是异步的 —— 它落地期间用户又切歌时,
       // 这份快照属于旧曲, 写回播放条/现场就是「播错歌」。真实状态由 500ms 轮询收敛。
       if (_superseded(gen)) {
         await _silenceLateStart(state);
-        return false;
+        return _StartOutcome.skipped;
       }
+      // 新起播回执可能仍是上一首的快照(含旧输出错误): 只保留属于当前曲目的错误。
+      final adopted = state.trackId == song.id
+          ? state
+          : state.withoutOutputError();
       // 播放真的落地了: 恢复占位态到此结束(失败路径保留它, 别把记忆位置冲掉)
       _restoredFromDisk = false;
       _consumeResumePosition(song.id, resumeMs);
-      adoptPlayer(state);
+      if (adopted.outputError != null) {
+        adoptPlayer(adopted);
+        _reportPlaybackFailure(song.id, adopted.outputError!);
+        return _StartOutcome.playbackFailed;
+      }
+      adoptPlayer(adopted);
       // adoptPlayer 会清守卫; 起播后再装上, 等原生 PlayerInfo 追上这份起播快照。
       _armSettleGuard(
         trackId: song.id,
         minPositionMs: resumeMs,
-        durationMs: state.durationMs.toInt(),
+        durationMs: adopted.durationMs.toInt(),
       );
       // 桌面(Rust)没有起播位置参数 ⇒ 起播后 seek 到同一位置;
       // Android 的起播位置已随 play(positionMs) 交给 ExoPlayer(setMediaItem(item, startMs)),
@@ -956,7 +1026,7 @@ class PlaybackCoordinator extends ChangeNotifier {
         await seekTo(resumeMs.toDouble());
         // 桌面续播的 seek 也是真实 await: 期间用户可能已点别的歌(playGen 变)或
         // 页面已销毁 —— 旧代到此为止, 响度账本/历史/歌词/预取都属于新曲, 不得再写。
-        if (_disposed || _superseded(gen)) return false;
+        if (_disposed || _superseded(gen)) return _StartOutcome.skipped;
       }
       // 立刻按这首的响度给一次增益(未测到就先 0 dB, 轮询里会再补一次)
       _loudnessAppliedTrackId = playingId;
@@ -966,14 +1036,19 @@ class PlaybackCoordinator extends ChangeNotifier {
       unawaited(lyric.load(song.id));
       // 播放已经起来了, 顺手把下一首的直链拿到手(让连续播放不再每首卡一下)
       _prefetchNextTrack();
-      return true;
+      return _StartOutcome.started;
     } catch (e) {
       // 播放没起来: 同一首的续播位置仍在(只有成功落地才 consume), 重试仍从记忆位置续。
       // 改播别的曲目才会清掉它(见 `_resumePositionFor`)。
       // 被后一次起播取代的旧代失败也不许弹错(会盖掉新曲的操作反馈)。
-      if (_disposed || _superseded(gen)) return false;
+      if (_disposed || _superseded(gen)) return _StartOutcome.skipped;
+      final failure = playbackFailureFromError(e);
+      if (failure != null) {
+        _reportPlaybackFailure(song.id, failure);
+        return _StartOutcome.playbackFailed;
+      }
       toastError(friendlyError(e));
-      return false;
+      return _StartOutcome.skipped;
     }
   }
 
