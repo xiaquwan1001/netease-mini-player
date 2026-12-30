@@ -2,11 +2,33 @@
 //!
 //! This module is compiled only for Apple targets.  Login cookies are stored as
 //! generic-password items in Security.framework; there is deliberately no file
-//! fallback here.  A locked keychain is reported as unavailable so the caller
-//! can fail closed instead of persisting a cookie in identity.json.
+//! fallback here (the caller may only fall back to 0600 plaintext after explicit
+//! `plaintextConsent`, see credential-storage-policy.md).  A locked keychain is
+//! reported as unavailable so the caller can fail closed instead of persisting a
+//! cookie in identity.json.
+//!
+//! Platform split (2026-12-30 credential storage policy):
+//! - macOS writes/reads/deletes through the legacy file-based login keychain:
+//!   plain `SecItemAdd`/`SecItemCopyMatching`/`SecItemDelete` generic-password
+//!   queries with no `kSecAttrAccessControl` and no `kSecUseDataProtectionKeychain`.
+//!   That works for ad-hoc/unsigned builds without a provisioning profile or a
+//!   paid Apple Developer signature.  The Data Protection Keychain on macOS needs
+//!   the `application-identifier` entitlement backed by a provisioning profile and
+//!   otherwise fails with `errSecMissingEntitlement` (-34018).
+//! - iOS keeps the Data Protection Keychain + `SecAccessControl` branch
+//!   (`AccessibleAfterFirstUnlockThisDeviceOnly`) unchanged.
+//!
+//! Known UX caveat of the macOS file-based keychain: an item's ACL is tied to the
+//! code signing identity (designated requirement / cdhash) of the bundle that
+//! created it.  After upgrading to a differently signed (for example a rebuilt
+//! ad-hoc) bundle, macOS may show a one-time "... wants to access key ... in your
+//! keychain" confirmation.  That is expected: never work around it by degrading
+//! to a fake backend or by writing plaintext.
 
 use crate::credential_store::{CredentialError, CredentialKey, CredentialStore};
+#[cfg(not(target_os = "macos"))]
 use security_framework::access_control::{ProtectionMode, SecAccessControl};
+#[cfg(not(target_os = "macos"))]
 use security_framework::passwords::PasswordOptions;
 use std::borrow::Cow;
 
@@ -88,6 +110,31 @@ impl AppleKeychainStore {
         }
     }
 
+    /// macOS: write to the legacy file-based login keychain.
+    ///
+    /// `security_framework::passwords::set_generic_password` builds
+    /// `PasswordOptions::new_generic_password` (kSecClassGenericPassword +
+    /// kSecAttrService + kSecAttrAccount) and never adds `kSecAttrAccessControl`,
+    /// `kSecAttrAccessible` or `kSecUseDataProtectionKeychain`, so the item lands
+    /// in the file-based login keychain that ad-hoc/unsigned builds can use
+    /// without any entitlement.  A duplicate item is updated in place.
+    ///
+    /// Never use `set_generic_password_options` with a `SecAccessControl` here:
+    /// on macOS that forces the Data Protection Keychain and fails with
+    /// errSecMissingEntitlement (-34018) unless a provisioning profile carries
+    /// `application-identifier`.
+    #[cfg(target_os = "macos")]
+    fn put_bytes(&self, key: &CredentialKey, secret: &[u8]) -> Result<(), CredentialError> {
+        security_framework::passwords::set_generic_password(
+            &self.service,
+            &Self::account(key),
+            secret,
+        )
+        .map_err(|error| Self::unavailable("写入", error))
+    }
+
+    /// iOS: Data Protection Keychain with access control, unchanged.
+    #[cfg(not(target_os = "macos"))]
     fn put_bytes(&self, key: &CredentialKey, secret: &[u8]) -> Result<(), CredentialError> {
         // Keep the item available after the first unlock, but never migrate it
         // through iCloud or to another device.  No biometric prompt is used:

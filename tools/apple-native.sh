@@ -2,8 +2,10 @@
 # Hosted Swift Testing：只运行 RunnerTests；不从控制台的 XCTest 汇总推断成功。
 # 默认（无签名 hosted 门）只证明宿主桥接功能：KeychainTests.swift 仍参与编译，
 # 但用 -skip-testing 跳过系统 Keychain 往返；这不是 D2/C2 系统 Keychain 验收。
-# --keychain-roundtrip 是显式 opt-in/签名宿主入口：要求 KeychainTests 实际通过；
-# 无签名宿主缺 entitlement 时仍会因固定阶段（如 keychain-probe-denied）失败。
+# --keychain-roundtrip 是显式 opt-in 入口：要求 KeychainTests 实际通过。
+# 2026-12-30 凭据存储策略：macOS 走文件型(legacy) login keychain，ad-hoc/无签名
+# 宿主不需要 provisioning profile 或 DP keychain entitlement；iOS 仍为 DP Keychain。
+# 任何失败（锁定/拒绝/签名回归导致的 -34018）都按固定阶段报红，不当通过、不降级明文。
 set -euo pipefail
 
 required=0
