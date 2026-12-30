@@ -5,17 +5,16 @@
 > 时间口径：UTC（到期/过期按当前时刻现算；块内不含生成时间，重复生成幂等）。
 
 ## 总览
-- active=97 archived=1 ready=3 doing=0 blocked=0 overdue=0 stale=0
-- 状态：done=63 new=4 todo=30
+- active=97 archived=1 ready=1 doing=2 blocked=0 overdue=0 stale=0
+- 状态：doing=2 done=63 new=4 todo=28
 - 等级（未终态）：p1=34
 
 ## 待领取（ready，按 priority/level/seq）
-- t-20261230-2b90f6 [p1｜P79] C4 · iOS 活动页隔离与换号失效 · 验收=注销保留设备身份，不残留上个账号状态；域不符、旧代次、拒绝、取消及缺宿主不自动外跳。 交付含可运行原生测试与 git diff --check；source …
-- t-20261230-1f4a8d [p1｜P79] D4 · macOS 活动页隔离与换号失效 · 验收=注销保留设备身份，不残留上个账号状态；域不符、旧代次、拒绝、取消及缺宿主不自动外跳。 交付含可运行原生测试与 git diff --check；source …
 - t-20261230-b5bf98 [p1｜P50] R4 · 逐平台可发或禁发清单与回退验收 · 验收=bash tools/ci-gates.sh check-version <tag>，gh release view <tag> --json assets；…
 
 ## 进行中 / 阻塞
-- （无）
+- t-20261230-2b90f6 [p1｜P79] doing 0% C4 · iOS 活动页隔离与换号失效 · 验收=注销保留设备身份，不残留上个账号状态；域不符、旧代次、拒绝、取消及缺宿主不自动外跳。 交付含可运行原生测试与 git diff --check；source …
+- t-20261230-1f4a8d [p1｜P79] doing 0% D4 · macOS 活动页隔离与换号失效 · 验收=注销保留设备身份，不残留上个账号状态；域不符、旧代次、拒绝、取消及缺宿主不自动外跳。 交付含可运行原生测试与 git diff --check；source …
 
 ## 到期 / 过期（时效性）
 - （无）
