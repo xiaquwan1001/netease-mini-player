@@ -6,11 +6,11 @@
 
 ## 总览
 - active=49 archived=1 ready=1 doing=0 blocked=0 overdue=0 stale=0
-- 状态：done=43 todo=6
-- 等级（未终态）：p1=6
+- 状态：done=44 todo=5
+- 等级（未终态）：p1=5
 
 ## 待领取（ready，按 priority/level/seq）
-- t-20261228-12a60a [p1｜P75] M2 验收 · 五平台能力分流与降级回归 · 验收=只核对 P1–P5 和 M1 集成结果，不重新实现。cd ui && dart analyze 零问题；Flutter 测试仅排 network、保留 gol…
+- t-20261228-c15835 [p1｜P64] G3 · 按 M2 实际接口拆两个平台的原生开发与真机用例 · 验收=在主板列出 C/D 卡号、独占路径、依赖、测试命令、设备用例与停止条件；taskboard dispatch --dry-run 不会派出整端实现或同时写同一…
 
 ## 进行中 / 阻塞
 - （无）
@@ -19,6 +19,7 @@
 - （无）
 
 ## 最近完成（最近 10 条，轮回窗口外已归档）
+- t-20261228-12a60a [p1] done 2026-12-30T00:16:13.942Z M2 验收 · 五平台能力分流与降级回归 — M2 五平台共享层通过：四项修复已整合，v0.57.0 dce16ee 全量 2315 含 21 像素 golden，CI 6/6、Release 8/8、Apple 无签名 7/7。只发布原三端。
 - t-20261229-922df4 [p1] done 2026-12-29T23:50:45.530Z P5a · 音频设置使用同一平台来源并修正 iOS 解码说明 — 父审合入 92e9a58 → main@1c7ab66，播放设置统一注入或实际进程平台；五端淡入、缓存与解码分流，iOS 保留仅前台说明，未改播放后端。
 - t-20261229-df91e6 [p1] done 2026-12-29T23:36:59.245Z P4a · MV 取消时恢复歌曲且不报播放失败 — MV 取消只回滚本次实际暂停，不误报失败；缺宿主、拒绝和成功按实际结果提示，处理前台恢复早于回执。apple/p4a 8fd042c 已合入 main 534bf6f。
 - t-20261229-7c8c67 [p1] done 2026-12-29T23:25:09.996Z P3a · 图片保存取消不报失败 — 六处保存入口取消后静默、解除忙碌并可手动重试；缺宿主、拒绝与实际错误仍提示。0b01a8e 合入本地 main bc42afc。
@@ -28,5 +29,4 @@
 - t-20261228-8d1ff7 [p1] done 2026-12-29T12:01:25.813Z A1d · 验证 Darwin 播放构建与共享状态回归 — PASS · P-10 同步修复后同 SHA Apple 独立验证 7/7，替代旧 cbabf0d 失败。https://github.com/xiaquwan1001/netease-mini-p…
 - t-20261228-c67f80 [p1] done 2026-12-29T11:48:14.792Z P4 · 外链、MV 与更新按实际平台分流 — 外链与 MV 按进程平台走显式能力；Apple 缺宿主明确提示，无适配资产不提示更新。Linux 双架构按 ABI 选包。1e0f248 合入本地 main 85a5306。
 - t-20261229-0e0b21 [p1] done 2026-12-29T11:48:14.709Z A1d-P10 · 隔离 Darwin 渐进换源保持播放回归 — 换源后等待实际消费 2800 个样本，保留位置、相对进度、内容、播放与暂停断言；淡入按单调时钟精确验 5 个采样点。Darwin 同 SHA 通过，合入本地 main 873d005。
-- t-20261229-6481f3 [p1] done 2026-12-29T11:06:02.497Z A1d-link · 修复 iOS/macOS Runner 的 Rust 静态音频框架链接 — A1d-link peer fabfc7d5-402b-4cc0-bd88-a11ced1ded20，apple/a1d-link 0022c0e → cbabf0d4f75bc6a28f7afc9…
 <!-- END generated:taskboard-pointer -->
