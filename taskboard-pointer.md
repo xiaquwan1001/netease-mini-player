@@ -5,9 +5,9 @@
 > 时间口径：UTC（到期/过期按当前时刻现算；块内不含生成时间，重复生成幂等）。
 
 ## 总览
-- active=94 archived=1 ready=0 doing=2 blocked=0 overdue=0 stale=0
-- 状态：doing=2 done=48 new=4 todo=40
-- 等级（未终态）：p1=46
+- active=95 archived=1 ready=0 doing=2 blocked=0 overdue=0 stale=0
+- 状态：doing=2 done=48 new=4 todo=41
+- 等级（未终态）：p1=47
 
 ## 待领取（ready，按 priority/level/seq）
 - （无）
