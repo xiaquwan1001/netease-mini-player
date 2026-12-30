@@ -8,7 +8,7 @@ import '../cover_art.dart' show fetchImageBytes, httpsImageUrl, neteaseThumbUrl;
 import '../local_audio.dart';
 import '../net_retry.dart' show friendlyError, retryNetwork;
 import '../playback.dart';
-import '../playback_bridge.dart' show LoadMoreSongs;
+import '../playback_bridge.dart' show ExpandPlaylist, LoadMoreSongs;
 import '../playback_policy.dart' show shouldSkipVipSong;
 import '../playback_state.dart';
 import '../queue.dart';
@@ -524,6 +524,30 @@ class PlaybackCoordinator extends ChangeNotifier {
     userStopped = false;
     onPlaybackStarted(playlistId, source);
     await playSong(songs[start], explicit: true);
+  }
+
+  /// 点中尚未翻到的搜索结果时, playSongsList 已同步起播所选歌曲。补齐期间
+  /// 若用户换歌/停播或编辑了队列, 不再覆盖; 不为补齐重启播放器。
+  Future<void> expandPlaylist(ExpandPlaylist expand) async {
+    if (_inBackground || _disposed) return;
+    final gen = _playGen;
+    final selected = queue.current;
+    if (selected == null) return;
+    final before = queue.items;
+    bool current() =>
+        !_disposed && !_superseded(gen) && identical(queue.current, selected);
+    try {
+      final all = await expand(current);
+      if (!current() || !listEquals(before, queue.items)) return;
+      final index = all.indexWhere((s) => s.id == selected.id);
+      if (index < 0) return;
+      queue.setAll(all, startAt: index);
+      _clearQueueLoadMore();
+      queueChanged();
+      _persist(force: true);
+    } catch (_) {
+      // 不影响已起播的曲目, 也不把后台补队列失败当成播放错误。
+    }
   }
 
   /// 分页队列的续页闭包 + 注册时的队列前缀(判「队列被换过/重排过」)。

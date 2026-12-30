@@ -40,6 +40,7 @@ import 'playlist_detail_parts.dart'
         PlaylistFilterBar,
         PlaylistHeaderCard,
         PlaylistHiddenNote;
+import 'playlist_search.dart';
 import 'playlist_songs_sliver.dart' show PlaylistSongsSliver;
 import '../i18n/i18n.dart';
 
@@ -54,6 +55,7 @@ Future<void> showPlaylistDetail(
   BuildContext context, {
   required BigInt playlistId,
   required String name,
+  String? dataDir,
   String? coverUrl,
   bool special = false,
   bool loggedIn = false,
@@ -69,6 +71,7 @@ Future<void> showPlaylistDetail(
 }) {
   Widget build({required bool embedded}) => _PlaylistDetailPage(
     playlistId: playlistId,
+    dataDir: dataDir,
     name: name,
     coverUrl: coverUrl,
     special: special,
@@ -92,6 +95,7 @@ Future<void> showPlaylistDetail(
 class _PlaylistDetailPage extends StatefulWidget {
   const _PlaylistDetailPage({
     required this.playlistId,
+    this.dataDir,
     required this.name,
     this.coverUrl,
     this.special = false,
@@ -109,6 +113,7 @@ class _PlaylistDetailPage extends StatefulWidget {
   final bool embedded;
 
   final BigInt playlistId;
+  final String? dataDir;
   final String name;
   final String? coverUrl;
   final bool special;
@@ -139,6 +144,16 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   /// 内联评论区锚点: AppBar 的评论入口经它把评论区滚进视野
   final GlobalKey _commentsKey = GlobalKey();
   String _filter = '';
+  Timer? _searchTimer;
+  int _searchGen = 0;
+  bool _searching = false;
+  String? _searchError;
+  PlaylistSearch? _search;
+  List<rust.SongDto>? _searchRows;
+  final _removing = <BigInt>{};
+  late final Future<BigInt> _openingUid;
+  bool get _filtering => _filter.trim().isNotEmpty;
+  List<rust.SongDto> get _rows => _filtering ? _searchRows ?? _songs : _songs;
 
   /// 曲目列表的展示顺序(视图层状态, 不持久化: 每进一次页面从正序开始).
   /// 倒序只改展示与"从本页起播"的灌队顺序, 不重排已在播的队列(PLAN §2).
@@ -242,6 +257,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   void initState() {
     super.initState();
     _liked = Set<BigInt>.of(widget.likedIds);
+    _openingUid = _currentUid();
     _detailFuture = _loadDetail();
     // 头部详情与第一页并行(互不 await): 头部先出, 曲目区先骨架再分段填充
     unawaited(_loadFirstPage());
@@ -263,6 +279,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
 
   @override
   void dispose() {
+    _searchTimer?.cancel();
     _scroll.dispose();
     _filterController.dispose();
     _filterFocus.dispose();
@@ -284,7 +301,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
       if (!mounted) return;
       setState(() => _palette = palette);
     });
-    final myUid = await _currentUid();
+    final myUid = await _openingUid;
     if (!mounted) return d;
     setState(() {
       _detail = d;
@@ -329,7 +346,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   }
 
   /// "我喜欢的音乐"加载回来的曲目 id(含义见 `_liked` 的补齐注释)
-  Set<BigInt> get _likedFromSongs => {for (final s in _songs) s.id};
+  Set<BigInt> get _likedFromSongs => {for (final s in _rows) s.id};
 
   /// 取一页曲目: `offset` 是**当前展示序**里的下标, `descending` = 倒序。
   /// 「我喜欢的音乐」走 `likedSongsPage`(正序 = 最新在前), 其余逻辑相同。
@@ -369,6 +386,12 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     bool scrollToTop = false,
   }) async {
     final gen = ++_pageGen;
+    _searchTimer?.cancel();
+    ++_searchGen;
+    _search = null;
+    _searchRows = null;
+    _searchError = null;
+    _searching = false;
     _moreFuture = null;
     setState(() {
       _songsError = null;
@@ -395,7 +418,9 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
         // (主页的 likedIds 可能还没拉完, 以加载结果补齐)
         if (widget.special) _liked.addAll(_likedFromSongs);
       });
-      if (_shouldTopUp(page.songs.length, page.hasMore)) {
+      if (_filtering && _hasMore) {
+        _setFilter(_filter);
+      } else if (_shouldTopUp(page.songs.length, page.hasMore)) {
         await _loadMorePage();
       }
     } catch (e) {
@@ -485,24 +510,25 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   // ---------- 派生数据 ----------
 
   /// 统一的无版权可见性规则(与搜索/歌单列表一致)
-  List<rust.SongDto> get _visible => visibleSongs(_songs, _liked);
+  List<rust.SongDto> get _visible => visibleSongs(_rows, _liked);
 
-  /// 搜索框本地过滤: 歌名或艺人 contains, 大小写不敏感。
+  /// 搜索框本地过滤: 歌名、艺人或专辑, 大小写不敏感。
   ///
   /// **顺序完全来自服务端**(`_order` 已随分页请求下发), 本层不再翻转:
   /// 否则只能翻已加载的那页, 且倒序下序号/定位/队列三者口径不一。
   List<rust.SongDto> get _display {
     final q = _filter.trim().toLowerCase();
-    if (q.isEmpty) return _visible;
+    if (q.isEmpty) {
+      if (_removing.isEmpty) return _visible;
+      return _visible.where((s) => !_removing.contains(s.id)).toList();
+    }
     return [
       for (final s in _visible)
-        if (s.name.toLowerCase().contains(q) ||
-            s.artist.toLowerCase().contains(q))
-          s,
+        if (!_removing.contains(s.id) && matchesPlaylistSong(s, q)) s,
     ];
   }
 
-  int get _hiddenCount => hiddenUnplayableCount(_songs, _liked);
+  int get _hiddenCount => hiddenUnplayableCount(_rows, _liked);
 
   /// 页内点播过的曲目(点完立刻能"定位"，不必等父层把状态传回来)
   BigInt? _localTrackId;
@@ -650,20 +676,16 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     }
   }
 
-  /// 把一首歌移出歌单(乐观: 先删行 + total--, 失败回滚并 toast)。
+  /// 普通分页与索引命中都按 ID 乐观隐藏, 失败原位恢复。
   ///
   /// 成功后分页状态 reset 一次: 服务端的页边界与 offset 都因少了一首而漂移,
   /// 不 reset 下一次“加载更多”会跳过/重复一首。
   Future<void> _removeTrack(rust.SongDto song) async {
     final ok = await confirmRemoveTrack(context, song.name);
     if (!ok || !mounted) return;
-    final index = _songs.indexWhere((s) => s.id == song.id);
-    if (index < 0) return;
-    final wasTotal = _total;
-    setState(() {
-      _songs = <rust.SongDto>[..._songs]..removeAt(index);
-      if (_total != null) _total = _total! - 1;
-    });
+    if (_removing.contains(song.id)) return;
+    final gen = _pageGen;
+    setState(() => _removing.add(song.id));
     try {
       final removed = await rust.removeFromPlaylist(
         playlistId: widget.playlistId,
@@ -671,25 +693,15 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
       );
       if (!mounted) return;
       if (!removed) {
-        setState(() {
-          _songs = <rust.SongDto>[..._songs]
-            ..insert(index.clamp(0, _songs.length), song);
-          _total = wasTotal;
-        });
         _toast(tr('操作未生效, 请稍后重试'));
         return;
       }
       _toast(trArgs('已移出《{0}》', <Object?>[song.name]));
-      // offset 漂移: 静默重取第 0 页(不闪骨架, 不滚回顶部)
-      await _loadFirstPage(silent: true);
+      await _loadFirstPage(silent: gen == _pageGen);
     } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _songs = <rust.SongDto>[..._songs]
-          ..insert(index.clamp(0, _songs.length), song);
-        _total = wasTotal;
-      });
       _toast(trArgs('移出失败: {0}', <Object?>[friendlyError(e)]));
+    } finally {
+      if (mounted) setState(() => _removing.remove(song.id));
     }
   }
 
@@ -761,15 +773,35 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
         bridge.canAppendNext) {
       bridge.appendNext(song);
     } else if (filtering && action == LibrarySearchPlayAction.fullList) {
-      // 起播收到 list 与 index 必须同源: 都是同一份展示序的 `_visible`
-      final all = _visible;
-      final idx = all.indexWhere((s) => s.id == song.id);
-      bridge.playSongs(
-        all,
-        idx < 0 ? 0 : idx,
-        playlistId: widget.playlistId,
-        loadMore: _loadMoreForQueue,
-      );
+      final search = _search;
+      if (search != null && search.ready && !search.complete) {
+        // 命中可能在第 1400 首, 此时只掌握稀疏的结果。先播选中曲, 后台按原序补全。
+        final liked = Set<BigInt>.of(_liked);
+        final special = widget.special;
+        bridge.playSongs(
+          [song],
+          0,
+          playlistId: widget.playlistId,
+          expand: (current) async {
+            final songs = await search.expand(current);
+            return special ? songs : visibleSongs(songs, liked);
+          },
+        );
+      } else {
+        final all = search?.complete == true
+            ? (widget.special
+                  ? search!.ordered
+                  : visibleSongs(search!.ordered, _liked))
+            : _visible;
+        final idx = all.indexWhere((s) => s.id == song.id);
+        if (idx < 0) return;
+        bridge.playSongs(
+          all,
+          idx,
+          playlistId: widget.playlistId,
+          loadMore: search?.complete == true ? null : _loadMoreForQueue,
+        );
+      }
     } else {
       bridge.playSongs(
         _display,
@@ -809,7 +841,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     if (trackId == null) return;
     var index = _display.indexWhere((s) => s.id == trackId);
     var pulled = 0;
-    while (index < 0 && _hasMore && pulled < _locateMaxPages) {
+    while (!_filtering && index < 0 && _hasMore && pulled < _locateMaxPages) {
       final added = await _loadMorePage();
       if (!mounted) return;
       pulled += 1;
@@ -1101,19 +1133,66 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   bool _onScrollNotification(ScrollNotification n) {
     if (n.metrics.axis != Axis.vertical) return false;
     if (n.metrics.pixels >= n.metrics.maxScrollExtent - _prefetchDistance) {
-      unawaited(_loadMorePage());
+      if (!_filtering) unawaited(_loadMorePage());
       if (!_commentsMounted) setState(() => _commentsMounted = true);
     }
     return false;
   }
 
-  /// 筛选态下继续把剩余页拉完(用户点"继续加载"): 筛选结果短/为空时列表没有
-  /// 滚动事件, 触底预取永远发不出来; 必须给一个显式入口把未加载页补进来,
-  /// 否则关键词落在已加载页之外就永远搜不到。
-  Future<void> _loadRemainingForSearch() async {
-    final gen = _pageGen;
-    while (mounted && gen == _pageGen && _hasMore && _songsError == null) {
-      await _loadMorePage();
+  /// 即时过滤已有行, 停止输入后再补索引。清空、换序和离页都阻止后续批次。
+  void _setFilter(String value) {
+    final gen = ++_searchGen;
+    _searchTimer?.cancel();
+    setState(() {
+      _filter = value;
+      _searchError = null;
+      _searching = _filtering && _hasMore && _search?.complete != true;
+      if (!_hasMore) {
+        _searchRows = null;
+      } else if (_filtering && _search?.ready == true) {
+        _searchRows = _search!.ordered;
+        if (widget.special) _liked.addAll(_likedFromSongs);
+      }
+    });
+    if (!_searching) return;
+    _searchTimer = Timer(const Duration(milliseconds: 220), () {
+      unawaited(_scan(gen));
+    });
+  }
+
+  Future<void> _scan(int gen) async {
+    bool current() => mounted && gen == _searchGen;
+    try {
+      final uid = await _openingUid;
+      if (!current()) return;
+      final search = _search ??= PlaylistSearch(
+        playlistId: widget.playlistId,
+        special: widget.special,
+        descending: _order == ListOrder.desc,
+        dataDir: widget.dataDir,
+        uid: uid,
+      );
+      await search.scan(
+        query: _filter.trim().toLowerCase(),
+        loaded: _songs,
+        expectedTotal: _total!,
+        current: current,
+        changed: () {
+          if (!current()) return;
+          setState(() {
+            _searchRows = search.ordered;
+            if (widget.special) _liked.addAll(_likedFromSongs);
+          });
+        },
+      );
+    } on PlaylistChanged {
+      if (current()) {
+        setState(() => _searchError = tr('歌单或账号已变更，请重新打开歌单'));
+      }
+    } catch (e) {
+      if (current()) setState(() => _searchError = friendlyError(e));
+    } finally {
+      if (current()) setState(() => _searching = false);
     }
   }
 
@@ -1122,7 +1201,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   /// 页级错误只挂在尾部(**不清已加载页**); 首屏错误/空态仍由
   /// [PlaylistSongsSliver] 负责。
   Widget _buildSongsFooter() {
-    if (_songs.isEmpty) {
+    if (_songs.isEmpty && !(_filtering && _hasMore)) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
     final theme = Theme.of(context);
@@ -1135,6 +1214,18 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
         child: child,
       ),
     );
+    if (_filtering && _hasMore) {
+      final error = _searchError;
+      if (error != null) {
+        return box(
+          InlineError(message: error, onRetry: () => _setFilter(_filter)),
+        );
+      }
+      if (_searching) {
+        return box(Center(child: Text(tr('正在搜索…'))));
+      }
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
     final error = _songsError;
     if (error != null) {
       return box(
@@ -1150,27 +1241,6 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
           child: Text(
             trArgs('已加载全部 {0} 首', <Object?>[_songs.length]),
             style: theme.textTheme.labelSmall,
-          ),
-        ),
-      );
-    }
-    // 筛选态: 结果可能为空/很短 ⇒ 没有滚动事件触发触底预取, 给显式“继续加载”
-    // 入口(否则关键词在懒加载页之外永远没有命中路径)。
-    if (_filter.trim().isNotEmpty) {
-      final total = _total;
-      final remaining = total == null
-          ? null
-          : (total - _songs.length).clamp(0, total);
-      return box(
-        Center(
-          child: TextButton.icon(
-            onPressed: () => unawaited(_loadRemainingForSearch()),
-            icon: const Icon(Icons.expand_more, size: 18),
-            label: Text(
-              remaining != null && remaining > 0
-                  ? trArgs('继续加载剩余 {0} 首', <Object?>[remaining])
-                  : tr('继续加载并搜索'),
-            ),
           ),
         ),
       );
@@ -1236,10 +1306,10 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     controller: _filterController,
     focusNode: _filterFocus,
     filter: _filter,
-    onChanged: (value) => setState(() => _filter = value),
+    onChanged: _setFilter,
     onClear: () {
       _filterController.clear();
-      setState(() => _filter = '');
+      _setFilter('');
     },
     order: _order,
     onToggleOrder: _toggleOrder,
@@ -1251,8 +1321,9 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
 
   Widget _buildSongs(List<rust.SongDto> display) => PlaylistSongsSliver(
     // null = 骨架(第一页还没落地)
-    songs: _songsReady ? _songs : null,
-    error: _songsError,
+    songs: _songsReady ? _rows : null,
+    error: _songs.isEmpty && !_hasMore ? _songsError : null,
+    pendingSearch: _filtering && (_searching || _searchError != null),
     display: display,
     filter: _filter,
     special: widget.special,

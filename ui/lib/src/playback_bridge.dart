@@ -8,6 +8,11 @@ import 'song_actions.dart' show SongActionSource;
 /// 实现方必须**幂等且只补一页**(并发保护在页面侧)。
 typedef LoadMoreSongs = Future<List<rust.SongDto>> Function();
 
+/// 搜索命中可以先播, 再在队列仍有效时补齐完整歌单。
+typedef ExpandPlaylist = Future<List<rust.SongDto>> Function(
+  bool Function() current,
+);
+
 /// 起播一批曲目: 用 [songs] 重置播放队列并从 [index] 开始播。
 ///
 /// [playlistId] 是队列来源歌单(歌单详情页「定位正在播放」用), 不传即非歌单队列;
@@ -48,6 +53,7 @@ class PlaybackBridge {
   static final PlaybackBridge instance = PlaybackBridge._();
 
   PlaySongsHandler? _playSongs;
+  Future<void> Function(ExpandPlaylist)? _expandPlaylist;
   AppendNextSongHandler? _appendNext;
   OpenPlaylistHandler? _openPlaylist;
 
@@ -63,10 +69,12 @@ class PlaybackBridge {
   /// 生产装配: 外壳启动时注入真实实现, 整个进程只调这一次(重复调用幂等)。
   void bind({
     required PlaySongsHandler playSongs,
+    Future<void> Function(ExpandPlaylist)? expandPlaylist,
     AppendNextSongHandler? appendNext,
     OpenPlaylistHandler? openPlaylist,
   }) {
     _playSongs = playSongs;
+    _expandPlaylist = expandPlaylist;
     _appendNext = appendNext ?? _appendNext;
     _openPlaylist = openPlaylist ?? _openPlaylist;
   }
@@ -74,6 +82,7 @@ class PlaybackBridge {
   /// 外壳销毁时断开(避免测试之间串味: 上一个 HomePage 的实现被下一个用例用到)。
   void unbind() {
     _playSongs = null;
+    _expandPlaylist = null;
     _appendNext = null;
     _openPlaylist = null;
   }
@@ -103,17 +112,24 @@ class PlaybackBridge {
     BigInt? playlistId,
     SongActionSource source = SongActionSource.other,
     LoadMoreSongs? loadMore,
+    ExpandPlaylist? expand,
   }) async {
     if (songs.isEmpty) return;
     final handler = _debugPlaySongs ?? _playSongs;
     if (handler == null) return;
-    await handler(
+    final playing = handler(
       songs,
       index,
       playlistId: playlistId,
       source: source,
       loadMore: loadMore,
     );
+    final fill = _expandPlaylist;
+    if (expand != null && fill != null && _debugPlaySongs == null) {
+      await Future.wait([playing, fill(expand)]);
+    } else {
+      await playing;
+    }
   }
 
   /// 把 [song] 追加到当前队列末尾。没有可用实现时退化为「用这一首起播」
