@@ -887,8 +887,8 @@ impl IdentityStore {
         let status = self.credential_status();
         let secure_required = status.requires_secure_backend();
         // 同意门文件后端同样不得退明文: 撤回同意后写入被拒要上抛。
-        let refuse_plaintext = secure_required
-            || matches!(status, CredentialStatus::PlaintextConsented { .. });
+        let refuse_plaintext =
+            secure_required || matches!(status, CredentialStatus::PlaintextConsented { .. });
         let mut fallback = false;
         let mut secure_failure: Option<io::Error> = None;
         for a in &mut persisted.accounts {
@@ -1954,10 +1954,7 @@ mod tests {
             device_id: "DEV".into(),
             profile: None,
         };
-        assert!(
-            reopened.save(&logged).is_err(),
-            "撤回同意后写入必须被拒"
-        );
+        assert!(reopened.save(&logged).is_err(), "撤回同意后写入必须被拒");
         assert!(
             reopened.save_accounts(&book).is_err(),
             "撤回同意后账号簿写入也必须被拒"

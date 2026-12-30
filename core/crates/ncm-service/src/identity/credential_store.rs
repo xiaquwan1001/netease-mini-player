@@ -1069,18 +1069,14 @@ mod tests {
             migrated: false,
         }
         .requires_secure_backend());
-        assert!(!CredentialStatus::PlaintextConsented { migrated: false }
-            .requires_secure_backend());
-        assert!(!CredentialStatus::PlaintextFallback {
-            reason: "x".into()
+        assert!(!CredentialStatus::PlaintextConsented { migrated: false }.requires_secure_backend());
+        assert!(
+            !CredentialStatus::PlaintextFallback { reason: "x".into() }.requires_secure_backend()
+        );
+        assert!(CredentialStatus::AppleKeychainUnavailable {
+            reason: "denied".into()
         }
         .requires_secure_backend());
-        assert!(
-            CredentialStatus::AppleKeychainUnavailable {
-                reason: "denied".into()
-            }
-            .requires_secure_backend()
-        );
     }
 
     #[test]
