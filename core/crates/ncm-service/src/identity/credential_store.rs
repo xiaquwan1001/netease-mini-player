@@ -441,6 +441,240 @@ pub fn open_backend(dir: &Path) -> (Option<Arc<dyn CredentialStore>>, Credential
     }
 }
 
+// 仅 hosted RunnerTests 显式选择的 Debug 构建可调用系统后端。普通单测只用下方假后端。
+// 自检不走 open_backend、Core 或任何明文回退路径。
+#[cfg(any(
+    test,
+    all(
+        minincm_apple_keychain_tests,
+        debug_assertions,
+        any(target_os = "macos", all(target_os = "ios", target_abi = "sim"))
+    )
+))]
+pub mod apple_keychain_test {
+    use super::{CredentialKey::Session, CredentialStore};
+
+    const SENTINEL: &str = "minincm-synthetic-keychain-check";
+
+    pub(in crate::identity) fn service_name(nonce: u128) -> String {
+        format!("test.minincm.keychain.{nonce:032x}")
+    }
+
+    /// The only public operation. Never accept a service, key or value from FFI.
+    #[cfg(not(test))]
+    pub fn run() -> bool {
+        use crate::identity::credential_apple::AppleKeychainStore;
+        use security_framework::random::SecRandom;
+
+        let mut bytes = [0; 16];
+        if SecRandom::default().copy_bytes(&mut bytes).is_err() {
+            return false;
+        }
+        let nonce = u128::from_be_bytes(bytes);
+        check(|| AppleKeychainStore::for_runner(nonce))
+    }
+
+    // Arm before put: a backend can fail after it has written the item. Also
+    // retry a failed or ineffective delete, but never turn that into a pass.
+    struct Cleanup<'a, S: CredentialStore> {
+        open: &'a dyn Fn() -> S,
+        armed: bool,
+    }
+
+    impl<S: CredentialStore> Drop for Cleanup<'_, S> {
+        fn drop(&mut self) {
+            if self.armed {
+                let _ = (self.open)().remove(Session);
+            }
+        }
+    }
+
+    fn check<S: CredentialStore>(open: impl Fn() -> S) -> bool {
+        let store = open();
+        // Never overwrite or delete an existing item, even on a nonce collision.
+        if store.available().is_err() || !matches!(store.get(Session), Ok(None)) {
+            return false;
+        }
+        let mut cleanup = Cleanup {
+            open: &open,
+            armed: true,
+        };
+        let matches_sentinel = |s: &S| matches!(s.get(Session), Ok(Some(v)) if v == SENTINEL);
+        if store.put(Session, SENTINEL).is_err() || !matches_sentinel(&store) {
+            return false;
+        }
+        drop(store);
+        let reopened = open();
+        if !matches_sentinel(&reopened)
+            || reopened.remove(Session).is_err()
+            || !matches!(reopened.get(Session), Ok(None))
+        {
+            return false;
+        }
+        cleanup.armed = false;
+        true
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::credential_store::{CredentialError, CredentialKey};
+        use crate::lock_ignore_poison as lock;
+        use std::sync::Mutex;
+
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Fault {
+            None,
+            Locked,
+            Denied,
+            PartialWrite,
+            CorruptRead,
+            Reopen,
+            Delete,
+            IneffectiveDelete,
+            CleanupDenied,
+            Verify,
+        }
+
+        #[derive(Default)]
+        struct State {
+            value: Option<String>,
+            opens: usize,
+            reads: Vec<usize>,
+            writes: usize,
+            removes: usize,
+        }
+
+        struct Fake<'a> {
+            state: &'a Mutex<State>,
+            handle: usize,
+            fault: Fault,
+        }
+
+        impl CredentialStore for Fake<'_> {
+            fn available(&self) -> Result<(), CredentialError> {
+                if self.fault == Fault::Locked {
+                    return Err(CredentialError::Unavailable("locked".into()));
+                }
+                Ok(())
+            }
+
+            fn put(&self, key: CredentialKey, value: &str) -> Result<(), CredentialError> {
+                assert_eq!(key, Session);
+                assert_eq!(value, SENTINEL);
+                let mut state = lock(self.state);
+                state.writes += 1;
+                state.value = Some(value.into());
+                if self.fault == Fault::PartialWrite {
+                    return Err(CredentialError::Backend("partial write".into()));
+                }
+                Ok(())
+            }
+
+            fn get(&self, key: CredentialKey) -> Result<Option<String>, CredentialError> {
+                assert_eq!(key, Session);
+                let mut state = lock(self.state);
+                state.reads.push(self.handle);
+                match self.fault {
+                    Fault::Denied => Err(CredentialError::AccessDenied("denied".into())),
+                    Fault::CorruptRead if state.writes > 0 => Ok(Some("wrong".into())),
+                    Fault::Reopen if self.handle == 2 => Ok(None),
+                    Fault::Verify if state.removes > 0 => {
+                        Err(CredentialError::Unavailable("locked".into()))
+                    }
+                    _ => Ok(state.value.clone()),
+                }
+            }
+
+            fn remove(&self, key: CredentialKey) -> Result<(), CredentialError> {
+                assert_eq!(key, Session);
+                let mut state = lock(self.state);
+                state.removes += 1;
+                if self.fault == Fault::CleanupDenied {
+                    return Err(CredentialError::AccessDenied("denied".into()));
+                }
+                if state.removes == 1 {
+                    match self.fault {
+                        Fault::Delete => {
+                            return Err(CredentialError::AccessDenied("denied".into()))
+                        }
+                        Fault::IneffectiveDelete => return Ok(()),
+                        _ => {}
+                    }
+                }
+                state.value = None;
+                Ok(())
+            }
+        }
+
+        fn exercise(fault: Fault, value: Option<String>) -> (bool, State) {
+            let state = Mutex::new(State {
+                value,
+                ..State::default()
+            });
+            let passed = check(|| {
+                let mut s = lock(&state);
+                s.opens += 1;
+                Fake {
+                    state: &state,
+                    handle: s.opens,
+                    fault,
+                }
+            });
+            (passed, state.into_inner().unwrap())
+        }
+
+        #[test]
+        fn isolated_names_and_fresh_handle_roundtrip() {
+            assert_ne!(service_name(1), "io.github.xiaquwan1001.minincm");
+            assert_ne!(service_name(1), service_name(2));
+            let (passed, state) = exercise(Fault::None, None);
+            assert!(passed);
+            assert_eq!(state.reads, [1, 1, 2, 2]);
+            assert_eq!((state.writes, state.removes), (1, 1));
+            assert!(state.value.is_none());
+        }
+
+        #[test]
+        fn unavailable_denied_or_occupied_never_mutates() {
+            for fault in [Fault::Locked, Fault::Denied] {
+                let (passed, state) = exercise(fault, None);
+                assert!(!passed);
+                assert_eq!((state.writes, state.removes), (0, 0));
+            }
+            let (passed, state) = exercise(Fault::None, Some("occupied".into()));
+            assert!(!passed);
+            assert_eq!((state.writes, state.removes), (0, 0));
+            assert_eq!(state.value.as_deref(), Some("occupied"));
+        }
+
+        #[test]
+        fn cleanup_denied_twice_is_not_a_pass() {
+            let (passed, state) = exercise(Fault::CleanupDenied, None);
+            assert!(!passed);
+            assert_eq!(state.removes, 2);
+            assert!(state.value.is_some());
+        }
+
+        #[test]
+        fn every_post_write_failure_cleans_up_but_still_fails() {
+            for fault in [
+                Fault::PartialWrite,
+                Fault::CorruptRead,
+                Fault::Reopen,
+                Fault::Delete,
+                Fault::IneffectiveDelete,
+                Fault::Verify,
+            ] {
+                let (passed, state) = exercise(fault, None);
+                assert!(!passed, "{fault:?}");
+                assert_eq!(state.writes, 1);
+                assert!(state.removes > 0 && state.value.is_none(), "{fault:?}");
+            }
+        }
+    }
+}
+
 // ---------------- P0: Windows DPAPI 后端 ----------------
 
 /// DPAPI 后端(CryptProtectData, 绑定当前 Windows 账户).

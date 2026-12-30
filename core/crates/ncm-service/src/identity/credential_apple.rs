@@ -8,6 +8,7 @@
 use crate::credential_store::{CredentialError, CredentialKey, CredentialStore};
 use security_framework::access_control::{ProtectionMode, SecAccessControl};
 use security_framework::passwords::PasswordOptions;
+use std::borrow::Cow;
 
 /// Stable service name shared by the iOS and macOS targets.
 const KEYCHAIN_SERVICE: &str = "io.github.xiaquwan1001.minincm";
@@ -25,12 +26,31 @@ const ERR_SEC_AUTH_FAILED: i32 = -25_293;
 const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Rust wrapper around Security.framework's generic-password APIs.
-#[derive(Debug, Default)]
-pub(super) struct AppleKeychainStore;
+#[derive(Debug)]
+pub(super) struct AppleKeychainStore {
+    service: Cow<'static, str>,
+}
 
 impl AppleKeychainStore {
     pub(super) fn new() -> Self {
-        Self
+        Self {
+            service: Cow::Borrowed(KEYCHAIN_SERVICE),
+        }
+    }
+
+    #[cfg(any(
+        test,
+        all(
+            minincm_apple_keychain_tests,
+            debug_assertions,
+            any(target_os = "macos", all(target_os = "ios", target_abi = "sim"))
+        )
+    ))]
+    pub(super) fn for_runner(nonce: u128) -> Self {
+        let service = super::credential_store::apple_keychain_test::service_name(nonce);
+        Self {
+            service: Cow::Owned(service),
+        }
     }
 
     fn account(key: &CredentialKey) -> String {
@@ -52,7 +72,7 @@ impl AppleKeychainStore {
 
     fn get_bytes(&self, key: &CredentialKey) -> Result<Option<Vec<u8>>, CredentialError> {
         match security_framework::passwords::get_generic_password(
-            KEYCHAIN_SERVICE,
+            &self.service,
             &Self::account(key),
         ) {
             Ok(bytes) => Ok(Some(bytes)),
@@ -70,8 +90,7 @@ impl AppleKeychainStore {
             0,
         )
         .map_err(|error| Self::unavailable("配置访问策略", error))?;
-        let mut options =
-            PasswordOptions::new_generic_password(KEYCHAIN_SERVICE, &Self::account(key));
+        let mut options = PasswordOptions::new_generic_password(&self.service, &Self::account(key));
         options.set_access_control(access);
         security_framework::passwords::set_generic_password_options(secret, options)
             .map_err(|error| Self::unavailable("写入", error))
@@ -94,7 +113,7 @@ impl CredentialStore for AppleKeychainStore {
 
     fn remove(&self, key: CredentialKey) -> Result<(), CredentialError> {
         match security_framework::passwords::delete_generic_password(
-            KEYCHAIN_SERVICE,
+            &self.service,
             &Self::account(&key),
         ) {
             Ok(()) => Ok(()),
@@ -108,13 +127,13 @@ impl CredentialStore for AppleKeychainStore {
     /// can wait for user interaction on some OS versions, so the probe has a
     /// hard upper bound.
     fn available(&self) -> Result<(), CredentialError> {
+        let service = self.service.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("apple-keychain-probe".into())
             .spawn(move || {
                 let result = match security_framework::passwords::get_generic_password(
-                    KEYCHAIN_SERVICE,
-                    "session",
+                    &service, "session",
                 ) {
                     Ok(_) => Ok(()),
                     Err(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(()),
@@ -149,5 +168,10 @@ mod tests {
             "account:42"
         );
         assert_eq!(KEYCHAIN_SERVICE, "io.github.xiaquwan1001.minincm");
+        assert_eq!(AppleKeychainStore::new().service, KEYCHAIN_SERVICE);
+        let isolated = AppleKeychainStore::for_runner(1);
+        assert_ne!(isolated.service, KEYCHAIN_SERVICE);
+        assert_eq!(isolated.service, AppleKeychainStore::for_runner(1).service);
+        assert_ne!(isolated.service, AppleKeychainStore::for_runner(2).service);
     }
 }
