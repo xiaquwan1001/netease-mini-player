@@ -1,0 +1,111 @@
+name: Apple Release iOS (readiness only)
+
+# 独立的 iOS 发布就绪门，与另一平台的发布路径互不依赖：
+#   · 只允许手动 workflow_dispatch，默认拒绝；普通 PR/push 不触发，也拿不到密钥。
+#   · 运行在独立受保护环境 `apple-release-ios`：必须配置 Required reviewers（人工核准）
+#     且 deployment branches/tags 只允许 v* tag。环境变量 IOS_RELEASE_ENV_AUTHORIZED=1
+#     是该环境授予的独立授权标记，未配置时按固定原因拒绝。
+#   · 只调用只读 `tools/ci-gates.sh apple-release-gate` 输出 readiness 判定，
+#     不构建、不签名、不上传、不创建 Release，也不读取/打印任何敏感值。
+#   · 缺显式审批、非受信 ref、缺本端 M3/版本/凭据/独立授权或 SHA 不符都禁发；
+#     另一平台的 M3/凭据/授权不参与本端判定。
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: 已核准的 40 位小写 commit SHA（必须等于本次运行的 github.sha）
+        required: true
+        type: string
+      approve_ios_readiness:
+        description: 确认已通过独立受保护环境核准 iOS 发布就绪检查
+        required: true
+        type: boolean
+        default: false
+      m3_ios:
+        description: iOS M3 真机验证结论（缺省 missing = 禁发）
+        required: true
+        type: choice
+        default: missing
+        options:
+          - missing
+          - pass
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-release-ios-${{ github.ref }}-${{ inputs.approved_sha }}
+  cancel-in-progress: false
+
+jobs:
+  ios-release-readiness:
+    name: iOS release readiness (decision only, no sign/upload)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: apple-release-ios
+    # 默认 deny：只接受 v* tag 且显式审批为 true；普通分支/PR/非受信 ref 直接跳过。
+    if: >-
+      github.ref_type == 'tag' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      inputs.approve_ios_readiness == true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Apple iOS release readiness decision (no build/sign/upload)
+        env:
+          APPROVE_IOS_READINESS: ${{ inputs.approve_ios_readiness }}
+          IOS_APPROVED_SHA: ${{ inputs.approved_sha }}
+          IOS_M3: ${{ inputs.m3_ios }}
+          IOS_ENV_AUTHORIZED: ${{ vars.IOS_RELEASE_ENV_AUTHORIZED }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_SIGNING_CERT_P12: ${{ secrets.IOS_SIGNING_CERT_P12 }}
+          IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+        run: |
+          set -euo pipefail
+          # 1) 无显式审批：固定原因拒绝（默认 false 禁发）。
+          if [ "${APPROVE_IOS_READINESS:-}" != "true" ]; then
+            echo "DENY apple-release: ios no-approval"
+            exit 1
+          fi
+          # 2) 非受信 ref：只接受 v* tag，且 ref 必须与 ref name 一致。
+          case "${GITHUB_REF:-}" in
+            refs/tags/v*) ;;
+            *)
+              echo "DENY apple-release: non-trusted-ref"
+              exit 1
+              ;;
+          esac
+          if [ -z "${GITHUB_REF_NAME:-}" ] || [ "${GITHUB_REF:-}" != "refs/tags/${GITHUB_REF_NAME}" ]; then
+            echo "DENY apple-release: non-trusted-ref"
+            exit 1
+          fi
+          # 3) 独立环境授权：只认受保护环境里的显式标记，缺省为 0（禁发）。
+          env_auth=0
+          case "${IOS_ENV_AUTHORIZED:-}" in
+            1) env_auth=1 ;;
+            *) env_auth=0 ;;
+          esac
+          # 4) 本端 M3 证据：缺省或非 pass 一律按 missing 交给门判定。
+          m3=missing
+          case "${IOS_M3:-}" in
+            pass) m3=pass ;;
+            *) m3=missing ;;
+          esac
+          # 5) 本端凭据是否齐全：只判断非空，不输出也不落盘任何密钥值。
+          credentials=missing
+          if [ -n "${IOS_TEAM_ID:-}" ] \
+            && [ -n "${IOS_SIGNING_CERT_P12:-}" ] \
+            && [ -n "${IOS_PROVISIONING_PROFILE:-}" ]; then
+            credentials=present
+          fi
+          # 6) 只读就绪判定（复用既有固定原因与 readiness 口径；不构建/签名/上传）。
+          bash tools/ci-gates.sh apple-release-gate \
+            --platform ios \
+            --tag "${GITHUB_REF_NAME}" \
+            --sha "${GITHUB_SHA:-}" \
+            --approved-sha "${IOS_APPROVED_SHA:-}" \
+            --env-authorized-ios "$env_auth" \
+            --m3-ios "$m3" \
+            --credentials-ios "$credentials"
