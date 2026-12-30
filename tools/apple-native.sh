@@ -1,20 +1,35 @@
 #!/usr/bin/env bash
 # Hosted Swift Testing：只运行 RunnerTests；不从控制台的 XCTest 汇总推断成功。
+# 默认（无签名 hosted 门）只证明宿主桥接功能：KeychainTests.swift 仍参与编译，
+# 但用 -skip-testing 跳过系统 Keychain 往返；这不是 D2/C2 系统 Keychain 验收。
+# --keychain-roundtrip 是显式 opt-in/签名宿主入口：要求 KeychainTests 实际通过；
+# 无签名宿主缺 entitlement 时仍会因固定阶段（如 keychain-probe-denied）失败。
 set -euo pipefail
 
 required=0
-if [ "${1:-}" = --required ]; then required=1; shift; fi
+keychain_roundtrip=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --required) required=1 ;;
+    --keychain-roundtrip) keychain_roundtrip=1 ;;
+    *) break ;;
+  esac
+  shift
+done
 if [ "$#" -ne 1 ] || { [ "$1" != ios-simulator ] && [ "$1" != macos ]; }; then
-  echo '用法: apple-native [--required] <ios-simulator|macos>' >&2
+  echo '用法: apple-native [--required] [--keychain-roundtrip] <ios-simulator|macos>' >&2
   exit 2
 fi
 target=$1
 die() { echo "ERROR apple-native: $target: $*" >&2; exit 1; }
 if [ "$(uname -s)" != Darwin ]; then
-  [ "$required" -eq 0 ] || die '需要 macOS + Xcode'
+  if [ "$required" -eq 1 ] || [ "$keychain_roundtrip" -eq 1 ]; then
+    die '需要 macOS + Xcode'
+  fi
   echo "SKIP apple-native: $target 需要 macOS + Xcode"
   exit 0
 fi
+if [ "$keychain_roundtrip" -eq 1 ]; then mode=keychain; else mode=host; fi
 
 cd "$(dirname "$0")/../ui"
 for tool in flutter xcrun python3; do
@@ -94,9 +109,14 @@ echo "+ apple-native: $target RunnerTests (Debug)"
 result="$scratch/native.xcresult"
 # 只对这一轮 hosted test 启用隔离自检；不写入 Pod 配置、普通 Debug 或 smoke。
 # Cargo 中 encoded 设置的优先级高于 RUSTFLAGS，因此在这一个子进程内移除它。
+# 默认门跳过 KeychainTests 执行但仍编译其 Swift 源码；opt-in 门交给 xcresult 判定。
+test_filter=(-only-testing:RunnerTests)
+if [ "$keychain_roundtrip" -eq 0 ]; then
+  test_filter+=(-skip-testing:RunnerTests/KeychainTests)
+fi
 env -u CARGO_ENCODED_RUSTFLAGS xcrun xcodebuild test -workspace "$platform/Runner.xcworkspace" -scheme Runner \
   -configuration Debug -sdk "$sdk" -destination "$destination" -parallel-testing-enabled NO \
-  -only-testing:RunnerTests -derivedDataPath "$scratch/DerivedData" -resultBundlePath "$result" \
+  "${test_filter[@]}" -derivedDataPath "$scratch/DerivedData" -resultBundlePath "$result" \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= \
   'RUSTFLAGS=--cfg=minincm_apple_keychain_tests' \
   "FLUTTER_TARGET=$entry_dir/main.dart" >"$scratch/build.log" 2>&1 || {
@@ -155,11 +175,11 @@ done
 
 # Swift Testing 和 XCTest 可在同一日志中分别报告非零和零测试。只数结果树中
 # RunnerTests bundle 中对应套件的实际通过用例；导出存在不代表自检已执行。
-count=$(python3 - "$platform" "$scratch" 2>/dev/null <<'PY'
+count=$(python3 - "$platform" "$scratch" "$mode" 2>/dev/null <<'PY'
 import json, re, sys
 from pathlib import Path
 
-platform, path = sys.argv[1:]
+platform, path, mode = sys.argv[1:]
 required = {
     'ios': {
         'registrationIsIdempotentAndKeepsPathsSeparate',
@@ -183,8 +203,19 @@ if not required <= checked:
     print(f'RunnerTests source matched={len(required & checked)}/{len(required)}')
     sys.exit(1)
 
+# 普通门也要求 KeychainTests 用例源码仍在（参与编译），只是不执行系统往返。
+keychain_source = Path(platform, 'RunnerTests/KeychainTests.swift').read_text()
+keychain_methods = re.split(r'^[ \t]*@Test\s+func\s+(\w+)\(', keychain_source, flags=re.M)
+keychain_checked = {name for name, body in zip(keychain_methods[1::2], keychain_methods[2::2])
+                    if re.search(r'^[ \t]*#expect\(', body, re.M)}
+if ('isolatedKeychainSelfTestSucceeds' not in keychain_checked
+        or 'minincm_apple_keychain_self_test' not in keychain_source):
+    print('KeychainTests source matched=0/1')
+    sys.exit(1)
+
 required = {('RunnerTests', method) for method in required}
-required.add(('KeychainTests', 'isolatedKeychainSelfTestSucceeds'))
+if mode == 'keychain':
+    required.add(('KeychainTests', 'isolatedKeychainSelfTestSucceeds'))
 
 summary = json.loads(Path(path, 'summary.json').read_text())
 counts = [summary[k] for k in ('totalTestCount', 'passedTests', 'skippedTests', 'failedTests')]
@@ -220,9 +251,20 @@ cases = sum(visit(root) for root in tree['testNodes'])
 if not required <= passed or cases != total:
     print(f'xcresult total={total} cases={cases} RunnerTests={len(passed)} matched={len(required & passed)}')
     sys.exit(1)
-print(f'({len(passed)} passed) xcresult total={total} skipped={skipped} failed={failed} KeychainTests passed')
+if mode == 'host':
+    # 普通无签名门不得执行/宣称 KeychainTests：出现即视为越界假绿。
+    if any(suite == 'KeychainTests' for suite, _ in passed):
+        print(f'ordinary gate must not execute KeychainTests (total={total})')
+        sys.exit(1)
+    print(f'({len(passed)} passed) xcresult total={total} skipped={skipped} failed={failed} host-only')
+else:
+    print(f'({len(passed)} passed) xcresult total={total} skipped={skipped} failed={failed} keychain-opt-in')
 PY
 ) || die "RunnerTests 为空、缺少桥接用例、未全部通过或结果无效${count:+: $count}"
 trap - EXIT
 cleanup
-echo "PASS apple-native: $target RunnerTests $count; isolated test export linked"
+if [ "$keychain_roundtrip" -eq 1 ]; then
+  echo "PASS apple-native: $target RunnerTests $count; isolated test export linked; KeychainTests passed (signed host roundtrip)"
+else
+  echo "PASS apple-native: $target RunnerTests $count; isolated test export linked (host-only, KeychainTests skipped; system Keychain NOT verified, not D2/C2 acceptance)"
+fi

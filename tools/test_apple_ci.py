@@ -49,7 +49,8 @@ class AppleCiGateTest(unittest.TestCase):
         self.assertIn("apple-native [--required] <ios-simulator|macos>", cp.stdout)
 
     def test_native_gate_rejects_invalid_targets(self):
-        for args in ([], ["--required"], ["ios-device"], ["--unknown"], ["macos", "ios-simulator"]):
+        for args in ([], ["--required"], ["--keychain-roundtrip"], ["ios-device"],
+                     ["--unknown"], ["macos", "ios-simulator"]):
             cp = run(["bash", str(GATES), "apple-native", *args])
             self.assertEqual(cp.returncode, 2, cp.stdout + cp.stderr)
 
@@ -76,6 +77,9 @@ class AppleCiGateTest(unittest.TestCase):
             self.assertEqual(cp.returncode, 0, cp.stderr)
             self.assertIn("SKIP apple-native", cp.stdout)
             cp = run(["bash", str(GATES), "apple-native", "--required", target])
+            self.assertNotEqual(cp.returncode, 0)
+            self.assertNotIn("SKIP", cp.stdout)
+            cp = run(["bash", str(GATES), "apple-native", "--keychain-roundtrip", target])
             self.assertNotEqual(cp.returncode, 0)
             self.assertNotIn("SKIP", cp.stdout)
             cp = run(["bash", str(GATES), "apple-smoke", target])
@@ -627,7 +631,7 @@ class NativeGateTest(unittest.TestCase):
         path.write_text("#!/bin/bash\nset -eu\n" + body)
         path.chmod(0o755)
 
-    def fixture(self, target):
+    def fixture(self, target, keychain=False):
         self.target = target
         rel = Path("ui", target.split("-")[0], "RunnerTests/RunnerTests.swift")
         self.source = self.root / rel
@@ -639,25 +643,29 @@ class NativeGateTest(unittest.TestCase):
         self.suite = {"nodeType": "Test Suite", "name": "RunnerTests", "children": self.cases}
         self.bundle = {"nodeType": "Unit test bundle", "name": "RunnerTests", "children": [self.suite]}
         self.tree = {"testNodes": [{"nodeType": "Test Plan", "name": "Runner", "children": [self.bundle]}]}
-        keychain = (ROOT / rel.with_name("KeychainTests.swift")).read_text()
-        names = re.findall(r"@Test func (\w+)\(", keychain)
+        self.keychain_source = self.root / rel.with_name("KeychainTests.swift")
+        shutil.copyfile(ROOT / rel.with_name("KeychainTests.swift"), self.keychain_source)
+        names = re.findall(r"@Test func (\w+)\(", self.keychain_source.read_text())
         self.assertIn("isolatedKeychainSelfTestSucceeds", names)
-        self.bundle["children"].append({
-            "nodeType": "Test Suite", "name": "KeychainTests",
-            "children": [{"nodeType": "Test Case", "name": name + "()", "result": "Passed"}
-                         for name in names],
-        })
-        total = len(methods) + len(names)
+        total = len(methods)
+        if keychain:
+            self.bundle["children"].append({
+                "nodeType": "Test Suite", "name": "KeychainTests",
+                "children": [{"nodeType": "Test Case", "name": name + "()", "result": "Passed"}
+                             for name in names],
+            })
+            total += len(names)
         self.summary = {"result": "Passed", "passedTests": total, "totalTestCount": total,
                         "skippedTests": 0, "failedTests": 0}
 
-    def gate(self, *, fail="", success=False):
+    def gate(self, *, fail="", success=False, keychain=False):
         calls = self.root / "calls"
         calls.write_text("")
         (self.root / "tests.json").write_text(json.dumps(self.tree))
         (self.root / "summary.json").write_text(json.dumps(self.summary))
+        extra = ["--keychain-roundtrip"] if keychain else []
         cp = subprocess.run(
-            ["bash", "tools/ci-gates.sh", "apple-native", "--required", self.target],
+            ["bash", "tools/ci-gates.sh", "apple-native", "--required", *extra, self.target],
             cwd=self.root, capture_output=True, text=True,
             env={"CI": "1", "ROOT": str(self.root), "TMPDIR": str(self.root / "scratch"),
                  "FAIL": fail, "SIM": self.sim, "CARGO_ENCODED_RUSTFLAGS": "conflict",
@@ -686,8 +694,13 @@ class NativeGateTest(unittest.TestCase):
                 self.assertGreaterEqual(len(self.cases), minimum)
                 output = self.gate(success=True)
                 self.assertIn(f"{target} RunnerTests ({self.summary['passedTests']} passed)", output)
-                self.assertIn("KeychainTests passed", output)
+                self.assertNotIn("KeychainTests passed", output)
+                self.assertIn("host-only", output)
+                self.assertIn("system Keychain NOT verified", output)
+                self.assertIn("not D2/C2 acceptance", output)
+                self.assertIn("KeychainTests skipped", output)
                 self.assertIn("isolated test export linked", output)
+                self.assertIn("-skip-testing:RunnerTests/KeychainTests", self.calls)
                 self.assertIn("RUSTFLAGS=--cfg=minincm_apple_keychain_tests", self.calls)
                 self.assertIn(f"flutter build {build} --debug --config-only", self.calls)
                 self.assertIn(f"--sdk {sdk} --show-sdk-path", self.calls)
@@ -704,16 +717,80 @@ class NativeGateTest(unittest.TestCase):
     def test_both_platforms_require_the_keychain_case_in_its_own_suite(self):
         for target in ("ios-simulator", "macos"):
             with self.subTest(target=target):
-                self.fixture(target)
+                self.fixture(target, keychain=True)
+                output = self.gate(keychain=True, success=True)
+                self.assertIn("KeychainTests passed", output)
+                self.assertNotIn("host-only", output)
+                self.assertNotIn("-skip-testing", self.calls)
+                self.assertIn("RUSTFLAGS=--cfg=minincm_apple_keychain_tests", self.calls)
                 keychain = self.bundle["children"][-1]
                 keychain["name"] = "OtherTests"
-                self.gate()
+                self.gate(keychain=True)
                 keychain["name"] = "KeychainTests"
                 keychain["children"][0]["name"] = "unrelated()"
-                self.gate()
+                self.gate(keychain=True)
                 self.bundle["children"].pop()
                 self.summary.update(passedTests=len(self.cases), totalTestCount=len(self.cases))
+                self.gate(keychain=True)
+
+    def test_ordinary_gate_rejects_keychain_fake_green_and_missing_swift_case(self):
+        for target in ("ios-simulator", "macos"):
+            with self.subTest(target=target, case="keychain-passed-in-ordinary"):
+                # 普通无签名门遇到 KeychainTests 实际通过（越界/假绿）必须拒绝。
+                self.fixture(target, keychain=True)
                 self.gate()
+            with self.subTest(target=target, case="missing-keychain-source"):
+                self.fixture(target)
+                self.keychain_source.unlink()
+                self.gate()
+            with self.subTest(target=target, case="empty-keychain-source"):
+                self.fixture(target)
+                self.keychain_source.write_text("struct KeychainTests {}\n")
+                self.gate()
+            with self.subTest(target=target, case="renamed-keychain-case"):
+                self.fixture(target)
+                self.keychain_source.write_text(self.keychain_source.read_text().replace(
+                    "isolatedKeychainSelfTestSucceeds", "renamedKeychainCase"))
+                self.gate()
+            with self.subTest(target=target, case="missing-abi-symbol-string"):
+                self.fixture(target)
+                self.keychain_source.write_text(self.keychain_source.read_text().replace(
+                    "minincm_apple_keychain_self_test", "missing_self_test_symbol"))
+                self.gate()
+
+    def test_keychain_roundtrip_opt_in_rejects_missing_symbol_nonzero_and_bad_suite(self):
+        for target in ("ios-simulator", "macos"):
+            with self.subTest(target=target, case="missing-host-symbol"):
+                self.fixture(target, keychain=True)
+                self.gate(keychain=True, fail="missing_symbol")
+            with self.subTest(target=target, case="ordinary-run-cannot-satisfy-opt-in"):
+                self.fixture(target)
+                self.gate(keychain=True)
+            with self.subTest(target=target, case="missing-keychain-case"):
+                self.fixture(target, keychain=True)
+                self.bundle["children"][-1]["children"][0]["name"] = "unrelated()"
+                self.gate(keychain=True)
+            with self.subTest(target=target, case="mismatched-suite"):
+                self.fixture(target, keychain=True)
+                self.bundle["children"][-1]["name"] = "OtherTests"
+                self.gate(keychain=True)
+            with self.subTest(target=target, case="case-in-wrong-suite"):
+                self.fixture(target, keychain=True)
+                moved = self.bundle["children"].pop()["children"][0]
+                self.suite["children"].append(moved)
+                self.gate(keychain=True)
+            for message, phase in (
+                ("minincm_apple_keychain_self_test failed with status 11", "keychain-probe-denied"),
+                ("minincm_apple_keychain_self_test failed with status 31", "keychain-write-denied"),
+                ("minincm_apple_keychain_self_test failed with status 1", "keychain-panic"),
+                ("isolatedKeychainSelfTestSucceeds", "keychain-case"),
+            ):
+                with self.subTest(target=target, message=message):
+                    self.fixture(target, keychain=True)
+                    self.summary.update(
+                        failedTests=1,
+                        testFailures=[{"failureText": message + " PRIVATE"}])
+                    self.assertIn("phase=" + phase, self.gate(keychain=True, fail="build"))
 
     def test_missing_sdk_runtime_and_failed_commands_are_fatal(self):
         self.fixture("ios-simulator")
