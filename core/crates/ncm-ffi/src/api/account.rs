@@ -299,8 +299,11 @@ fn accounts_of(guard: &Core) -> Result<Vec<AccountDto>, FfiError> {
 static IDENTITY_WRITE: Mutex<()> = Mutex::new(());
 
 // 只暴露两次短锁操作。测试用临时目录和内存会话替代 Core::open，避免探测系统钥匙串。
+// 仅供 Rust 内部使用, FRB 否则会把私有会话/存储句柄当作 opaque 接口。
 trait SessionState {
+    #[frb(ignore)]
     fn snapshot(&self) -> Result<(Arc<IdentityStore>, Session), FfiError>;
+    #[frb(ignore)]
     fn commit(&self, next: Session) -> Result<(), FfiError>;
 }
 

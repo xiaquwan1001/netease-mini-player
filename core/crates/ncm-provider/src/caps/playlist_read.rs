@@ -80,6 +80,11 @@ pub trait PlaylistReadProvider: Send + Sync {
         Box::pin(async { Err(ProviderError::unsupported("no playlist track ids")) })
     }
 
+    /// 已随歌单响应返回的曲目详情(可不完整)。不支持的 provider 不额外拉详情。
+    fn playlist_search_seed(&self, _playlist_id: u64) -> BoxFuture<'_, ProviderResult<Vec<Song>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     /// 歌单详情(歌单页头部信息)
     fn playlist_detail(&self, _playlist_id: u64) -> BoxFuture<'_, ProviderResult<PlaylistDetail>> {
         Box::pin(async { Err(ProviderError::unsupported("no playlist detail")) })

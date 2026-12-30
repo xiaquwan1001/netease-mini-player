@@ -64,6 +64,26 @@ fn playlist_edit_failure_extracts_msg() {
 }
 
 #[test]
+fn search_seed_only_reuses_tracks_with_privileges() {
+    let body = json!({
+        "playlist": {"tracks": [
+            {"id":1,"name":"A","ar":[{"name":"Singer"}],"privilege":null},
+            {"id":2,"name":"B","ar":[{"name":"Singer"}]},
+            {"id":3,"name":"C","ar":[{"name":"Singer"}],"privilege":{"st":0}}
+        ]},
+        "privileges": [{"id":1,"st":-200}]
+    });
+    let songs = parse_playlist_seed(&body);
+    assert_eq!(
+        songs
+            .iter()
+            .map(|s| (s.id.0, s.playable))
+            .collect::<Vec<_>>(),
+        vec![(1, false), (3, true)]
+    );
+}
+
+#[test]
 fn playlist_detail_mapping() {
     let body = json!({
         "code": 200,

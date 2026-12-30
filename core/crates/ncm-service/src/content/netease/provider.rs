@@ -330,6 +330,13 @@ impl PlaylistReadProvider for NeteaseProvider {
         NeteaseProvider::playlist_track_ids(self, playlist_id)
     }
 
+    fn playlist_search_seed(&self, playlist_id: u64) -> BoxFuture<'_, ProviderResult<Vec<Song>>> {
+        Box::pin(async move {
+            let body = self.playlist_detail_body(playlist_id).await?;
+            Ok(playlist::parse_playlist_seed(&body))
+        })
+    }
+
     /// 歌单详情(歌单页头部信息)
     fn playlist_detail(&self, playlist_id: u64) -> BoxFuture<'_, ProviderResult<PlaylistDetail>> {
         NeteaseProvider::playlist_detail(self, playlist_id)

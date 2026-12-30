@@ -537,6 +537,29 @@ pub(crate) fn parse_track_ids(body: &Value) -> Vec<u64> {
         .unwrap_or_default()
 }
 
+/// 只复用自带权限的完整曲目, 不把截断的 tracks 或缺权限条目当成完整歌单。
+pub(super) fn parse_playlist_seed(body: &Value) -> Vec<Song> {
+    let privileges = parse_privileges(body);
+    body.get("playlist")
+        .and_then(|p| p.get("tracks"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| {
+            let id = u64_of(v, "id")?;
+            if !privileges.contains_key(&id) && !v.get("privilege").is_some_and(Value::is_object) {
+                return None;
+            }
+            let mut song = parse_song_with(v, &privileges)?;
+            if !v.get("privilege").is_some_and(Value::is_object) {
+                song.playable = *privileges.get(&id)?;
+            }
+            Some(song)
+        })
+        .filter(|s| !s.name.is_empty() && !s.artists.is_empty())
+        .collect()
+}
+
 /// 歌单详情的响应形如 {code:200, playlist:{id,name,coverImgUrl,description,creator:{nickname},
 /// trackCount,playCount,subscribed,subscribedCount,shareCount,commentCount,tags:[]}}
 pub(crate) fn parse_playlist_detail(body: &Value) -> ProviderResult<PlaylistDetail> {

@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1834938737;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1354356428;
 
 // Section: executor
 
@@ -3649,6 +3649,83 @@ fn wire__crate__api__detail__playlist_detail_impl(
                     (move || async move {
                         let output_ok =
                             crate::api::detail::playlist_detail(api_playlist_id).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__library__playlist_search_batch_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "playlist_search_batch",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_ids = <Vec<u64>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::FfiError>(
+                    (move || async move {
+                        let output_ok = crate::api::library::playlist_search_batch(api_ids).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__library__playlist_search_source_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "playlist_search_source",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_playlist_id = <u64>::sse_decode(&mut deserializer);
+            let api_special = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::FfiError>(
+                    (move || async move {
+                        let output_ok = crate::api::library::playlist_search_source(
+                            api_playlist_id,
+                            api_special,
+                        )
+                        .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -9259,6 +9336,18 @@ impl SseDecode for crate::api::detail::PlaylistDetail {
     }
 }
 
+impl SseDecode for crate::api::library::PlaylistSearchSource {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_ids = <Vec<u64>>::sse_decode(deserializer);
+        let mut var_songs = <Vec<crate::api::SongDto>>::sse_decode(deserializer);
+        return crate::api::library::PlaylistSearchSource {
+            ids: var_ids,
+            songs: var_songs,
+        };
+    }
+}
+
 impl SseDecode for crate::api::library::PlaylistSongPageDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10516,140 +10605,149 @@ fn pde_ffi_dispatcher_primary_impl(
             wire__crate__api__discover__playlist_categories_impl(port, ptr, rust_vec_len, data_len)
         }
         99 => wire__crate__api__detail__playlist_detail_impl(port, ptr, rust_vec_len, data_len),
-        100 => wire__crate__api__library__playlist_songs_impl(port, ptr, rust_vec_len, data_len),
-        101 => {
+        100 => {
+            wire__crate__api__library__playlist_search_batch_impl(port, ptr, rust_vec_len, data_len)
+        }
+        101 => wire__crate__api__library__playlist_search_source_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        102 => wire__crate__api__library__playlist_songs_impl(port, ptr, rust_vec_len, data_len),
+        103 => {
             wire__crate__api__library__playlist_songs_page_impl(port, ptr, rust_vec_len, data_len)
         }
-        102 => wire__crate__api__discover__playlists_by_category_impl(
+        104 => wire__crate__api__discover__playlists_by_category_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        103 => wire__crate__api__plugin__plugin_disable_impl(port, ptr, rust_vec_len, data_len),
-        104 => wire__crate__api__plugin__plugin_enable_impl(port, ptr, rust_vec_len, data_len),
-        105 => wire__crate__api__plugin__plugin_failures_impl(port, ptr, rust_vec_len, data_len),
-        106 => {
+        105 => wire__crate__api__plugin__plugin_disable_impl(port, ptr, rust_vec_len, data_len),
+        106 => wire__crate__api__plugin__plugin_enable_impl(port, ptr, rust_vec_len, data_len),
+        107 => wire__crate__api__plugin__plugin_failures_impl(port, ptr, rust_vec_len, data_len),
+        108 => {
             wire__crate__api__plugin__plugin_install_file_impl(port, ptr, rust_vec_len, data_len)
         }
-        107 => {
+        109 => {
             wire__crate__api__plugin__plugin_install_script_impl(port, ptr, rust_vec_len, data_len)
         }
-        108 => wire__crate__api__plugin__plugin_install_url_impl(port, ptr, rust_vec_len, data_len),
-        109 => wire__crate__api__plugin__plugin_logs_impl(port, ptr, rust_vec_len, data_len),
-        110 => wire__crate__api__plugin__plugin_rejected_impl(port, ptr, rust_vec_len, data_len),
-        111 => wire__crate__api__plugin__plugin_rescan_impl(port, ptr, rust_vec_len, data_len),
-        112 => wire__crate__api__plugin__plugin_route_mode_impl(port, ptr, rust_vec_len, data_len),
-        113 => wire__crate__api__plugin__plugin_route_plan_impl(port, ptr, rust_vec_len, data_len),
-        114 => wire__crate__api__plugin__plugin_set_enabled_impl(port, ptr, rust_vec_len, data_len),
-        115 => {
+        110 => wire__crate__api__plugin__plugin_install_url_impl(port, ptr, rust_vec_len, data_len),
+        111 => wire__crate__api__plugin__plugin_logs_impl(port, ptr, rust_vec_len, data_len),
+        112 => wire__crate__api__plugin__plugin_rejected_impl(port, ptr, rust_vec_len, data_len),
+        113 => wire__crate__api__plugin__plugin_rescan_impl(port, ptr, rust_vec_len, data_len),
+        114 => wire__crate__api__plugin__plugin_route_mode_impl(port, ptr, rust_vec_len, data_len),
+        115 => wire__crate__api__plugin__plugin_route_plan_impl(port, ptr, rust_vec_len, data_len),
+        116 => wire__crate__api__plugin__plugin_set_enabled_impl(port, ptr, rust_vec_len, data_len),
+        117 => {
             wire__crate__api__plugin__plugin_set_route_mode_impl(port, ptr, rust_vec_len, data_len)
         }
-        116 => wire__crate__api__plugin__plugin_status_impl(port, ptr, rust_vec_len, data_len),
-        117 => wire__crate__api__plugin__plugin_summaries_impl(port, ptr, rust_vec_len, data_len),
-        118 => wire__crate__api__plugin__plugin_uninstall_impl(port, ptr, rust_vec_len, data_len),
-        119 => wire__crate__api__podcast__podcast_hot_impl(port, ptr, rust_vec_len, data_len),
-        120 => wire__crate__api__podcast__podcast_program_impl(port, ptr, rust_vec_len, data_len),
-        121 => wire__crate__api__podcast__podcast_programs_ordered_impl(
+        118 => wire__crate__api__plugin__plugin_status_impl(port, ptr, rust_vec_len, data_len),
+        119 => wire__crate__api__plugin__plugin_summaries_impl(port, ptr, rust_vec_len, data_len),
+        120 => wire__crate__api__plugin__plugin_uninstall_impl(port, ptr, rust_vec_len, data_len),
+        121 => wire__crate__api__podcast__podcast_hot_impl(port, ptr, rust_vec_len, data_len),
+        122 => wire__crate__api__podcast__podcast_program_impl(port, ptr, rust_vec_len, data_len),
+        123 => wire__crate__api__podcast__podcast_programs_ordered_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        122 => wire__crate__api__podcast__podcast_radio_impl(port, ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__social__private_history_impl(port, ptr, rust_vec_len, data_len),
-        124 => wire__crate__api__social__private_send_impl(port, ptr, rust_vec_len, data_len),
-        125 => wire__crate__api__social__private_sessions_impl(port, ptr, rust_vec_len, data_len),
-        126 => wire__crate__api__account__profile_detail_impl(port, ptr, rust_vec_len, data_len),
-        127 => wire__crate__api__radio__radio_explore_home_impl(port, ptr, rust_vec_len, data_len),
-        128 => wire__crate__api__radio__radio_recommend_impl(port, ptr, rust_vec_len, data_len),
-        129 => wire__crate__api__radio__radio_subscribers_impl(port, ptr, rust_vec_len, data_len),
-        130 => wire__crate__api__radio__radio_toplist_impl(port, ptr, rust_vec_len, data_len),
-        131 => wire__crate__api__social__recent_albums_impl(port, ptr, rust_vec_len, data_len),
-        132 => wire__crate__api__social__recent_contacts_impl(port, ptr, rust_vec_len, data_len),
-        133 => wire__crate__api__social__recent_playlists_impl(port, ptr, rust_vec_len, data_len),
-        134 => wire__crate__api__social__recent_podcasts_impl(port, ptr, rust_vec_len, data_len),
-        135 => wire__crate__api__search__recent_songs_impl(port, ptr, rust_vec_len, data_len),
-        136 => wire__crate__api__search__record_search_impl(port, ptr, rust_vec_len, data_len),
-        137 => wire__crate__api__search__remember_play_impl(port, ptr, rust_vec_len, data_len),
-        138 => {
+        124 => wire__crate__api__podcast__podcast_radio_impl(port, ptr, rust_vec_len, data_len),
+        125 => wire__crate__api__social__private_history_impl(port, ptr, rust_vec_len, data_len),
+        126 => wire__crate__api__social__private_send_impl(port, ptr, rust_vec_len, data_len),
+        127 => wire__crate__api__social__private_sessions_impl(port, ptr, rust_vec_len, data_len),
+        128 => wire__crate__api__account__profile_detail_impl(port, ptr, rust_vec_len, data_len),
+        129 => wire__crate__api__radio__radio_explore_home_impl(port, ptr, rust_vec_len, data_len),
+        130 => wire__crate__api__radio__radio_recommend_impl(port, ptr, rust_vec_len, data_len),
+        131 => wire__crate__api__radio__radio_subscribers_impl(port, ptr, rust_vec_len, data_len),
+        132 => wire__crate__api__radio__radio_toplist_impl(port, ptr, rust_vec_len, data_len),
+        133 => wire__crate__api__social__recent_albums_impl(port, ptr, rust_vec_len, data_len),
+        134 => wire__crate__api__social__recent_contacts_impl(port, ptr, rust_vec_len, data_len),
+        135 => wire__crate__api__social__recent_playlists_impl(port, ptr, rust_vec_len, data_len),
+        136 => wire__crate__api__social__recent_podcasts_impl(port, ptr, rust_vec_len, data_len),
+        137 => wire__crate__api__search__recent_songs_impl(port, ptr, rust_vec_len, data_len),
+        138 => wire__crate__api__search__record_search_impl(port, ptr, rust_vec_len, data_len),
+        139 => wire__crate__api__search__remember_play_impl(port, ptr, rust_vec_len, data_len),
+        140 => {
             wire__crate__api__library__remove_from_playlist_impl(port, ptr, rust_vec_len, data_len)
         }
-        139 => wire__crate__api__library__rename_playlist_impl(port, ptr, rust_vec_len, data_len),
-        140 => wire__crate__api__social__reply_comment_impl(port, ptr, rust_vec_len, data_len),
-        141 => wire__crate__api__search__search_all_impl(port, ptr, rust_vec_len, data_len),
-        142 => wire__crate__api__search__search_exact_impl(port, ptr, rust_vec_len, data_len),
-        143 => wire__crate__api__search__search_history_impl(port, ptr, rust_vec_len, data_len),
-        144 => wire__crate__api__search__search_suggest_impl(port, ptr, rust_vec_len, data_len),
-        145 => wire__crate__api__search__search_suggest_keywords_impl(
+        141 => wire__crate__api__library__rename_playlist_impl(port, ptr, rust_vec_len, data_len),
+        142 => wire__crate__api__social__reply_comment_impl(port, ptr, rust_vec_len, data_len),
+        143 => wire__crate__api__search__search_all_impl(port, ptr, rust_vec_len, data_len),
+        144 => wire__crate__api__search__search_exact_impl(port, ptr, rust_vec_len, data_len),
+        145 => wire__crate__api__search__search_history_impl(port, ptr, rust_vec_len, data_len),
+        146 => wire__crate__api__search__search_suggest_impl(port, ptr, rust_vec_len, data_len),
+        147 => wire__crate__api__search__search_suggest_keywords_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        146 => {
+        148 => {
             wire__crate__api__account__session_web_cookie_impl(port, ptr, rust_vec_len, data_len)
         }
-        147 => {
+        149 => {
             wire__crate__api__discover__set_album_subscribed_impl(port, ptr, rust_vec_len, data_len)
         }
-        148 => wire__crate__api__social__set_follow_impl(port, ptr, rust_vec_len, data_len),
-        149 => wire__crate__api__library__set_liked_impl(port, ptr, rust_vec_len, data_len),
-        150 => wire__crate__api__detail__set_playlist_subscribed_impl(
+        150 => wire__crate__api__social__set_follow_impl(port, ptr, rust_vec_len, data_len),
+        151 => wire__crate__api__library__set_liked_impl(port, ptr, rust_vec_len, data_len),
+        152 => wire__crate__api__detail__set_playlist_subscribed_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        151 => wire__crate__api__podcast__set_podcast_subscribed_impl(
+        153 => wire__crate__api__podcast__set_podcast_subscribed_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        152 => wire__crate__api__detail__share_resource_impl(port, ptr, rust_vec_len, data_len),
-        153 => wire__crate__api__me__sign_in_impl(port, ptr, rust_vec_len, data_len),
-        154 => wire__crate__api__discover__similar_artists_impl(port, ptr, rust_vec_len, data_len),
-        155 => {
+        154 => wire__crate__api__detail__share_resource_impl(port, ptr, rust_vec_len, data_len),
+        155 => wire__crate__api__me__sign_in_impl(port, ptr, rust_vec_len, data_len),
+        156 => wire__crate__api__discover__similar_artists_impl(port, ptr, rust_vec_len, data_len),
+        157 => {
             wire__crate__api__discover__similar_playlists_impl(port, ptr, rust_vec_len, data_len)
         }
-        156 => wire__crate__api__discover__similar_songs_impl(port, ptr, rust_vec_len, data_len),
-        157 => wire__crate__api__library__song_detail_impl(port, ptr, rust_vec_len, data_len),
-        158 => wire__crate__api__artist__song_mv_id_impl(port, ptr, rust_vec_len, data_len),
-        159 => wire__crate__api__detail__song_purchased_impl(port, ptr, rust_vec_len, data_len),
-        160 => wire__crate__api__account__song_url_impl(port, ptr, rust_vec_len, data_len),
-        161 => wire__crate__api__me__song_wiki_impl(port, ptr, rust_vec_len, data_len),
-        162 => wire__crate__api__me__style_playlists_impl(port, ptr, rust_vec_len, data_len),
-        163 => wire__crate__api__me__style_preference_impl(port, ptr, rust_vec_len, data_len),
-        164 => wire__crate__api__me__style_songs_impl(port, ptr, rust_vec_len, data_len),
-        165 => {
+        158 => wire__crate__api__discover__similar_songs_impl(port, ptr, rust_vec_len, data_len),
+        159 => wire__crate__api__library__song_detail_impl(port, ptr, rust_vec_len, data_len),
+        160 => wire__crate__api__artist__song_mv_id_impl(port, ptr, rust_vec_len, data_len),
+        161 => wire__crate__api__detail__song_purchased_impl(port, ptr, rust_vec_len, data_len),
+        162 => wire__crate__api__account__song_url_impl(port, ptr, rust_vec_len, data_len),
+        163 => wire__crate__api__me__song_wiki_impl(port, ptr, rust_vec_len, data_len),
+        164 => wire__crate__api__me__style_playlists_impl(port, ptr, rust_vec_len, data_len),
+        165 => wire__crate__api__me__style_preference_impl(port, ptr, rust_vec_len, data_len),
+        166 => wire__crate__api__me__style_songs_impl(port, ptr, rust_vec_len, data_len),
+        167 => {
             wire__crate__api__discover__subscribed_albums_impl(port, ptr, rust_vec_len, data_len)
         }
-        166 => {
+        168 => {
             wire__crate__api__recommend__subscribed_artists_impl(port, ptr, rust_vec_len, data_len)
         }
-        167 => {
+        169 => {
             wire__crate__api__recommend__subscribed_podcasts_impl(port, ptr, rust_vec_len, data_len)
         }
-        168 => wire__crate__api__discover__toplist_catalog_impl(port, ptr, rust_vec_len, data_len),
-        169 => wire__crate__api__recommend__trash_fm_song_impl(port, ptr, rust_vec_len, data_len),
-        170 => wire__crate__api__lyric__ttml_lyric_lines_impl(port, ptr, rust_vec_len, data_len),
-        171 => {
+        170 => wire__crate__api__discover__toplist_catalog_impl(port, ptr, rust_vec_len, data_len),
+        171 => wire__crate__api__recommend__trash_fm_song_impl(port, ptr, rust_vec_len, data_len),
+        172 => wire__crate__api__lyric__ttml_lyric_lines_impl(port, ptr, rust_vec_len, data_len),
+        173 => {
             wire__crate__api__library__update_playlist_desc_impl(port, ptr, rust_vec_len, data_len)
         }
-        172 => wire__crate__api__account__update_signature_impl(port, ptr, rust_vec_len, data_len),
-        173 => wire__crate__api__cloud__user_cloud_impl(port, ptr, rust_vec_len, data_len),
-        174 => wire__crate__api__social__user_events_impl(port, ptr, rust_vec_len, data_len),
-        175 => wire__crate__api__social__user_events_page_impl(port, ptr, rust_vec_len, data_len),
-        176 => wire__crate__api__social__user_followeds_impl(port, ptr, rust_vec_len, data_len),
-        177 => wire__crate__api__social__user_follows_impl(port, ptr, rust_vec_len, data_len),
-        178 => wire__crate__api__me__user_level_impl(port, ptr, rust_vec_len, data_len),
-        179 => wire__crate__api__me__user_medals_impl(port, ptr, rust_vec_len, data_len),
-        180 => wire__crate__api__me__user_play_ranking_impl(port, ptr, rust_vec_len, data_len),
-        181 => wire__crate__api__account__user_playlists_of_impl(port, ptr, rust_vec_len, data_len),
-        182 => wire__crate__api__account__user_profile_impl(port, ptr, rust_vec_len, data_len),
-        183 => wire__crate__api__me__vip_overview_impl(port, ptr, rust_vec_len, data_len),
-        184 => wire__crate__api__lyric__word_lyric_lines_impl(port, ptr, rust_vec_len, data_len),
+        174 => wire__crate__api__account__update_signature_impl(port, ptr, rust_vec_len, data_len),
+        175 => wire__crate__api__cloud__user_cloud_impl(port, ptr, rust_vec_len, data_len),
+        176 => wire__crate__api__social__user_events_impl(port, ptr, rust_vec_len, data_len),
+        177 => wire__crate__api__social__user_events_page_impl(port, ptr, rust_vec_len, data_len),
+        178 => wire__crate__api__social__user_followeds_impl(port, ptr, rust_vec_len, data_len),
+        179 => wire__crate__api__social__user_follows_impl(port, ptr, rust_vec_len, data_len),
+        180 => wire__crate__api__me__user_level_impl(port, ptr, rust_vec_len, data_len),
+        181 => wire__crate__api__me__user_medals_impl(port, ptr, rust_vec_len, data_len),
+        182 => wire__crate__api__me__user_play_ranking_impl(port, ptr, rust_vec_len, data_len),
+        183 => wire__crate__api__account__user_playlists_of_impl(port, ptr, rust_vec_len, data_len),
+        184 => wire__crate__api__account__user_profile_impl(port, ptr, rust_vec_len, data_len),
+        185 => wire__crate__api__me__vip_overview_impl(port, ptr, rust_vec_len, data_len),
+        186 => wire__crate__api__lyric__word_lyric_lines_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -11881,6 +11979,27 @@ impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::api::detail::PlaylistDe
 {
     fn into_into_dart(self) -> FrbWrapper<crate::api::detail::PlaylistDetail> {
         self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::library::PlaylistSearchSource {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.ids.into_into_dart().into_dart(),
+            self.songs.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::library::PlaylistSearchSource
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::library::PlaylistSearchSource>
+    for crate::api::library::PlaylistSearchSource
+{
+    fn into_into_dart(self) -> crate::api::library::PlaylistSearchSource {
+        self
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -14602,6 +14721,14 @@ impl SseEncode for crate::api::detail::PlaylistDetail {
         <u64>::sse_encode(self.share_count, serializer);
         <u64>::sse_encode(self.comment_count, serializer);
         <Vec<String>>::sse_encode(self.tags, serializer);
+    }
+}
+
+impl SseEncode for crate::api::library::PlaylistSearchSource {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<u64>>::sse_encode(self.ids, serializer);
+        <Vec<crate::api::SongDto>>::sse_encode(self.songs, serializer);
     }
 }
 

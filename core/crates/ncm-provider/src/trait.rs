@@ -146,6 +146,18 @@ pub trait Provider:
         })
     }
 
+    /// 搜索索引和分页共用同一份正序 ID, 回落不能各写一份。
+    fn liked_display_ids(&self) -> BoxFuture<'_, ProviderResult<Vec<u64>>> {
+        Box::pin(async move {
+            let ids = self.liked_song_ids_ordered().await?;
+            if ids.is_empty() {
+                Ok(self.liked_ids().await?.into_iter().map(|t| t.0).collect())
+            } else {
+                Ok(ids)
+            }
+        })
+    }
+
     /// "我喜欢的音乐"的一页(展示序); 顺序真相来自
     /// [`PlaylistReadProvider::liked_song_ids_ordered`](最新收藏在前)。
     ///
@@ -160,12 +172,7 @@ pub trait Provider:
         descending: bool,
     ) -> BoxFuture<'_, ProviderResult<SongPage>> {
         Box::pin(async move {
-            let ids = self.liked_song_ids_ordered().await?;
-            let ids = if ids.is_empty() {
-                self.liked_ids().await?.into_iter().map(|t| t.0).collect()
-            } else {
-                ids
-            };
+            let ids = self.liked_display_ids().await?;
             self.song_page_from_ids(ids, offset, limit, descending)
                 .await
         })

@@ -42,6 +42,7 @@
 //! | `settings.json` | `app_settings.dart` | UI/播放偏好(坏了写 `settings.json.bad`) |
 //! | `play_state.json` | `playback_state.dart` | 现场恢复(队列/进度/音量) |
 //! | `cache/daily-playlists/` | `daily_cache.dart` | `YYYY-MM-DD.json` 每日推荐歌单 + `last-cleanup` 清理时间戳 |
+//! | `cache/playlist-search/` | `playlist_search.dart` | 按 uid/歌单分区的搜索文本，不存播放权限或链接 |
 //! | `debug/` | `debug_report.dart` | `anonymous-report-<stamp>.json` 诊断报告 |
 //!
 //! ## dataDir 自己在哪(P-18 后半, 2026-11-17)
