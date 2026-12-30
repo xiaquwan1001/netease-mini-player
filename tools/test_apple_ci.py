@@ -185,6 +185,27 @@ class AppleCiGateTest(unittest.TestCase):
         self.assertNotIn("codesign --", text)
         self.assertNotIn("security import", text)
 
+    def test_apple_keychain_macos_uses_file_based_login_keychain(self):
+        # 2026-12-30 凭据存储策略: macOS 写路径走 legacy 文件型 login keychain
+        # (无 SecAccessControl / DP keychain 选项)，iOS 保留 DP Keychain 分支。
+        source = (ROOT / "core/crates/ncm-service/src/identity/credential_apple.rs").read_text()
+        mac_attr = source.index('#[cfg(target_os = "macos")]')
+        ios_attr = source.index('#[cfg(not(target_os = "macos"))]', mac_attr)
+        macos_branch = source[mac_attr:ios_attr]
+        self.assertIn("fn put_bytes", macos_branch)
+        self.assertIn("security_framework::passwords::set_generic_password(", macos_branch)
+        for forbidden in (
+            "SecAccessControl",
+            "set_access_control",
+            "set_generic_password_options",
+            "kSecUseDataProtectionKeychain",
+        ):
+            self.assertNotIn(forbidden, macos_branch)
+        ios_branch = source[ios_attr:source.index("impl CredentialStore", ios_attr)]
+        self.assertIn("set_generic_password_options", ios_branch)
+        self.assertIn("SecAccessControl::create_with_protection", ios_branch)
+        self.assertNotIn("set_generic_password(", ios_branch)
+
     def test_host_gate_checks_products_from_the_ui_directory(self):
         # Exercise the real gate with a fake Darwin toolchain, not Xcode. Paths
         # contain spaces and Debug builds have the Xcode 16 launcher stub.
