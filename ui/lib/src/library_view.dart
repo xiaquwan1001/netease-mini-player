@@ -1,4 +1,55 @@
+import 'net_retry.dart';
+import 'playback_bridge.dart' show LoadMoreSongs;
 import 'rust/api_all.dart' as rust;
+
+/// 「我的」首批和详情首屏使用完全相同的 ID 窗口, 共用 Rust 的账号缓存。
+const playlistPageSize = 100;
+
+/// 「我的」只取首屏, 用 trackIds 总数显示计数。每次点播从独立游标续播,
+/// 不依赖预览组件的生命周期, 也不能在切号后继续装进另一个账号的曲目。
+class LikedPreview {
+  LikedPreview._(this.songs, this.total, this._uid);
+
+  final List<rust.SongDto> songs;
+  final int total;
+  final BigInt? _uid;
+
+  static Future<LikedPreview?> load(
+    Future<List<rust.SongDto>> Function()? override,
+  ) async {
+    if (override != null) {
+      final songs = await override();
+      return songs.isEmpty ? null : LikedPreview._(songs, songs.length, null);
+    }
+    final uid = await rust.myUid();
+    final page = await _page(0);
+    if (page.songs.isEmpty || uid != await rust.myUid()) return null;
+    return LikedPreview._(page.songs, page.total, page.hasMore ? uid : null);
+  }
+
+  static Future<rust.PlaylistSongPageDto> _page(int offset) =>
+      rust.likedSongsPage(
+        offset: offset,
+        limit: playlistPageSize,
+        descending: false,
+      );
+
+  LoadMoreSongs? continuation() {
+    final uid = _uid;
+    if (uid == null || uid == BigInt.zero) return null;
+    var offset = playlistPageSize;
+    return () async {
+      while (offset < total && uid == await rust.myUid()) {
+        final page = await retryNetwork(() => _page(offset));
+        if (page.total != total || uid != await rust.myUid()) break;
+        offset = page.hasMore ? offset + playlistPageSize : total;
+        final playable = page.songs.where((s) => s.playable).toList();
+        if (playable.isNotEmpty) return playable;
+      }
+      return const [];
+    };
+  }
+}
 
 /// 列表可见性策略(与官方一致):
 /// - 无版权 **且没被收藏** 的曲目: 搜不出来 / 不显示(官方也是直接消失, 不做交互)

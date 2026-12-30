@@ -97,6 +97,8 @@ pub struct NeteaseProvider {
 struct Inner {
     client: ApiClient,
     session: Session,
+    /// 只记当前会话的特殊歌单 ID; 切号会整体替换 Inner, 旧请求只能填旧槽。
+    liked_id: Arc<tokio::sync::OnceCell<u64>>,
     domain: Option<String>,
     ua: Option<String>,
 }
@@ -115,6 +117,7 @@ impl Inner {
         Self {
             client,
             session,
+            liked_id: Arc::default(),
             domain,
             ua,
         }

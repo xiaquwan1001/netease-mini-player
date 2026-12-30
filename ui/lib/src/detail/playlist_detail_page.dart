@@ -167,7 +167,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   ///
   /// 排序**不再本地翻转**(那样只能翻到已加载的那几页, 且与 offset 打架):
   /// 切序 = 清空 + 从第 0 页按新 `descending` 重取(PLAN §2.1-1)。
-  static const int _pageSize = 100;
+  static const int _pageSize = playlistPageSize;
 
   /// 与 PagedListView 同口径的触底预取距离
   static const double _prefetchDistance = 300;
@@ -225,11 +225,11 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     // 与非首页调用点缺省接线也拿得到红心真相, 2026-12-14 回归修复)。
     final live = widget.likedOf ?? hostLiked;
     if (live == null) return;
-    final ids = <BigInt>{..._songs.map((s) => s.id), ..._liked};
+    final loaded = _likedFromSongs;
+    final ids = <BigInt>{...loaded, ..._liked};
     for (final id in ids) {
       if (_pendingLikes.contains(id)) continue;
-      final liked =
-          live(id) || (widget.special && _likedFromSongs.contains(id));
+      final liked = live(id) || (widget.special && loaded.contains(id));
       if (liked) {
         _liked.add(id);
       } else {

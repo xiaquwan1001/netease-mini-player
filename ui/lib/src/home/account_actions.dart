@@ -613,27 +613,28 @@ class AccountActions extends ChangeNotifier {
     final gen = _sessionGeneration;
     setSearchBusy(true);
     try {
-      final pls = await retryNetwork(rust.myPlaylists);
-      // 旧代回包不得写 _likedPlaylistId 也不得用旧账号歌单打开详情。
-      if (!isMounted() || gen != _sessionGeneration) return;
-      rust.Playlist? found;
-      for (final p in pls) {
-        if (p.special) {
-          found = p;
+      var id = _likedPlaylistId;
+      String? cover;
+      if (id == null) {
+        final pls = await retryNetwork(rust.myPlaylists);
+        if (!isMounted() || gen != _sessionGeneration) return;
+        for (final p in pls) {
+          if (!p.special) continue;
+          id = p.id;
+          cover = p.coverUrl;
           break;
         }
+        if (id == null) {
+          toast(tr('没有找到"我喜欢的音乐"歌单'));
+          return;
+        }
+        _likedPlaylistId = id;
       }
-      final sp = found;
-      if (sp == null) {
-        toast(tr('没有找到"我喜欢的音乐"歌单'));
-        return;
-      }
-      _likedPlaylistId = sp.id;
       await showPlaylistDetail(
         contextOf(),
-        playlistId: sp.id,
+        playlistId: id,
         name: tr('我喜欢的音乐'),
-        coverUrl: sp.coverUrl,
+        coverUrl: cover,
         special: true,
         loggedIn: infoOf()?.loggedIn == true,
         likedIds: likedOf(),

@@ -12,6 +12,7 @@ import '../cloud_page.dart' show showCloudPage;
 import '../cover_row.dart';
 import '../digital_album_page.dart';
 import '../layout.dart';
+import '../library_view.dart' show LikedPreview;
 import '../messages_page.dart';
 import 'my_collections_page.dart';
 import '../net_retry.dart';
@@ -213,8 +214,6 @@ class _MineViewState extends State<MineView> {
     }
   }
 
-  Future<List<rust.SongDto>> Function() get _liked =>
-      widget.loadLiked ?? rust.likedSongs;
   Future<List<rust.Playlist>> Function() get _playlists => () async {
     final all = await (widget.loadPlaylists ?? rust.myPlaylists)();
     // 「我喜欢的音乐」有独立的「我喜欢」区块, 不再混进「收藏的歌单」列表
@@ -404,7 +403,7 @@ class _MineViewState extends State<MineView> {
               const SizedBox(height: kSectionGap),
               _LikedSection(
                 key: ValueKey('mine-liked-$_dataGeneration'),
-                load: _liked,
+                load: widget.loadLiked,
                 likedPlaylistId: widget.likedPlaylistId,
                 onOpenAll: widget.onOpenLiked,
               ),
@@ -666,7 +665,7 @@ class _LikedSection extends StatelessWidget {
     required this.onOpenAll,
   });
 
-  final Future<List<rust.SongDto>> Function() load;
+  final Future<List<rust.SongDto>> Function()? load;
 
   /// 队列来源标记(我喜欢的音乐歌单 id); null = 尚未解析出来
   final BigInt? likedPlaylistId;
@@ -682,12 +681,13 @@ class _LikedSection extends StatelessWidget {
           icon: Icons.favorite_outline,
           trailing: SectionSeeAllButton(label: tr('查看全部'), onTap: onOpenAll),
         ),
-        AsyncView<List<rust.SongDto>>(
-          load: load,
+        AsyncView<LikedPreview?>(
+          load: () => LikedPreview.load(load),
           emptyText: tr('还没有喜欢的歌曲'),
           // 收敛: 四态(加载/错误/空/数据)统一交给 AsyncView, 不再各页一份私有实现。
           keepAlive: true,
-          builder: (context, songs, reload) {
+          builder: (context, page, reload) {
+            final songs = page!.songs;
             final playable = [
               for (final s in songs)
                 if (s.playable) s,
@@ -720,17 +720,18 @@ class _LikedSection extends StatelessWidget {
                           playable,
                           index < 0 ? 0 : index,
                           playlistId: likedPlaylistId,
+                          loadMore: page.continuation(),
                         );
                       },
                     ),
                   // 预览被截断时在卡片末尾单独一行给出总数(不塞进最后一首的行尾)
-                  if (songs.length > preview.length)
+                  if (page.total > preview.length)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
                       child: SizedBox(
                         width: double.infinity,
                         child: Text(
-                          trArgs('共 {0} 首', <Object?>[songs.length]),
+                          trArgs('共 {0} 首', <Object?>[page.total]),
                           textAlign: TextAlign.center,
                           style: Theme.of(context).textTheme.labelSmall,
                         ),
