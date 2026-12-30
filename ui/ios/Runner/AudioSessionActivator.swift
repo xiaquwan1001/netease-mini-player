@@ -1,5 +1,4 @@
 import AVFoundation
-import Darwin
 import Foundation
 
 /// 与 `core/crates/ncm-ffi/src/minincm_apple_audio.h` 一致的 C ABI 回调类型。
@@ -114,21 +113,19 @@ protocol AppleAudioRegistrationFacade {
   func registerSessionActivator(_ callback: AppleAudioSessionActivatorFn) -> Int32
 }
 
+/// 直接引用 Rust 静态库导出的 C 入口（与 macOS 的 AudioDevice.swift 同口径）：
+/// 编译期/链接期即校验符号存在，并让 Release/Profile 的死代码裁剪保留该入口。
+/// 若只用 dlsym 字符串查找，未引用的 Apple audio 导出可能在 Release 被裁掉，
+/// 导致运行时永远返回 bridgeUnavailable。
+@_silgen_name("minincm_apple_audio_register_ios_session_activator")
+private func minincmAppleAudioRegisterIOSSessionActivator(
+  _ callback: AppleAudioSessionActivatorFn
+) -> Int32
+
 struct SystemAppleAudioRegistration: AppleAudioRegistrationFacade {
-  static let symbol = "minincm_apple_audio_register_ios_session_activator"
-
-  private typealias RegisterFn = @convention(c) (AppleAudioSessionActivatorFn?) -> Int32
-
   func registerSessionActivator(_ callback: AppleAudioSessionActivatorFn) -> Int32 {
-    // Darwin RTLD_DEFAULT 是 ((void *) -2)：在全部已加载镜像里查找，
-    // Debug 构建的宿主代码可能位于 Runner.debug.dylib。
-    let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)!
-    guard let raw = dlsym(rtldDefault, SystemAppleAudioRegistration.symbol) else {
-      return AppleAudioRegistrationCode.bridgeUnavailable
-    }
-    let register = unsafeBitCast(raw, to: RegisterFn.self)
     // Rust 侧首个注册生效并持有该函数指针；重复注册返回 -2 且保留首个回调。
-    return register(callback)
+    minincmAppleAudioRegisterIOSSessionActivator(callback)
   }
 }
 
