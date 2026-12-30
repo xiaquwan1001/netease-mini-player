@@ -5,17 +5,16 @@
 > 时间口径：UTC（到期/过期按当前时刻现算；块内不含生成时间，重复生成幂等）。
 
 ## 总览
-- active=97 archived=1 ready=3 doing=0 blocked=0 overdue=0 stale=0
-- 状态：done=61 new=4 todo=32
+- active=97 archived=1 ready=1 doing=2 blocked=0 overdue=0 stale=0
+- 状态：doing=2 done=61 new=4 todo=30
 - 等级（未终态）：p1=36
 
 ## 待领取（ready，按 priority/level/seq）
-- t-20261230-6bddb9 [p1｜P80] C3 · iOS 官方网页登录的安全宿主 · 验收=拒绝跨域、超时、取消、重复关闭、换号迟到回执，不记录或外传账户信息；安全条件不满足则不开放。 交付含可运行原生测试与 git diff --check；sou…
-- t-20261230-e64921 [p1｜P80] D3 · macOS 官方网页登录的安全宿主 · 验收=拒绝跨域、超时、取消、重复关闭、换号迟到回执，不记录或外传账户信息；安全条件不满足则不开放。 交付含可运行原生测试与 git diff --check；sou…
 - t-20261230-b5bf98 [p1｜P50] R4 · 逐平台可发或禁发清单与回退验收 · 验收=bash tools/ci-gates.sh check-version <tag>，gh release view <tag> --json assets；…
 
 ## 进行中 / 阻塞
-- （无）
+- t-20261230-6bddb9 [p1｜P80] doing 10% C3 · iOS 官方网页登录的安全宿主 · 验收=拒绝跨域、超时、取消、重复关闭、换号迟到回执，不记录或外传账户信息；安全条件不满足则不开放。 交付含可运行原生测试与 git diff --check；sou… — 9348a4d 基线：父持租约在 apple/m3-c3 独立 worktree 实施 iOS 官方网页登录安全宿主（AuthWebView*），待本地复验与…
+- t-20261230-e64921 [p1｜P80] doing 10% D3 · macOS 官方网页登录的安全宿主 · 验收=拒绝跨域、超时、取消、重复关闭、换号迟到回执，不记录或外传账户信息；安全条件不满足则不开放。 交付含可运行原生测试与 git diff --check；sou… — 9348a4d 基线：父持租约在 apple/m3-d3 独立 worktree 实施 macOS 官方网页登录安全宿主（AuthWebView*），待本地复…
 
 ## 到期 / 过期（时效性）
 - （无）
