@@ -1,7 +1,10 @@
 import Darwin
 import Testing
 
-/// Hosted apple-native Debug only: Rust exports this C symbol exclusively for
+/// Compiled in every hosted `apple-native` RunnerTests build, but executed only
+/// by the explicit signed-host opt-in `apple-native --keychain-roundtrip`; the
+/// ordinary unsigned hosted gate skips this suite and never claims system
+/// Keychain (D2/C2) verification. Rust exports this C symbol exclusively for
 /// the isolated AppleKeychainStore self-check (`minincm_apple_keychain_tests`).
 /// It has no leading underscore; dlsym must use this exact name.
 private typealias KeychainSelfTest = @convention(c) () -> Int32
@@ -10,7 +13,9 @@ private let keychainSelfTestSymbol = "minincm_apple_keychain_self_test"
 
 struct KeychainTests {
   /// Only 0 means the isolated namespace write/read, reopened backend and
-  /// cleanup succeeded. A missing symbol or any nonzero status must fail.
+  /// cleanup succeeded. A missing symbol or any nonzero status must fail,
+  /// including errSecMissingEntitlement (-34018) on unsigned hosts: that is a
+  /// failure, never a pass, fake backend, or plaintext fallback.
   /// A locked/unavailable keychain reports an error and never falls back to
   /// plaintext; reopening the backend is not a process restart (DV1 remains).
   @Test func isolatedKeychainSelfTestSucceeds() throws {
