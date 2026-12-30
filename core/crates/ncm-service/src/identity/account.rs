@@ -299,7 +299,9 @@ pub fn prepare_switch(
 pub struct IdentityStore {
     dir: PathBuf,
     /// 凭据后端(启动时由 Core::open 经 credential_store::open_backend 注入).
-    /// None = 无可用后端：Apple 禁止明文回退，其它平台保留旧兼容路径。
+    /// None = 无可用后端（未同意明文回退，或后端不可用/被拒绝/锁定）:
+    /// Apple 与其它平台一致，经同意门决定是否退回 0600 FileStore；
+    /// 未同意时拒绝写登录凭据，不静默落明文。
     creds: Mutex<Option<Arc<dyn CredentialStore>>>,
     /// 最近一次后端选择/迁移/降级的状态(给 FFI credential_status 上报用)
     cred_status: Mutex<CredentialStatus>,
@@ -335,6 +337,16 @@ impl IdentityStore {
         lock_ignore_poison(&self.cred_status).clone()
     }
 
+    /// 同意门文件后端（PlaintextConsented）正在承载凭据。
+    /// 它是门禁不是约定：撤回同意/写入被拒时必须上抛错误，绝不退回
+    /// identity.json 明文兼容路径。
+    fn consent_backend(&self) -> bool {
+        matches!(
+            self.credential_status(),
+            CredentialStatus::PlaintextConsented { .. }
+        )
+    }
+
     /// 用户明确同意/撤销"0600 明文回退": 写策略标记 → 重建后端 → 补跑一次迁移.
     ///
     /// **阻塞**(后端探测有 `PROBE_TIMEOUT` 2s 上限, 迁移会写钥匙串) ⇒ 调用方必须
@@ -357,8 +369,10 @@ impl IdentityStore {
     /// 旧明文 → CredentialStore 的一次性迁移(best-effort):
     /// - 后端就绪: 凭据搬进 store, 旧文件**清零但保留骨架**
     ///   (identity.json 只剩设备指纹字段, accounts.json 的 cookie 字段清空、元数据保留), 写迁移标记.
-    /// - Apple 无论后端状态都清除登录键；仅有伴随键时不迁移、不报错。
-    /// - 其它平台后端不可用/未同意: 保留明文原样, 记录可上报状态, 不阻塞启动.
+    /// - fail-closed 后端(Apple Keychain 可用或被拒绝/锁定): 始终清除登录键；
+    ///   仅有伴随键时不迁移、不报错。
+    /// - 无后端且未同意(含 Apple Keychain 不可用且未同意): 保留明文原样, 记录可上报状态,
+    ///   不阻塞启动; 新凭据的写入仍由保存路径拒绝, 不静默落明文.
     ///
     /// 返回是否完成了迁移.
     pub fn migrate_legacy_cleartext(&self) -> io::Result<bool> {
@@ -393,7 +407,7 @@ impl IdentityStore {
                             None => failure = Some(self.credential_status().note()),
                         }
                     }
-                    // 能登录才写后端；Apple 上伴随键和空值也不能留在明文里。
+                    // 能登录才写后端；fail-closed 口径下伴随键和空值也不能留在明文里。
                     if migrated_any || (secure_required && !login.is_empty()) {
                         session.cookie = clear_login_cookie(&session.cookie);
                         self.save_skeleton(&session)?;
@@ -472,8 +486,12 @@ impl IdentityStore {
                 self.note_secure_failure(&reason);
                 return Err(io::Error::other(reason));
             }
-            // 保留明文原样, 只上报 —— 不阻塞启动
-            *lock_ignore_poison(&self.cred_status) = CredentialStatus::PlaintextFallback { reason };
+            // 保留明文原样, 只上报 —— 不阻塞启动。
+            // 同意门文件后端失败时不把状态误标成 PlaintextFallback。
+            if !self.consent_backend() {
+                *lock_ignore_poison(&self.cred_status) =
+                    CredentialStatus::PlaintextFallback { reason };
+            }
         }
         Ok(migrated_any)
     }
@@ -535,7 +553,7 @@ impl IdentityStore {
         };
 
         let mut login: Option<String> = if secure_required {
-            // A legacy inline cookie is never an acceptable source on Apple.
+            // fail-closed 后端(Apple Keychain 可用/被锁定)不接受 identity.json 里的旧内联明文。
             match backend_session {
                 Some(Ok(Some(login))) if has_login_cookie(&login) => {
                     if !inline_login.is_empty() {
@@ -549,7 +567,7 @@ impl IdentityStore {
                         session.cookie = clear_login_cookie(&session.cookie);
                         dirty = true;
                     }
-                    self.note_secure_failure(&format!("Apple Keychain 读取失败: {e}"));
+                    self.note_secure_failure(&format!("凭据后端读取失败: {e}"));
                     None
                 }
                 _ => {
@@ -558,7 +576,7 @@ impl IdentityStore {
                         dirty = true;
                     }
                     if !inline_login.is_empty() {
-                        self.note_secure_failure("Apple Keychain 没有可用的登录凭据");
+                        self.note_secure_failure("凭据后端没有可用的登录凭据");
                     }
                     None
                 }
@@ -594,7 +612,7 @@ impl IdentityStore {
         // Session 缺失时才回落账号簿 active + Account(uid); load_accounts 会从
         // 后端回填 Account(uid) 凭据。正常有 Session 时不额外读一遍账号簿
         // (每条 Account(uid) 都是一次 keyring get, 启动路径不该多做 N 次阻塞读)。
-        // 注销已清掉 active 后也不要在重启时读取所有记住账号: Apple Keychain
+        // 注销已清掉 active 后也不要在重启时读取所有记住账号: fail-closed 后端(Apple Keychain)
         // 可能仍锁着, 但这不应阻塞一个明确已注销的匿名启动。
         let logout_pending = secure_required && self.logout_pending();
         if login.is_none()
@@ -630,7 +648,7 @@ impl IdentityStore {
             && login.as_deref().and_then(music_u).is_none()
             && session.profile.is_some()
         {
-            // Apple fail-closed: 恢复不到任何登录凭据时不能保留上个账号的 UID/资料。
+            // fail-closed 后端: 恢复不到任何登录凭据时不能保留上个账号的 UID/资料。
             session.profile = None;
             dirty = true;
         }
@@ -679,7 +697,9 @@ impl IdentityStore {
             let had_inline = has_login_cookie(&a.cookie);
             if secure_required && had_inline {
                 // Inline account cookies are legacy plaintext and are never
-                // accepted on Apple, even when Keychain is unavailable.
+                // accepted while the backend is fail-closed (Apple Keychain
+                // available/denied/locked); 同意门 FileStore 下走与其它平台
+                // 一致的旧内联→后端回填路径。
                 a.cookie.clear();
                 dirty = true;
             }
@@ -707,7 +727,7 @@ impl IdentityStore {
         }
         if let Some(reason) = failure {
             if secure_required {
-                let reason = format!("Apple Keychain 读取账号失败: {reason}");
+                let reason = format!("凭据后端读取账号失败: {reason}");
                 self.note_secure_failure(&reason);
                 return Err(io::Error::other(reason));
             }
@@ -798,7 +818,7 @@ impl IdentityStore {
         }
     }
 
-    /// 收敛被中断/回滚失败的 Apple 切号：标记里没有凭据，用 `Session` 与目标
+    /// 收敛被中断/回滚失败的 fail-closed 切号：标记里没有凭据，用 `Session` 与目标
     /// `Account(uid)` 的凭据是否一致判定切号已提交，再修正两份骨架保持一致。
     fn recover_interrupted_switch(&self) -> io::Result<()> {
         let marker_path = self.dir.join(SWITCH_MARKER_FILE);
@@ -864,7 +884,11 @@ impl IdentityStore {
     pub fn save_accounts(&self, book: &AccountBook) -> io::Result<()> {
         let mut persisted = book.clone();
         let creds = lock_ignore_poison(&self.creds).clone();
-        let secure_required = self.credential_status().requires_secure_backend();
+        let status = self.credential_status();
+        let secure_required = status.requires_secure_backend();
+        // 同意门文件后端同样不得退明文: 撤回同意后写入被拒要上抛。
+        let refuse_plaintext = secure_required
+            || matches!(status, CredentialStatus::PlaintextConsented { .. });
         let mut fallback = false;
         let mut secure_failure: Option<io::Error> = None;
         for a in &mut persisted.accounts {
@@ -872,16 +896,16 @@ impl IdentityStore {
                 match creds.as_ref() {
                     Some(c) => match c.put(CredentialKey::Account(a.user_id), &a.cookie) {
                         Ok(()) => a.cookie.clear(),
-                        Err(e) if secure_required => secure_failure = Some(e.into_io()),
+                        Err(e) if refuse_plaintext => secure_failure = Some(e.into_io()),
                         Err(_) => fallback = true,
                     },
-                    None if secure_required => {
-                        secure_failure = Some(io::Error::other(self.credential_status().note()));
+                    None if refuse_plaintext => {
+                        secure_failure = Some(io::Error::other(status.note()));
                     }
                     None => fallback = true,
                 }
             }
-            if secure_required {
+            if refuse_plaintext {
                 a.cookie.clear();
             }
         }
@@ -901,7 +925,7 @@ impl IdentityStore {
         Ok(())
     }
 
-    /// Apple 注销专用：只改账号簿元数据，不读取每个账号的 Keychain 凭据。
+    /// 安全后端(fail-closed)注销专用：只改账号簿元数据，不读取每个账号的 Keychain 凭据。
     ///
     /// 注销不应因为某个已记住账号的 Keychain 条目暂时锁定而无法清除
     /// Session；凭据仍保留，供用户下次主动切回，但 active 必须立即清空。
@@ -915,8 +939,8 @@ impl IdentityStore {
         let mut book = match serde_json::from_slice::<AccountBook>(&bytes) {
             Ok(book) => book,
             Err(error) => {
-                // 不能安全解析就不能证明文件里没有明文凭据；在 Apple
-                // fail-closed 口径下先替换为合法的空骨架，再继续注销。
+                // 不能安全解析就不能证明文件里没有明文凭据；在 fail-closed
+                // 口径下先替换为合法的空骨架，再继续注销。
                 self.scrub_accounts_file()?;
                 return Err(io::Error::new(io::ErrorKind::InvalidData, error));
             }
@@ -940,7 +964,7 @@ impl IdentityStore {
             Ok(session) => session,
             Err(_) => {
                 // A malformed legacy identity cannot be inspected safely. Do
-                // not leave an unredacted blob behind on Apple.
+                // not leave an unredacted blob behind while fail-closed.
                 let device_id = new_device_id();
                 Session {
                     cookie: merge_device_cookie("", "", &device_id),
@@ -963,7 +987,7 @@ impl IdentityStore {
         };
         // A malformed legacy file cannot be safely inspected for cookies.
         // Replace it with an empty valid book rather than leaving an
-        // unredacted secret behind when Apple is fail-closed.
+        // unredacted secret behind while fail-closed.
         let mut book = serde_json::from_slice::<AccountBook>(&bytes).unwrap_or_default();
         for account in &mut book.accounts {
             account.cookie.clear();
@@ -971,7 +995,7 @@ impl IdentityStore {
         self.write_accounts_skeleton(&book)
     }
 
-    /// 写入已按平台策略处理的账号簿；Apple 调用方必须先清空所有 cookie。
+    /// 写入已按策略处理的账号簿；fail-closed 或同意门调用方必须先清空所有 cookie。
     fn write_accounts_skeleton(&self, book: &AccountBook) -> io::Result<()> {
         let data = serde_json::to_vec_pretty(book)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -981,14 +1005,18 @@ impl IdentityStore {
     /// 原子写 + 0600 权限(Linux). 敏感文件不进日志.
     ///
     /// 凭据拆分: 登录键 → CredentialStore; identity.json 只写设备指纹骨架.
-    /// 仅非 Apple 在后端不可用/未同意时退回旧明文兼容路径(整包明文落 identity.json),
-    /// 保证登录不被策略卡死, 状态由 [credential_status] 上报.
+    /// 仅"无后端且未同意"的旧兼容态(PlaintextFallback)才退回旧明文路径;
+    /// Apple Keychain 不可用且未同意时无后端 → 拒绝写入并上报, 不落明文;
+    /// 同意门 FileStore(PlaintextConsented) 撤回同意后写入被拒也上抛, 不改走明文。
     ///
     /// **没有登录键时绝不删除后端已有的 Session 凭据** (只有明确 logout 走
     /// [save_logout] 才删): 启动初始化/后端读失败时的普通 save 不能把用户凭据
     /// 误删 (2026-12-21 Linux 升级后不自登根因).
     pub fn save(&self, session: &Session) -> io::Result<()> {
-        let secure_required = self.credential_status().requires_secure_backend();
+        let status = self.credential_status();
+        let secure_required = status.requires_secure_backend();
+        // 同意门文件后端正在承载凭据: 写入被拒(如撤回同意)不得退明文。
+        let consent_gated = matches!(status, CredentialStatus::PlaintextConsented { .. });
         let has_login = has_login_cookie(&session.cookie);
         let creds = lock_ignore_poison(&self.creds);
         let has_backend = creds.is_some();
@@ -999,13 +1027,17 @@ impl IdentityStore {
                     c.put(CredentialKey::Session, &login)
                         .map_err(credential_store::CredentialError::into_io)
                 }
-                None => Err(io::Error::other(self.credential_status().note())),
+                None => Err(io::Error::other(status.note())),
             }
         } else {
             Ok(())
         };
         drop(creds);
 
+        if consent_gated && result.is_err() {
+            // 写前重检拒绝(撤回同意/后端失败): 上抛, 不改走 identity.json 明文。
+            return Err(result.err().unwrap());
+        }
         if !secure_required && (!has_backend || result.is_err()) {
             if has_login {
                 self.note_fallback();
@@ -1043,8 +1075,8 @@ impl IdentityStore {
         if let Some(Err(e)) = remove_result {
             // 删除后端凭据失败时不能只写无登录骨架: 否则下次解锁读到旧 Session
             // 会被重新自动登录。上抛错误让 UI 提示重试, 本地状态保持不变。
-            // On Apple the old file may be a legacy plaintext file; always
-            // scrub it before returning the failure.
+            // fail-closed 口径下旧文件可能仍含明文: 返回失败前先把 identity/accounts
+            // 脱敏, 并留下注销墓碑阻止旧 Session 下次启动被重新采用。
             if self.credential_status().requires_secure_backend() {
                 let data = serde_json::to_vec_pretty(&skeleton)
                     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -1092,6 +1124,7 @@ impl IdentityStore {
         policy.save(&self.dir)
     }
 
+    /// 记录 fail-closed 安全后端的失败(读取/迁移/写入/删除); 状态对 UI 可见。
     fn note_secure_failure(&self, reason: &str) {
         let mut st = lock_ignore_poison(&self.cred_status);
         *st = CredentialStatus::AppleKeychainUnavailable {
@@ -1794,13 +1827,14 @@ mod tests {
         );
     }
 
+    /// fail-closed 安全后端(Apple Keychain 可用/被锁定): 只信任后端, 旧内联明文被清除。
     #[test]
-    fn conflicting_inline_and_backend_logins_follow_platform_policy() {
-        let dir = tmpdir("inline-wins");
+    fn conflicting_inline_and_backend_logins_follow_credential_policy() {
+        let dir = tmpdir("inline-wins-secure");
         let store = IdentityStore::open(&dir).unwrap();
         let fake = std::sync::Arc::new(FakeStore::new());
         fake.seed(CredentialKey::Session, "MUSIC_U=old_backend");
-        attach_fake(&store, fake.clone());
+        attach_apple_fake(&store, fake.clone());
         // 明文回退写入的 identity.json 带较新的登录键
         let plaintext = Session {
             cookie: "MUSIC_U=fresh_plain; __csrf=p; deviceId=DEV".into(),
@@ -1809,22 +1843,132 @@ mod tests {
         };
         write_identity(&dir, &plaintext);
 
-        // 只有允许回退的平台才用较新的明文自愈；Apple 只信任安全后端。
-        let (expected, rejected) = if cfg!(target_vendor = "apple") {
-            ("MUSIC_U=old_backend", "fresh_plain")
-        } else {
-            ("MUSIC_U=fresh_plain", "old_backend")
-        };
+        // fail-closed 后端不看旧内联明文（与平台无关：状态由后端名/不可用态决定）。
         for _ in 0..2 {
             let loaded = store.load_or_create().unwrap();
             let stored = fake.value(CredentialKey::Session).unwrap();
             for cookie in [&loaded.cookie, &stored] {
-                assert!(cookie.contains(expected) && !cookie.contains(rejected));
+                assert!(cookie.contains("old_backend") && !cookie.contains("fresh_plain"));
             }
             assert!(!fs::read_to_string(store.path())
                 .unwrap()
                 .contains("MUSIC_U"));
         }
+    }
+
+    /// 同意门文件后端(Apple Keychain 不可用 + 显式同意)与其它平台一致:
+    /// 迁移/读写/重开/切号/注销正常；撤回同意后写前重检拒绝, 绝不退明文。
+    #[test]
+    fn consented_plaintext_fallback_works_and_never_falls_back_again() {
+        let dir = tmpdir("consent-gate");
+        let store = IdentityStore::open(&dir).unwrap();
+        let mut policy = credential_store::CredentialPolicy::load(&dir);
+        policy.plaintext_consent = true;
+        policy.save(&dir).unwrap();
+        store.set_credential_backend(
+            Some(Arc::new(credential_store::FileStore::new(&dir))),
+            CredentialStatus::PlaintextConsented { migrated: false },
+        );
+        // 旧明文(模拟 Keychain 不可用前留下的 identity.json / accounts.json)
+        let legacy = Session {
+            cookie: "MUSIC_U=fresh_plain; __csrf=p; deviceId=DEV; _ntes_nuid=n".into(),
+            device_id: "DEV".into(),
+            profile: None,
+        };
+        write_identity(&dir, &legacy);
+        let mut legacy_book = AccountBook::default();
+        legacy_book.upsert(StoredAccount {
+            user_id: 5,
+            nickname: "甲".into(),
+            avatar_url: None,
+            vip: false,
+            cookie: "MUSIC_U=acct5; __csrf=c".into(),
+        });
+        fs::write(
+            dir.join(ACCOUNTS_FILE),
+            serde_json::to_vec_pretty(&legacy_book).unwrap(),
+        )
+        .unwrap();
+
+        // 迁移: 明文搬进 0600 credentials.json, 两份文件骨架脱敏
+        assert!(store.migrate_legacy_cleartext().unwrap());
+        assert_eq!(
+            store.credential_status(),
+            CredentialStatus::PlaintextConsented { migrated: true }
+        );
+        let identity = fs::read_to_string(store.path()).unwrap();
+        assert!(
+            !identity.contains("MUSIC_U") && !identity.contains("fresh_plain"),
+            "{identity}"
+        );
+        assert!(identity.contains("deviceId") && identity.contains("DEV"));
+        let accounts = fs::read_to_string(dir.join(ACCOUNTS_FILE)).unwrap();
+        assert!(
+            !accounts.contains("MUSIC_U") && !accounts.contains("acct5"),
+            "{accounts}"
+        );
+        assert!(accounts.contains("\"user_id\": 5"), "{accounts}");
+        let creds = store.credential_backend().unwrap();
+        assert_eq!(
+            creds.get(CredentialKey::Session).unwrap().as_deref(),
+            Some("MUSIC_U=fresh_plain; __csrf=p")
+        );
+        assert_eq!(
+            creds.get(CredentialKey::Account(5)).unwrap().as_deref(),
+            Some("MUSIC_U=acct5; __csrf=c")
+        );
+
+        // 重开读回: 登录态与账号簿凭据都来自同意门后端
+        let reopened = IdentityStore::open(&dir).unwrap();
+        reopened.set_credential_backend(
+            Some(Arc::new(credential_store::FileStore::new(&dir))),
+            CredentialStatus::PlaintextConsented { migrated: true },
+        );
+        let loaded = reopened.load_or_create().unwrap();
+        assert!(loaded.is_logged_in());
+        assert_eq!(loaded.device_id, "DEV");
+        let book = reopened.load_accounts().unwrap();
+        assert_eq!(book.accounts[0].cookie, "MUSIC_U=acct5; __csrf=c");
+
+        // 切号与注销: 凭据全走 0600 文件后端
+        let switched = reopened
+            .switch_account(&loaded, 5)
+            .unwrap()
+            .expect("已同意的后端应允许切号");
+        assert_eq!(switched.profile.as_ref().map(|p| p.user_id), Some(5));
+        assert!(!fs::read_to_string(reopened.path())
+            .unwrap()
+            .contains("MUSIC_U"));
+        let out = logout_session(&switched);
+        reopened.save_logout(&out).unwrap();
+        assert_eq!(creds.get(CredentialKey::Session).unwrap(), None);
+        assert!(!fs::read_to_string(reopened.path())
+            .unwrap()
+            .contains("MUSIC_U"));
+
+        // 撤回同意: 写前重检拒绝, 绝不退回到 identity.json / accounts.json 明文
+        policy.plaintext_consent = false;
+        policy.save(&dir).unwrap();
+        let logged = Session {
+            cookie: "MUSIC_U=again; __csrf=c; deviceId=DEV".into(),
+            device_id: "DEV".into(),
+            profile: None,
+        };
+        assert!(
+            reopened.save(&logged).is_err(),
+            "撤回同意后写入必须被拒"
+        );
+        assert!(
+            reopened.save_accounts(&book).is_err(),
+            "撤回同意后账号簿写入也必须被拒"
+        );
+        let identity = fs::read_to_string(reopened.path()).unwrap();
+        assert!(
+            !identity.contains("MUSIC_U") && !identity.contains("again"),
+            "{identity}"
+        );
+        let accounts = fs::read_to_string(dir.join(ACCOUNTS_FILE)).unwrap();
+        assert!(!accounts.contains("MUSIC_U"), "{accounts}");
     }
 
     #[test]
