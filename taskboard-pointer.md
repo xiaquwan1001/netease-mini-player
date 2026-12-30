@@ -5,17 +5,17 @@
 > 时间口径：UTC（到期/过期按当前时刻现算；块内不含生成时间，重复生成幂等）。
 
 ## 总览
-- active=97 archived=1 ready=3 doing=0 blocked=0 overdue=0 stale=0
-- 状态：done=65 new=4 todo=28
+- active=97 archived=1 ready=0 doing=3 blocked=0 overdue=0 stale=0
+- 状态：doing=3 done=65 new=4 todo=25
 - 等级（未终态）：p1=32
 
 ## 待领取（ready，按 priority/level/seq）
-- t-20261230-ca800d [p1｜P78] C5 · iOS 前台首次建流才激活音频会话 · 验收=失败拒绝起播、错误可见并可重试，无假播放、缓存未删除。用假回调验证顺序；出声另验。 交付含可运行原生测试与 git diff --check；source t…
-- t-20261230-65316d [p1｜P78] D5 · macOS 前台默认输出接线与失败重试 · 验收=失败拒绝起播、错误可见并可重试，无假播放、缓存未删除。用假回调验证顺序；出声另验。 交付含可运行原生测试与 git diff --check；source t…
-- t-20261230-b5bf98 [p1｜P50] R4 · 逐平台可发或禁发清单与回退验收 · 验收=bash tools/ci-gates.sh check-version <tag>，gh release view <tag> --json assets；…
+- （无）
 
 ## 进行中 / 阻塞
-- （无）
+- t-20261230-ca800d [p1｜P78] doing 0% C5 · iOS 前台首次建流才激活音频会话 · 验收=失败拒绝起播、错误可见并可重试，无假播放、缓存未删除。用假回调验证顺序；出声另验。 交付含可运行原生测试与 git diff --check；source t…
+- t-20261230-65316d [p1｜P78] doing 0% D5 · macOS 前台默认输出接线与失败重试 · 验收=失败拒绝起播、错误可见并可重试，无假播放、缓存未删除。用假回调验证顺序；出声另验。 交付含可运行原生测试与 git diff --check；source t…
+- t-20261230-b5bf98 [p1｜P50] doing 0% R4 · 逐平台可发或禁发清单与回退验收 · 验收=bash tools/ci-gates.sh check-version <tag>，gh release view <tag> --json assets；…
 
 ## 到期 / 过期（时效性）
 - （无）
