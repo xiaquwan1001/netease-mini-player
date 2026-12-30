@@ -5,7 +5,9 @@ import 'platform_is.dart' show isAndroidPlatform;
 import 'rust/api_all.dart' as rust;
 
 /// Apple 的安全存储由 Rust 单独管理。探针成功不代表 Keychain 可用，
-/// 每次登录、切号、投影之前还须核对实际后端；不接受同意门或其它后端。
+/// 每次登录、切号、投影之前还须核对实际后端：只接受可用系统 Keychain，
+/// 或用户显式同意后的 0600 FileStore 回退（见 credential-storage-policy）；
+/// 不可用、未同意或其它后端一律拒绝，不得伪装成安全后端。
 Future<PlatformResult<void>> checkLoginStorage(
   PlatformCapabilities capabilities,
 ) async {
@@ -14,7 +16,11 @@ Future<PlatformResult<void>> checkLoginStorage(
     PlatformCapability.credentialBackend,
     () async {
       final status = await rust.credentialStatus();
-      if (status.kind != 'secure' || status.backend != 'apple-keychain') {
+      final secureKeychain =
+          status.kind == 'secure' && status.backend == 'apple-keychain';
+      final consentedFile =
+          status.kind == 'plaintext_consented' && status.backend == 'file';
+      if (!secureKeychain && !consentedFile) {
         return const PlatformUnsupported(UnsupportedReason.unavailable);
       }
       return const PlatformOk<void>(null);

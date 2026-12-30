@@ -292,10 +292,28 @@ void main() {
         expect(session.commits, 0);
       });
 
-      test('不可用、明文同意或错误后端均不展示登录页、不读写凭据', () async {
+      test('显式同意的 0600 回退可登录和投影', () async {
+        session
+          ..kind = 'plaintext_consented'
+          ..backend = 'file';
+        expect(await auth.webViewAvailable(), isTrue);
+        probes.clear();
+        final value = await auth.loginWeb();
+        expect(await auth.commitCookie(value!), isTrue);
+        expect(session.commits, 1);
+        await report();
+        expect(probes, ['loginWeb', 'webCookie', 'openWebPage', 'webCookie']);
+        expect(calls, [
+          'loginWeb',
+          'projectCookies',
+          'projectCookies',
+          'openWebPage',
+        ]);
+      });
+
+      test('不可用、未同意回退或错误后端均不展示登录页、不读写凭据', () async {
         for (final (kind, backend) in [
           ('apple_keychain_unavailable', 'none'),
-          ('plaintext_consented', 'file'),
           ('plaintext_fallback', 'none'),
           ('secure', 'file'),
         ]) {
