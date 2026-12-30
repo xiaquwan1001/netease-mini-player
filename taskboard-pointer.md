@@ -5,17 +5,16 @@
 > 时间口径：UTC（到期/过期按当前时刻现算；块内不含生成时间，重复生成幂等）。
 
 ## 总览
-- active=95 archived=1 ready=3 doing=0 blocked=0 overdue=0 stale=0
-- 状态：done=50 new=4 todo=41
+- active=95 archived=1 ready=1 doing=2 blocked=0 overdue=0 stale=0
+- 状态：doing=2 done=50 new=4 todo=39
 - 等级（未终态）：p1=45
 
 ## 待领取（ready，按 priority/level/seq）
-- t-20261230-cd8bd5 [p1｜P85] S2 · 把代次与系统事件协调接入生产播放线程 · 验收=cd core && cargo test --locked --offline -p ncm-playback --lib && cargo clippy …
-- t-20261230-6fc7a5 [p1｜P82] S5 · 为双端 Keychain 原生验证提供隔离的 Rust 测试入口 · 验收=cd core && cargo test --locked --offline -p ncm-service -p ncm_ffi && cargo cli…
 - t-20261230-f710e8 [p1｜P54] R0 · Apple 无凭据时默认禁发及原三端资产回归 · 验收=python3 tools/test_apple_ci.py；bash tools/ci-gates.sh list；模拟过期 SHA/版本不匹配、无环境授权…
 
 ## 进行中 / 阻塞
-- （无）
+- t-20261230-cd8bd5 [p1｜P85] doing 10% S2 · 把代次与系统事件协调接入生产播放线程 · 验收=cd core && cargo test --locked --offline -p ncm-playback --lib && cargo clippy … — db0e1fe 基线，apple/m3-s2 独立工作树已派发；父持租约复核接口、整合和 Darwin 证据。
+- t-20261230-6fc7a5 [p1｜P82] doing 10% S5 · 为双端 Keychain 原生验证提供隔离的 Rust 测试入口 · 验收=cd core && cargo test --locked --offline -p ncm-service -p ncm_ffi && cargo cli… — db0e1fe 基线，apple/m3-s5 独立工作树已派发；父持租约复核接口、整合和 Darwin 证据。
 
 ## 到期 / 过期（时效性）
 - （无）
