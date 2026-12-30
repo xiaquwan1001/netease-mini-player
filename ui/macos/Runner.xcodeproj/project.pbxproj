@@ -26,6 +26,9 @@
 		A2B3C4D5E6F708192A3B4C5B /* KeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B3C4D5E6F708192A3B4C5A /* KeychainTests.swift */; };
 		A3D3A0010000000000000002 /* AuthWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D3A0010000000000000001 /* AuthWebView.swift */; };
 		A3D3A0010000000000000004 /* AuthWebViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D3A0010000000000000003 /* AuthWebViewTests.swift */; };
+		A3D4A0010000000000000002 /* WebCookie.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D4A0010000000000000001 /* WebCookie.swift */; };
+		A3D4A0020000000000000002 /* ActivityWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D4A0020000000000000001 /* ActivityWebView.swift */; };
+		A3D4A0030000000000000002 /* ActivityWebViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D4A0030000000000000001 /* ActivityWebViewTests.swift */; };
 		335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */; };
 		33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC10F02044A3C60003C045 /* AppDelegate.swift */; };
 		33CC10F32044A3C60003C045 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F22044A3C60003C045 /* Assets.xcassets */; };
@@ -71,6 +74,9 @@
 		A2B3C4D5E6F708192A3B4C5A /* KeychainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainTests.swift; sourceTree = "<group>"; };
 		A3D3A0010000000000000001 /* AuthWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthWebView.swift; sourceTree = "<group>"; };
 		A3D3A0010000000000000003 /* AuthWebViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthWebViewTests.swift; sourceTree = "<group>"; };
+		A3D4A0010000000000000001 /* WebCookie.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebCookie.swift; sourceTree = "<group>"; };
+		A3D4A0020000000000000001 /* ActivityWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityWebView.swift; sourceTree = "<group>"; };
+		A3D4A0030000000000000001 /* ActivityWebViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityWebViewTests.swift; sourceTree = "<group>"; };
 		333000ED22D3DE5D00554162 /* Warnings.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Warnings.xcconfig; sourceTree = "<group>"; };
 		335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GeneratedPluginRegistrant.swift; sourceTree = "<group>"; };
 		33CC10ED2044A3C60003C045 /* MiniNCM.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "MiniNCM.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -115,6 +121,7 @@
 				331C80D7294CF71000263BE5 /* RunnerTests.swift */,
 				A2B3C4D5E6F708192A3B4C5A /* KeychainTests.swift */,
 				A3D3A0010000000000000003 /* AuthWebViewTests.swift */,
+				A3D4A0030000000000000001 /* ActivityWebViewTests.swift */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -180,6 +187,8 @@
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				89E8C7882F0297FA002CF11A /* OpenBridge.swift */,
 				A3D3A0010000000000000001 /* AuthWebView.swift */,
+				A3D4A0010000000000000001 /* WebCookie.swift */,
+				A3D4A0020000000000000001 /* ActivityWebView.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
 				33CC11242044D66E0003C045 /* Resources */,
@@ -361,6 +370,7 @@
 				331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */,
 				A2B3C4D5E6F708192A3B4C5B /* KeychainTests.swift in Sources */,
 				A3D3A0010000000000000004 /* AuthWebViewTests.swift in Sources */,
+				A3D4A0030000000000000002 /* ActivityWebViewTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -371,6 +381,8 @@
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				89E8C7892F0297FA002CF11A /* OpenBridge.swift in Sources */,
 				A3D3A0010000000000000002 /* AuthWebView.swift in Sources */,
+				A3D4A0010000000000000002 /* WebCookie.swift in Sources */,
+				A3D4A0020000000000000002 /* ActivityWebView.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 			);
