@@ -451,17 +451,15 @@ class NativeGateTest(unittest.TestCase):
         self.suite = {"nodeType": "Test Suite", "name": "RunnerTests", "children": self.cases}
         self.bundle = {"nodeType": "Unit test bundle", "name": "RunnerTests", "children": [self.suite]}
         self.tree = {"testNodes": [{"nodeType": "Test Plan", "name": "Runner", "children": [self.bundle]}]}
-        total = len(methods)
-        if target == "ios-simulator":
-            keychain = (ROOT / rel.with_name("KeychainTests.swift")).read_text()
-            names = re.findall(r"@Test func (\w+)\(", keychain)
-            self.assertIn("isolatedKeychainSelfTestSucceeds", names)
-            self.bundle["children"].append({
-                "nodeType": "Test Suite", "name": "KeychainTests",
-                "children": [{"nodeType": "Test Case", "name": name + "()", "result": "Passed"}
-                             for name in names],
-            })
-            total += len(names)
+        keychain = (ROOT / rel.with_name("KeychainTests.swift")).read_text()
+        names = re.findall(r"@Test func (\w+)\(", keychain)
+        self.assertIn("isolatedKeychainSelfTestSucceeds", names)
+        self.bundle["children"].append({
+            "nodeType": "Test Suite", "name": "KeychainTests",
+            "children": [{"nodeType": "Test Case", "name": name + "()", "result": "Passed"}
+                         for name in names],
+        })
+        total = len(methods) + len(names)
         self.summary = {"result": "Passed", "passedTests": total, "totalTestCount": total,
                         "skippedTests": 0, "failedTests": 0}
 
@@ -500,7 +498,7 @@ class NativeGateTest(unittest.TestCase):
                 self.assertGreaterEqual(len(self.cases), minimum)
                 output = self.gate(success=True)
                 self.assertIn(f"{target} RunnerTests ({self.summary['passedTests']} passed)", output)
-                self.assertEqual("KeychainTests passed" in output, target == "ios-simulator")
+                self.assertIn("KeychainTests passed", output)
                 self.assertIn("isolated test export linked", output)
                 self.assertIn("RUSTFLAGS=--cfg=minincm_apple_keychain_tests", self.calls)
                 self.assertIn(f"flutter build {build} --debug --config-only", self.calls)
@@ -515,17 +513,19 @@ class NativeGateTest(unittest.TestCase):
                     self.assertIn("-destination platform=macOS", self.calls)
                     self.assertNotIn("simctl", self.calls)
 
-    def test_ios_requires_the_keychain_case_in_its_own_suite(self):
-        self.fixture("ios-simulator")
-        keychain = self.bundle["children"][-1]
-        keychain["name"] = "OtherTests"
-        self.gate()
-        keychain["name"] = "KeychainTests"
-        keychain["children"][0]["name"] = "unrelated()"
-        self.gate()
-        self.bundle["children"].pop()
-        self.summary.update(passedTests=len(self.cases), totalTestCount=len(self.cases))
-        self.gate()
+    def test_both_platforms_require_the_keychain_case_in_its_own_suite(self):
+        for target in ("ios-simulator", "macos"):
+            with self.subTest(target=target):
+                self.fixture(target)
+                keychain = self.bundle["children"][-1]
+                keychain["name"] = "OtherTests"
+                self.gate()
+                keychain["name"] = "KeychainTests"
+                keychain["children"][0]["name"] = "unrelated()"
+                self.gate()
+                self.bundle["children"].pop()
+                self.summary.update(passedTests=len(self.cases), totalTestCount=len(self.cases))
+                self.gate()
 
     def test_missing_sdk_runtime_and_failed_commands_are_fatal(self):
         self.fixture("ios-simulator")
@@ -540,7 +540,13 @@ class NativeGateTest(unittest.TestCase):
         self.fixture("ios-simulator")
         for message, stage in (
             ("missing minincm_apple_keychain_self_test", "keychain-symbol"),
-            ("minincm_apple_keychain_self_test failed with status 1", "keychain-roundtrip"),
+            ("minincm_apple_keychain_self_test failed with status 1", "keychain-panic"),
+            ("minincm_apple_keychain_self_test failed with status 11", "keychain-probe-denied"),
+            ("minincm_apple_keychain_self_test failed with status 30", "keychain-write"),
+            ("minincm_apple_keychain_self_test failed with status 52", "keychain-reopen-mismatch"),
+            ("minincm_apple_keychain_self_test failed with status 61", "keychain-delete-denied"),
+            ("minincm_apple_keychain_self_test failed with status 72", "keychain-verify-mismatch"),
+            ("minincm_apple_keychain_self_test failed with status 11111", "keychain-roundtrip"),
             ("isolatedKeychainSelfTestSucceeds", "keychain-case"),
             ("other", "native-case"),
         ):

@@ -107,14 +107,23 @@ env -u CARGO_ENCODED_RUSTFLAGS xcrun xcodebuild test -workspace "$platform/Runne
       phase=swift-compile
     elif xcrun xcresulttool get test-results summary --path "$result" >"$scratch/failure.json" 2>/dev/null; then
       phase=$(python3 - "$scratch/failure.json" 2>/dev/null <<'PY'
-import json, sys
+import json, re, sys
 with open(sys.argv[1]) as stream:
     report = json.load(stream)
 failures = json.dumps(report.get('testFailures', []))
 if 'missing minincm_apple_keychain_self_test' in failures:
     print('keychain-symbol')
 elif 'minincm_apple_keychain_self_test failed with status' in failures:
-    print('keychain-roundtrip')
+    # Only interpret the fixed Debug ABI in apple_keychain_test. Even an
+    # unknown status must never cause raw test metadata to be printed.
+    status = re.search(r'minincm_apple_keychain_self_test failed with status (\d{1,2})\b', failures)
+    phases = {1: 'panic', 2: 'random'}
+    for step, label in enumerate(('probe', 'preflight', 'write', 'read', 'reopen', 'delete', 'verify'), 1):
+        phases[10 * step] = label
+        phases[10 * step + 1] = label + '-denied'
+        if label in ('preflight', 'read', 'reopen', 'verify'):
+            phases[10 * step + 2] = label + '-mismatch'
+    print('keychain-' + phases.get(int(status[1]) if status else 0, 'roundtrip'))
 elif 'isolatedKeychainSelfTestSucceeds' in failures:
     print('keychain-case')
 elif report.get('failedTests'):
@@ -175,8 +184,7 @@ if not required <= checked:
     sys.exit(1)
 
 required = {('RunnerTests', method) for method in required}
-if platform == 'ios':
-    required.add(('KeychainTests', 'isolatedKeychainSelfTestSucceeds'))
+required.add(('KeychainTests', 'isolatedKeychainSelfTestSucceeds'))
 
 summary = json.loads(Path(path, 'summary.json').read_text())
 counts = [summary[k] for k in ('totalTestCount', 'passedTests', 'skippedTests', 'failedTests')]
@@ -212,8 +220,7 @@ cases = sum(visit(root) for root in tree['testNodes'])
 if not required <= passed or cases != total:
     print(f'xcresult total={total} cases={cases} RunnerTests={len(passed)} matched={len(required & passed)}')
     sys.exit(1)
-evidence = ' KeychainTests passed' if platform == 'ios' else ''
-print(f'({len(passed)} passed) xcresult total={total} skipped={skipped} failed={failed}{evidence}')
+print(f'({len(passed)} passed) xcresult total={total} skipped={skipped} failed={failed} KeychainTests passed')
 PY
 ) || die "RunnerTests 为空、缺少桥接用例、未全部通过或结果无效${count:+: $count}"
 trap - EXIT

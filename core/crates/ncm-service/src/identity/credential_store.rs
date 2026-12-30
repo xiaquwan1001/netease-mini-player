@@ -44,7 +44,7 @@ impl CredentialKey {
 
 /// 凭据后端错误.
 /// - Unavailable: 后端本身不可用(无 DPAPI/无 keyring/解不开密文如换机器), 语义=当未登录
-/// - AccessDenied: 后端在, 但策略门不让写(如明文未获同意)
+/// - AccessDenied: 后端在, 但策略不允许访问(如明文未获同意、缺少系统授权)
 /// - Backend: 后端内部 IO/加解密失败
 #[derive(Debug, Clone)]
 pub enum CredentialError {
@@ -452,7 +452,36 @@ pub fn open_backend(dir: &Path) -> (Option<Arc<dyn CredentialStore>>, Credential
     )
 ))]
 pub mod apple_keychain_test {
-    use super::{CredentialKey::Session, CredentialStore};
+    use super::{CredentialError, CredentialKey::Session, CredentialStore};
+
+    // Hosted test ABI only (tools/apple-native.sh). Tens identify the step;
+    // +1 is access denied, +2 is an unexpected value. Never expose OSStatus,
+    // backend messages, service names or item contents to the test host.
+    #[derive(Clone, Copy)]
+    #[repr(i32)]
+    enum Step {
+        Probe = 10,
+        Preflight = 20,
+        Write = 30,
+        Read = 40,
+        Reopen = 50,
+        Delete = 60,
+        Verify = 70,
+    }
+
+    impl Step {
+        fn failure(self, error: CredentialError) -> i32 {
+            self as i32 + i32::from(matches!(error, CredentialError::AccessDenied(_)))
+        }
+
+        fn expect(self, store: &impl CredentialStore, expected: Option<&str>) -> Result<(), i32> {
+            let actual = store.get(Session).map_err(|e| self.failure(e))?;
+            if actual.as_deref() != expected {
+                return Err(self as i32 + 2);
+            }
+            Ok(())
+        }
+    }
 
     const SENTINEL: &str = "minincm-synthetic-keychain-check";
 
@@ -462,16 +491,19 @@ pub mod apple_keychain_test {
 
     /// The only public operation. Never accept a service, key or value from FFI.
     #[cfg(not(test))]
-    pub fn run() -> bool {
+    pub fn run() -> i32 {
         use crate::identity::credential_apple::AppleKeychainStore;
         use security_framework::random::SecRandom;
 
         let mut bytes = [0; 16];
         if SecRandom::default().copy_bytes(&mut bytes).is_err() {
-            return false;
+            return 2; // No namespace allocated; no Keychain call attempted.
         }
         let nonce = u128::from_be_bytes(bytes);
-        check(|| AppleKeychainStore::for_runner(nonce))
+        match check(|| AppleKeychainStore::for_runner(nonce)) {
+            Ok(()) => 0,
+            Err(status) => status,
+        }
     }
 
     // Arm before put: a backend can fail after it has written the item. Also
@@ -489,30 +521,28 @@ pub mod apple_keychain_test {
         }
     }
 
-    fn check<S: CredentialStore>(open: impl Fn() -> S) -> bool {
+    fn check<S: CredentialStore>(open: impl Fn() -> S) -> Result<(), i32> {
         let store = open();
         // Never overwrite or delete an existing item, even on a nonce collision.
-        if store.available().is_err() || !matches!(store.get(Session), Ok(None)) {
-            return false;
-        }
+        store.available().map_err(|e| Step::Probe.failure(e))?;
+        Step::Preflight.expect(&store, None)?;
         let mut cleanup = Cleanup {
             open: &open,
             armed: true,
         };
-        let matches_sentinel = |s: &S| matches!(s.get(Session), Ok(Some(v)) if v == SENTINEL);
-        if store.put(Session, SENTINEL).is_err() || !matches_sentinel(&store) {
-            return false;
-        }
+        store
+            .put(Session, SENTINEL)
+            .map_err(|e| Step::Write.failure(e))?;
+        Step::Read.expect(&store, Some(SENTINEL))?;
         drop(store);
         let reopened = open();
-        if !matches_sentinel(&reopened)
-            || reopened.remove(Session).is_err()
-            || !matches!(reopened.get(Session), Ok(None))
-        {
-            return false;
-        }
+        Step::Reopen.expect(&reopened, Some(SENTINEL))?;
+        reopened
+            .remove(Session)
+            .map_err(|e| Step::Delete.failure(e))?;
+        Step::Verify.expect(&reopened, None)?;
         cleanup.armed = false;
-        true
+        Ok(())
     }
 
     #[cfg(test)]
@@ -607,7 +637,7 @@ pub mod apple_keychain_test {
             }
         }
 
-        fn exercise(fault: Fault, value: Option<String>) -> (bool, State) {
+        fn exercise(fault: Fault, value: Option<String>) -> (Result<(), i32>, State) {
             let state = Mutex::new(State {
                 value,
                 ..State::default()
@@ -629,7 +659,7 @@ pub mod apple_keychain_test {
             assert_ne!(service_name(1), "io.github.xiaquwan1001.minincm");
             assert_ne!(service_name(1), service_name(2));
             let (passed, state) = exercise(Fault::None, None);
-            assert!(passed);
+            assert_eq!(passed, Ok(()));
             assert_eq!(state.reads, [1, 1, 2, 2]);
             assert_eq!((state.writes, state.removes), (1, 1));
             assert!(state.value.is_none());
@@ -637,13 +667,13 @@ pub mod apple_keychain_test {
 
         #[test]
         fn unavailable_denied_or_occupied_never_mutates() {
-            for fault in [Fault::Locked, Fault::Denied] {
+            for (fault, status) in [(Fault::Locked, 10), (Fault::Denied, 21)] {
                 let (passed, state) = exercise(fault, None);
-                assert!(!passed);
+                assert_eq!(passed, Err(status));
                 assert_eq!((state.writes, state.removes), (0, 0));
             }
             let (passed, state) = exercise(Fault::None, Some("occupied".into()));
-            assert!(!passed);
+            assert_eq!(passed, Err(22));
             assert_eq!((state.writes, state.removes), (0, 0));
             assert_eq!(state.value.as_deref(), Some("occupied"));
         }
@@ -651,23 +681,23 @@ pub mod apple_keychain_test {
         #[test]
         fn cleanup_denied_twice_is_not_a_pass() {
             let (passed, state) = exercise(Fault::CleanupDenied, None);
-            assert!(!passed);
+            assert_eq!(passed, Err(61));
             assert_eq!(state.removes, 2);
             assert!(state.value.is_some());
         }
 
         #[test]
         fn every_post_write_failure_cleans_up_but_still_fails() {
-            for fault in [
-                Fault::PartialWrite,
-                Fault::CorruptRead,
-                Fault::Reopen,
-                Fault::Delete,
-                Fault::IneffectiveDelete,
-                Fault::Verify,
+            for (fault, status) in [
+                (Fault::PartialWrite, 30),
+                (Fault::CorruptRead, 42),
+                (Fault::Reopen, 52),
+                (Fault::Delete, 61),
+                (Fault::IneffectiveDelete, 72),
+                (Fault::Verify, 70),
             ] {
                 let (passed, state) = exercise(fault, None);
-                assert!(!passed, "{fault:?}");
+                assert_eq!(passed, Err(status), "{fault:?}");
                 assert_eq!(state.writes, 1);
                 assert!(state.removes > 0 && state.value.is_none(), "{fault:?}");
             }

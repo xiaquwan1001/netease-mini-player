@@ -13,6 +13,8 @@ use std::borrow::Cow;
 /// Stable service name shared by the iOS and macOS targets.
 const KEYCHAIN_SERVICE: &str = "io.github.xiaquwan1001.minincm";
 
+/// The caller has no entitlement to access the requested Keychain item.
+const ERR_SEC_MISSING_ENTITLEMENT: i32 = -34_018;
 /// Security.framework status for a missing item.
 const ERR_SEC_ITEM_NOT_FOUND: i32 = -25_300;
 /// Security.framework status returned while the keychain is locked or user
@@ -59,6 +61,11 @@ impl AppleKeychainStore {
 
     fn unavailable(context: &str, error: security_framework::base::Error) -> CredentialError {
         let code = error.code();
+        if code == ERR_SEC_MISSING_ENTITLEMENT {
+            return CredentialError::AccessDenied(format!(
+                "Apple Keychain {context}: 缺少访问授权 (OSStatus {code})"
+            ));
+        }
         let state = match code {
             ERR_SEC_INTERACTION_NOT_ALLOWED => "钥匙串被锁定或当前不允许交互",
             ERR_SEC_NOT_AVAILABLE => "钥匙串不可用",
@@ -156,6 +163,24 @@ impl CredentialStore for AppleKeychainStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_entitlement_is_not_a_locked_or_missing_item() {
+        let classify = |code| {
+            AppleKeychainStore::unavailable(
+                "test",
+                security_framework::base::Error::from_code(code),
+            )
+        };
+        assert!(matches!(
+            classify(ERR_SEC_MISSING_ENTITLEMENT),
+            CredentialError::AccessDenied(_)
+        ));
+        assert!(matches!(
+            classify(ERR_SEC_INTERACTION_NOT_ALLOWED),
+            CredentialError::Unavailable(_)
+        ));
+    }
 
     #[test]
     fn key_names_are_stable_and_scoped() {

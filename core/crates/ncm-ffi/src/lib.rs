@@ -38,8 +38,5 @@ pub extern "C" fn minincm_apple_audio_post_output_event(generation: u64, event: 
 ))]
 #[unsafe(no_mangle)]
 pub extern "C" fn minincm_apple_keychain_self_test() -> i32 {
-    match std::panic::catch_unwind(ncm_service::credential_store::apple_keychain_test::run) {
-        Ok(true) => 0,
-        _ => 1,
-    }
+    std::panic::catch_unwind(ncm_service::credential_store::apple_keychain_test::run).unwrap_or(1)
 }
