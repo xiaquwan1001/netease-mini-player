@@ -44,7 +44,7 @@ final class AudioEventObservers {
       mapper?.handleRouteChangeNotification(note.userInfo)
     })
     tokens.append(center.addObserver(
-      forName: AVAudioSession.mediaServicesResetNotification, object: nil, queue: nil
+      forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil
     ) { [weak mapper] _ in
       mapper?.postCurrent(.mediaServicesReset)
     })

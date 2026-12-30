@@ -103,14 +103,14 @@ struct AudioEventsTests {
   @Test func registersOnceAndDetachInvalidatesCapture() {
     let p = Pipeline(generation: 4)
     #expect(!p.observers.registerOnce())
-    p.center.post(name: AVAudioSession.mediaServicesResetNotification, object: nil)
+    p.center.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
     p.interrupt(.began)
     p.observers.detach()
     p.observers.detach()
     p.route(.oldDeviceUnavailable)
     #expect(p.observers.registerOnce())
     p.interrupt(.ended, options: .shouldResume)
-    p.center.post(name: AVAudioSession.mediaServicesResetNotification, object: nil)
+    p.center.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
     #expect(p.bridge.postedEvents == [.mediaServicesReset, .interruptionBegan, .mediaServicesReset])
   }
 
@@ -193,7 +193,7 @@ struct AudioEventsTests {
     p.center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
     p.interrupt(.began)
     p.route(.oldDeviceUnavailable)
-    p.center.post(name: AVAudioSession.mediaServicesResetNotification, object: nil)
+    p.center.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
     p.bridge.setGeneration(1)
     p.interrupt(.ended, options: .shouldResume)
     for name in [AVAudioSession.interruptionNotification, AVAudioSession.routeChangeNotification] {
