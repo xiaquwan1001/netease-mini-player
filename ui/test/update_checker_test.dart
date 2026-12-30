@@ -54,15 +54,28 @@ List<String> stubOpenUrl() {
 
 /// 假 HttpClient(只实现 checkForUpdate 用到的成员, 其余走 noSuchMethod)。
 class FakeHttpClient implements HttpClient {
-  FakeHttpClient(this.body);
+  FakeHttpClient(this.body, {this.status = 200, this.location});
   final String body;
+  final int status;
+  final String? location;
+  final requests = <(String, Uri)>[];
+  bool? followRedirects;
+  bool stallConnection = false;
   Uri? lastUri;
   String? lastAccept;
 
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) async {
     lastUri = url;
-    return FakeHttpRequest(body, (accept) => lastAccept = accept);
+    requests.add((method, url));
+    if (stallConnection) return Completer<HttpClientRequest>().future;
+    return FakeHttpRequest((accept) => lastAccept = accept, (follow) {
+      if (method == 'HEAD') {
+        followRedirects = follow;
+        return FakeHttpClientResponse('', 302, location: location);
+      }
+      return FakeHttpClientResponse(body, status);
+    });
   }
 
   @override
@@ -71,15 +84,18 @@ class FakeHttpClient implements HttpClient {
 }
 
 class FakeHttpRequest implements HttpClientRequest {
-  FakeHttpRequest(this.body, this.onHeader);
-  final String body;
+  FakeHttpRequest(this.onHeader, this.respond);
   final void Function(String accept) onHeader;
+  final HttpClientResponse Function(bool follow) respond;
+
+  @override
+  bool followRedirects = true;
 
   @override
   HttpHeaders get headers => FakeHttpHeaders(onHeader);
 
   @override
-  Future<HttpClientResponse> close() async => FakeHttpClientResponse(body);
+  Future<HttpClientResponse> close() async => respond(followRedirects);
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -87,8 +103,13 @@ class FakeHttpRequest implements HttpClientRequest {
 }
 
 class FakeHttpHeaders implements HttpHeaders {
-  FakeHttpHeaders(this.onSet);
+  FakeHttpHeaders(this.onSet, {this.location});
   final void Function(String accept) onSet;
+  final String? location;
+
+  @override
+  String? value(String name) =>
+      name == HttpHeaders.locationHeader ? location : null;
 
   @override
   void set(String name, Object value, {bool preserveHeaderCase = false}) {
@@ -102,11 +123,18 @@ class FakeHttpHeaders implements HttpHeaders {
 
 class FakeHttpClientResponse extends Stream<List<int>>
     implements HttpClientResponse {
-  FakeHttpClientResponse(this.body);
+  FakeHttpClientResponse(this.body, this.statusCode, {this.location});
   final String body;
+  final String? location;
 
   @override
-  int get statusCode => 200;
+  final int statusCode;
+
+  @override
+  bool get isRedirect => statusCode == 302;
+
+  @override
+  HttpHeaders get headers => FakeHttpHeaders((_) {}, location: location);
 
   @override
   StreamSubscription<List<int>> listen(
@@ -418,6 +446,90 @@ void main() {
       expect(info!.isNewer, isTrue);
       expect(client.lastUri.toString(), 'https://api.fake.local/latest');
       expect(client.lastAccept, 'application/vnd.github+json');
+      expect(client.requests, hasLength(1));
+    });
+
+    const page = '$kGithubUrl/releases/tag/v9.9.9';
+    for (final status in [403, 429]) {
+      test('共享代理出口 API 限流 $status: 同一客户端只探测官方发布页跳转', () async {
+        final client = FakeHttpClient(
+          'rate limited',
+          status: status,
+          location: page,
+        );
+        final info = await checkForUpdate(
+          currentVersion: '0.57.1',
+          platform: TargetPlatform.android,
+          client: client,
+        );
+        expect(client.requests, [
+          ('GET', Uri.parse(kLatestReleaseApi)),
+          ('HEAD', Uri.parse('$kGithubUrl/releases/latest')),
+        ]);
+        expect(client.followRedirects, isFalse);
+        expect(info!.latest, 'v9.9.9');
+        expect(info.isNewer, isTrue);
+        expect(info.downloadUrl, page);
+      });
+    }
+
+    test('发布页兜底仍按版本比较, 缺少确认的 Apple 资产时不提供下载', () async {
+      for (final platform in [
+        TargetPlatform.linux,
+        TargetPlatform.macOS,
+        TargetPlatform.iOS,
+      ]) {
+        final client = FakeHttpClient(
+          '',
+          status: 403,
+          location: Uri.parse(page).path,
+        );
+        final info = await checkForUpdate(
+          currentVersion: platform == TargetPlatform.linux ? '9.9.9' : '0.1.0',
+          platform: platform,
+          client: client,
+        );
+        expect(info!.isNewer, isFalse);
+        expect(
+          info.downloadUrl,
+          platform == TargetPlatform.linux ? page : null,
+        );
+      }
+    });
+
+    test('缺失跳转、登录拦截、异源、其他仓库或非版本 tag 均不能当更新', () async {
+      for (final location in [
+        null,
+        'https://github.com/login',
+        'https://example.org/$kRepoSlug/releases/tag/v9.9.9',
+        'https://github.com/other/repo/releases/tag/v9.9.9',
+        '$kGithubUrl/releases/tag/not-a-version',
+        '$kGithubUrl/releases/tag/v9x9x9',
+        '$page/other',
+        '$page?redirect=elsewhere',
+      ]) {
+        final client = FakeHttpClient('', status: 403, location: location);
+        expect(
+          await checkForUpdate(currentVersion: '0.1.0', client: client),
+          isNull,
+        );
+      }
+    });
+
+    testWidgets('建连或代理协商一直无响应时, 整次检查仍按时结束', (tester) async {
+      final client = FakeHttpClient('')..stallConnection = true;
+      final check = checkForUpdate(currentVersion: '0.1.0', client: client);
+      await tester.pump(kUpdateCheckTimeout);
+      expect(await check, isNull);
+    });
+
+    test('非限流错误不误触发兜底', () async {
+      final client = FakeHttpClient('', status: 404, location: page);
+      expect(
+        await checkForUpdate(currentVersion: '0.1.0', client: client),
+        isNull,
+      );
+      expect(client.requests, hasLength(1));
     });
   });
 

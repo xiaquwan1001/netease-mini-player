@@ -8,13 +8,14 @@ import '../state_views.dart';
 import '../toast.dart';
 import '../update_checker.dart';
 import '../update_dialog.dart';
+import 'changelog_page.dart';
 import 'settings_tiles.dart';
 import '../i18n/i18n.dart';
 
-/// 设置二级页: 关于(版本/许可 / 开源仓库 / 检查更新 / 凭据存储).
+/// 设置二级页: 关于(版本/许可 / 开源仓库 / 检查更新 / 更新日志 / 凭据存储).
 ///
 /// 从设置首页拆出(2026-11 用户反馈: 设置页平铺内容太乱, 按主题分二级页).
-/// 纯展示 + 两个主动作(检查更新、打开仓库), 不写任何设置项。
+/// 只读展示和版本相关操作, 不写任何设置项。
 Future<void> showAboutPage(BuildContext context) {
   return Navigator.of(context).push<void>(
     MaterialPageRoute<void>(builder: (_) => const AboutSettingsPage()),
@@ -68,6 +69,17 @@ class AboutSettingsPage extends StatelessWidget {
               ),
               const Divider(height: 1),
               const _CheckUpdateTile(),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.history),
+                title: Text(tr('更新日志')),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const ChangelogPage(),
+                  ),
+                ),
+              ),
               const Divider(height: 1),
               // 凭据后端(Android Keystore / Windows DPAPI / 明文回退)属于
               // "这台机器怎么存东西", 从账号页的隐私栏搬到这里展示(2026-11 需求)。

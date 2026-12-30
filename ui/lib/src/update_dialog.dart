@@ -103,20 +103,7 @@ class UpdateNotesBody extends StatelessWidget {
           ),
         ),
       );
-      for (final item in highlights) {
-        rows.add(
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('• ', style: theme.textTheme.bodyMedium),
-                Expanded(child: Text(item, style: theme.textTheme.bodyMedium)),
-              ],
-            ),
-          ),
-        );
-      }
+      rows.addAll(highlights.map(ReleaseNoteItem.new));
     }
     if (notes.isNotEmpty) {
       if (rows.isNotEmpty) rows.add(const SizedBox(height: 8));
@@ -143,6 +130,28 @@ class UpdateNotesBody extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: rows,
+      ),
+    );
+  }
+}
+
+/// 更新弹窗与历史日志共用的完整正文，不按行数截断。
+class ReleaseNoteItem extends StatelessWidget {
+  const ReleaseNoteItem(this.note, {super.key});
+
+  final String note;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodyMedium;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('• ', style: style),
+          Expanded(child: Text(note, style: style)),
+        ],
       ),
     );
   }
