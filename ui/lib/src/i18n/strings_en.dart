@@ -1513,4 +1513,9 @@ const Map<String, String> kEnStrings = <String, String>{
   '在应用内打开官方移动端授权页, 支持手机号 + 短信验证码与安全验证; 登录态会在成功后直接写入本机 Rust 会话(不保存密码)。': 'Opens the official mobile authorization page in-app, supporting phone + SMS verification and security checks; after success the session is written directly into the local Rust session (no password is stored).',
   '等待登录完成…': 'Waiting for login to finish…',
   '网页登录': 'Web login',
+  '缓存音频无法读取，请重新播放': 'The cached audio could not be read. Play again.',
+  '音频输出不可用，请检查输出设备后重试':
+      'Audio output is unavailable. Check your output device and try again.',
+  '音频输出已中断，请点播放重试': 'Audio output was interrupted. Tap play to try again.',
+  '音频输出被系统暂停，请点播放重试': 'The system paused audio output. Tap play to try again.',
 };

@@ -84,6 +84,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LoudnessDto dco_decode_box_autoadd_loudness_dto(dynamic raw);
 
   @protected
+  PlaybackFailure dco_decode_box_autoadd_playback_failure(dynamic raw);
+
+  @protected
   SigninStatus dco_decode_box_autoadd_signin_status(dynamic raw);
 
   @protected
@@ -421,6 +424,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LoudnessDto? dco_decode_opt_box_autoadd_loudness_dto(dynamic raw);
 
   @protected
+  PlaybackFailure? dco_decode_opt_box_autoadd_playback_failure(dynamic raw);
+
+  @protected
   SigninStatus? dco_decode_opt_box_autoadd_signin_status(dynamic raw);
 
   @protected
@@ -446,6 +452,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlayRankEntryDto dco_decode_play_rank_entry_dto(dynamic raw);
+
+  @protected
+  PlaybackFailure dco_decode_playback_failure(dynamic raw);
 
   @protected
   PlaybackTuningDto dco_decode_playback_tuning_dto(dynamic raw);
@@ -698,6 +707,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LoudnessDto sse_decode_box_autoadd_loudness_dto(SseDeserializer deserializer);
+
+  @protected
+  PlaybackFailure sse_decode_box_autoadd_playback_failure(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SigninStatus sse_decode_box_autoadd_signin_status(
@@ -1121,6 +1135,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PlaybackFailure? sse_decode_opt_box_autoadd_playback_failure(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SigninStatus? sse_decode_opt_box_autoadd_signin_status(
     SseDeserializer deserializer,
   );
@@ -1154,6 +1173,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlayRankEntryDto sse_decode_play_rank_entry_dto(SseDeserializer deserializer);
+
+  @protected
+  PlaybackFailure sse_decode_playback_failure(SseDeserializer deserializer);
 
   @protected
   PlaybackTuningDto sse_decode_playback_tuning_dto(
@@ -1449,6 +1471,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_loudness_dto(
     LoudnessDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_playback_failure(
+    PlaybackFailure self,
     SseSerializer serializer,
   );
 
@@ -1993,6 +2021,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_playback_failure(
+    PlaybackFailure? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_signin_status(
     SigninStatus? self,
     SseSerializer serializer,
@@ -2037,6 +2071,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_play_rank_entry_dto(
     PlayRankEntryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_playback_failure(
+    PlaybackFailure self,
     SseSerializer serializer,
   );
 

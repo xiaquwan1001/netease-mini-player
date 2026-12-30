@@ -9123,6 +9123,19 @@ impl SseDecode for Option<crate::api::playback::LoudnessDto> {
     }
 }
 
+impl SseDecode for Option<crate::api::playback::PlaybackFailure> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::playback::PlaybackFailure>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::me::SigninStatus> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -9228,6 +9241,20 @@ impl SseDecode for crate::api::me::PlayRankEntryDto {
     }
 }
 
+impl SseDecode for crate::api::playback::PlaybackFailure {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::playback::PlaybackFailure::CacheUnreadable,
+            1 => crate::api::playback::PlaybackFailure::OutputUnavailable,
+            2 => crate::api::playback::PlaybackFailure::OutputLost,
+            3 => crate::api::playback::PlaybackFailure::OutputSuspended,
+            _ => unreachable!("Invalid variant for PlaybackFailure: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::api::playback::PlaybackTuningDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -9257,6 +9284,8 @@ impl SseDecode for crate::api::playback::PlayerStateDto {
         let mut var_seekable = <bool>::sse_decode(deserializer);
         let mut var_seekError = <Option<String>>::sse_decode(deserializer);
         let mut var_pendingSeekMs = <Option<u64>>::sse_decode(deserializer);
+        let mut var_outputError =
+            <Option<crate::api::playback::PlaybackFailure>>::sse_decode(deserializer);
         return crate::api::playback::PlayerStateDto {
             track_id: var_trackId,
             playing: var_playing,
@@ -9266,6 +9295,7 @@ impl SseDecode for crate::api::playback::PlayerStateDto {
             seekable: var_seekable,
             seek_error: var_seekError,
             pending_seek_ms: var_pendingSeekMs,
+            output_error: var_outputError,
         };
     }
 }
@@ -11853,6 +11883,29 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::me::PlayRankEntryDto>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::playback::PlaybackFailure {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::CacheUnreadable => 0.into_dart(),
+            Self::OutputUnavailable => 1.into_dart(),
+            Self::OutputLost => 2.into_dart(),
+            Self::OutputSuspended => 3.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::playback::PlaybackFailure
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::playback::PlaybackFailure>
+    for crate::api::playback::PlaybackFailure
+{
+    fn into_into_dart(self) -> crate::api::playback::PlaybackFailure {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::playback::PlaybackTuningDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -11888,6 +11941,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::playback::PlayerStateDto {
             self.seekable.into_into_dart().into_dart(),
             self.seek_error.into_into_dart().into_dart(),
             self.pending_seek_ms.into_into_dart().into_dart(),
+            self.output_error.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -14572,6 +14626,16 @@ impl SseEncode for Option<crate::api::playback::LoudnessDto> {
     }
 }
 
+impl SseEncode for Option<crate::api::playback::PlaybackFailure> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::playback::PlaybackFailure>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::me::SigninStatus> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -14660,6 +14724,24 @@ impl SseEncode for crate::api::me::PlayRankEntryDto {
     }
 }
 
+impl SseEncode for crate::api::playback::PlaybackFailure {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::playback::PlaybackFailure::CacheUnreadable => 0,
+                crate::api::playback::PlaybackFailure::OutputUnavailable => 1,
+                crate::api::playback::PlaybackFailure::OutputLost => 2,
+                crate::api::playback::PlaybackFailure::OutputSuspended => 3,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
 impl SseEncode for crate::api::playback::PlaybackTuningDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -14682,6 +14764,7 @@ impl SseEncode for crate::api::playback::PlayerStateDto {
         <bool>::sse_encode(self.seekable, serializer);
         <Option<String>>::sse_encode(self.seek_error, serializer);
         <Option<u64>>::sse_encode(self.pending_seek_ms, serializer);
+        <Option<crate::api::playback::PlaybackFailure>>::sse_encode(self.output_error, serializer);
     }
 }
 

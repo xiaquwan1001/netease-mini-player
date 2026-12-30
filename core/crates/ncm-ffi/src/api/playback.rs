@@ -66,6 +66,62 @@ pub(crate) fn player_if_started() -> Option<&'static ncm_playback::Player> {
     PLAYER.get()
 }
 
+/// 播放失败稳定分类(跨桥 DTO)。
+///
+/// `PlayerState.output_error` 的原始文本可能带设备名、文件路径或 OS 原文, 不能原样透给 Dart;
+/// 这里只投影成固定枚举(原始细节只留在 Rust 日志)。同时把缓存失败与输出失败分开:
+/// 只有缓存不可读才允许回落重新获取, 输出失败绝不能触发重下或删缓存。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaybackFailure {
+    /// 缓存音频打不开/解不出来(仅此类允许重新下载并播)。
+    CacheUnreadable,
+    /// 没有可用的音频输出设备/会话(含启动激活与重建失败)。
+    OutputUnavailable,
+    /// 播放中输出流失效(设备丢失、路由断开、宿主报告输出失败)。
+    OutputLost,
+    /// 输出被系统中断挂起, 等待用户恢复。
+    OutputSuspended,
+}
+
+impl PlaybackFailure {
+    /// 跨 FFI 错误通道的稳定码(不含原始错误文本/路径/设备名)。
+    fn code(self) -> &'static str {
+        match self {
+            Self::CacheUnreadable => "cache_unreadable",
+            Self::OutputUnavailable => "output_unavailable",
+            Self::OutputLost => "output_lost",
+            Self::OutputSuspended => "output_suspended",
+        }
+    }
+
+    /// 输出失败可由用户显式重试; 缓存不可读由调用方回落重新获取, 不走错误重试。
+    fn retryable(self) -> bool {
+        !matches!(self, Self::CacheUnreadable)
+    }
+}
+
+/// 把原始 `output_error` 细节投影成稳定分类; 未识别/空串按输出不可用处理。
+fn project_output_error(raw: Option<&str>) -> Option<PlaybackFailure> {
+    let lower = raw?.trim().to_ascii_lowercase();
+    Some(if lower.starts_with("cache unreadable") {
+        PlaybackFailure::CacheUnreadable
+    } else if lower == "audio output suspended" {
+        PlaybackFailure::OutputSuspended
+    } else if matches!(
+        lower.as_str(),
+        "audio route disconnected" | "audio output lost" | "host audio output failed"
+    ) {
+        PlaybackFailure::OutputLost
+    } else {
+        PlaybackFailure::OutputUnavailable
+    })
+}
+
+/// 播放失败走 `FfiError` 时只给稳定 kind + 稳定码, 原始细节留在 Rust 日志。
+fn playback_failure_error(failure: PlaybackFailure) -> FfiError {
+    FfiError::new("playback", failure.retryable(), failure.code())
+}
+
 pub struct PlayerStateDto {
     pub track_id: Option<u64>,
     pub playing: bool,
@@ -81,6 +137,9 @@ pub struct PlayerStateDto {
     /// 渐进播放期(边下边播)登记下来、等下载完成后自动应用的跳转位置(ms)。
     /// None = 没有挂起的跳转。UI 可以据此显示「已排队, 缓存完成后自动跳转」(P-10 方案 B)。
     pub pending_seek_ms: Option<u64>,
+    /// 最近一次输出失败/缓存失败的稳定分类(None = 当前没有失败)。
+    /// 原始错误文本不跨桥; 输出失败清除后此字段回到 None。
+    pub output_error: Option<PlaybackFailure>,
 }
 
 fn state_dto() -> PlayerStateDto {
@@ -94,6 +153,7 @@ fn state_dto() -> PlayerStateDto {
         seekable: s.seekable,
         seek_error: s.seek_error,
         pending_seek_ms: s.pending_seek_ms,
+        output_error: project_output_error(s.output_error.as_deref()),
     }
 }
 
@@ -124,8 +184,12 @@ async fn play_cached(track_id: u64, path: &std::path::Path) -> Result<bool, FfiE
     let outcome =
         tokio::task::spawn_blocking(move || player().play_opened_file(track_id, wanted, file))
             .await
-            // 阻塞池 JoinError(panic/取消)不再是「假装已开播」: 如实报可见失败, 不重下
-            .map_err(FfiError::from)?;
+            // 阻塞池 JoinError(panic/取消)不再是「假装已开播」: 如实报可见失败, 不重下。
+            // 原始 JoinError 只进 Rust 日志, 跨桥只给稳定分类。
+            .map_err(|e| {
+                eprintln!("[play] 等待音频输出回执失败: {e}");
+                playback_failure_error(PlaybackFailure::OutputUnavailable)
+            })?;
     finish_cached_play(path, outcome)
 }
 
@@ -142,7 +206,18 @@ fn finish_cached_play(
             remove_broken_cache_file(path);
             Ok(false)
         }
-        failure => Err(FfiError::internal(failure.to_string())),
+        PlayOpenOutcome::OutputUnavailable(detail) => {
+            eprintln!("[play] 音频输出不可用: {detail}");
+            Err(playback_failure_error(PlaybackFailure::OutputUnavailable))
+        }
+        PlayOpenOutcome::ChannelClosed => {
+            eprintln!("[play] 播放命令通道已断开");
+            Err(playback_failure_error(PlaybackFailure::OutputUnavailable))
+        }
+        PlayOpenOutcome::ReplyTimeout => {
+            eprintln!("[play] 等待音频输出回执超时");
+            Err(playback_failure_error(PlaybackFailure::OutputUnavailable))
+        }
     }
 }
 

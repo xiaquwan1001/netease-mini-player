@@ -51,7 +51,7 @@ fn open_outcome_mapping_only_redownloads_on_cache_unreadable() {
         O::ChannelClosed,
         O::ReplyTimeout,
     ] {
-        let expected = FfiError::internal(outcome.to_string());
+        let expected = playback_failure_error(PlaybackFailure::OutputUnavailable);
         assert_eq!(finish_cached_play(&path, outcome), Err(expected));
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
     }
@@ -60,4 +60,64 @@ fn open_outcome_mapping_only_redownloads_on_cache_unreadable() {
         Ok(false)
     );
     assert!(!path.exists());
+}
+
+/// S3b: PlayerState.output_error 的原始细节可能含路径/设备名, 只能投影成稳定分类;
+/// 缓存不可读与输出失败必须是不同类别, 且错误通道不携带原始文本。
+#[test]
+fn output_failure_projection_is_stable_and_never_leaks_raw_detail() {
+    assert_eq!(project_output_error(None), None);
+    assert_eq!(
+        project_output_error(Some("cache unreadable: /secret/cache.mp3")),
+        Some(PlaybackFailure::CacheUnreadable)
+    );
+    assert_eq!(
+        project_output_error(Some("audio output suspended")),
+        Some(PlaybackFailure::OutputSuspended)
+    );
+    for raw in [
+        "audio route disconnected",
+        "audio output lost",
+        "host audio output failed",
+    ] {
+        assert_eq!(
+            project_output_error(Some(raw)),
+            Some(PlaybackFailure::OutputLost),
+            "{raw}"
+        );
+    }
+    for raw in [
+        "no device",
+        "ncm-audio: device /secret/output failed",
+        "AVAudioSession activation unavailable",
+        "",
+    ] {
+        assert_eq!(
+            project_output_error(Some(raw)),
+            Some(PlaybackFailure::OutputUnavailable),
+            "{raw}"
+        );
+    }
+
+    let output = playback_failure_error(PlaybackFailure::OutputUnavailable);
+    assert_eq!(
+        (
+            output.kind.as_str(),
+            output.retryable,
+            output.detail.as_str()
+        ),
+        ("playback", true, "output_unavailable")
+    );
+    assert!(!output.detail.contains("secret"));
+    let cache = playback_failure_error(PlaybackFailure::CacheUnreadable);
+    assert_eq!(
+        (cache.kind.as_str(), cache.retryable, cache.detail.as_str()),
+        ("playback", false, "cache_unreadable")
+    );
+    let lost = playback_failure_error(PlaybackFailure::OutputLost);
+    assert_eq!(lost.detail, "output_lost");
+    let suspended = playback_failure_error(PlaybackFailure::OutputSuspended);
+    assert_eq!(suspended.detail, "output_suspended");
+    assert!(PlaybackFailure::OutputUnavailable.retryable());
+    assert!(!PlaybackFailure::CacheUnreadable.retryable());
 }
