@@ -12,6 +12,12 @@ const ALLOW: HostOutputEvent = InterruptionEnded { allow_resume: true };
 // 队列只有 sink 强持有；测试按需拉样本，也能模拟被 OS 停止的回调。
 type Opened = (Signal, Weak<Mutex<RetainedQueue>>);
 
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|_| panic!("test mutex poisoned"))
+}
+
 fn fixture() -> (Player, mpsc::Receiver<Opened>) {
     let (tx, opens) = mpsc::channel();
     let player = Player::with_backend(move |rx, state, tuning, mailbox| {
@@ -118,13 +124,13 @@ fn disconnect_wins_over_reset_interruption_end_reconnect_and_next_play() {
     // 确认拉到的确是有声样本，再验证拔出时不等下一次 poll 即静音。
     {
         let queue = sink.upgrade().unwrap();
-        let mut queue = queue.lock().unwrap();
+        let mut queue = lock(&queue);
         let deadline = Instant::now() + WAIT;
         while !queue.by_ref().take(160).any(|s| s > 0.1) {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
         }
-        let _state = player.state.lock().unwrap();
+        let _state = lock(&player.state);
         post(&player, InterruptionBegan);
         post(&player, RouteDisconnected);
         signal.notify(StreamInvalidated);
@@ -182,10 +188,10 @@ fn cpal_and_host_reset_coalesce_and_late_sink_cannot_fail_the_replacement() {
     assert!(mailbox.post(generation, OutputFailed));
     control.poll();
     assert!(!control.coordinator.is_playing());
-    assert!(state.lock().unwrap().output_error.is_some());
+    assert!(lock(&state).output_error.is_some());
     assert!(control.user_resume());
     assert_eq!(opens.try_iter().count(), 1);
-    assert!(state.lock().unwrap().output_error.is_none());
+    assert!(lock(&state).output_error.is_none());
 }
 
 #[test]
@@ -274,7 +280,7 @@ fn deferred_and_direct_seek_while_interrupted_do_not_wait_or_rewind_on_rebuild()
     assert_eq!(state.position_ms, 1_500);
     let (_, sink) = opens.recv_timeout(WAIT).unwrap();
     let sink = sink.upgrade().unwrap();
-    let mut queue = sink.lock().unwrap();
+    let mut queue = lock(&sink);
     let deadline = Instant::now() + WAIT;
     while !queue.by_ref().take(160).any(|s| s > 0.1) {
         assert!(Instant::now() < deadline);
