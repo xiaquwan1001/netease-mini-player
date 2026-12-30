@@ -14,6 +14,10 @@ import 'i18n/i18n.dart';
 ///
 /// 发版时在表头补上新版本和对应英文, release_notes_test 会检查当前版本。
 Map<String, List<String>> get kReleaseHighlights => <String, List<String>>{
+  'v0.58.0': <String>[
+    tr('歌单搜索自动查找整张歌单，支持歌名、歌手和专辑；再次搜索时复用本地索引'),
+    tr('「我的」不再为预览下载全部喜欢歌曲的详情，打开大歌单时减少重复请求'),
+  ],
   'v0.57.3': <String>[tr('「设置 → 关于」新增更新日志，可离线按版本号或关键词查找历次更新')],
   'v0.57.2': <String>[tr('修复使用共享代理时，GitHub 接口限流导致检查更新失败的问题')],
   'v0.57.1': <String>[tr('改进 Android 测试和安装工具，避免多台设备连接时选错设备')],

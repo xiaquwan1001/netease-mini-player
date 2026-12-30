@@ -11,6 +11,8 @@
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
   '更新日志': 'Changelog',
+  '歌单搜索自动查找整张歌单，支持歌名、歌手和专辑；再次搜索时复用本地索引': 'Search the whole playlist by song, artist or album. Subsequent searches reuse a local index.',
+  '「我的」不再为预览下载全部喜欢歌曲的详情，打开大歌单时减少重复请求': 'The Liked Songs preview no longer fetches the whole list, and large playlists make fewer repeat requests.',
   '当前版本': 'Current version',
   '搜索版本号或关键词': 'Search by version or keyword',
   '「设置 → 关于」新增更新日志，可离线按版本号或关键词查找历次更新': 'Browse the changelog offline in Settings → About and search by version or keyword.',
