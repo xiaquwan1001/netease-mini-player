@@ -5,18 +5,17 @@
 > 时间口径：UTC（到期/过期按当前时刻现算；块内不含生成时间，重复生成幂等）。
 
 ## 总览
-- active=95 archived=1 ready=4 doing=0 blocked=0 overdue=0 stale=0
-- 状态：done=52 new=4 todo=39
+- active=95 archived=1 ready=2 doing=2 blocked=0 overdue=0 stale=0
+- 状态：doing=2 done=52 new=4 todo=37
 - 等级（未终态）：p1=43
 
 ## 待领取（ready，按 priority/level/seq）
-- t-20261230-c42c9f [p1｜P84] S3a · 接出音频宿主注册与事件投递边界 · 验收=cd core && cargo test --locked -p ncm_ffi && cargo test --locked -p ncm-playbac…
-- t-20261230-b46bdb [p1｜P81] C2 · iOS 隔离核验系统 Keychain 后端 · 验收=写/读/重启/移除，拒绝与锁定不得退明文；未实际进入系统后端不算通过，禁止输出敏感值。 交付含可运行原生测试与 git diff --check；source…
 - t-20261230-09d906 [p1｜P81] D2 · macOS 隔离核验系统 Keychain 后端 · 验收=写/读/重启/移除，拒绝与锁定不得退明文；未实际进入系统后端不算通过，禁止输出敏感值。 交付含可运行原生测试与 git diff --check；source…
 - t-20261230-f710e8 [p1｜P54] R0 · Apple 无凭据时默认禁发及原三端资产回归 · 验收=python3 tools/test_apple_ci.py；bash tools/ci-gates.sh list；模拟过期 SHA/版本不匹配、无环境授权…
 
 ## 进行中 / 阻塞
-- （无）
+- t-20261230-c42c9f [p1｜P84] doing 10% S3a · 接出音频宿主注册与事件投递边界 · 验收=cd core && cargo test --locked -p ncm_ffi && cargo test --locked -p ncm-playbac… — 907ffad 整合 v0.58.0 后，由 apple/m3-s3a 独立工作区实施，父持租约，待本地复验及 Apple CI。
+- t-20261230-b46bdb [p1｜P81] doing 10% C2 · iOS 隔离核验系统 Keychain 后端 · 验收=写/读/重启/移除，拒绝与锁定不得退明文；未实际进入系统后端不算通过，禁止输出敏感值。 交付含可运行原生测试与 git diff --check；source… — 907ffad 整合 v0.58.0 后，由 apple/m3-c2 独立工作区实施，父持租约，待本地复验及 Apple CI。
 
 ## 到期 / 过期（时效性）
 - （无）
