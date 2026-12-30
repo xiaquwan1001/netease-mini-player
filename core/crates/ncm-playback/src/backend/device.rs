@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 const RESET: u8 = 1;
 const LOST: u8 = 2;
+const UNPLUG: u8 = 4;
+const MUTED: u8 = 8;
 
 #[derive(Default, Clone)]
 pub(super) struct Signal(Arc<AtomicU8>);
@@ -16,6 +18,9 @@ impl Signal {
         let event = match kind {
             Xrun | RealtimeDenied => return,
             StreamInvalidated => RESET,
+            // CPAL/iOS 的 OldDeviceUnavailable 和 macOS 默认设备自动改道。
+            // Windows/Linux 仍按原有的丢失设备 + 用户重试处理。
+            DeviceChanged if cfg!(any(target_os = "ios", target_os = "macos", test)) => UNPLUG,
             _ => LOST,
         };
         self.0.fetch_or(event, Ordering::Release);
@@ -90,6 +95,9 @@ pub(super) fn open(
 pub(super) struct RetainedQueue {
     source: Option<SourcesQueueOutput>,
     recycle: mpsc::SyncSender<SourcesQueueOutput>,
+    signal: Signal,
+    mailbox: Arc<OutputMailbox>,
+    generation: RequestGeneration,
 }
 
 impl Drop for RetainedQueue {
@@ -103,6 +111,12 @@ impl Drop for RetainedQueue {
 impl Iterator for RetainedQueue {
     type Item = Sample;
     fn next(&mut self) -> Option<Sample> {
+        // 在控制线程收到通知前，CPAL 可能已经自动改道。不能让这段窗口泄露样本。
+        if cfg!(any(target_os = "macos", target_os = "ios", test))
+            && (self.signal.0.load(Ordering::Acquire) != 0 || self.mailbox.muted(self.generation))
+        {
+            return Some(0.0);
+        }
         self.source.as_mut()?.next()
     }
 }
@@ -152,6 +166,8 @@ impl<S> Output<S> {
 
     pub(super) fn connect(
         &mut self,
+        generation: RequestGeneration,
+        mailbox: &Arc<OutputMailbox>,
         open: &mut impl FnMut(Signal, RetainedQueue) -> Result<S, String>,
     ) -> Result<(), String> {
         if self.connected() {
@@ -162,41 +178,60 @@ impl<S> Output<S> {
             .recv_timeout(Duration::from_millis(200))
             .map_err(|_| "previous output has not released queue")?;
         self.signal = Signal::default();
-        let sink = open(
+        self.mute();
+        let opened = open(
             self.signal.clone(),
             RetainedQueue {
                 source: Some(queue),
                 recycle: self.tx.clone(),
+                signal: self.signal.clone(),
+                mailbox: mailbox.clone(),
+                generation,
             },
-        )?;
-        if self.signal.0.load(Ordering::Acquire) != 0 {
+        );
+        let flags = self.signal.0.load(Ordering::Acquire);
+        // 建流途中拔出，失败流之后不会再被 poll；不能随 sink 把路由丢失一起丢掉。
+        if flags & UNPLUG != 0 {
+            mailbox.post(generation.value(), HostOutputEvent::RouteDisconnected);
+        }
+        let sink = opened?;
+        if flags & !MUTED != 0 {
             return Err("audio output failed during startup".into());
         }
         self.sink = Some(sink);
         Ok(())
     }
 
-    pub(super) fn poll(
-        &mut self,
-        player: &RodioPlayer,
-        state: &Mutex<PlayerState>,
-        open: &mut impl FnMut(Signal, RetainedQueue) -> Result<S, String>,
-    ) {
-        let event = self.signal.0.swap(0, Ordering::Acquire);
-        if event == 0 || !self.connected() {
-            return;
-        }
-        let resume = !player.is_paused() && !player.empty();
-        player.pause();
-        state.lock().unwrap_or_else(|e| e.into_inner()).playing = false;
+    pub(super) fn disconnect(&mut self) {
+        self.mute();
         self.sink = None;
-        if event & LOST != 0 {
-            failed(state, "audio output lost".into());
-        } else if resume {
-            match self.connect(open) {
-                Ok(()) => player.play(),
-                Err(e) => failed(state, e),
-            }
+    }
+
+    pub(super) fn mute(&self) {
+        self.signal.0.fetch_or(MUTED, Ordering::Release);
+    }
+
+    pub(super) fn unmute(&self) {
+        self.signal.0.fetch_and(!MUTED, Ordering::Release);
+    }
+
+    // 信号只属于这一条流。消费失败/重置后必丢弃 sink，旧 Signal 不会投给新流。
+    pub(super) fn event(&self, generation: RequestGeneration) -> Option<OutputEvent> {
+        if !self.connected() {
+            return None;
+        }
+        let flags = self.signal.0.load(Ordering::Acquire);
+        if flags & UNPLUG != 0 {
+            Some(OutputEvent::RouteDisconnected { generation })
+        } else if flags & LOST != 0 {
+            Some(OutputEvent::OutputFailed {
+                generation,
+                detail: "audio output lost".into(),
+            })
+        } else if flags & RESET != 0 {
+            Some(OutputEvent::MediaServicesReset { generation })
+        } else {
+            None
         }
     }
 }
