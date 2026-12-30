@@ -9,9 +9,10 @@ import 'library.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `accounts_of`, `builtin_account`, `cookie_has_music_u`, `credential_status_dto`, `session_snapshot`, `store_handle`
+// These functions are ignored because they are not marked as `pub`: `account_remove_from_store`, `accounts_of`, `builtin_account`, `cookie_has_music_u`, `credential_status_dto`, `logout_on`, `logout_store`, `persist_login`, `session_snapshot`, `store_handle`, `switch_on`, `sync_active_on`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
-// These functions are ignored (category: IgnoreBecauseExplicitAttribute): `consent_plaintext_storage`
+// These functions are ignored (category: IgnoreBecauseExplicitAttribute): `commit`, `consent_plaintext_storage`, `snapshot`
+// These functions are ignored (category: IgnoreBecauseNotAllowedOwner): `commit`, `snapshot`
 
 /// 个人主页资料(背景图/头像/签名/关注数). 需要登录.
 Future<ProfileDetail> profileDetail() =>
@@ -308,10 +309,10 @@ class CredentialOpDto {
 
 /// 凭据后端状态(设置页展示用). 不含任何凭据内容.
 class CredentialStatusDto {
-  /// secure / plaintext_consented / plaintext_fallback
+  /// secure / apple_keychain_unavailable / plaintext_consented / plaintext_fallback
   final String kind;
 
-  /// dpapi / file / none
+  /// dpapi / apple-keychain / file / none
   final String backend;
 
   /// 旧明文是否已迁移进后端

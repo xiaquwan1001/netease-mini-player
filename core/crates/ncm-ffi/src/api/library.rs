@@ -117,6 +117,47 @@ pub async fn liked_songs_page(
     )
 }
 
+/// 歌单内搜索: 正序 ID 决定成员和顺序, songs 只是已有详情, 不保证齐全。
+pub struct PlaylistSearchSource {
+    pub ids: Vec<u64>,
+    pub songs: Vec<SongDto>,
+}
+
+pub async fn playlist_search_source(
+    playlist_id: u64,
+    special: bool,
+) -> Result<PlaylistSearchSource, FfiError> {
+    let (ids, songs) = routed_call(Capability::Playlist, |p| {
+        Box::pin(async move {
+            let ids = if special {
+                p.liked_display_ids().await?
+            } else {
+                p.playlist_track_ids(playlist_id).await?
+            };
+            let seed = p.playlist_search_seed(playlist_id).await?;
+            Ok((ids, seed))
+        })
+    })
+    .await?;
+    Ok(PlaylistSearchSource {
+        ids,
+        songs: songs.into_iter().map(song_dto).collect(),
+    })
+}
+
+/// 只补缺失的 ID, 沿用分页的账号缓存、顺序还原和缺曲规则。
+pub async fn playlist_search_batch(ids: Vec<u64>) -> Result<Vec<SongDto>, FfiError> {
+    if ids.len() > MAX_SONG_PAGE as usize {
+        return Err(FfiError::internal("playlist search batch exceeds 500"));
+    }
+    let page = routed_call(Capability::Playlist, |p| {
+        let ids = ids.clone();
+        Box::pin(async move { p.song_page_from_ids(ids, 0, MAX_SONG_PAGE, false).await })
+    })
+    .await?;
+    Ok(page.songs.into_iter().map(song_dto).collect())
+}
+
 /// "我喜欢的音乐"曲目详情(按收藏时间从新到旧)
 ///
 /// 回落语义与 [`liked_songs_page`] 对齐(`Provider::liked_songs_page` 的默认实现):

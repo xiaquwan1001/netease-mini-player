@@ -7,6 +7,7 @@ import '../auth.dart' show Auth;
 import '../daily_cache.dart' show DailyCacheDay, DailySongsCache;
 import '../daily_refresh.dart' show DailyRefresh;
 import '../detail_page.dart' show showPlaylistDetail;
+import '../detail/playlist_search.dart' show PlaylistSearch;
 import '../keystore.dart' show credentialSync;
 import '../login_sheet.dart' show showLoginSheet;
 import '../net_retry.dart' show errorKind, friendlyError, retryNetwork;
@@ -327,6 +328,7 @@ class AccountActions extends ChangeNotifier {
       onSwitchAccount: switchAccount,
       onRemoveAccount: (account) async {
         await rust.accountRemove(userId: account.userId);
+        await purgeDailyCache(DailySongsCache.accountKeyFor(account.userId));
         await refreshInfo();
         if (!isMounted()) return;
         toast(tr('已从账号簿移除'));
@@ -343,6 +345,7 @@ class AccountActions extends ChangeNotifier {
           final dir = infoOf()?.dataDir;
           if (dir != null && dir.isNotEmpty) {
             await DailySongsCache.purgeAll(dataDir: dir);
+            await PlaylistSearch.purge(dir);
           }
           await refreshInfo();
           // 身份落定后统一换代 + 让已打开的推荐页/历史日推重取(缓存已清, 不会读回旧数据)。
@@ -549,6 +552,7 @@ class AccountActions extends ChangeNotifier {
     final dir = infoOf()?.dataDir;
     if (dir == null || dir.isEmpty) return;
     await DailySongsCache.purgeAccount(dataDir: dir, accountKey: accountKey);
+    await PlaylistSearch.purge(dir, accountKey: accountKey);
   }
 
   // ---------------- 二级页导航(原 G9) ----------------
@@ -569,6 +573,7 @@ class AccountActions extends ChangeNotifier {
     await showPlaylistDetail(
       contextOf(),
       playlistId: pl.id,
+      dataDir: infoOf()?.dataDir,
       name: pl.name,
       coverUrl: pl.coverUrl,
       special: pl.special,
@@ -613,27 +618,29 @@ class AccountActions extends ChangeNotifier {
     final gen = _sessionGeneration;
     setSearchBusy(true);
     try {
-      final pls = await retryNetwork(rust.myPlaylists);
-      // 旧代回包不得写 _likedPlaylistId 也不得用旧账号歌单打开详情。
-      if (!isMounted() || gen != _sessionGeneration) return;
-      rust.Playlist? found;
-      for (final p in pls) {
-        if (p.special) {
-          found = p;
+      var id = _likedPlaylistId;
+      String? cover;
+      if (id == null) {
+        final pls = await retryNetwork(rust.myPlaylists);
+        if (!isMounted() || gen != _sessionGeneration) return;
+        for (final p in pls) {
+          if (!p.special) continue;
+          id = p.id;
+          cover = p.coverUrl;
           break;
         }
+        if (id == null) {
+          toast(tr('没有找到"我喜欢的音乐"歌单'));
+          return;
+        }
+        _likedPlaylistId = id;
       }
-      final sp = found;
-      if (sp == null) {
-        toast(tr('没有找到"我喜欢的音乐"歌单'));
-        return;
-      }
-      _likedPlaylistId = sp.id;
       await showPlaylistDetail(
         contextOf(),
-        playlistId: sp.id,
+        playlistId: id,
+        dataDir: infoOf()?.dataDir,
         name: tr('我喜欢的音乐'),
-        coverUrl: sp.coverUrl,
+        coverUrl: cover,
         special: true,
         loggedIn: infoOf()?.loggedIn == true,
         likedIds: likedOf(),

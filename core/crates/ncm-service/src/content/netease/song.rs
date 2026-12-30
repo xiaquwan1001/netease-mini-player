@@ -1,7 +1,7 @@
 //! 歌曲域: 单曲/推荐/流地址/榜单/风格/听歌排行/最近播放, 以及它们的响应解析.
 
 use super::*;
-use crate::cache::read_cache::{cache_key, endpoint};
+use crate::cache::read_cache::endpoint;
 
 /// 最近播放的三种资源(专辑/歌单/电台)
 #[derive(Debug, Clone, Copy)]
@@ -342,8 +342,7 @@ impl NeteaseProvider {
                 .param("like", if liked { "true" } else { "false" });
             let resp = client.like(&q).await.map_err(map_error)?;
             check_body(&resp.body)?;
-            // 红心列表的 ids 来自被缓存的 `playlist_detail`(`liked_songs_ordered` 的 `s=8`
-            // 那份也在这个端点下): 写完不摘, 回「我喜欢的音乐」就看不到刚红心的那首(审计 C1).
+            // 详情页头部、普通歌单和红心的定序共用 playlist_detail。
             self.read_cache().invalidate(endpoint::PLAYLIST_DETAIL);
             // 曲目层缓存装的也是 liked 的快照(解析后的 `Song`, 含 `playable`): 同一处作废.
             // 拿不到 uid 时清全表 —— 宁可多打一次上游, 也不能把旧的红心结果留下来.
@@ -618,7 +617,8 @@ impl NeteaseProvider {
     pub(super) fn liked_song_ids_ordered(&self) -> BoxFuture<'_, ProviderResult<Vec<u64>>> {
         Box::pin(async move {
             let playlist_id = self.liked_playlist_id().await?;
-            let body = self.liked_playlist_body(playlist_id).await?;
+            // vendor 的 playlist_detail 默认 s=8, 与详情页头部是同一个请求。
+            let body = self.playlist_detail_body(playlist_id).await?;
             Ok(liked_ordered_ids(&body))
         })
     }
@@ -651,29 +651,6 @@ impl NeteaseProvider {
             }
             Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
         })
-    }
-
-    /// "我喜欢的音乐"歌单详情的 body(只读缓存).
-    ///
-    /// 这条 playlist_detail 也走只读缓存(2026-11-28 缓存审计 P1-3):
-    /// 「我的」页与「我喜欢的音乐」详情页各取一次 trackIds, 1000 首时是两次
-    /// 同一个请求。key 带上 `s=8`(与普通歌单详情区分), 会话变更整体清空。
-    async fn liked_playlist_body(&self, playlist_id: u64) -> ProviderResult<Arc<Value>> {
-        let key = cache_key(
-            endpoint::PLAYLIST_DETAIL,
-            &[("id", playlist_id.to_string()), ("s", "8".to_string())],
-        );
-        self.read_cache()
-            .get_or_load(endpoint::PLAYLIST_DETAIL, &key, || async {
-                let (client, domain, ua, cookie) = self.snapshot();
-                let q = make_query(&cookie, &domain, &ua)
-                    .param("id", &playlist_id.to_string())
-                    .param("s", "8");
-                let resp = client.playlist_detail(&q).await.map_err(map_error)?;
-                check_body(&resp.body)?;
-                Ok(resp.body)
-            })
-            .await
     }
 
     /// 私人 FM: 登录后按口味连续推歌(/api/v1/radio/get), 匿名会返回 301.

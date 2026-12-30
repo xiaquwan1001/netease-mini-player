@@ -477,6 +477,7 @@ class _HomePageState extends State<HomePage> {
     // 两条旁路(见 src/playback_bridge.dart 头注释)。
     PlaybackBridge.instance.bind(
       playSongs: _coordinator.playSongsList,
+      expandPlaylist: _coordinator.expandPlaylist,
       appendNext: _songActions.appendSongToQueue,
       openPlaylist: _account.openPlaylist,
     );

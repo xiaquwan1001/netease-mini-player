@@ -18,6 +18,7 @@ class PlaylistSongsSliver extends StatelessWidget {
     required this.error,
     required this.display,
     required this.filter,
+    this.pendingSearch = false,
     required this.special,
     required this.hiddenCount,
     required this.playingId,
@@ -37,6 +38,7 @@ class PlaylistSongsSliver extends StatelessWidget {
   /// 已按"无版权规则 + 搜索框过滤"处理过的列表
   final List<rust.SongDto> display;
   final String filter;
+  final bool pendingSearch;
 
   /// "我喜欢的音乐"页(空态文案不同)
   final bool special;
@@ -74,6 +76,9 @@ class PlaylistSongsSliver extends StatelessWidget {
       );
     }
     if (display.isEmpty) {
+      if (pendingSearch) {
+        return const SliverToBoxAdapter(child: SizedBox.shrink());
+      }
       final message = filter.trim().isNotEmpty
           ? trArgs('没有匹配 "{0}" 的曲目', <Object?>[filter.trim()])
           : (hiddenCount > 0

@@ -240,24 +240,42 @@ impl NeteaseProvider {
         })
     }
 
-    /// 我的歌单(含"我喜欢的音乐")
+    /// 我的歌单与特殊歌单 ID 共用一次在途请求。列表会被增删改, 不跨请求缓存。
     pub(super) fn user_playlists<'a>(&'a self) -> BoxFuture<'a, ProviderResult<Vec<Playlist>>> {
         Box::pin(async move {
-            let uid = self.uid().await?;
-            let (client, domain, ua, cookie) = self.snapshot();
-            let q = make_query(&cookie, &domain, &ua)
-                .param("uid", &uid.to_string())
-                .param("limit", "200");
-            let resp = client.user_playlist(&q).await.map_err(map_error)?;
-            check_body(&resp.body)?;
-            let list = resp
-                .body
-                .get("playlist")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            Ok(list.iter().filter_map(parse_playlist).collect())
+            let slot = self.liked_id_slot();
+            let playlists = self.fetch_my_playlists().await?;
+            if let Some(id) = special_id(&playlists) {
+                let _ = slot.set(id);
+            }
+            Ok(playlists)
         })
+    }
+
+    fn liked_id_slot(&self) -> Arc<tokio::sync::OnceCell<u64>> {
+        Arc::clone(
+            &self
+                .inner
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .liked_id,
+        )
+    }
+
+    async fn fetch_my_playlists(&self) -> ProviderResult<Vec<Playlist>> {
+        let uid = self.uid().await?;
+        let body = self
+            .cached_body("user_playlist", &[("uid", uid.to_string())], || async {
+                let (client, domain, ua, cookie) = self.snapshot();
+                let q = make_query(&cookie, &domain, &ua)
+                    .param("uid", &uid.to_string())
+                    .param("limit", "200");
+                let resp = client.user_playlist(&q).await.map_err(map_error)?;
+                check_body(&resp.body)?;
+                Ok(resp.body)
+            })
+            .await?;
+        Ok(parse_playlist_bucket(&body, "playlist"))
     }
 
     /// 歌单曲目(vendor 内部先取 trackIds 再批量取详情)
@@ -330,7 +348,10 @@ impl NeteaseProvider {
     }
 
     /// `PLAYLIST_DETAIL` 的**统一出口**(只读缓存, TTL 不变): 详情页头部与分页定序共用.
-    async fn playlist_detail_body(&self, playlist_id: u64) -> ProviderResult<Arc<Value>> {
+    pub(super) async fn playlist_detail_body(
+        &self,
+        playlist_id: u64,
+    ) -> ProviderResult<Arc<Value>> {
         if playlist_id == 0 {
             return Err(ProviderError::not_found("playlist id 为空"));
         }
@@ -441,27 +462,23 @@ impl NeteaseProvider {
             .ok_or_else(|| ProviderError::not_found("心动模式需要登录并至少有一个歌单"))
     }
 
-    /// "我喜欢的音乐"歌单 id(specialType=5). 未登录时给能看懂的错.
+    /// 同一会话只解析一次 specialType=5; 失败仍可重试。
     pub(super) async fn liked_playlist_id(&self) -> ProviderResult<u64> {
-        let uid = self.uid().await?;
-        let (client, domain, ua, cookie) = self.snapshot();
-        let q = make_query(&cookie, &domain, &ua)
-            .param("uid", &uid.to_string())
-            .param("limit", "200");
-        let resp = client.user_playlist(&q).await.map_err(map_error)?;
-        check_body(&resp.body)?;
-        let list = resp
-            .body
-            .get("playlist")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        list.iter()
-            .filter_map(parse_playlist)
-            .find(|p| p.special)
-            .map(|p| p.id)
-            .ok_or_else(|| ProviderError::not_found("登录后才能读取我喜欢的音乐"))
+        self.liked_id_slot()
+            .get_or_try_init(|| async {
+                special_id(&self.fetch_my_playlists().await?)
+                    .ok_or_else(|| ProviderError::not_found("登录后才能读取我喜欢的音乐"))
+            })
+            .await
+            .copied()
     }
+}
+
+fn special_id(playlists: &[Playlist]) -> Option<u64> {
+    playlists
+        .iter()
+        .find(|p| p.special && p.id != 0)
+        .map(|p| p.id)
 }
 
 /// 新建歌单响应 → (id, name). id 在顶层, 老形态回退 playlist.id(2026-11-10 实测,
@@ -518,6 +535,29 @@ pub(crate) fn parse_track_ids(body: &Value) -> Vec<u64> {
         .and_then(Value::as_array)
         .map(|arr| arr.iter().filter_map(|t| u64_of(t, "id")).collect())
         .unwrap_or_default()
+}
+
+/// 只复用自带权限的完整曲目, 不把截断的 tracks 或缺权限条目当成完整歌单。
+pub(super) fn parse_playlist_seed(body: &Value) -> Vec<Song> {
+    let privileges = parse_privileges(body);
+    body.get("playlist")
+        .and_then(|p| p.get("tracks"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| {
+            let id = u64_of(v, "id")?;
+            if !privileges.contains_key(&id) && !v.get("privilege").is_some_and(Value::is_object) {
+                return None;
+            }
+            let mut song = parse_song_with(v, &privileges)?;
+            if !v.get("privilege").is_some_and(Value::is_object) {
+                song.playable = *privileges.get(&id)?;
+            }
+            Some(song)
+        })
+        .filter(|s| !s.name.is_empty() && !s.artists.is_empty())
+        .collect()
 }
 
 /// 歌单详情的响应形如 {code:200, playlist:{id,name,coverImgUrl,description,creator:{nickname},

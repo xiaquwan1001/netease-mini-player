@@ -10,6 +10,7 @@
 // 数据面与 test/playlist_detail_test.dart 同一套 fake Rust 注入范式。
 import 'dart:async';
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show Uint64List;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/detail/playlist_detail_page.dart';
@@ -42,6 +43,8 @@ class _Pages {
 
   /// 强制回包的 total(模拟 total 漂移); null = 用真实总数
   int? totalOverride;
+  final batches = <int>[];
+  Completer<void>? batchGate;
 
   /// 第 2 页只回这么多条(模拟上游丢条目 / missing > 0)
   int? secondPageTake;
@@ -123,6 +126,29 @@ class _FakeRustApi implements RustLibApi {
       hasMore: end < ordered.length,
       missing: take == null ? 0 : (end - offset) - take,
     );
+  }
+
+  @override
+  Future<rust.PlaylistSearchSource> crateApiLibraryPlaylistSearchSource({
+    required BigInt playlistId,
+    required bool special,
+  }) async => rust.PlaylistSearchSource(
+    ids: Uint64List.fromList([
+      for (var i = 1; i <= (_pages.totalOverride ?? _totalSongs); i++) 500 + i,
+    ]),
+    songs: const [],
+  );
+
+  @override
+  Future<List<rust.SongDto>> crateApiLibraryPlaylistSearchBatch({
+    required Uint64List ids,
+  }) async {
+    _pages.batches.add(ids.length);
+    await _pages.batchGate?.future;
+    return [
+      for (final id in ids.reversed)
+        fakeSong(id: id.toInt(), name: _songName(id.toInt() - 500)),
+    ];
   }
 
   @override
@@ -304,33 +330,41 @@ void main() {
     expect(_played.loadMore, isNotNull, reason: '分页队列要注册续页闭包');
   });
 
-  testWidgets('筛选态可继续加载剩余页: 关键词在懒加载范围外也能搜到', (tester) async {
+  testWidgets('1407 首自动搜到最后一首，不滚动翻页，按原序起播', (tester) async {
+    _pages.totalOverride = 1407;
     await _pumpPage(tester);
-    expect(_pages.calls.length, 1, reason: '首屏只取第 0 页');
-
-    // 250 首在第 3 页(尚未加载) —— 首屏过滤无命中
-    await tester.enterText(find.byType(TextField), _songName(_totalSongs));
+    await tester.enterText(find.byType(TextField), _songName(1407));
     await tester.pump();
-    expect(find.textContaining('没有匹配'), findsOneWidget);
-    expect(_builtRowNames(tester).contains(_songName(_totalSongs)), isFalse);
-
-    // 显式入口必须出现(筛选结果为空时列表没有滚动事件, 触底预取发不出来)
-    final more = find.textContaining('继续加载剩余');
-    expect(more, findsOneWidget, reason: '筛选态未加载完要给继续加载入口');
-    await tester.tap(more);
+    expect(find.textContaining('没有匹配'), findsNothing);
+    expect(_pages.batches, isEmpty);
     await _pumpFrames(tester);
+    expect(_pages.calls.length, 1);
+    expect(_pages.batches, [500, 500, 307]);
+    expect(_builtRowNames(tester), [_songName(1407)]);
+    await tester.tap(find.byType(SongRow).first);
+    await tester.pump();
+    expect(_played.songs!.length, 1407);
+    expect(_played.index, 1406);
+    await tester.enterText(find.byType(TextField), _songName(1406));
+    await tester.pump();
+    expect(_builtRowNames(tester), [_songName(1406)]);
+    expect(_pages.batches.length, 3);
+  });
 
-    expect(
-      [for (final c in _pages.calls) c.offset],
-      <int>[0, _pageSize, _pageSize * 2],
-      reason: '点一次继续加载应把剩余页补完',
-    );
-    expect(
-      _builtRowNames(tester).contains(_songName(_totalSongs)),
-      isTrue,
-      reason: '未加载页里的歌要能搜到',
-    );
-    expect(find.text('已加载全部 $_totalSongs 首'), findsOneWidget);
+  testWidgets('清空搜索停止派发，两批迟到不覆盖分页也不推进游标', (tester) async {
+    _pages.totalOverride = 1407;
+    _pages.batchGate = Completer<void>();
+    await _pumpPage(tester);
+    await tester.enterText(find.byType(TextField), _songName(1407));
+    await _pumpFrames(tester);
+    expect(_pages.batches, [500, 500]);
+    await tester.enterText(find.byType(TextField), '');
+    _pages.batchGate!.complete();
+    await _pumpFrames(tester);
+    expect(_pages.batches, [500, 500]);
+    expect(_builtRowNames(tester).first, _songName(1));
+    await _scrollToBottom(tester);
+    expect(_pages.calls.last.offset, 100);
   });
 
   testWidgets('offset 前进量 = 请求 limit(即使回包条数更少)', (tester) async {

@@ -203,9 +203,11 @@ const USER_PLAYLIST_BODY: &str = r#"{"code":200,"more":false,"playlist":[
 /// trackIds 的 `at` = 收藏时间(ms): 1001 更晚收藏 ⇒ 排在前面.
 const PLAYLIST_DETAIL_BODY: &str = r#"{"code":200,"playlist":{"trackIds":[{"id":1001,"at":2000,"v":1},{"id":1002,"at":1000,"v":1}]}}"#;
 
-/// 按路径分派的计数假服务(只数 `/song/detail` 的请求数).
+/// 按路径分派并分别统计列表、歌单详情、曲目详情。
 struct LikedPageHttp {
     base: String,
+    user_hits: Arc<AtomicUsize>,
+    detail_hits: Arc<AtomicUsize>,
     song_detail_hits: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
     handle: Option<std::thread::JoinHandle<()>>,
@@ -216,6 +218,10 @@ impl LikedPageHttp {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("绑定本地端口");
         let addr = listener.local_addr().expect("取本地端口");
         listener.set_nonblocking(true).expect("设非阻塞");
+        let user_hits = Arc::new(AtomicUsize::new(0));
+        let detail_hits = Arc::new(AtomicUsize::new(0));
+        let users = Arc::clone(&user_hits);
+        let details = Arc::clone(&detail_hits);
         let song_detail_hits = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let (hits_t, stop_t) = (Arc::clone(&song_detail_hits), Arc::clone(&stop));
@@ -227,8 +233,10 @@ impl LikedPageHttp {
                         stream.set_nonblocking(false).expect("设阻塞");
                         let path = read_request_path(&mut stream);
                         let body = if path.contains("/user/playlist") {
+                            users.fetch_add(1, Ordering::AcqRel);
                             USER_PLAYLIST_BODY
                         } else if path.contains("playlist/detail") {
+                            details.fetch_add(1, Ordering::AcqRel);
                             PLAYLIST_DETAIL_BODY
                         } else if path.contains("song/detail") {
                             hits_t.fetch_add(1, Ordering::AcqRel);
@@ -247,6 +255,8 @@ impl LikedPageHttp {
         });
         Self {
             base: format!("http://{addr}"),
+            user_hits,
+            detail_hits,
             song_detail_hits,
             stop,
             handle: Some(handle),
@@ -358,10 +368,31 @@ async fn liked_page_refetches_after_account_switch() {
 
     p.update_session(session_for(8));
     liked_page(&p).await;
+    assert_eq!(http.user_hits.load(Ordering::Acquire), 2);
     assert_eq!(
         http.song_detail_hits(),
         2,
         "切号后必须重新取曲目详情(否则会把上一个账号的 privileges 端给新账号)"
+    );
+}
+
+#[tokio::test]
+async fn preview_header_and_pages_share_playlist_requests() {
+    let http = LikedPageHttp::start();
+    let p = NeteaseProvider::with_domain_for_test(session_for(7), http.base());
+    let playlists = p.user_playlists().await.expect("列表");
+    let id = playlists[0].id;
+    let (header, preview) = tokio::join!(p.playlist_detail(id), p.liked_songs_page(0, 100, false));
+    header.expect("头部");
+    assert_eq!(preview.expect("预览").songs.len(), 2);
+    p.liked_songs_page(0, 100, false).await.expect("第一页");
+    p.liked_songs_page(1, 1, true).await.expect("翻页");
+    assert_eq!(http.user_hits.load(Ordering::Acquire), 1);
+    assert_eq!(http.detail_hits.load(Ordering::Acquire), 1);
+    assert_eq!(
+        http.song_detail_hits(),
+        2,
+        "预览和首屏只打一次, 换序再打一批"
     );
 }
 

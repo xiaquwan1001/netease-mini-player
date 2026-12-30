@@ -517,6 +517,22 @@ void main() {
       expect(h.notifies, greaterThan(rebuilds));
     });
 
+    test('索引命中先播，补队列保持当前曲目且不覆盖手动编辑', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final songs = [fakeSong(id: 1), fakeSong(id: 2), fakeSong(id: 3)];
+      await h.coordinator.playSongsList([songs[1]], 0);
+      await h.coordinator.expandPlaylist((current) async => songs);
+      expect(h.queue.items.length, 3);
+      expect(h.queue.index, 1);
+      expect(h.playback.plays.length, 1);
+      await h.coordinator.expandPlaylist((current) async {
+        h.queue.append(fakeSong(id: 4));
+        return songs;
+      });
+      expect(h.queue.items.length, 4);
+    });
+
     test('分页队列: 队尾先补一页再续播(顺序播放不停在第 100 首)', () async {
       final h = _Harness();
       addTearDown(h.dispose);

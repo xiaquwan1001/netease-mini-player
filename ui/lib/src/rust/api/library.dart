@@ -60,6 +60,18 @@ Future<PlaylistSongPageDto> likedSongsPage({
   descending: descending,
 );
 
+Future<PlaylistSearchSource> playlistSearchSource({
+  required BigInt playlistId,
+  required bool special,
+}) => RustLib.instance.api.crateApiLibraryPlaylistSearchSource(
+  playlistId: playlistId,
+  special: special,
+);
+
+/// 只补缺失的 ID, 沿用分页的账号缓存、顺序还原和缺曲规则。
+Future<List<SongDto>> playlistSearchBatch({required Uint64List ids}) =>
+    RustLib.instance.api.crateApiLibraryPlaylistSearchBatch(ids: ids);
+
 /// "我喜欢的音乐"曲目详情(按收藏时间从新到旧)
 ///
 /// 回落语义与 [`liked_songs_page`] 对齐(`Provider::liked_songs_page` 的默认实现):
@@ -168,6 +180,25 @@ class Playlist {
           trackCount == other.trackCount &&
           special == other.special &&
           subscribed == other.subscribed;
+}
+
+/// 歌单内搜索: 正序 ID 决定成员和顺序, songs 只是已有详情, 不保证齐全。
+class PlaylistSearchSource {
+  final Uint64List ids;
+  final List<SongDto> songs;
+
+  const PlaylistSearchSource({required this.ids, required this.songs});
+
+  @override
+  int get hashCode => ids.hashCode ^ songs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlaylistSearchSource &&
+          runtimeType == other.runtimeType &&
+          ids == other.ids &&
+          songs == other.songs;
 }
 
 /// 一页曲目(展示序): `offset`/`limit`/`descending` 都由分页 API 解释,
