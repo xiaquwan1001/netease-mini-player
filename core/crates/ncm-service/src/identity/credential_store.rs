@@ -7,9 +7,11 @@
 //! - P0 Windows: DPAPI([DpapiStore], 绑定 Windows 账户, 近零依赖)
 //! - P1 Android Keystore / P2 Linux secret-service: 只需实现 [CredentialStore]
 //!   trait + 在 [open_backend] 里按 target_os 分派, 不用动 identity.rs/FFI.
-//! - Apple Keychain 不可用时: Apple 目标禁止明文回退并按未登录处理; 其它平台经用户明确同意(credential_policy.json 的 plaintextConsent)
-//!   才允许退回 0600 明文([FileStore]); 未同意时写入被拒, identity.rs 走旧明文
-//!   兼容路径并上报状态, 不阻塞启动.
+//! - 所有平台统一同意门(见 .pi/plans/credential-storage-policy.md): 系统后端
+//!   (DPAPI / Keystore / secret-service / Apple Keychain)不可用、被拒绝或锁定时,
+//!   上报可见状态并默认拒绝写入登录凭据; 只有用户明确同意
+//!   (credential_policy.json 的 plaintextConsent=true)才允许退回 0600 明文
+//!   ([FileStore], 状态 PlaintextConsented). Apple 不再单独加码为"一律禁止回退"。
 //!
 //! 与调研报告 §3 草案的差异(有意微调):
 //! - 保留草案的 [CredentialError], 额外给 into_io(): IdentityStore 现有方法签名
@@ -232,7 +234,8 @@ pub enum CredentialStatus {
         backend: &'static str,
         migrated: bool,
     },
-    /// 无法打开 Apple Keychain。Apple 不允许因此退回明文文件。
+    /// 无法打开/被拒绝/锁定的 Apple Keychain。默认拒绝写入登录凭据且绝不静默落
+    /// 明文; 用户显式同意 plaintextConsent 后可退回 0600 [FileStore]。
     AppleKeychainUnavailable { reason: String },
     /// 用户已同意, 0600 明文后端在用
     PlaintextConsented { migrated: bool },
@@ -259,12 +262,17 @@ impl CredentialStatus {
         }
     }
 
-    /// Apple never permits a plaintext fallback. The backend-name check also
-    /// lets injected tests exercise the same policy on Linux.
+    /// 凭据是否处于"写失败/被拒时不得退回 identity.json 明文兼容路径"的
+    /// fail-closed 口径:
+    /// - Apple Keychain 可用([BACKEND_APPLE_KEYCHAIN])或被拒绝/锁定/不可用
+    ///   (`AppleKeychainUnavailable`): 上抛错误并脱敏, 绝不静默落明文;
+    /// - 用户显式同意的 0600 FileStore(`PlaintextConsented`)与其它无后端旧兼容态
+    ///   (`PlaintextFallback`)不算: 同意门自身在每次写前重检 `plaintextConsent`,
+    ///   撤回后 FileStore 拒绝写入(见 account.rs 的同意门拒绝分支)。
+    ///
+    /// Apple 不再享有"一律 true"的额外加码; 后端名检查也让注入测试在 Linux 上
+    /// 验证同一口径。
     pub fn requires_secure_backend(&self) -> bool {
-        if cfg!(target_vendor = "apple") {
-            return true;
-        }
         match self {
             CredentialStatus::AppleKeychainUnavailable { .. } => true,
             CredentialStatus::Secure { backend, .. } => *backend == BACKEND_APPLE_KEYCHAIN,
@@ -277,7 +285,7 @@ impl CredentialStatus {
         match self {
             CredentialStatus::Secure { backend, .. } => format!("凭据由 {backend} 保护"),
             CredentialStatus::AppleKeychainUnavailable { reason } => {
-                format!("Apple Keychain 不可用，已禁止明文登录: {reason}")
+                format!("Apple Keychain 不可用，未同意 0600 明文回退前不写入登录凭据: {reason}")
             }
             CredentialStatus::PlaintextConsented { .. } => {
                 "凭据以 0600 明文存放(用户已同意)".to_string()
@@ -375,12 +383,7 @@ pub fn open_backend(dir: &Path) -> (Option<Arc<dyn CredentialStore>>, Credential
     {
         // service 单测（含 release）不探测系统钥匙串。需要凭据时由用例注入假后端。
         if cfg!(test) {
-            return (
-                None,
-                CredentialStatus::AppleKeychainUnavailable {
-                    reason: "isolated service test".into(),
-                },
-            );
+            return unavailable_or_consent(dir, "isolated service test".into());
         }
         let store = super::credential_apple::AppleKeychainStore::new();
         match store.available() {
@@ -394,14 +397,8 @@ pub fn open_backend(dir: &Path) -> (Option<Arc<dyn CredentialStore>>, Credential
                     },
                 );
             }
-            Err(e) => {
-                return (
-                    None,
-                    CredentialStatus::AppleKeychainUnavailable {
-                        reason: e.to_string(),
-                    },
-                );
-            }
+            // 不可用/被拒绝/锁定 → 与其它平台一致的同意门(见 unavailable_or_consent).
+            Err(e) => return unavailable_or_consent(dir, e.to_string()),
         }
     }
     #[cfg(not(target_vendor = "apple"))]
@@ -438,6 +435,30 @@ pub fn open_backend(dir: &Path) -> (Option<Arc<dyn CredentialStore>>, Credential
                 },
             )
         }
+    }
+}
+
+/// Apple Keychain 不可用/被拒绝/锁定后的统一同意门(与其它平台一致):
+/// - `credential_policy.json:plaintext_consent=true` → 0600 [FileStore] +
+///   `PlaintextConsented`(用户在设置里显式同意后的回退路径);
+/// - 未同意 → 无后端 + 可见状态, 默认拒绝写入登录凭据, 绝不静默落明文。
+///
+/// 状态可上报; 用户随后同意会经 `IdentityStore::set_plaintext_consent` 重建后端。
+#[cfg(any(target_vendor = "apple", test))]
+fn unavailable_or_consent(
+    dir: &Path,
+    reason: String,
+) -> (Option<Arc<dyn CredentialStore>>, CredentialStatus) {
+    let policy = CredentialPolicy::load(dir);
+    if policy.plaintext_consent {
+        (
+            Some(Arc::new(FileStore::new(dir))),
+            CredentialStatus::PlaintextConsented {
+                migrated: policy.migrated,
+            },
+        )
+    } else {
+        (None, CredentialStatus::AppleKeychainUnavailable { reason })
     }
 }
 
@@ -978,6 +999,88 @@ mod tests {
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    /// Apple Keychain 不可用/被拒绝/锁定后走统一同意门:
+    /// 未同意 → 可见状态 + 无后端(拒绝写明文); 显式同意 → FileStore + PlaintextConsented。
+    #[test]
+    fn apple_keychain_unavailable_is_visible_and_consent_gated() {
+        let dir = tmpdir("apple-gate");
+        let (backend, status) = unavailable_or_consent(&dir, "locked(-25293)".into());
+        assert!(backend.is_none(), "未同意时不得提供任何明文后端");
+        assert!(matches!(
+            &status,
+            CredentialStatus::AppleKeychainUnavailable { reason } if reason == "locked(-25293)"
+        ));
+        assert!(status.requires_secure_backend(), "未同意时必须 fail-closed");
+        assert!(!status.migrated());
+        assert_eq!(status.backend_name(), BACKEND_APPLE_KEYCHAIN);
+        let note = status.note();
+        assert!(note.contains("Keychain"), "{note}");
+        assert!(note.contains("同意"), "note 必须提示可经同意门回退: {note}");
+        assert!(!note.contains("已禁止"), "note 不得绝对禁止回退: {note}");
+
+        let mut policy = CredentialPolicy::load(&dir);
+        policy.plaintext_consent = true;
+        policy.migrated = true;
+        policy.save(&dir).unwrap();
+        let (backend, status) = unavailable_or_consent(&dir, "locked(-25293)".into());
+        assert!(backend.is_some(), "显式同意后应给出 0600 FileStore");
+        assert_eq!(
+            status,
+            CredentialStatus::PlaintextConsented { migrated: true }
+        );
+        assert!(
+            !status.requires_secure_backend(),
+            "同意门文件后端由写前重检自己把关, 不靠 fail-closed 拦截"
+        );
+        assert_eq!(status.backend_name(), BACKEND_FILE);
+        assert!(status.note().contains("同意"));
+
+        // 证：同意后后端确实就是 FileStore, 写读删全部走同意门。
+        let store = backend.unwrap();
+        store.put(CredentialKey::Session, "MUSIC_U=x").unwrap();
+        assert_eq!(
+            store.get(CredentialKey::Session).unwrap().as_deref(),
+            Some("MUSIC_U=x")
+        );
+        store.remove(CredentialKey::Session).unwrap();
+        assert_eq!(store.get(CredentialKey::Session).unwrap(), None);
+        // 撤回同意后写前重检直接拒绝(不会静默落明文)。
+        policy.plaintext_consent = false;
+        policy.save(&dir).unwrap();
+        assert!(matches!(
+            store.put(CredentialKey::Session, "MUSIC_U=y"),
+            Err(CredentialError::AccessDenied(_))
+        ));
+    }
+
+    /// requires_secure_backend 只看真正 fail-closed 的状态, 没有 Apple 一律 true 的加码。
+    #[test]
+    fn requires_secure_backend_is_scoped_to_fail_closed_states() {
+        let secure_apple = CredentialStatus::Secure {
+            backend: BACKEND_APPLE_KEYCHAIN,
+            migrated: false,
+        };
+        assert!(secure_apple.requires_secure_backend());
+        // 其它平台的系统后端沿用各平台既有旧兼容语义(不在本卡范围)。
+        assert!(!CredentialStatus::Secure {
+            backend: BACKEND_DPAPI,
+            migrated: false,
+        }
+        .requires_secure_backend());
+        assert!(!CredentialStatus::PlaintextConsented { migrated: false }
+            .requires_secure_backend());
+        assert!(!CredentialStatus::PlaintextFallback {
+            reason: "x".into()
+        }
+        .requires_secure_backend());
+        assert!(
+            CredentialStatus::AppleKeychainUnavailable {
+                reason: "denied".into()
+            }
+            .requires_secure_backend()
+        );
     }
 
     #[test]
