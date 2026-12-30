@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lints.rust]
+# RunnerTests 由 xcodebuild 显式传 --cfg；不能被普通 --all-features 打开。
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(minincm_apple_keychain_tests)'] }
+
 [features]
 # ncm_ffi 的测试二进制链接普通依赖（不带 cfg(test)）。只对专属探针目录
 # 开放与 Debug 相同的隔离，避免 --all-features 改变正常用户目录的行为。
