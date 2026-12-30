@@ -48,6 +48,7 @@
 #                                          # 缺省跑三条 flutter build(ios --no-codesign / ios --simulator --debug / macos --debug),
 #                                          # 每条都验实际 Pod 静态库与最终 app 二进制的架构和 FRB 符号(force_load 真链接);
 #                                          # 非 Darwin 默认明确 SKIP(退 0), --required 或 Darwin 缺工具必失败
+#   tools/ci-gates.sh apple-native [--required] <ios-simulator|macos> # Debug RunnerTests，核验本轮 xcresult（不进 verify）
 #   tools/ci-gates.sh apple-smoke [--required] [macos|ios-simulator ...] # Apple 启动/目录重启冒烟(仅 macOS, 不进 verify):
 #                                          # 用 integration_test/apple_startup_smoke.dart 测试入口冷启动两次,
 #                                          # 校验真实 RustLib.init/FRB hash/rust.init/沙盒可写/设备标识复用;
@@ -560,6 +561,7 @@ case "$sub" in
   apple-ffi)     cmd_apple_ffi "$@" ;;
   apple-test)    cmd_apple_test "$@" ;;
   apple-host)    cmd_apple_host "$@" ;;
+  apple-native)  bash "$ROOT/tools/apple-native.sh" "$@" ;;
   apple-smoke)   cmd_apple_smoke "$@" ;;
   android-lint)  cmd_android_lint ;;
   verify)        cmd_verify ;;

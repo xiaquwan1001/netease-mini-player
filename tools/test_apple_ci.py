@@ -1,5 +1,6 @@
 """Apple CI 门测试。运行: python3 tools/test_apple_ci.py"""
 
+import json
 import platform
 import re
 import shutil
@@ -15,6 +16,7 @@ except ImportError:  # pragma: no cover
 
 ROOT = Path(__file__).resolve().parent.parent
 GATES = ROOT / "tools/ci-gates.sh"
+NATIVE = ROOT / "tools/apple-native.sh"
 WORKFLOW = ROOT / ".github/workflows/apple.yml"
 BUILDS = [
     "flutter build ios --no-codesign",
@@ -30,8 +32,9 @@ def run(args):
 
 class AppleCiGateTest(unittest.TestCase):
     def test_shell_syntax(self):
-        cp = run(["bash", "-n", str(GATES)])
-        self.assertEqual(cp.returncode, 0, cp.stderr)
+        for path in (GATES, NATIVE):
+            cp = run(["bash", "-n", str(path)])
+            self.assertEqual(cp.returncode, 0, cp.stderr)
 
     def test_list_exposes_apple_gates(self):
         cp = run(["bash", str(GATES), "list"])
@@ -40,6 +43,12 @@ class AppleCiGateTest(unittest.TestCase):
         self.assertIn("apple-ffi", cp.stdout)
         self.assertIn("apple-host", cp.stdout)
         self.assertIn("apple-smoke", cp.stdout)
+        self.assertIn("apple-native [--required] <ios-simulator|macos>", cp.stdout)
+
+    def test_native_gate_rejects_invalid_targets(self):
+        for args in ([], ["--required"], ["ios-device"], ["--unknown"], ["macos", "ios-simulator"]):
+            cp = run(["bash", str(GATES), "apple-native", *args])
+            self.assertEqual(cp.returncode, 2, cp.stdout + cp.stderr)
 
     @unittest.skipIf(platform.system() == "Darwin", "非 Darwin SKIP 语义只在非 Darwin 可验")
     def test_non_darwin_skip_and_required_fail(self):
@@ -60,6 +69,12 @@ class AppleCiGateTest(unittest.TestCase):
         cp = run(["bash", str(GATES), "apple-ffi", "--required"])
         self.assertNotEqual(cp.returncode, 0)
         for target in ("macos", "ios-simulator"):
+            cp = run(["bash", str(GATES), "apple-native", target])
+            self.assertEqual(cp.returncode, 0, cp.stderr)
+            self.assertIn("SKIP apple-native", cp.stdout)
+            cp = run(["bash", str(GATES), "apple-native", "--required", target])
+            self.assertNotEqual(cp.returncode, 0)
+            self.assertNotIn("SKIP", cp.stdout)
             cp = run(["bash", str(GATES), "apple-smoke", target])
             self.assertEqual(cp.returncode, 0, cp.stderr)
             self.assertIn("SKIP apple-smoke", cp.stdout)
@@ -255,7 +270,8 @@ class AppleCiGateTest(unittest.TestCase):
         for required in (
             "core/**", "ui/lib/**", "ui/integration_test/**", "ui/pubspec.yaml", "ui/pubspec.lock",
             "ui/ios/**", "ui/macos/**", "ui/rust_builder/**", "ui/test/**",
-            "tools/ci-gates.sh", "tools/apple-smoke.sh", ".github/workflows/apple.yml",
+            "tools/ci-gates.sh", "tools/apple-smoke.sh", "tools/apple-native*.sh",
+            "tools/test_apple_ci.py", ".github/workflows/apple.yml",
         ):
             self.assertIn(required, paths)
         self.assertEqual(data["permissions"], {"contents": "read"})
@@ -264,6 +280,9 @@ class AppleCiGateTest(unittest.TestCase):
                           "APP_STORE_CONNECT", "keychain"):
             self.assertNotIn(forbidden, raw)
         jobs = data["jobs"]
+        self.assertEqual(len(jobs), 7)
+        self.assertNotIn("continue-on-error", raw)
+        self.assertEqual(raw.count("bash tools/ci-gates.sh apple-native --required"), 2)
         self.assertEqual(jobs["apple-test"]["runs-on"], "macos-15")
         self.assertIn("bash tools/ci-gates.sh apple-test --required",
                       [s.get("run") for s in jobs["apple-test"]["steps"]])
@@ -280,6 +299,9 @@ class AppleCiGateTest(unittest.TestCase):
             steps = jobs[job]["steps"]
             runs = "\n".join(str(s.get("run", "")) for s in steps)
             self.assertIn(f"bash tools/ci-gates.sh apple-host --required {target}", runs)
+            if target != "ios-device":
+                self.assertIn(f"bash tools/ci-gates.sh apple-native --required {target}",
+                              [step.get("run") for step in steps])
         for job, target in {
             "apple-smoke-macos": "macos",
             "apple-smoke-ios-simulator": "ios-simulator",
@@ -292,6 +314,199 @@ class AppleCiGateTest(unittest.TestCase):
         for cmd in BUILDS:
             self.assertIn(cmd, GATES.read_text())
         self.assertIn("apple-smoke.sh", GATES.read_text())
+
+
+class NativeGateTest(unittest.TestCase):
+    """Fake Darwin; only the two Swift source files and the gate are real."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="apple native ")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for name in ("tools", "bin", "scratch", "ui"):
+            (self.root / name).mkdir()
+        for path in (GATES, NATIVE):
+            shutil.copyfile(path, self.root / "tools" / path.name)
+        self.stub("uname", "echo Darwin")
+        self.stub("flutter", '''
+            echo PRIVATE >&2
+            test "$PWD" = "$ROOT/ui"
+            echo "flutter $*" >> "$ROOT/calls"
+            test "$FAIL" != flutter
+            if [ "$2" = macos ]; then
+                mkdir -p macos/Flutter/ephemeral
+                for list in FlutterInputs FlutterOutputs; do
+                    echo original > "macos/Flutter/ephemeral/$list.xcfilelist"
+                done
+            fi
+        ''')
+        self.stub("xcrun", '''
+            echo PRIVATE >&2
+            echo "$*" >> "$ROOT/calls"
+            case "$1" in
+              --sdk)
+                test "$FAIL" != sdk
+                if [ "$3" = --show-sdk-path ]; then echo "$ROOT"; else echo 18.5; fi ;;
+              simctl)
+                case "$2" in
+                  list) cat "$ROOT/devices" ;;
+                  create) echo "$SIM" ;;
+                  delete) test "$3" = "$SIM"; test "$FAIL" != delete ;;
+                  *) exit 2 ;;
+                esac ;;
+              xcodebuild)
+                test "$2" = test
+                while [ "$#" -gt 0 ]; do
+                  case "$1" in
+                    -resultBundlePath) result=$2 ;;
+                    FLUTTER_TARGET=*) entry=${1#*=} ;;
+                  esac
+                  shift
+                done
+                test "$(cat "$entry")" = 'void main() {}'
+                if [ -d macos/Flutter/ephemeral ]; then
+                    for list in FlutterInputs FlutterOutputs; do
+                        echo "$entry" > "macos/Flutter/ephemeral/$list.xcfilelist"
+                    done
+                fi
+                test ! -e "$result"
+                mkdir "$result"
+                echo 'Executed 99 tests, with 0 failures'
+                echo '** TEST SUCCEEDED **'
+                test "$FAIL" != build ;;
+              xcresulttool)
+                test "$2 $3" = 'get test-results'
+                test "$5" = --path && test -d "$6"
+                cat "$ROOT/$4.json"
+                test "$FAIL" != "$4" ;;
+              *) exit 2 ;;
+            esac
+        ''')
+        self.sim = "00000000-0000-0000-0000-000000000001"
+        (self.root / "devices").write_text(json.dumps({"devices": {
+            "com.apple.CoreSimulator.SimRuntime.iOS-18-5": [
+                {"deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16"}],
+        }}))
+
+    def stub(self, name, body):
+        path = self.root / "bin" / name
+        path.write_text("#!/bin/bash\nset -eu\n" + body)
+        path.chmod(0o755)
+
+    def fixture(self, target):
+        self.target = target
+        rel = Path("ui", target.split("-")[0], "RunnerTests/RunnerTests.swift")
+        self.source = self.root / rel
+        self.source.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / rel, self.source)
+        methods = re.findall(r"@Test func (\w+)\(", self.source.read_text())
+        self.cases = [{"nodeType": "Test Case", "name": name + "()", "result": "Passed",
+                       "nodeIdentifier": f"RunnerTests/{name}()"} for name in methods]
+        self.suite = {"nodeType": "Test Suite", "name": "RunnerTests", "children": self.cases}
+        self.bundle = {"nodeType": "Unit test bundle", "name": "RunnerTests", "children": [self.suite]}
+        self.tree = {"testNodes": [{"nodeType": "Test Plan", "name": "Runner", "children": [self.bundle]}]}
+        self.summary = {"result": "Passed", "passedTests": len(methods), "totalTestCount": len(methods),
+                        "skippedTests": 0, "failedTests": 0}
+
+    def gate(self, *, fail="", success=False):
+        calls = self.root / "calls"
+        calls.write_text("")
+        (self.root / "tests.json").write_text(json.dumps(self.tree))
+        (self.root / "summary.json").write_text(json.dumps(self.summary))
+        cp = subprocess.run(
+            ["bash", "tools/ci-gates.sh", "apple-native", "--required", self.target],
+            cwd=self.root, capture_output=True, text=True,
+            env={"CI": "1", "ROOT": str(self.root), "TMPDIR": str(self.root / "scratch"),
+                 "FAIL": fail, "SIM": self.sim, "PATH": f"{self.root}/bin:/usr/bin:/bin"})
+        output = cp.stdout + cp.stderr
+        for private in ("PRIVATE", self.sim, str(self.root), "Executed 99", "TEST SUCCEEDED"):
+            self.assertNotIn(private, output)
+        self.assertEqual(cp.returncode == 0, success, output)
+        self.assertEqual("PASS apple-native" in output, success, output)
+        self.assertEqual(list((self.root / "scratch").iterdir()), [])
+        self.assertEqual(list((self.root / "ui").glob(".apple-native.*")), [])
+        for path in (self.root / "ui/macos/Flutter/ephemeral").glob("*.xcfilelist"):
+            self.assertEqual(path.read_text().strip(), "original")
+        self.calls = calls.read_text()
+        if "simctl create" in self.calls:
+            self.assertIn(f"simctl delete {self.sim}", self.calls)
+        return output
+
+    def test_real_methods_in_both_unsigned_hosted_suites(self):
+        for target, build, sdk, minimum in (
+            ("ios-simulator", "ios --simulator", "iphonesimulator", 5),
+            ("macos", "macos", "macosx", 4),
+        ):
+            with self.subTest(target=target):
+                self.fixture(target)
+                self.assertGreaterEqual(len(self.cases), minimum)
+                output = self.gate(success=True)
+                self.assertIn(f"{target} RunnerTests ({len(self.cases)} passed)", output)
+                self.assertIn(f"flutter build {build} --debug --config-only", self.calls)
+                self.assertIn(f"--sdk {sdk} --show-sdk-path", self.calls)
+                self.assertIn(f"-workspace {target.split('-')[0]}/Runner.xcworkspace", self.calls)
+                for arg in ("-scheme Runner", "-configuration Debug", "-only-testing:RunnerTests",
+                            "CODE_SIGNING_ALLOWED=NO", "CODE_SIGNING_REQUIRED=NO", "-sdk " + sdk):
+                    self.assertIn(arg, self.calls)
+                if target == "ios-simulator":
+                    self.assertIn(f"-destination platform=iOS Simulator,id={self.sim}", self.calls)
+                else:
+                    self.assertIn("-destination platform=macOS", self.calls)
+                    self.assertNotIn("simctl", self.calls)
+
+    def test_missing_sdk_runtime_and_failed_commands_are_fatal(self):
+        self.fixture("ios-simulator")
+        for stage in ("sdk", "flutter", "build", "summary", "tests", "delete"):
+            with self.subTest(stage=stage):
+                self.gate(fail=stage)
+        (self.root / "devices").write_text('{"devices": {}}')
+        self.gate()
+        self.assertNotIn("xcodebuild", self.calls)
+
+    def test_template_or_absent_source_cannot_pass_even_with_good_results(self):
+        self.fixture("macos")
+        self.source.write_text("struct RunnerTests { @Test func getPlatformVersionSucceeds() {} }")
+        self.gate()
+        self.source.write_text("struct RunnerTests {\n" + "".join(
+            f"  @Test func {case['name']} {{}}\n" for case in self.cases) + "}\n")
+        self.gate()
+        self.source.unlink()
+        self.gate()
+
+    def test_counts_alone_or_an_unrelated_suite_do_not_prove_execution(self):
+        self.fixture("macos")
+        self.bundle["name"] = "OtherTests"
+        self.gate()
+        self.fixture("macos")
+        self.suite["name"] = "OtherTests"
+        self.gate()
+        self.fixture("macos")
+        self.cases[-1] = self.cases[0]
+        self.gate()
+        self.cases.clear()
+        self.gate()
+        self.tree = {}
+        self.gate()
+
+    def test_empty_skipped_and_failed_results_override_success_banners(self):
+        for status in ("Skipped", "Failed", "Unknown"):
+            with self.subTest(status=status):
+                self.fixture("ios-simulator")
+                self.cases[0]["result"] = status
+                self.gate()
+        self.fixture("macos")
+        self.summary.update(passedTests=0, skippedTests=len(self.cases))
+        self.gate()
+        self.summary.update(skippedTests=0, totalTestCount=0)
+        self.gate()
+        self.fixture("macos")
+        self.summary.update(result="Failed", failedTests=1)
+        self.gate()
+        self.fixture("macos")
+        self.summary.update(totalTestCount=99, passedTests=99)
+        self.gate()
+        self.summary.update(totalTestCount="PRIVATE", passedTests="PRIVATE")
+        self.gate()
 
 
 if __name__ == "__main__":

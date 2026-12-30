@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# Hosted Swift Testing：只运行 RunnerTests；不从控制台的 XCTest 汇总推断成功。
+set -euo pipefail
+
+required=0
+if [ "${1:-}" = --required ]; then required=1; shift; fi
+if [ "$#" -ne 1 ] || { [ "$1" != ios-simulator ] && [ "$1" != macos ]; }; then
+  echo '用法: apple-native [--required] <ios-simulator|macos>' >&2
+  exit 2
+fi
+target=$1
+die() { echo "ERROR apple-native: $target: $*" >&2; exit 1; }
+if [ "$(uname -s)" != Darwin ]; then
+  [ "$required" -eq 0 ] || die '需要 macOS + Xcode'
+  echo "SKIP apple-native: $target 需要 macOS + Xcode"
+  exit 0
+fi
+
+cd "$(dirname "$0")/../ui"
+for tool in flutter xcrun python3; do
+  command -v "$tool" >/dev/null || die "缺少 $tool"
+done
+platform=${target%-simulator}
+sdk=macosx
+build=(macos)
+if [ "$platform" = ios ]; then
+  sdk=iphonesimulator
+  build=(ios --simulator)
+fi
+sdk_path=$(xcrun --sdk "$sdk" --show-sdk-path 2>/dev/null) || die "缺少 $sdk SDK"
+[ -d "$sdk_path" ] || die "缺少 $sdk SDK"
+
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/minincm-native.XXXXXXXX")
+entry_dir=''
+simulator=''
+cleanup() {
+  local rc=0 file
+  if [ -n "$simulator" ]; then
+    xcrun simctl delete "$simulator" >/dev/null 2>&1 || rc=1
+  fi
+  for file in FlutterInputs.xcfilelist FlutterOutputs.xcfilelist; do
+    if [ -f "$scratch/$file" ]; then
+      mv -f "$scratch/$file" "macos/Flutter/ephemeral/$file" || rc=1
+    fi
+  done
+  if [ -n "$entry_dir" ]; then rm -rf -- "$entry_dir"; fi
+  rm -rf -- "$scratch"
+  [ "$rc" -eq 0 ] || die '清理临时测试环境失败'
+}
+trap cleanup EXIT
+
+# --config-only 更新 Flutter 配置和 Pods，不把临时入口写进 Generated.xcconfig。
+# 两端均有 TEST_HOST，单独传 FLUTTER_TARGET，避免启动业务 main 或会 exit 的冒烟探针。
+flutter build "${build[@]}" --debug --config-only >"$scratch/flutter.log" 2>&1 || die 'Flutter/Pods 配置失败'
+entry_dir=$(mktemp -d "$PWD/.apple-native.XXXXXXXX")
+printf 'void main() {}\n' >"$entry_dir/main.dart"
+destination='platform=macOS,arch=arm64'
+if [ "$platform" = ios ]; then
+  # 用本机可用的 iPhone 机型和最新的 iOS runtime 新建一台；不安装到已有沙盒。
+  xcrun simctl list devices available --json >"$scratch/devices.json" 2>/dev/null || die '无法列出模拟器'
+  sdk_version=$(xcrun --sdk iphonesimulator --show-sdk-version 2>/dev/null) || die '缺少模拟器 SDK'
+  spec=$(python3 - "$scratch/devices.json" "$sdk_version" 2>/dev/null <<'PY'
+import json, re, sys
+
+sdk = tuple(map(int, sys.argv[2].split('.')[:2]))
+choices = []
+for runtime, devices in json.load(open(sys.argv[1]))['devices'].items():
+    match = re.fullmatch(r'com\.apple\.CoreSimulator\.SimRuntime\.iOS-(\d+(?:-\d+)*)', runtime)
+    if not match:
+        continue
+    version = tuple(map(int, match[1].split('-')))
+    for device in devices:
+        model = device.get('deviceTypeIdentifier', '')
+        if (15,) <= version[:2] <= sdk and model.startswith('com.apple.CoreSimulator.SimDeviceType.iPhone-'):
+            choices.append((version, model, runtime))
+_, model, runtime = max(choices)
+print(model, runtime)
+PY
+  ) || die '缺少可用的 iPhone 模拟器运行时'
+  read -r model runtime <<< "$spec"
+  id=$(xcrun simctl create MiniNCM-Native "$model" "$runtime" 2>/dev/null) || die '创建模拟器失败'
+  [[ $id =~ ^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$ ]] || die '无效模拟器'
+  simulator=$id
+  destination="platform=iOS Simulator,id=$simulator"
+else
+  # macos_assemble 会把临时 Dart 入口和 DerivedData 写进下次构建的输入/输出清单。
+  for file in FlutterInputs.xcfilelist FlutterOutputs.xcfilelist; do
+    cp "macos/Flutter/ephemeral/$file" "$scratch/$file"
+  done
+fi
+
+# 结果、日志和 DerivedData 均只属于本次运行，禁止将原始日志/设备信息回显到 CI。
+echo "+ apple-native: $target RunnerTests (Debug)"
+result="$scratch/native.xcresult"
+xcrun xcodebuild test -workspace "$platform/Runner.xcworkspace" -scheme Runner \
+  -configuration Debug -sdk "$sdk" -destination "$destination" -parallel-testing-enabled NO \
+  -only-testing:RunnerTests -derivedDataPath "$scratch/DerivedData" -resultBundlePath "$result" \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= \
+  "FLUTTER_TARGET=$entry_dir/main.dart" >"$scratch/build.log" 2>&1 || {
+    rc=$?
+    # 只保留静态文件名和行列；不转发编译器源码片段、参数或断言内容。
+    location=$(grep -aEo 'RunnerTests[.]swift:[0-9]+:[0-9]+: error:' "$scratch/build.log" | sed -n '1p' || true)
+    die "xcodebuild 构建或测试失败 (exit=$rc)${location:+ $location}"
+  }
+for report in summary tests; do
+  xcrun xcresulttool get test-results "$report" --path "$result" >"$scratch/$report.json" 2>/dev/null ||
+    die "无法读取 xcresult $report"
+done
+
+# Swift Testing 和 XCTest 可在同一日志中分别报告非零和零测试。只数结果树中
+# RunnerTests bundle → RunnerTests suite 的实际通过用例，钉住 C1/D1 基线。
+count=$(python3 - "$platform" "$scratch" 2>/dev/null <<'PY'
+import json, re, sys
+from pathlib import Path
+
+platform, path = sys.argv[1:]
+required = {
+    'ios': {
+        'registrationIsIdempotentAndKeepsPathsSeparate',
+        'probeOnlyAdvertisesOpenUrlAndDoesNotQuerySystem',
+        'waitsForSystemAndRepliesOncePerRequest',
+        'noHandlerDoesNotAttemptOpen',
+        'rejectsInvalidURLsAndExtraArgumentsBeforeQueryingSystem',
+    },
+    'macos': {
+        'registersOnceAndOnlyAdvertisesOpenURL',
+        'waitsForConfirmationAndRepliesOncePerRequest',
+        'missingHandlerDoesNotLaunchOrRetry',
+        'rejectsUnsafeURLsAndExtraArgumentsBeforeSystemLookup',
+    },
+}[platform]
+source = Path(platform, 'RunnerTests/RunnerTests.swift').read_text()
+methods = re.split(r'^[ \t]*@Test\s+func\s+(\w+)\(', source, flags=re.M)
+checked = {name for name, body in zip(methods[1::2], methods[2::2])
+           if re.search(r'^[ \t]*#expect\(', body, re.M)}
+if not required <= checked:
+    print(f'RunnerTests source matched={len(required & checked)}/{len(required)}')
+    sys.exit(1)
+
+summary = json.loads(Path(path, 'summary.json').read_text())
+counts = [summary[k] for k in ('totalTestCount', 'passedTests', 'skippedTests', 'failedTests')]
+if not all(type(n) is int and n >= 0 for n in counts):
+    sys.exit(1)
+total, successes, skipped, failed = counts
+if summary['result'] != 'Passed' or skipped or failed or successes != total or total < len(required):
+    print(f'xcresult total={total} passed={successes} skipped={skipped} failed={failed}')
+    sys.exit(1)
+
+passed = set()
+
+def visit(node, bundle=False, suite=False):
+    kind = node['nodeType'].lower()
+    name = node['name']
+    if node.get('result') in ('Failed', 'Skipped'):
+        sys.exit(1)
+    if kind.endswith('test bundle'):
+        bundle = kind in ('unit test bundle', 'test bundle') and name in ('RunnerTests', 'RunnerTests.xctest')
+        suite = False
+    elif kind == 'test suite':
+        suite = name == 'RunnerTests'
+    elif kind == 'test case':
+        if node['result'] != 'Passed':
+            sys.exit(1)
+        if bundle and suite:
+            passed.add(re.sub(r'\(\)$', '', name))
+        return 1
+    return sum(visit(child, bundle, suite) for child in node.get('children', []))
+
+tree = json.loads(Path(path, 'tests.json').read_text())
+cases = sum(visit(root) for root in tree['testNodes'])
+if not required <= passed or cases != total:
+    print(f'xcresult total={total} cases={cases} RunnerTests={len(passed)} matched={len(required & passed)}')
+    sys.exit(1)
+print(f'({len(passed)} passed) xcresult total={total} skipped={skipped} failed={failed}')
+PY
+) || die "RunnerTests 为空、缺少桥接用例、未全部通过或结果无效${count:+: $count}"
+trap - EXIT
+cleanup
+echo "PASS apple-native: $target RunnerTests $count"
