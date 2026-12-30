@@ -59,6 +59,13 @@ fn player() -> &'static ncm_playback::Player {
     PLAYER.get_or_init(ncm_playback::Player::new)
 }
 
+/// Apple 宿主的代次查询 / 事件投递只读已有实例；Player 尚未创建时返回 None，
+/// 绝不在回调里触发初始化、建线程或探测音频设备。
+#[cfg(any(target_os = "ios", target_os = "macos", test))]
+pub(crate) fn player_if_started() -> Option<&'static ncm_playback::Player> {
+    PLAYER.get()
+}
+
 pub struct PlayerStateDto {
     pub track_id: Option<u64>,
     pub playing: bool,
