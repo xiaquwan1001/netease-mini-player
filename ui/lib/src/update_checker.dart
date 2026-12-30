@@ -220,6 +220,22 @@ UpdateInfo? parseReleaseResponse(
     return null;
   }
   if (raw is! Map) return null;
+  return _releaseInfo(
+    raw,
+    currentVersion: currentVersion,
+    platform: platform,
+    preferDeb: preferDeb,
+    abi: abi,
+  );
+}
+
+UpdateInfo? _releaseInfo(
+  Map<Object?, Object?> raw, {
+  required String currentVersion,
+  TargetPlatform? platform,
+  bool? preferDeb,
+  Abi? abi,
+}) {
   final tag = raw['tag_name'];
   if (tag is! String || tag.isEmpty) return null;
   final name = raw['name'] is String ? raw['name'] as String : '';
@@ -250,6 +266,36 @@ UpdateInfo? parseReleaseResponse(
   );
 }
 
+// 共享代理出口容易耗尽 GitHub 匿名 API 配额。用同一客户端查官网 latest
+// 的跳转，不跟随、不抓 HTML；只接受本仓库正式版本页，不猜测平台资产。
+Future<UpdateInfo?> _checkReleasePage(
+  HttpClient client, {
+  required String currentVersion,
+  TargetPlatform? platform,
+}) async {
+  final latest = Uri.parse('$kGithubUrl/releases/latest');
+  final req = await client.openUrl('HEAD', latest)
+    ..followRedirects = false
+    ..headers.set(HttpHeaders.userAgentHeader, 'MiniNCM-UpdateChecker');
+  final res = await req.close();
+  await res.drain<void>();
+  if (!res.isRedirect) return null;
+  final location = res.headers.value(HttpHeaders.locationHeader);
+  if (location == null) return null;
+  final page = latest.resolve(location);
+  final tag = page.pathSegments.lastOrNull;
+  if (tag == null ||
+      !RegExp(r'^v[0-9]+\.[0-9]+\.[0-9]+$').hasMatch(tag) ||
+      page.toString() != '$kGithubUrl/releases/tag/$tag') {
+    return null;
+  }
+  return _releaseInfo(
+    {'tag_name': tag, 'html_url': page.toString()},
+    currentVersion: currentVersion,
+    platform: platform,
+  );
+}
+
 // ---------------- 主入口 ----------------
 
 /// 检查 latest release。任何错误返回 null 不抛异常。
@@ -263,34 +309,50 @@ Future<UpdateInfo?> checkForUpdate({
   TargetPlatform? platform,
   bool? preferDeb,
 }) async {
-  try {
+  HttpClient? ownedClient;
+  Future<UpdateInfo?> check() async {
     final uri = Uri.parse(apiBase ?? kLatestReleaseApi);
-    ({int statusCode, String body}) result;
+    final String body;
     if (fetch != null) {
-      result = await fetch(uri).timeout(kUpdateCheckTimeout);
+      final result = await fetch(uri);
+      if (result.statusCode != HttpStatus.ok) return null;
+      body = result.body;
     } else {
-      final hc = client ?? HttpClient();
-      final ownClient = client == null;
-      try {
-        final req = await hc.openUrl('GET', uri)
-          ..headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json')
-          ..headers.set(HttpHeaders.userAgentHeader, 'MiniNCM-UpdateChecker');
-        final res = await req.close().timeout(kUpdateCheckTimeout);
-        final body = await res.transform(utf8.decoder).join();
-        result = (statusCode: res.statusCode, body: body);
-      } finally {
-        if (ownClient) hc.close(force: true);
+      final hc = client ?? (ownedClient = HttpClient());
+      final req = await hc.openUrl('GET', uri)
+        ..headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json')
+        ..headers.set(HttpHeaders.userAgentHeader, 'MiniNCM-UpdateChecker');
+      final res = await req.close();
+      if (res.statusCode != HttpStatus.ok) {
+        await res.drain<void>();
+        if (uri.toString() == kLatestReleaseApi &&
+            (res.statusCode == HttpStatus.forbidden ||
+                res.statusCode == HttpStatus.tooManyRequests)) {
+          return _checkReleasePage(
+            hc,
+            currentVersion: currentVersion,
+            platform: platform,
+          );
+        }
+        return null;
       }
+      body = await res.transform(utf8.decoder).join();
     }
-    if (result.statusCode != 200) return null;
     return parseReleaseResponse(
-      result.body,
+      body,
       currentVersion: currentVersion,
       platform: platform,
       preferDeb: preferDeb,
     );
+  }
+
+  try {
+    // 建连、读取响应和限流兜底共用一次超时预算。
+    return await check().timeout(kUpdateCheckTimeout);
   } on Object {
     return null; // 超时 / SocketException / 任何异常: 静默失败
+  } finally {
+    ownedClient?.close(force: true);
   }
 }
 
