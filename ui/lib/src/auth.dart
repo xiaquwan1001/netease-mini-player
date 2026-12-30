@@ -17,7 +17,7 @@ class _LoginError implements Exception {
 
 /// 登录门面: 平台差异只出现在这一层。
 ///
-/// Android / Linux / Windows = 内嵌官方网页授权页(WebView) → 取 MUSIC_U cookie → 交 Rust 落盘;
+/// Android / Linux / Windows 和通过探测的 Apple 宿主 = 内嵌官方网页授权页 → 交 Rust 落盘;
 /// 桌面端同时还保留官方网页登录的**扫码通道**
 /// (rust.loginQrCreate / loginQrCheck, 见 login_sheet.dart): 系统缺 WebKitGTK / WebView2
 /// 时降级到扫码或导入 Cookie(UI 有明示文案), 不必让用户去命令行粘贴 cookie ——
@@ -32,7 +32,6 @@ class Auth {
     : capabilities = capabilities ?? accountCapabilities;
 
   final PlatformCapabilities capabilities;
-  static const _channel = MethodChannel('ncm/auth');
 
   // 旧宿主的通道约定，与是否提供扫码登录无关。
   static const _nullOnCancel = {
@@ -57,28 +56,37 @@ class Auth {
     }
   }
 
-  Future<bool> webViewAvailable() async =>
-      await capabilities.probe(PlatformCapability.loginWeb) is PlatformOk<void>;
+  Future<bool> webViewAvailable() async {
+    if (await capabilities.probe(PlatformCapability.loginWeb)
+        is! PlatformOk<void>) {
+      return false;
+    }
+    return !capabilities.isApple ||
+        await checkLoginStorage(capabilities) is PlatformOk<void>;
+  }
 
   /// 仅旧宿主关闭登录页时返回 null；新宿主须明确发出 cancelled。
   /// 不向 UI 透传宿主消息、异常详情或原始凭据。
   Future<String?> loginWeb() async {
     if (capabilities.isApple) await requireLoginStorage();
+    final epoch = capabilities.isApple ? await accountWebEpoch() : null;
+    const stale = PlatformFailed(PlatformFailureKind.notReady, retryable: true);
     final result = await capabilities.request<String>(
       PlatformCapability.loginWeb,
       () async {
-        final epoch = capabilities.isApple ? await rust.authEpoch() : null;
-        final value = await _channel.invokeMethod<Object?>(
+        // 宿主探测是异步的，等待期间可能已换号或锁定。
+        if (capabilities.isApple &&
+            (epoch == null ||
+                await checkLoginStorage(capabilities) is! PlatformOk<void> ||
+                await rust.authEpoch() != epoch)) {
+          return stale;
+        }
+        final value = await accountWebChannel.invokeMethod<Object?>(
           'loginWeb',
           usesLoginSheet ? {'title': tr('登录网易云音乐')} : null,
         );
         if (value is String && value.trim().isNotEmpty) {
-          if (epoch != null && await rust.authEpoch() != epoch) {
-            return const PlatformFailed(
-              PlatformFailureKind.notReady,
-              retryable: true,
-            );
-          }
+          if (epoch != null && await rust.authEpoch() != epoch) return stale;
           return PlatformOk(value);
         }
         if (value == null && _nullOnCancel.contains(capabilities.platform)) {
@@ -102,7 +110,7 @@ class Auth {
   }
 
   /// 把网页登录拿到的 cookie 与设备指纹合并后落盘(device_id 永久复用).
-  /// 成功即把 Rust 当前会话投影到 Android WebView(登录成功后 WEBVIEW 跟账号一致).
+  /// 成功即按宿主能力把 Rust 当前会话投影到 WebView。
   Future<bool> commitCookie(String cookie, {bool Function()? isCurrent}) async {
     if (capabilities.isApple) await requireLoginStorage();
     if (isCurrent != null && !isCurrent()) return false;
