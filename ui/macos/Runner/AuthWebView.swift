@@ -324,7 +324,7 @@ final class WKWebViewLoginDriver: NSObject, AuthWebViewDriver, NSWindowDelegate,
     startTimers()
     present(window)
     // 先清空非持久化仓库里的旧 cookie 再加载，避免复用上一会话登录态。
-    store.httpCookieStore.deleteAllCookies { [weak self] in
+    Self.clearCookies(in: store) { [weak self] in
       DispatchQueue.main.async {
         guard let self, self.completion != nil, self.webView === webView
         else { return }
@@ -356,7 +356,28 @@ final class WKWebViewLoginDriver: NSObject, AuthWebViewDriver, NSWindowDelegate,
       window.orderOut(nil)
       window.close()
     }
-    store?.httpCookieStore.deleteAllCookies {}
+    if let store { Self.clearCookies(in: store) {} }
+  }
+
+  /// WKHTTPCookieStore 没有 deleteAllCookies；逐条删除后再继续，
+  /// 保证非持久化仓库的旧登录态在加载前/关闭后清空。
+  private static func clearCookies(
+    in store: WKWebsiteDataStore,
+    completion: @escaping () -> Void
+  ) {
+    let cookieStore = store.httpCookieStore
+    cookieStore.getAllCookies { cookies in
+      guard !cookies.isEmpty else {
+        DispatchQueue.main.async { completion() }
+        return
+      }
+      let group = DispatchGroup()
+      for cookie in cookies {
+        group.enter()
+        cookieStore.delete(cookie) { group.leave() }
+      }
+      group.notify(queue: .main) { completion() }
+    }
   }
 
   private static func makeWebView(
@@ -451,7 +472,7 @@ final class WKWebViewLoginDriver: NSObject, AuthWebViewDriver, NSWindowDelegate,
     webView?.uiDelegate = nil
     webView = nil
     lastRequestedURL = nil
-    store?.httpCookieStore.deleteAllCookies {}
+    if let store { Self.clearCookies(in: store) {} }
     if isSheet, let window {
       window.sheetParent?.endSheet(window)
       isSheet = false
