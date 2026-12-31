@@ -128,8 +128,10 @@ env -u CARGO_ENCODED_RUSTFLAGS xcrun xcodebuild test -workspace "$platform/Runne
     if grep -aEq '(RunnerTests|KeychainTests)[.]swift:[0-9]+:[0-9]+: error:' "$scratch/build.log"; then
       phase=swift-compile
     elif xcrun xcresulttool get test-results summary --path "$result" >"$scratch/failure.json" 2>/dev/null; then
-      phase=$(python3 - "$scratch/failure.json" 2>/dev/null <<'PY'
+      phase=$(python3 - "$scratch/failure.json" "$platform" "$scratch/build.log" 2>/dev/null <<'PY'
 import json, re, sys
+from pathlib import Path
+
 with open(sys.argv[1]) as stream:
     report = json.load(stream)
 failures = json.dumps(report.get('testFailures', []))
@@ -149,7 +151,30 @@ elif 'minincm_apple_keychain_self_test failed with status' in failures:
 elif 'isolatedKeychainSelfTestSucceeds' in failures:
     print('keychain-case')
 elif report.get('failedTests'):
-    print('native-case')
+    # Only emit identifiers declared by the checked-out tests. Xcode's names,
+    # arguments, assertion messages, device metadata and paths are untrusted.
+    ids = {item.get('testIdentifierString') for item in report.get('testFailures', [])
+           if isinstance(item, dict) and isinstance(item.get('testIdentifierString'), str)}
+    log = Path(sys.argv[3]).read_text(errors='replace')
+    labels = []
+    for path in sorted(Path(sys.argv[2], 'RunnerTests').glob('*Tests.swift')):
+        if not re.fullmatch(r'[A-Za-z0-9_]+Tests', path.stem) or path.stem == 'KeychainTests':
+            continue
+        source = path.read_text()
+        methods = re.finditer(r'^[ \t]*(?:@Test\s+func\s+|(?:@MainActor\s+)?func\s+(?=test))'
+                              r'([A-Za-z0-9_]+)\(', source, re.M)
+        for match in methods:
+            name = match[1]
+            case = f'{path.stem}/{name}'
+            if case in ids or case + '()' in ids:
+                labels.append(case)
+        # XCTest also writes source locations, even if the summary has no ID.
+        lines = re.findall(r'/RunnerTests/' + re.escape(path.name) +
+                           r':([1-9][0-9]{0,4})(?::[0-9]+)?: error:', log)
+        for line in sorted(set(map(int, lines))):
+            if line <= len(source.splitlines()):
+                labels.append(f'{path.name}:{line}')
+    print('native-case' + (', tests=' + ','.join(labels[:8]) if labels else ''))
 else:
     print('build-or-launch')
 PY

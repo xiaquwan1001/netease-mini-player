@@ -628,6 +628,7 @@ class NativeGateTest(unittest.TestCase):
                 mkdir "$result"
                 echo 'Executed 99 tests, with 0 failures'
                 echo '** TEST SUCCEEDED **'
+                if [ -f "$ROOT/diagnostic" ]; then cat "$ROOT/diagnostic"; fi
                 test "$FAIL" != build ;;
               nm)
                 test "$2 $3 $4" = '-arch arm64 -gU'
@@ -838,6 +839,28 @@ class NativeGateTest(unittest.TestCase):
         ):
             self.summary.update(failedTests=1, testFailures=[{"failureText": message + " PRIVATE"}])
             self.assertIn("phase=" + stage, self.gate(fail="build"))
+
+    def test_failed_native_case_only_reports_known_methods_and_source_locations(self):
+        self.fixture("ios-simulator")
+        share = self.source.with_name("ImageShareTests.swift")
+        share.write_text("@MainActor func testExample() {\n    XCTAssertTrue(false)\n}\n")
+        valid = self.cases[0]["nodeIdentifier"]
+        self.summary.update(failedTests=3, testFailures=[
+            {"testIdentifierString": valid, "failureText": "PRIVATE"},
+            {"testIdentifierString": "ImageShareTests/testExample", "device": "PRIVATE"},
+            {"testIdentifierString": "ImageShareTests/testPRIVATE()"},
+            {"testIdentifierString": valid + "\nPRIVATE"},
+        ])
+        (self.root / "diagnostic").write_text(
+            "/PRIVATE/RunnerTests/ImageShareTests.swift:2: error: PRIVATE\n"
+            "/PRIVATE/RunnerTests/ImageShareTests.swift:999:1: error: PRIVATE\n"
+            "/PRIVATE/RunnerTests/PRIVATETests.swift:1: error: PRIVATE\n")
+        output = self.gate(fail="build")
+        self.assertIn("phase=native-case, tests=", output)
+        self.assertIn(valid.removesuffix("()"), output)
+        self.assertIn("ImageShareTests/testExample", output)
+        self.assertIn("ImageShareTests.swift:2", output)
+        self.assertNotIn(":999", output)
 
     def test_test_export_required_in_linked_image_not_just_archive(self):
         for target in ("macos", "ios-simulator"):
