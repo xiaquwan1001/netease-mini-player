@@ -18,7 +18,6 @@ private final class DownloadFiles {
   var selected: URL { root.appendingPathComponent("renamed.wav") }
   let bytes = Data([0, 1, 2, 3])
   var ended: [URL] = []
-  var owners: [AnyObject] = []
 
   init() throws {
     root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -64,7 +63,7 @@ struct DownloadTests {
       finish(.success(files.selected))
       finish(.failure(.cancelled))
     }
-    files.owners.append(picker)
+    defer { withExtendedLifetime(picker) {} }
     return await withCheckedContinuation { reply in
       picker.handle("download", arguments: sampleArgs) { reply.resume(returning: self.decode($0)) }
     }
@@ -80,8 +79,12 @@ struct DownloadTests {
     #expect(probe?["protocolVersion"] as? Int == 1)
     #expect(probe?["supported"] as? Bool == true)
     var bad: [[String: Any]] = [[:], ["directory": "/tmp"]]
+    // Build the disallowed user-info case without embedding a credential-shaped URL.
+    var userInfo = URLComponents(string: sampleURL)!
+    userInfo.user = "fixture"
+    userInfo.password = "synthetic"
     for url in ["http://cdn.invalid/sample", "file:///sample", "https:///sample", "https://@cdn.invalid/",
-                "https://u:p@cdn.invalid/", "https://cdn.invalid:8443/", "https://cdn.invalid%2fx/",
+                userInfo.string!, "https://cdn.invalid:8443/", "https://cdn.invalid%2fx/",
                 "https://cdn.invalid/\\path", "https://cdn.invalid/%0a", "https://cdn.invalid/a b"] {
       bad.append(["url": url])
     }
@@ -90,7 +93,7 @@ struct DownloadTests {
                     ["Referer": referer, "User-Agent": "bad\0value"],
                     ["Referer": referer, "Authorization": "not-allowed"],
                     ["Referer": referer, "cookie": "not-allowed"]] { bad.append(["headers": headers]) }
-    for name in ["../x.wav", ".x.wav", "a:b.wav", "a\0b.wav"] { bad.append(["filename": name]) }
+    for name in ["", "../x.wav", ".x.wav", "a:b.wav", "a\0b.wav"] { bad.append(["filename": name]) }
     var replies: [String] = []
     for change in bad {
       let args = change.isEmpty ? change : sampleArgs.merging(change) { _, value in value }
@@ -118,8 +121,7 @@ struct DownloadTests {
     let session = URLSession(configuration: config)
     let task = session.dataTask(with: first)
     defer { session.invalidateAndCancel() }
-    let responseURL = try #require(request.url)
-    let redirect = try #require(HTTPURLResponse(url: responseURL, statusCode: 302, httpVersion: nil, headerFields: nil))
+    let redirect = try #require(HTTPURLResponse(url: request.url, statusCode: 302, httpVersion: nil, headerFields: nil))
     func follow(_ raw: String) throws -> URLRequest? {
       var proposed = URLRequest(url: try #require(URL(string: raw)))
       proposed.httpMethod = "POST"
@@ -151,7 +153,6 @@ struct DownloadTests {
     let picker = DocumentPicker(store: FileAccessStore(), downloader: files.service) { _, finish in
       panels.append(finish)
     }
-    files.owners.append(picker)
     @MainActor func start() {
       picker.handle("download", arguments: sampleArgs) { replies.append(self.decode($0)) }
     }
@@ -213,11 +214,11 @@ struct DownloadTests {
       try files.fm.removeItem(at: missing)
       return try files.sample()
     }
-    let denied = await withCheckedContinuation { reply in
-      let picker = DocumentPicker(store: FileAccessStore(), downloader: service) { _, finish in
-        finish(.success(target))
-      }
-      files.owners.append(picker)
+    let picker = DocumentPicker(store: FileAccessStore(), downloader: service) { _, finish in
+      finish(.success(target))
+    }
+    defer { withExtendedLifetime(picker) {} }
+    let denied: String = await withCheckedContinuation { reply in
       picker.handle("download", arguments: sampleArgs) { reply.resume(returning: self.decode($0)) }
     }
     #expect(denied == "permission_denied")
@@ -270,6 +271,12 @@ struct DownloadTests {
       let release = AsyncStream<Void> { releaseContinuation = $0 }
       var replies: [String] = []
       var service = files.service
+      var closedContinuation: AsyncStream<Void>.Continuation!
+      let closed = AsyncStream<Void> { closedContinuation = $0 }
+      service.endAccess = { url in
+        files.ended.append(url)
+        closedContinuation.finish()
+      }
       service.fetch = { _ in
         readyContinuation.yield(())
         var iterator = release.makeAsyncIterator()
@@ -290,15 +297,13 @@ struct DownloadTests {
       } else {
         picker?.cancelDownload()
         picker?.cancelDownload()
-        files.owners.append(owner!)
       }
+      defer { withExtendedLifetime(picker) {} }
       releaseContinuation.yield(())
       releaseContinuation.finish()
+      // endAccess runs off the main actor. Wait for it before inspecting the fixture.
+      for await _ in closed {}
       if destroy {
-        for _ in 0..<100 {
-          if files.ended == [files.selected], !files.fm.fileExists(atPath: files.temporary.path) { break }
-          try await Task.sleep(nanoseconds: 10_000_000)
-        }
         #expect(replies.isEmpty)
       } else {
         for _ in 0..<100 {

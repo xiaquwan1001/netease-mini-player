@@ -23,7 +23,7 @@ struct DownloadRequest: Sendable {
 
   static func validName(_ name: String) -> Bool {
     let forbidden = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
-    return !name.hasPrefix(".") && name.utf8.count <= 255 &&
+    return !name.isEmpty && !name.hasPrefix(".") && name.utf8.count <= 255 &&
       name == name.trimmingCharacters(in: .whitespacesAndNewlines) &&
       name.rangeOfCharacter(from: forbidden) == nil
   }
