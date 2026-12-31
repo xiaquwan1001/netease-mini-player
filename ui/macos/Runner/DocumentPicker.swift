@@ -2,11 +2,14 @@ import Cocoa
 import FlutterMacOS
 import UniformTypeIdentifiers
 
-/// ncm/files v1. All three operations share a single sheet / I/O slot. The
+/// ncm/files v1. All operations share a single sheet / I/O slot. The
 /// import source and both kinds of write grant come only from AppKit.
 @MainActor
 final class DocumentPicker {
-  private enum Operation: String { case pickFile, pickDirectory, saveImage }
+  private enum Operation: String { case pickFile, pickDirectory, saveImage, share, copyImage }
+  private let sharePresenter: () -> ImageShare.Present?
+  private let clipboard: ClipboardImage?
+  private var activeShare: ImageShare?
   enum Panel: Equatable {
     case audio
     case directory(String)
@@ -25,7 +28,10 @@ final class DocumentPicker {
   private var channel: FlutterMethodChannel?
 
   convenience init(window: NSWindow) {
-    self.init(store: FileAccessStore()) { [weak window] request, finish in
+    self.init(store: FileAccessStore(), clipboard: .system, sharePresenter: { [weak window] in
+      guard let window, window.contentView != nil else { return nil }
+      return ImageShare.presenter(for: window)
+    }) { [weak window] request, finish in
       guard let window, window.isVisible, window.attachedSheet == nil else {
         finish(.failure(.notReady))
         return
@@ -64,7 +70,10 @@ final class DocumentPicker {
     }
   }
 
-  init(store: FileAccessStore, images: ImageSave = ImageSave(), present: @escaping Present) {
+  init(store: FileAccessStore, images: ImageSave = ImageSave(), clipboard: ClipboardImage? = nil,
+       sharePresenter: @escaping () -> ImageShare.Present? = { nil }, present: @escaping Present) {
+    self.clipboard = clipboard
+    self.sharePresenter = sharePresenter
     self.store = store
     self.images = images
     self.present = present
@@ -90,7 +99,13 @@ final class DocumentPicker {
     let args = arguments as? [String: Any]
     if method == "probe" {
       let capability = args?["capability"] as? String ?? ""
-      let supported = args?.count == 1 && Operation(rawValue: capability) != nil
+      let supported: Bool
+      switch Operation(rawValue: capability) {
+      case .share: supported = args?.count == 1 && sharePresenter() != nil
+      case .copyImage: supported = args?.count == 1 && clipboard != nil
+      case .pickFile, .pickDirectory, .saveImage: supported = args?.count == 1
+      case nil: supported = false
+      }
       result(["protocolVersion": 1, "supported": supported] as [String: Any])
       return
     }
@@ -113,6 +128,22 @@ final class DocumentPicker {
         return
       }
       select(.directory(title), result, images.remember)
+    case .copyImage:
+      guard let clipboard else { result(ImageActionError.unsupported.reply); return }
+      busy = true
+      let outcome = clipboard.copy(args)
+      busy = false
+      Self.reply(outcome, to: result)
+    case .share:
+      guard let present = sharePresenter() else { result(ImageActionError.unsupported.reply); return }
+      busy = true
+      let session = ImageShare { [weak self] outcome in
+        self?.activeShare = nil
+        self?.busy = false
+        Self.reply(outcome, to: result)
+      }
+      activeShare = session
+      session.start(present, arguments: args)
     case .saveImage:
       guard let typed = args["bytes"] as? FlutterStandardTypedData, typed.elementSize == 1,
             !typed.data.isEmpty, let name = args["filename"] as? String, ImageSave.validName(name) else {
@@ -160,6 +191,13 @@ final class DocumentPicker {
         case .failure(let error): reply(Self.error(error))
         }
       }
+    }
+  }
+
+  private static func reply(_ outcome: Result<Void, ImageActionError>, to result: FlutterResult) {
+    switch outcome {
+    case .success: result(true)
+    case .failure(let error): result(error.reply)
     }
   }
 

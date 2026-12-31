@@ -42,12 +42,18 @@ struct DocumentPickerTests {
   @Test func advertisesOnlyImplementedFileOperationsAndNeverOpensOnProbe() throws {
     let files = try PickerFiles()
     let picker = DocumentPicker(store: files.store) { _, _ in Issue.record("Unexpected picker") }
+    // This fixture has neither a share presenter nor a clipboard writer.
     for capability in ["pickFile", "pickDirectory", "saveImage", "download", "share", "copyImage", ""] {
       var response: [String: Any]?
       picker.handle("probe", arguments: ["capability": capability]) { response = $0 as? [String: Any] }
       #expect(response?["protocolVersion"] as? Int == 1)
       let supported = ["pickFile", "pickDirectory", "saveImage"].contains(capability)
       #expect(response?["supported"] as? Bool == supported)
+    }
+    for method in ["share", "copyImage"] {
+      var reply: Any?
+      picker.handle(method, arguments: [:] as [String: Any]) { reply = $0 }
+      expectError(reply, "unsupported")
     }
     var other: NSObject?
     picker.handle("download", arguments: nil) { other = $0 as? NSObject }
