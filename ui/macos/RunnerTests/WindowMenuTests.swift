@@ -6,21 +6,21 @@ import Testing
 /// 不隐藏、关闭或退出测试宿主。只对离屏窗口记录 Dock 重开的副作用。
 @MainActor
 private final class ReopenWindow: NSWindow {
-  var visible = false
-  var minimized = false
+  var shown = false
+  var mini = false
   var actions: [String] = []
 
-  override var isVisible: Bool { visible }
-  override var isMiniaturized: Bool { minimized }
+  override var isVisible: Bool { shown }
+  override var isMiniaturized: Bool { mini }
 
   override func deminiaturize(_ sender: Any?) {
     actions.append("restore")
-    minimized = false
+    mini = false
   }
 
   override func makeKeyAndOrderFront(_ sender: Any?) {
     actions.append("front")
-    visible = true
+    shown = true
   }
 }
 
@@ -102,8 +102,8 @@ struct WindowMenuTests {
 
   @Test func unhideAndRestoreBeforeOrderingFront() {
     let (delegate, window) = reopenFixture()
-    window.minimized = true
-    window.visible = true
+    window.mini = true
+    window.shown = true
     let useDefault = delegate.handleReopen(isHidden: true) { window.actions.append("unhide") }
     #expect(!useDefault)
     #expect(window.actions == ["unhide", "restore", "front"])
