@@ -162,13 +162,31 @@ final class ImageShareTests: XCTestCase {
     XCTAssertEqual(replies, Array(repeating: "invalid_arguments", count: bad.count))
   }
 
-  @MainActor func testPopoverHasAnAnchorBeforePresentation() throws {
-    let sheet = UIActivityViewController(activityItems: ["fixture"], applicationActivities: nil)
-    sheet.modalPresentationStyle = .popover
+  @MainActor func testPopoverHasAnAnchorBeforePresentation() {
+    final class Popover: ImageSharePopover {
+      var sourceView: UIView?
+      var sourceRect = CGRect.null
+      var permittedArrowDirections: UIPopoverArrowDirection = .any
+    }
     let view = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
-    ImageShare.anchor(sheet, in: view)
-    let popover = try XCTUnwrap(sheet.popoverPresentationController)
+    let popover = Popover()
+    ImageShare.anchor(popover, in: view)
     XCTAssertTrue(popover.sourceView === view)
-    XCTAssertTrue(view.bounds.contains(popover.sourceRect))
+    XCTAssertEqual(popover.sourceRect, CGRect(x: 160, y: 240, width: 1, height: 1))
+    XCTAssertTrue(popover.permittedArrowDirections.isEmpty)
+  }
+
+  @MainActor func testSystemSheetDoesNotRequireAPopover() {
+    let view = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+    let sheet = UIActivityViewController(activityItems: ["fixture"], applicationActivities: nil)
+    let style = sheet.modalPresentationStyle
+    ImageShare.anchor(nil, in: view)
+    let popover = sheet.popoverPresentationController
+    ImageShare.anchor(popover, in: view)
+    XCTAssertEqual(sheet.modalPresentationStyle, style)
+    if let popover {
+      XCTAssertTrue(popover.sourceView === view)
+      XCTAssertTrue(view.bounds.contains(popover.sourceRect))
+    }
   }
 }

@@ -42,7 +42,7 @@ final class DocumentPickerBridge: NSObject, UIDocumentPickerDelegate,
           presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
           !presenter.isBeingDismissed, !presenter.isBeingPresented else { return false }
     if let sheet = panel as? UIActivityViewController {
-      ImageShare.anchor(sheet, in: presenter.view)
+      ImageShare.anchor(sheet.popoverPresentationController, in: presenter.view)
     }
     presenter.present(panel, animated: true)
     return panel.presentingViewController != nil

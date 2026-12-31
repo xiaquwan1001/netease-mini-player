@@ -4,6 +4,16 @@ import ImageIO
 import UIKit
 import UniformTypeIdentifiers
 
+// UIKit may adapt the activity controller to a sheet with no popover on iPhone.
+@MainActor
+protocol ImageSharePopover: AnyObject {
+  var sourceView: UIView? { get set }
+  var sourceRect: CGRect { get set }
+  var permittedArrowDirections: UIPopoverArrowDirection { get set }
+}
+
+extension UIPopoverPresentationController: ImageSharePopover {}
+
 /// ncm/files v1. The only share payload is an in-memory PNG and optional text.
 /// Neither capability probing nor the share path touches the pasteboard.
 @MainActor
@@ -38,8 +48,8 @@ struct ImageShare {
     })
   }
 
-  static func anchor(_ sheet: UIActivityViewController, in view: UIView) {
-    guard let popover = sheet.popoverPresentationController else { return }
+  static func anchor(_ popover: ImageSharePopover?, in view: UIView) {
+    guard let popover else { return }
     popover.sourceView = view
     popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
     popover.permittedArrowDirections = []
