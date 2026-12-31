@@ -58,12 +58,16 @@ struct ImageShare {
           !bytes.data.isEmpty, bytes.data.count <= 32 * 1024 * 1024,
           let source = CGImageSourceCreateWithData(bytes.data as CFData, nil),
           let type = CGImageSourceGetType(source), type as String == UTType.png.identifier,
-          CGImageSourceGetStatus(source) == .statusComplete, CGImageSourceGetCount(source) == 1,
+          CGImageSourceGetCount(source) == 1,
           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let width = properties[kCGImagePropertyPixelWidth] as? Int,
           let height = properties[kCGImagePropertyPixelHeight] as? Int,
           width > 0, height > 0, width <= 16_777_216 / height,
-          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+          // Force decoding before publishing bytes: the container header alone
+          // does not prove that the image data is complete.
+          let image = CGImageSourceCreateImageAtIndex(source, 0,
+            [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+          CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { return nil }
     return (bytes.data, UIImage(cgImage: image))
   }
 
@@ -105,7 +109,7 @@ struct ImageShare {
       return nil
     }
     // Never interpret a suggested name or text as a URL or a file to read.
-    guard let present, args.count == 3, let text = args["text"] as? String,
+    guard let present, args.count == 3, let text = args["text"] as? String, !text.utf8.contains(0),
           let filename = args["filename"] as? String, !filename.isEmpty,
           filename.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\:").union(.controlCharacters)) == nil,
           (filename as NSString).pathExtension.lowercased() == "png" else {

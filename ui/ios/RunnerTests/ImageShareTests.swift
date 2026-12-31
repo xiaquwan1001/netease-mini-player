@@ -147,8 +147,10 @@ final class ImageShareTests: XCTestCase {
     let bad: [(String, [String: Any])] = [
       ("copyImage", ["bytes": FlutterStandardTypedData(bytes: Data())]),
       ("copyImage", ["bytes": FlutterStandardTypedData(bytes: Data([1, 2, 3]))]),
+      ("copyImage", ["bytes": FlutterStandardTypedData(bytes: Data(bytes.data.prefix(33)))]),
       ("copyImage", ["bytes": bytes, "text": "extra"]),
       ("share", ["bytes": bytes, "text": 1, "filename": "card.png"]),
+      ("share", ["bytes": bytes, "text": "a\0b", "filename": "card.png"]),
       ("share", ["bytes": bytes, "text": "", "filename": "../card.png"]),
       ("share", ["bytes": bytes, "text": "", "filename": "card.png", "directory": "/"]),
       ("share", ["bytes": png(), "text": "", "filename": "card.png"]),
