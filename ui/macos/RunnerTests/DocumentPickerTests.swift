@@ -39,14 +39,15 @@ struct DocumentPickerTests {
     #expect(error?.details == nil)
   }
 
-  @Test func advertisesOnlyFileImportAndNeverOpensOnProbe() throws {
+  @Test func advertisesOnlyImplementedFileOperationsAndNeverOpensOnProbe() throws {
     let files = try PickerFiles()
-    let picker = DocumentPicker(store: files.store) { _ in Issue.record("Unexpected picker") }
+    let picker = DocumentPicker(store: files.store) { _, _ in Issue.record("Unexpected picker") }
     for capability in ["pickFile", "pickDirectory", "saveImage", "download", "share", "copyImage", ""] {
       var response: [String: Any]?
       picker.handle("probe", arguments: ["capability": capability]) { response = $0 as? [String: Any] }
       #expect(response?["protocolVersion"] as? Int == 1)
-      #expect(response?["supported"] as? Bool == (capability == "pickFile"))
+      let supported = ["pickFile", "pickDirectory", "saveImage"].contains(capability)
+      #expect(response?["supported"] as? Bool == supported)
     }
     var other: NSObject?
     picker.handle("download", arguments: nil) { other = $0 as? NSObject }
@@ -56,7 +57,7 @@ struct DocumentPickerTests {
 
   @Test func rejectsEmptyOutsideAndExtraArgumentsBeforePresentation() throws {
     let files = try PickerFiles()
-    let picker = DocumentPicker(store: files.store) { _ in Issue.record("Unexpected picker") }
+    let picker = DocumentPicker(store: files.store) { _, _ in Issue.record("Unexpected picker") }
     let bad: [Any?] = [nil, [:] as [String: String], ["directory": ""], ["directory": "/cloud_upload"],
       ["directory": files.root.path + "/../cloud_upload"], ["directory": files.folder.path + "/.."],
       ["directory": files.folder.path, "url": "file:///outside.wav"]]
@@ -74,7 +75,7 @@ struct DocumentPickerTests {
   @Test func cancellationAndDenialReplyOnceAndBusyDoesNotOpenAnotherSheet() throws {
     let files = try PickerFiles()
     var pending: [DocumentPicker.Completion] = []
-    let picker = DocumentPicker(store: files.store) { pending.append($0) }
+    let picker = DocumentPicker(store: files.store) { _, finish in pending.append(finish) }
     var replies: [Any?] = []
     @MainActor func pick() { picker.handle("pickFile", arguments: files.args) { replies.append($0) } }
     pick()
@@ -95,7 +96,8 @@ struct DocumentPickerTests {
   @Test func successReleasesGrantBeforeReturningOnlyTheLocalName() async throws {
     let files = try PickerFiles()
     let source = try files.source()
-    let picker = DocumentPicker(store: files.store) { finish in
+    let picker = DocumentPicker(store: files.store) { panel, finish in
+      #expect(panel == .audio)
       finish(.success(source))
       finish(.failure(.cancelled))
     }
