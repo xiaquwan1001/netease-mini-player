@@ -163,6 +163,26 @@ struct DocumentPickerTests {
     #expect(names.isEmpty)
   }
 
+  @Test func failedCopyDoesNotDeleteAReplacement() throws {
+    let files = try PickerFiles()
+    let source = try files.source()
+    var replaced: URL?
+    let store = FileAccessStore(temporaryDirectory: files.root, transfer: { _, _ in
+      do {
+        let entries = try files.fm.contentsOfDirectory(at: files.folder, includingPropertiesForKeys: nil)
+        let url = try #require(entries.first)
+        try files.fm.removeItem(at: url)
+        try Data([42]).write(to: url)
+        replaced = url
+      } catch { Issue.record("Cannot prepare replacement") }
+      return -1
+    }, endAccess: { _ in })
+    if case .success = store.importSelection(source) { Issue.record("Unexpected import") }
+    let url = try #require(replaced)
+    let contents = try Data(contentsOf: url)
+    #expect(contents == Data([42]))
+  }
+
   @Test func symlinkedDestinationCannotRedirectImportOrCleanup() throws {
     let files = try PickerFiles()
     let source = try files.source("minincm-" + UUID().uuidString + ".wav")
