@@ -5,16 +5,16 @@
 > 时间口径：UTC（到期/过期按当前时刻现算；块内不含生成时间，重复生成幂等）。
 
 ## 总览
-- active=97 archived=1 ready=2 doing=0 blocked=0 overdue=0 stale=0
-- 状态：done=75 new=4 todo=18
+- active=97 archived=1 ready=0 doing=2 blocked=0 overdue=0 stale=0
+- 状态：doing=2 done=75 new=4 todo=16
 - 等级（未终态）：p1=22
 
 ## 待领取（ready，按 priority/level/seq）
-- t-20261230-4e0709 [p1｜P74] C9 · iOS 系统分享与剪贴板 · 验收=取消保持静默，权限拒绝和失败可见；无分享面板时需用户确认替代操作，不自动复制。 交付含可运行原生测试与 git diff --check；source too…
-- t-20261230-a4d063 [p1｜P74] D9 · macOS 系统分享与剪贴板 · 验收=取消保持静默，权限拒绝和失败可见；无分享面板时需用户确认替代操作，不自动复制。 交付含可运行原生测试与 git diff --check；source too…
+- （无）
 
 ## 进行中 / 阻塞
-- （无）
+- t-20261230-4e0709 [p1｜P74] doing 10% C9 · iOS 系统分享与剪贴板 · 验收=取消保持静默，权限拒绝和失败可见；无分享面板时需用户确认替代操作，不自动复制。 交付含可运行原生测试与 git diff --check；source too… — 已派发 C9 至 apple/m3-c9 @ 7d2ec70，worker 6f2e5909 已启动，父复核、整合及无签名 Apple CI。
+- t-20261230-a4d063 [p1｜P74] doing 10% D9 · macOS 系统分享与剪贴板 · 验收=取消保持静默，权限拒绝和失败可见；无分享面板时需用户确认替代操作，不自动复制。 交付含可运行原生测试与 git diff --check；source too… — 已派发 D9 至 apple/m3-d9 @ 7d2ec70，worker 9dd377c4 已启动，父复核、整合及无签名 Apple CI。
 
 ## 到期 / 过期（时效性）
 - （无）
