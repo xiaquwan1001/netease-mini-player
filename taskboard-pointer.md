@@ -6,20 +6,22 @@
 
 ## 总览
 - active=97 archived=1 ready=0 doing=2 blocked=0 overdue=0 stale=0
-- 状态：doing=2 done=78 new=4 todo=13
-- 等级（未终态）：p1=19
+- 状态：doing=2 done=80 new=4 todo=11
+- 等级（未终态）：p1=17
 
 ## 待领取（ready，按 priority/level/seq）
 - （无）
 
 ## 进行中 / 阻塞
-- t-20261230-17ae07 [p1｜P73] doing 5% C10 · iOS 沙盒下载与完成回执 · 验收=拒绝不安全重定向、取消、断网、失败清理临时文件与授权过期；写入完成才回成功。 交付含可运行原生测试与 git diff --check；source tool… — 基线 452d000 无签名 7/7 已验；独立分支 apple/m3-c10，peer 5f3959db-f3d3-4888-b58a-8362bbf810…
-- t-20261230-9422db [p1｜P72] doing 5% D11 · macOS 窗口菜单与系统快捷键 · 验收=焦点、重复快捷键、最后窗口、重开与退出按系统语义，不能误吞输入或退出。 交付含可运行原生测试与 git diff --check；source tools/e… — 基线 452d000 无签名 7/7 已验；独立分支 apple/m3-d11，peer 3375255c-f64e-43ba-a722-285a83bca4…
+- t-20261230-891cad [p1｜P71] doing 5% CR · iPhone 无签名 Runner 原生回归核证 · 验收=bash tools/ci-gates.sh apple-native --required ios-simulator；bash tools/ci-gate… — 已基于已整合且 Apple CI 7/7 的 89fcb3a 开独立只读工作树 apple-m3-cr，peer 5ea1a2d2 接单核证同 SHA iOS…
+- t-20261230-8f91a9 [p1｜P71] doing 5% DR · Apple Silicon Mac 无签名 Runner 原生回归核证 · 验收=bash tools/ci-gates.sh apple-native --required macos；bash tools/ci-gates.sh app… — 已基于已整合且 Apple CI 7/7 的 89fcb3a 开独立只读工作树 apple-m3-dr，peer ef9c4c53 接单核证同 SHA mac…
 
 ## 到期 / 过期（时效性）
 - （无）
 
 ## 最近完成（最近 10 条，轮回窗口外已归档）
+- t-20261230-9422db [p1] done 2026-12-31T07:28:52.369Z D11 · macOS 窗口菜单与系统快捷键 — D11 75b1b80 + 父修 fe2d4b2 → 89fcb3a：macOS 关闭窗口保留 Flutter 引擎和播放状态，Dock 重开恢复同一窗口与焦点，Cmd+F/W/Q 按系统语义，防止…
+- t-20261230-17ae07 [p1] done 2026-12-31T07:28:52.304Z C10 · iOS 沙盒下载与完成回执 — C10 250665c + 父修 89fcb3a → 89fcb3a：iOS URLSession 同源 HTTPS 下载、一次性目录授权、独占发布与完成回执；拒绝不安全重定向、取消、断网与过期清理。
 - t-20261230-1be3b1 [p1] done 2026-12-31T05:03:41.018Z D10 · macOS 沙盒下载与完成回执 — D10 72bc62b + 011c264 → 452d000：macOS 用户授权目标、独占写入、同源 HTTPS 重定向、完成回执与失败清理。
 - t-20261230-4e0709 [p1] done 2026-12-31T05:03:40.983Z C9 · iOS 系统分享与剪贴板 — C9 5efe110 + db42ebc 与共享 UI bd6b297，fa55b90 将 iPhone 可无 popover 与非空锚点分开测试。显式复制，取消静默，无分享能力须确认替代操作。
 - t-20261230-a4d063 [p1] done 2026-12-31T03:28:30.775Z D9 · macOS 系统分享与剪贴板 — D9 62e1ada + 共享 UI bd6b297 → b3b53f6。macOS 分享等待服务完成，取消静默，失败可见，用户确认才复制。核实 macOS 单端通过，不含 iOS 失败、系统钥匙串…
@@ -28,6 +30,4 @@
 - t-20261230-d0d0c4 [p1] done 2026-12-31T00:54:18.244Z D7 · macOS 受控文件选择和导入 — 75068a6 + 09a3880 → fbba949：macOS 仅用户选择的文件只读，NSOpenPanel 授权内异步复制、关闭授权后回唯一文件名，过期与失败按归属清理。无签名通过，真机授权交…
 - t-20261230-f15c92 [p1] done 2026-12-31T00:54:18.104Z C7 · iOS 受控文件选择和导入 — 81c438f → d6923d5：iOS 单选音频，仅授权期内协调复制至 cloud_upload，关闭授权后回安全唯一文件名；旧引擎结果失效，过期副本按归属清理。无签名通过，真机授权交互未验。
 - t-20261228-9cb5ed [p1] done 2026-12-30T23:54:11.363Z M4 验收 · Apple CI、签名隔离与分发证据 — 只读核证通过：普通 Apple CI 与两端独立的手动发布就绪门隔离；iOS 正式 IPA/TestFlight、macOS Developer ID 公证资产均禁发，未执行签名、归档、上传或真机验…
-- t-20261230-2e7a78 [p1] done 2026-12-30T23:54:11.275Z D6 · macOS 输出设备及睡眠唤醒事件 — 0b133aa → 4e0c6e1：macOS 监听默认输出 ID，切换先丢失再接通；睡眠暂停，唤醒沿用捕获代次核实路由或丢弃旧流，不自动继续。无签名门通过，实机留 DV3。
-- t-20261230-ab97a7 [p1] done 2026-12-30T23:53:54.878Z C6 · iOS 路由、中断及前后台事件 — 63e9dcb + 53504be → 763ee50：iOS 应用/场景后台暂停、系统中断按捕获代次和 shouldResume 配对，路由丢失/恢复与媒体重置投 Rust；无自动外放或回前台续播…
 <!-- END generated:taskboard-pointer -->
