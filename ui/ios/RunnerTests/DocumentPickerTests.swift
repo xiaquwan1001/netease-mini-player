@@ -50,21 +50,22 @@ final class DocumentPickerTests: XCTestCase {
   func testProbeIsPureAndOtherOperationsAreUnimplemented() {
     let bridge = DocumentPickerBridge(access: files) { _ in XCTFail("unexpected UI"); return false }
     for capability in ["pickFile", "pickDirectory", "download", "share", "copyImage", "saveImage"] {
+      let supported = ["pickFile", "pickDirectory", "saveImage"].contains(capability)
       let probe = FlutterMethodCall(methodName: "probe", arguments: ["capability": capability])
       var responses = 0
       bridge.handle(probe) { value in
         responses += 1
         let map = value as? [String: Any]
         XCTAssertEqual(map?["protocolVersion"] as? Int, 1)
-        XCTAssertEqual(map?["supported"] as? Bool, capability == "pickFile")
+        XCTAssertEqual(map?["supported"] as? Bool, supported)
       }
-      if capability != "pickFile" {
+      if !supported {
         bridge.handle(FlutterMethodCall(methodName: capability, arguments: nil)) { value in
           responses += 1
           XCTAssertTrue(value as AnyObject === FlutterMethodNotImplemented)
         }
       }
-      XCTAssertEqual(responses, capability == "pickFile" ? 1 : 2)
+      XCTAssertEqual(responses, supported ? 1 : 2)
     }
     XCTAssertFalse(fm.fileExists(atPath: directory.path))
   }

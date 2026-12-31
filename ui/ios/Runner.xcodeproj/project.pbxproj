@@ -22,8 +22,10 @@
 		7C0A10082D80000100C4A008 /* ActivityWebBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A10032D80000100C4A003 /* ActivityWebBridge.swift */; };
 		7C0A10092D80000100C4A009 /* ActivityWebHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A10042D80000100C4A004 /* ActivityWebHost.swift */; };
 		7C0701042D80000100C71004 /* FileAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0701032D80000100C71003 /* FileAccess.swift */; };
+		7C0801042D80000100C81004 /* ImageSave.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0801032D80000100C81003 /* ImageSave.swift */; };
 		7C0A100A2D80000100C4A00A /* ActivityWebTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A10052D80000100C4A005 /* ActivityWebTests.swift */; };
 		7C0701062D80000100C71006 /* DocumentPickerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0701052D80000100C71005 /* DocumentPickerTests.swift */; };
+		7C0801062D80000100C81006 /* ImageSaveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0801052D80000100C81005 /* ImageSaveTests.swift */; };
 		7C0A100D2D80000100C4A00D /* AudioSessionActivator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C0A100C2D80000100C4A00C /* AudioSessionActivator.swift */; };
 		A3C6A0010000000000000002 /* AudioEventsBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3C6A0010000000000000001 /* AudioEventsBridge.swift */; };
 		A3C6A0020000000000000002 /* AudioEventsMapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3C6A0020000000000000001 /* AudioEventsMapper.swift */; };
@@ -80,8 +82,10 @@
 		7C0A10032D80000100C4A003 /* ActivityWebBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityWebBridge.swift; sourceTree = "<group>"; };
 		7C0A10042D80000100C4A004 /* ActivityWebHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityWebHost.swift; sourceTree = "<group>"; };
 		7C0701032D80000100C71003 /* FileAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileAccess.swift; sourceTree = "<group>"; };
+		7C0801032D80000100C81003 /* ImageSave.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageSave.swift; sourceTree = "<group>"; };
 		7C0A10052D80000100C4A005 /* ActivityWebTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityWebTests.swift; sourceTree = "<group>"; };
 		7C0701052D80000100C71005 /* DocumentPickerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentPickerTests.swift; sourceTree = "<group>"; };
+		7C0801052D80000100C81005 /* ImageSaveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageSaveTests.swift; sourceTree = "<group>"; };
 		7C0A100C2D80000100C4A00C /* AudioSessionActivator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSessionActivator.swift; sourceTree = "<group>"; };
 		A3C6A0010000000000000001 /* AudioEventsBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEventsBridge.swift; sourceTree = "<group>"; };
 		A3C6A0020000000000000001 /* AudioEventsMapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEventsMapper.swift; sourceTree = "<group>"; };
@@ -121,6 +125,7 @@
 				751AC8072D778A8800C19E24 /* AuthWebViewTests.swift */,
 				7C0A10052D80000100C4A005 /* ActivityWebTests.swift */,
 				7C0701052D80000100C71005 /* DocumentPickerTests.swift */,
+				7C0801052D80000100C81005 /* ImageSaveTests.swift */,
 				7C0A100E2D80000100C4A00E /* AudioSessionTests.swift */,
 				A3C6A0090000000000000001 /* AudioEventsTests.swift */,
 			);
@@ -178,6 +183,7 @@
 				7C0A10032D80000100C4A003 /* ActivityWebBridge.swift */,
 				7C0A10042D80000100C4A004 /* ActivityWebHost.swift */,
 				7C0701032D80000100C71003 /* FileAccess.swift */,
+				7C0801032D80000100C81003 /* ImageSave.swift */,
 				7C0A100C2D80000100C4A00C /* AudioSessionActivator.swift */,
 				A3C6A0010000000000000001 /* AudioEventsBridge.swift */,
 				A3C6A0020000000000000001 /* AudioEventsMapper.swift */,
@@ -339,6 +345,7 @@
 				751AC8042D778A8800C19E24 /* AuthWebViewTests.swift in Sources */,
 				7C0A100A2D80000100C4A00A /* ActivityWebTests.swift in Sources */,
 				7C0701062D80000100C71006 /* DocumentPickerTests.swift in Sources */,
+				7C0801062D80000100C81006 /* ImageSaveTests.swift in Sources */,
 				7C0A100F2D80000100C4A00F /* AudioSessionTests.swift in Sources */,
 				A3C6A0090000000000000002 /* AudioEventsTests.swift in Sources */,
 			);
@@ -358,6 +365,7 @@
 				7C0A10082D80000100C4A008 /* ActivityWebBridge.swift in Sources */,
 				7C0A10092D80000100C4A009 /* ActivityWebHost.swift in Sources */,
 				7C0701042D80000100C71004 /* FileAccess.swift in Sources */,
+				7C0801042D80000100C81004 /* ImageSave.swift in Sources */,
 				7C0A100D2D80000100C4A00D /* AudioSessionActivator.swift in Sources */,
 				A3C6A0010000000000000002 /* AudioEventsBridge.swift in Sources */,
 				A3C6A0020000000000000002 /* AudioEventsMapper.swift in Sources */,
