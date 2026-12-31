@@ -45,6 +45,7 @@
 		A3D8A0090000000000000002 /* ImageSaveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D8A0090000000000000001 /* ImageSaveTests.swift */; };
 		A3D9A0090000000000000002 /* ImageShareTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D9A0090000000000000001 /* ImageShareTests.swift */; };
 		A3DAA0090000000000000002 /* DownloadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3DAA0090000000000000001 /* DownloadTests.swift */; };
+		A3DBA0110000000000000002 /* WindowMenuTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3DBA0110000000000000001 /* WindowMenuTests.swift */; };
 		335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */; };
 		33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC10F02044A3C60003C045 /* AppDelegate.swift */; };
 		33CC10F32044A3C60003C045 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F22044A3C60003C045 /* Assets.xcassets */; };
@@ -110,6 +111,7 @@
 		A3D8A0090000000000000001 /* ImageSaveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageSaveTests.swift; sourceTree = "<group>"; };
 		A3D9A0090000000000000001 /* ImageShareTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageShareTests.swift; sourceTree = "<group>"; };
 		A3DAA0090000000000000001 /* DownloadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadTests.swift; sourceTree = "<group>"; };
+		A3DBA0110000000000000001 /* WindowMenuTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowMenuTests.swift; sourceTree = "<group>"; };
 		333000ED22D3DE5D00554162 /* Warnings.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Warnings.xcconfig; sourceTree = "<group>"; };
 		335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GeneratedPluginRegistrant.swift; sourceTree = "<group>"; };
 		33CC10ED2044A3C60003C045 /* MiniNCM.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "MiniNCM.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -162,6 +164,7 @@
 				A3D8A0090000000000000001 /* ImageSaveTests.swift */,
 				A3D9A0090000000000000001 /* ImageShareTests.swift */,
 				A3DAA0090000000000000001 /* DownloadTests.swift */,
+				A3DBA0110000000000000001 /* WindowMenuTests.swift */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -429,6 +432,7 @@
 				A3D8A0090000000000000002 /* ImageSaveTests.swift in Sources */,
 				A3D9A0090000000000000002 /* ImageShareTests.swift in Sources */,
 				A3DAA0090000000000000002 /* DownloadTests.swift in Sources */,
+				A3DBA0110000000000000002 /* WindowMenuTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
