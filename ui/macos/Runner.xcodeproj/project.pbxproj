@@ -36,12 +36,15 @@
 		A3D7A0020000000000000002 /* FileAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D7A0020000000000000001 /* FileAccess.swift */; };
 		A3D8A0010000000000000002 /* ImageSave.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D8A0010000000000000001 /* ImageSave.swift */; };
 		A3D9A0010000000000000002 /* ImageShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D9A0010000000000000001 /* ImageShare.swift */; };
+		A3DAA0010000000000000002 /* Download.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3DAA0010000000000000001 /* Download.swift */; };
+		A3DAB0010000000000000002 /* DownloadPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3DAB0010000000000000001 /* DownloadPolicy.swift */; };
 		A3D9B0010000000000000002 /* ClipboardImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D9B0010000000000000001 /* ClipboardImage.swift */; };
 		A3D5A0020000000000000002 /* AudioDeviceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D5A0020000000000000001 /* AudioDeviceTests.swift */; };
 		A3D6A0090000000000000002 /* AudioEventsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D6A0090000000000000001 /* AudioEventsTests.swift */; };
 		A3D7A0090000000000000002 /* DocumentPickerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D7A0090000000000000001 /* DocumentPickerTests.swift */; };
 		A3D8A0090000000000000002 /* ImageSaveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D8A0090000000000000001 /* ImageSaveTests.swift */; };
 		A3D9A0090000000000000002 /* ImageShareTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D9A0090000000000000001 /* ImageShareTests.swift */; };
+		A3DAA0090000000000000002 /* DownloadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3DAA0090000000000000001 /* DownloadTests.swift */; };
 		335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */; };
 		33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC10F02044A3C60003C045 /* AppDelegate.swift */; };
 		33CC10F32044A3C60003C045 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F22044A3C60003C045 /* Assets.xcassets */; };
@@ -98,12 +101,15 @@
 		A3D7A0020000000000000001 /* FileAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileAccess.swift; sourceTree = "<group>"; };
 		A3D8A0010000000000000001 /* ImageSave.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageSave.swift; sourceTree = "<group>"; };
 		A3D9A0010000000000000001 /* ImageShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageShare.swift; sourceTree = "<group>"; };
+		A3DAA0010000000000000001 /* Download.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Download.swift; sourceTree = "<group>"; };
+		A3DAB0010000000000000001 /* DownloadPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadPolicy.swift; sourceTree = "<group>"; };
 		A3D9B0010000000000000001 /* ClipboardImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardImage.swift; sourceTree = "<group>"; };
 		A3D5A0020000000000000001 /* AudioDeviceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioDeviceTests.swift; sourceTree = "<group>"; };
 		A3D6A0090000000000000001 /* AudioEventsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEventsTests.swift; sourceTree = "<group>"; };
 		A3D7A0090000000000000001 /* DocumentPickerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentPickerTests.swift; sourceTree = "<group>"; };
 		A3D8A0090000000000000001 /* ImageSaveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageSaveTests.swift; sourceTree = "<group>"; };
 		A3D9A0090000000000000001 /* ImageShareTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageShareTests.swift; sourceTree = "<group>"; };
+		A3DAA0090000000000000001 /* DownloadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadTests.swift; sourceTree = "<group>"; };
 		333000ED22D3DE5D00554162 /* Warnings.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Warnings.xcconfig; sourceTree = "<group>"; };
 		335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GeneratedPluginRegistrant.swift; sourceTree = "<group>"; };
 		33CC10ED2044A3C60003C045 /* MiniNCM.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "MiniNCM.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -155,6 +161,7 @@
 				A3D7A0090000000000000001 /* DocumentPickerTests.swift */,
 				A3D8A0090000000000000001 /* ImageSaveTests.swift */,
 				A3D9A0090000000000000001 /* ImageShareTests.swift */,
+				A3DAA0090000000000000001 /* DownloadTests.swift */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -230,6 +237,8 @@
 				A3D7A0020000000000000001 /* FileAccess.swift */,
 				A3D8A0010000000000000001 /* ImageSave.swift */,
 				A3D9A0010000000000000001 /* ImageShare.swift */,
+				A3DAA0010000000000000001 /* Download.swift */,
+				A3DAB0010000000000000001 /* DownloadPolicy.swift */,
 				A3D9B0010000000000000001 /* ClipboardImage.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
@@ -419,6 +428,7 @@
 				A3D7A0090000000000000002 /* DocumentPickerTests.swift in Sources */,
 				A3D8A0090000000000000002 /* ImageSaveTests.swift in Sources */,
 				A3D9A0090000000000000002 /* ImageShareTests.swift in Sources */,
+				A3DAA0090000000000000002 /* DownloadTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -438,6 +448,8 @@
 				A3D7A0020000000000000002 /* FileAccess.swift in Sources */,
 				A3D8A0010000000000000002 /* ImageSave.swift in Sources */,
 				A3D9A0010000000000000002 /* ImageShare.swift in Sources */,
+				A3DAA0010000000000000002 /* Download.swift in Sources */,
+				A3DAB0010000000000000002 /* DownloadPolicy.swift in Sources */,
 				A3D9B0010000000000000002 /* ClipboardImage.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
