@@ -2,17 +2,18 @@
 
 # 轻音 MiniNCM
 
-**网易云音乐第三方客户端 · Android · Linux · Windows**
+**网易云音乐第三方客户端 · Android · Linux · Windows · iOS/macOS（开发预览）**
 
 [**中文**](README.md) · [English](README.en.md)
 
-Rust core(协议/身份/缓存/播放) + Flutter UI(一份代码跑三端) + 平台层(Android Media3 / Linux·Windows rodio+CPAL)
+Rust core(协议/身份/缓存/播放) + Flutter UI(一份代码跑三端，并带 Apple 开发预览) + 平台层(Android Media3 / Linux·Windows rodio+CPAL / Apple Swift 原生桥)
 
 [![Flutter](https://img.shields.io/badge/Flutter-3.50-02569B?logo=flutter&logoColor=white)](https://flutter.dev)
 [![Rust](https://img.shields.io/badge/Rust-core-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Android](https://img.shields.io/badge/Android-14%2B-3DDC84?logo=android&logoColor=white)](#)
 [![Linux](https://img.shields.io/badge/Linux-desktop-FCC624?logo=linux&logoColor=black)](#)
 [![Windows](https://img.shields.io/badge/Windows-x64-0078D4?logo=windows&logoColor=white)](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/windows.yml)
+[![Apple](https://img.shields.io/badge/Apple-iOS%20%2F%20macOS%20preview-000000?logo=apple&logoColor=white)](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/apple.yml)
 [![CI](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![tests](https://img.shields.io/badge/tests-Dart%201800%20%2B%20Rust%20640-brightgreen)](#测试与门禁)
@@ -26,8 +27,7 @@ Rust core(协议/身份/缓存/播放) + Flutter UI(一份代码跑三端) + 平
 一个**极简、可长期维护**的网易云音乐客户端:播放条只有一行、点开就是歌词详情页,
 不喜欢的歌一律不推;协议、加解密、风控与身份都在 Rust 里,UI 只负责"好看好用"。
 
-- **一份 UI 跑三个平台**:`ui/` 的 Dart 代码同时构建 Android APK、Linux 桌面与 Windows x64;
-  平台差异收敛在 `playback.dart` / `platform.dart` 与播放后端两个 `cfg`。
+- **一份 UI 跑三个发行平台，并带 Apple 开发预览**:`ui/` 的 Dart 代码同时构建 Android APK、Linux 桌面与 Windows x64；`ui/ios` 与 `ui/macos` 复用同一 Flutter UI 与 Rust 核心，平台差异收敛在能力接口与各端原生桥。
 - **协议不自研**:加解密/风控/接口形态全部来自 `core/vendor/ncm-api`(api-enhanced 的 Rust 移植,
   锁定 commit),我们只做身份注入、DTO 转换与缓存。
 - **界面中/英双语**:跟随系统语言(`zh*` 用中文,其它默认英文),也可以在「外观与布局 → 界面语言」
@@ -165,7 +165,7 @@ Rust core(协议/身份/缓存/播放) + Flutter UI(一份代码跑三端) + 平
 | Windows x64 | `*-setup.exe` / `*-x64.zip` | 安装向导 / 解压运行 `minincm.exe` |
 | 校验 | `SHA256SUMS.txt` | `sha256sum -c SHA256SUMS.txt` |
 
-每次打 tag 由 Release 流水线统一产出上表资产(APK / tar.gz / deb / AppImage / Windows setup.exe / zip + `SHA256SUMS.txt`);确切文件名以 [`release.yml`](.github/workflows/release.yml) 的拼装规则为准,体积见各次 Release 页面。
+每次打 tag 由 Release 流水线统一产出上表资产(APK / tar.gz / deb / AppImage / Windows setup.exe / zip + `SHA256SUMS.txt`);确切文件名以 [`release.yml`](.github/workflows/release.yml) 的拼装规则为准,体积见各次 Release 页面。Apple 平台目前仅开发预览，不在上述发行资产中。
 
 ## 快速开始
 
@@ -203,6 +203,16 @@ Windows 桌面版**只能在 Windows 上构建**(Flutter 桌面端不支持交�
 **桌面内嵌 WebView 依赖**: Linux 运行期需要 `libwebkit2gtk-4.1-0`(deb 已放 `Recommends`),
 Windows 运行期需要 Microsoft Edge WebView2 Runtime(Win11/多数 Win10 自带)。缺依赖时应用照常启动,
 登录弹层「网页登录」页签会明示降级文案并引导改用扫码/导入 Cookie; 年度报告 H5 退回系统浏览器打开。
+
+### Apple 平台（开发预览）
+
+`ui/ios`（iOS 15+）与 `ui/macos`（macOS 12+，Apple Silicon）复用同一份 Flutter UI 与 Rust 核心，
+并通过 Swift 原生桥接登录与活动页、前台音频事件、文件导入、图片保存与分享、下载和窗口快捷键。
+[Apple CI](.github/workflows/apple.yml) 在 macOS runner 上验证三目标 Rust FFI、无签名 iOS 模拟器/设备及 macOS arm64 Runner 构建、
+原生 RunnerTests 和两端两次冷启动。
+
+当前仅开发预览：不产出 IPA、签名/公证 macOS 包或其他 Apple 发行资产，也不进入 Release；
+真机 Keychain、音频输出与签名分发尚未验收。可复现的 Apple 门禁见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ### 发布产物(每次打 tag 由 Release 流水线产出)
 
@@ -245,6 +255,7 @@ cargo run -p ncm-cli -- lyric 186016
 | M0 | Rust workspace 分层、Provider 抽象、headless CLI | ✅ |
 | 协议 | vendor 移植 + 裁剪(LOC 12k → 4k);接口覆盖情况由 `bash tools/api-coverage.sh` 现算 | ✅ |
 | 三端壳 | Flutter Android/Linux/Windows、FRB 2.13 桥、三端构建链路(Windows 走 CI) | ✅ |
+| Apple 开发预览 | iOS 15+ / macOS 12+（Apple Silicon）无签名构建、原生 RunnerTests 与冷启动 CI | 🚧 无公开发行包，真机/签名未验 |
 | 播放 | Media3(Android)/ rodio(Linux ALSA · Windows WASAPI)、响度均衡、AutoEQ、缓存 | ✅ |
 | UI | 五栏 IA、推荐/搜索/关注/我的/设置、播放条一行、歌曲详情页、分享卡片 | ✅ |
 | 真机验收 | 听感项(EQ 削波 / 淡入手感 / 响度均衡 A/B / 硬解)与 MV 播放均已于 2026-11-10 在真机通过 | ✅ |

@@ -2,18 +2,19 @@
 
 # MiniNCM · 轻音
 
-**An unofficial NetEase Cloud Music client — Android · Linux · Windows**
+**An unofficial NetEase Cloud Music client — Android · Linux · Windows · iOS/macOS (developer preview)**
 
 [中文](README.md) · **English**
 
-Rust core (protocol / identity / cache / playback) + Flutter UI (one codebase, three platforms)
-+ platform layer (Android Media3 / Linux·Windows rodio+CPAL)
+Rust core (protocol / identity / cache / playback) + Flutter UI (one codebase for three release platforms, plus an Apple developer preview)
++ platform layer (Android Media3 / Linux·Windows rodio+CPAL / Apple Swift bridges)
 
 [![Flutter](https://img.shields.io/badge/Flutter-3.50-02569B?logo=flutter&logoColor=white)](https://flutter.dev)
 [![Rust](https://img.shields.io/badge/Rust-core-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Android](https://img.shields.io/badge/Android-14%2B-3DDC84?logo=android&logoColor=white)](#)
 [![Linux](https://img.shields.io/badge/Linux-desktop-FCC624?logo=linux&logoColor=black)](#)
 [![Windows](https://img.shields.io/badge/Windows-x64-0078D4?logo=windows&logoColor=white)](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/windows.yml)
+[![Apple](https://img.shields.io/badge/Apple-iOS%20%2F%20macOS%20preview-000000?logo=apple&logoColor=white)](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/apple.yml)
 [![CI](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![tests](https://img.shields.io/badge/tests-Dart%201800%20%2B%20Rust%20640-brightgreen)](#build--test)
@@ -27,8 +28,7 @@ Rust core (protocol / identity / cache / playback) + Flutter UI (one codebase, t
 A deliberately small, long-lived NetEase Cloud Music client: a **one-row** player bar, tap it and you land on
 lyrics; no recommendation spam. Protocol, crypto, anti-bot and identity live in Rust — the UI only has to look good.
 
-- **One UI, three platforms** — the same Dart code builds an Android APK, a Linux desktop bundle and a
-  Windows x64 app; platform differences are confined to `playback.dart` / `platform.dart` and two `cfg` playback backends.
+- **One UI for three release platforms, plus an Apple developer preview** — the same Dart code builds an Android APK, a Linux desktop bundle and a Windows x64 app; `ui/ios` and `ui/macos` reuse the same Flutter UI and Rust core, with platform differences kept behind capability interfaces and native bridges.
 - **No home-made protocol** — crypto / request shapes come from `core/vendor/ncm-api` (a Rust port of
   *api-enhanced*, pinned commit). We add identity injection, DTO conversion and caching.
 - **Identity discipline** — `device_id` is generated once and reused forever; device cookies
@@ -177,6 +177,7 @@ bash packaging/linux/build-appimage.sh   # -> dist/MiniNCM-<ver>-linux-x86_64.Ap
 Every tagged release ships via [**GitHub Releases**](https://github.com/xiaquwan1001/netease-mini-player/releases/latest):
 APK (arm64) · Linux tar.gz · `.deb` · AppImage · Windows `setup.exe` · Windows portable zip · `SHA256SUMS.txt`
 exact asset names come from [`release.yml`](.github/workflows/release.yml); sizes are listed on each release page.
+Apple platforms are currently a developer preview and are not part of these release assets.
 
 Windows desktop **must be built on Windows** (Flutter desktop does not cross-compile), so there is no local
 script: [`.github/workflows/windows.yml`](.github/workflows/windows.yml) produces
@@ -189,6 +190,18 @@ The optional WebView2 SDK is fetched with `pwsh -File tools/fetch-webview2-sdk.p
 `Recommends`); Windows needs the Microsoft Edge WebView2 Runtime (preinstalled on Win11 / most Win10).
 When missing, the app still starts: the Web login tab shows an explicit fallback message pointing to
 QR code / cookie import, and the annual report H5 falls back to the system browser.
+
+### Apple developer preview
+
+`ui/ios` (iOS 15+) and `ui/macos` (macOS 12+, Apple Silicon) reuse the same Flutter UI and Rust core,
+with Swift bridges for sign-in and activity pages, foreground audio events, file import, image saving and
+sharing, downloads, and native window shortcuts. [Apple CI](.github/workflows/apple.yml) runs on a macOS
+runner and verifies three-target Rust FFI, unsigned iOS simulator/device and macOS arm64 Runner builds,
+native RunnerTests and two cold launches on both platforms.
+
+This is a developer preview only: no IPA, signed/notarised macOS package or other Apple release assets are
+produced or published. Real-device Keychain, audio output, and signing/distribution checks are still pending.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the Apple gates that can be reproduced locally.
 
 Headless verification (no UI):
 
@@ -210,6 +223,7 @@ All gate commands are implemented once in [`tools/ci-gates.sh`](tools/ci-gates.s
 | M0 | Rust workspace layering, provider abstraction, headless CLI | done |
 | Protocol | vendored port + prune (12k -> 4k LOC); coverage is recomputed on demand with `bash tools/api-coverage.sh` | done |
 | Shell | Flutter Android/Linux/Windows, FRB 2.13 bridge, all builds (Windows via CI) | done |
+| Apple preview | iOS 15+ / macOS 12+ (Apple Silicon) unsigned builds, native RunnerTests and cold-start CI | preview; no public installer, device/signing checks pending |
 | Playback | Media3 (Android) / rodio (Linux ALSA · Windows WASAPI), loudness, AutoEQ, cache | done |
 | UI | 5-tab IA, recommend/search/follows/mine/settings, one-row player bar, song detail, share card | done |
 | Real-device checks | listening items (EQ clipping / fade feel / loudness A/B / hardware decoding) and MV playback passed on a real device on 2026-11-10 | done |

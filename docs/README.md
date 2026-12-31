@@ -20,3 +20,4 @@
 
 - 构建、测试与发版门禁的实现集中在 [`../tools/ci-gates.sh`](../tools/ci-gates.sh)（`bash tools/ci-gates.sh list` 看全部子命令）。
 - 接口覆盖现值用 `bash tools/api-coverage.sh` 现算，不在文档里抄第二份数字。
+- Apple iOS/macOS 当前为开发预览，由 [`.github/workflows/apple.yml`](../.github/workflows/apple.yml) 验证无签名构建、原生测试与冷启动，不产出签名发行包。

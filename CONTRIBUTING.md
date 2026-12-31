@@ -30,14 +30,18 @@ bash tools/build-android.sh  # Android debug APK(按 ABI 分包: x86_64 = 模拟
 - 格式门已在 `ci-gates.sh`(`cargo fmt --all -- --check` + `dart format --set-exit-if-changed lib test`),
   **只格式化你改过的文件**;请不要整文件重排制造大 diff。
 
-## Apple 构建预检（实验性）
+## Apple 平台（开发预览）
 
-这一步只验证 Rust 静态库和 CocoaPods 脚本契约，**不生成可安装的 iOS/macOS 应用**。
+`ui/ios` 与 `ui/macos` 复用共享 Flutter UI 与 Rust 核心。当前只提供无签名开发构建与原生回归，**不产出可安装或可发布的 IPA / macOS 发行包**。
 
 - Linux 或 macOS：`ruby tools/check-apple-pods.rb`，在含空格和插件符号链接的临时目录运行 Pod 构建脚本，用探针代替编译器。
-- macOS + Xcode：`bash tools/ci-gates.sh apple-ffi --required`，分别构建 Apple Silicon、iPhone、arm64 iOS 模拟器的 `libncm_ffi.a`，检查架构与 FRB 导出符号。三个目标分开存放，不能混用设备和模拟器的 arm64 产物。非 macOS 主机省略 `--required` 会明确跳过原生编译。
+- macOS + Xcode：
+  - `bash tools/ci-gates.sh apple-ffi --required`：分别构建 Apple Silicon、iPhone、arm64 iOS 模拟器的 `libncm_ffi.a`，检查架构与 FRB 导出符号。三个目标分开存放，不能混用设备和模拟器的 arm64 产物。
+  - `bash tools/ci-gates.sh apple-host --required ios-device ios-simulator macos`：无签名 Runner 构建并核对 Pod 静态库与 App 二进制的 FRB 链接。
+  - `bash tools/ci-gates.sh apple-native --required <ios-simulator|macos>`：运行宿主原生 RunnerTests 并核验本轮 xcresult；默认跳过 `KeychainTests` 系统往返。
+  - `bash tools/ci-gates.sh apple-smoke --required <ios-simulator|macos>`：两次冷启动，核对 Rust/FRB 初始化、沙盒写入与设备标识复用。
 
-[Apple 工作流](.github/workflows/apple.yml) 不使用签名凭据。通过预检不代表 Runner 已链接、Rust 已在应用内初始化或音频可以播放。
+这些门禁由 [Apple 工作流](.github/workflows/apple.yml) 在同一 SHA 上运行，不读取签名凭据。非 macOS 主机省略 `--required` 会明确跳过原生编译；跳过 Keychain 用例不等于系统 Keychain 或真机验收，真实设备与签名/分发仍按发布就绪门处理。
 
 ## 代码约定
 
