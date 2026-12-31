@@ -33,7 +33,7 @@ struct FileAccessStore {
 
   // Expand only known system aliases. Do not resolve caller-supplied symlinks
   // or dot components, even if they currently point into our temp directory.
-  private static func path(_ value: String) -> String {
+  static func path(_ value: String) -> String {
     value.hasPrefix("/var/") || value.hasPrefix("/tmp/") ? "/private" + value : value
   }
 
@@ -47,9 +47,9 @@ struct FileAccessStore {
     } && UTType(filenameExtension: ext)?.conforms(to: .audio) == true
   }
 
-  private static var fileError: FileAccessError {
+  static var fileError: FileAccessError {
     switch errno {
-    case EACCES, EPERM, ENOENT, ELOOP, ENOTDIR: return .denied
+    case EACCES, EPERM, ENOENT, ELOOP, ENOTDIR, EROFS: return .denied
     default: return .failed
     }
   }
