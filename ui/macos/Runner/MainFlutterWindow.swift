@@ -5,6 +5,7 @@ class MainFlutterWindow: NSWindow {
   /// 仅目录用途的原生桥(见 ui/lib/src/playback.dart `applePathsChannelName`).
   private var applePathsChannel: FlutterMethodChannel?
   private let openBridge = OpenBridge()
+  private lazy var documentPicker = DocumentPicker(window: self)
   // ncm/auth v1 完整宿主：loginWeb + webCookie/projectCookies + openWebPage。
   private let authBridge = AccountWebBridge()
   // 只监听系统事件；实际输出仍由 Rust/rodio/CPAL 首次播放时按需建立。
@@ -40,6 +41,7 @@ class MainFlutterWindow: NSWindow {
     }
     applePathsChannel = channel
     openBridge.register(with: flutterViewController.engine.binaryMessenger)
+    documentPicker.register(with: flutterViewController.engine.binaryMessenger)
     authBridge.register(with: flutterViewController.engine.binaryMessenger)
 
     super.awakeFromNib()
