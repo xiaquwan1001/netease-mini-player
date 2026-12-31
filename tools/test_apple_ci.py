@@ -629,7 +629,8 @@ class NativeGateTest(unittest.TestCase):
                 echo 'Executed 99 tests, with 0 failures'
                 echo '** TEST SUCCEEDED **'
                 if [ -f "$ROOT/diagnostic" ]; then cat "$ROOT/diagnostic"; fi
-                test "$FAIL" != build ;;
+                test "$FAIL" != build
+                test "$FAIL" != compile ;;
               nm)
                 test "$2 $3 $4" = '-arch arm64 -gU'
                 cat "$5"
@@ -638,6 +639,7 @@ class NativeGateTest(unittest.TestCase):
                 test "$2 $3" = 'get test-results'
                 test "$5" = --path && test -d "$6"
                 cat "$ROOT/$4.json"
+                test "$FAIL" != compile
                 test "$FAIL" != "$4" ;;
               *) exit 2 ;;
             esac
@@ -861,6 +863,19 @@ class NativeGateTest(unittest.TestCase):
         self.assertIn("ImageShareTests/testExample", output)
         self.assertIn("ImageShareTests.swift:2", output)
         self.assertNotIn(":999", output)
+
+    def test_failed_compile_only_reports_checked_in_test_source_locations(self):
+        for target in ("ios-simulator", "macos"):
+            with self.subTest(target=target):
+                self.fixture(target)
+                (self.root / "diagnostic").write_text(
+                    "/PRIVATE/RunnerTests/RunnerTests.swift:2:4: error: PRIVATE\n"
+                    "/PRIVATE/RunnerTests/RUNKNOWN.swift:2:4: error: PRIVATE\n"
+                    "/PRIVATE/RunnerTests/RunnerTests.swift:999:1: error: PRIVATE\n")
+                output = self.gate(fail="compile")
+                self.assertIn("phase=swift-compile, tests=RunnerTests.swift:2:4", output)
+                self.assertNotIn("RUNKNOWN", output)
+                self.assertNotIn(":999", output)
 
     def test_test_export_required_in_linked_image_not_just_archive(self):
         for target in ("macos", "ios-simulator"):

@@ -125,9 +125,7 @@ env -u CARGO_ENCODED_RUSTFLAGS xcrun xcodebuild test -workspace "$platform/Runne
     rc=$?
     # 仅匹配白名单标记；禁止把编译参数、测试断言或设备日志直接转发给 CI。
     phase=build-or-launch
-    if grep -aEq '(RunnerTests|KeychainTests)[.]swift:[0-9]+:[0-9]+: error:' "$scratch/build.log"; then
-      phase=swift-compile
-    elif xcrun xcresulttool get test-results summary --path "$result" >"$scratch/failure.json" 2>/dev/null; then
+    if xcrun xcresulttool get test-results summary --path "$result" >"$scratch/failure.json" 2>/dev/null; then
       phase=$(python3 - "$scratch/failure.json" "$platform" "$scratch/build.log" 2>/dev/null <<'PY'
 import json, re, sys
 from pathlib import Path
@@ -179,6 +177,31 @@ else:
     print('build-or-launch')
 PY
       ) || phase=unreadable-result
+    fi
+    if [ "$phase" = build-or-launch ]; then
+      # 只回显已入库测试文件的 basename:line:col；不输出编译器消息或原始路径。
+      compile=$(python3 - "$platform" "$scratch/build.log" 2>/dev/null <<'PY'
+import re, sys
+from pathlib import Path
+
+platform, path = sys.argv[1:]
+log = Path(path).read_text(errors='replace')
+known = {}
+for source in Path(platform, 'RunnerTests').glob('*Tests.swift'):
+    if re.fullmatch(r'[A-Za-z0-9_]+Tests', source.stem):
+        known[source.name] = len(source.read_text().splitlines())
+found = []
+for name, line, col in re.findall(
+        r'(?:^|/)([A-Za-z0-9_]+[.]swift):([1-9][0-9]{0,4})(?::([0-9]+))?: error:', log, re.M):
+    if name in known and 1 <= int(line) <= known[name]:
+        location = f'{name}:{int(line)}' + (f':{int(col)}' if col else '')
+        if location not in found:
+            found.append(location)
+if found:
+    print('tests=' + ','.join(found[:12]))
+PY
+      ) || compile=''
+      if [ -n "$compile" ]; then phase="swift-compile, $compile"; fi
     fi
     die "xcodebuild 构建或测试失败 (exit=$rc, phase=$phase)"
   }
