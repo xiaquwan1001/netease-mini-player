@@ -6,20 +6,21 @@
 
 ## 总览
 - active=97 archived=1 ready=0 doing=2 blocked=0 overdue=0 stale=0
-- 状态：doing=2 done=75 new=4 todo=16
-- 等级（未终态）：p1=22
+- 状态：doing=2 done=76 new=4 todo=15
+- 等级（未终态）：p1=21
 
 ## 待领取（ready，按 priority/level/seq）
 - （无）
 
 ## 进行中 / 阻塞
-- t-20261230-4e0709 [p1｜P74] doing 10% C9 · iOS 系统分享与剪贴板 · 验收=取消保持静默，权限拒绝和失败可见；无分享面板时需用户确认替代操作，不自动复制。 交付含可运行原生测试与 git diff --check；source too… — 已派发 C9 至 apple/m3-c9 @ 7d2ec70，worker 6f2e5909 已启动，父复核、整合及无签名 Apple CI。
-- t-20261230-a4d063 [p1｜P74] doing 10% D9 · macOS 系统分享与剪贴板 · 验收=取消保持静默，权限拒绝和失败可见；无分享面板时需用户确认替代操作，不自动复制。 交付含可运行原生测试与 git diff --check；source too… — 已派发 D9 至 apple/m3-d9 @ 7d2ec70，worker 9dd377c4 已启动，父复核、整合及无签名 Apple CI。
+- t-20261230-4e0709 [p1｜P74] doing 80% C9 · iOS 系统分享与剪贴板 · 验收=取消保持静默，权限拒绝和失败可见；无分享面板时需用户确认替代操作，不自动复制。 交付含可运行原生测试与 git diff --check；source too… — 接管 C9，b3b53f6 本地全门禁通过，52886041582 iOS 模拟器测试 exit 65 native-case；先增强脱敏诊断，保留现有测试。
+- t-20261230-1be3b1 [p1｜P73] doing 10% D10 · macOS 沙盒下载与完成回执 · 验收=拒绝不安全重定向、取消、断网、失败清理临时文件与授权过期；写入完成才回成功。 交付含可运行原生测试与 git diff --check；source tool… — D9 单端验收通过；复用干净 worktree apple/m3-d10 @ b3b53f6 派给 6b26c59c，父复核整合并跑无签名 Apple CI。
 
 ## 到期 / 过期（时效性）
 - （无）
 
 ## 最近完成（最近 10 条，轮回窗口外已归档）
+- t-20261230-a4d063 [p1] done 2026-12-31T03:28:30.775Z D9 · macOS 系统分享与剪贴板 — D9 62e1ada + 共享 UI bd6b297 → b3b53f6。macOS 分享等待服务完成，取消静默，失败可见，用户确认才复制。核实 macOS 单端通过，不含 iOS 失败、系统钥匙串…
 - t-20261230-e5005b [p1] done 2026-12-31T01:48:09.637Z D8 · macOS 目录授权与图片保存 — 2161f1d → 347f266，0ef7984 补目录卷身份校验；持久书签与一次性 NSSavePanel 分离，最小 user-selected.read-write + app-scope，…
 - t-20261230-cfb647 [p1] done 2026-12-31T01:48:09.542Z C8 · iOS 目录授权与图片保存 — f224365 → 393c39e，0ef7984 补图片文件名校验；目录面板与持久书签、独占落盘、授权范围清理，新增 12 项原生用例。 ncm/files v1 pickDirectory/sa…
 - t-20261230-d0d0c4 [p1] done 2026-12-31T00:54:18.244Z D7 · macOS 受控文件选择和导入 — 75068a6 + 09a3880 → fbba949：macOS 仅用户选择的文件只读，NSOpenPanel 授权内异步复制、关闭授权后回唯一文件名，过期与失败按归属清理。无签名通过，真机授权交…
@@ -29,5 +30,4 @@
 - t-20261230-ab97a7 [p1] done 2026-12-30T23:53:54.878Z C6 · iOS 路由、中断及前后台事件 — 63e9dcb + 53504be → 763ee50：iOS 应用/场景后台暂停、系统中断按捕获代次和 shouldResume 配对，路由丢失/恢复与媒体重置投 Rust；无自动外放或回前台续播…
 - t-20261230-65316d [p1] done 2026-12-30T12:33:55.530Z D5 · macOS 前台默认输出接线与失败重试 — cff3174 → main 9e40115：新增 macOS AudioDevice.swift 与合成测试；AudioDeviceHost 封装 S3a 只读代次查询/带显式代次事件投递（@_s…
 - t-20261230-ca800d [p1] done 2026-12-30T12:33:55.454Z C5 · iOS 前台首次建流才激活音频会话 — f0cea36 + 父修 aa45fd5 → main fc58e73：新增 iOS AudioSessionActivator 与合成测试；引擎 setup 每进程注册一次 AVAudioSess…
-- t-20261230-b5bf98 [p1] done 2026-12-30T11:33:46.943Z R4 · 逐平台可发或禁发清单与回退验收 — 只读核验完成（未改源码/未提交）：原三端 Android/Linux/Windows 可发且不受 Apple 流程阻塞；iOS/macOS 正式签名/TestFlight/Developer ID …
 <!-- END generated:taskboard-pointer -->
