@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 struct ImageSave {
   private struct Grant: Codable {
     let path: String
-    let inode: UInt64
+    let device: dev_t
+    let inode: ino_t
     let bookmark: Data
   }
 
@@ -76,7 +77,7 @@ struct ImageSave {
     var info = stat()
     guard fstat(folder, &info) == 0, faccessat(folder, ".", W_OK | X_OK, 0) == 0,
           let data = try? makeBookmark(selected), !data.isEmpty else { return .failure(.denied) }
-    let grant = Grant(path: selected.path, inode: info.st_ino, bookmark: data)
+    let grant = Grant(path: selected.path, device: info.st_dev, inode: info.st_ino, bookmark: data)
     do {
       let encoded = try PropertyListEncoder().encode(grant)
       try encoded.write(to: grantFile(), options: .atomic)
@@ -102,7 +103,8 @@ struct ImageSave {
     guard folder >= 0 else { return .failure(.denied) }
     defer { Darwin.close(folder) }
     var info = stat()
-    guard fstat(folder, &info) == 0, info.st_ino == grant.inode else { return .failure(.denied) }
+    guard fstat(folder, &info) == 0, info.st_dev == grant.device,
+          info.st_ino == grant.inode else { return .failure(.denied) }
     return create(bytes, folder: folder, entry: name, path: resolved.url.path + "/" + name)
   }
 

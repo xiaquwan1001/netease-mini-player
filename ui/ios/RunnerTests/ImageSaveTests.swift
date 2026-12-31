@@ -212,7 +212,7 @@ final class ImageSaveTests: XCTestCase {
       ["bytes": typed, "filename": fixtureName, "directory": ""],
     ]
     for filename in ["", " ", ".", "..", "/a", "../x", "a/b", "a\\b", "a:b", "a\0b", "x\n",
-                     String(repeating: "x", count: 256)] {
+                     ".hidden.png", "wrong.txt", "no-extension", String(repeating: "x", count: 256)] {
       invalid.append(["bytes": typed, "filename": filename])
     }
     var replies = 0

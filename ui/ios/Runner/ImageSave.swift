@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import UniformTypeIdentifiers
 
 /// Runs on the file bridge's serial queue. Only the picker or a freshly
 /// resolved bookmark can supply a destination URL, never the Dart path.
@@ -12,10 +13,11 @@ struct ImageSave {
 
     init?(bytes: Data, filename: String) {
       let forbidden = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
-      guard !bytes.isEmpty, (1...255).contains(filename.utf8.count),
-            filename != ".", filename != "..",
+      let ext = (filename as NSString).pathExtension
+      guard !bytes.isEmpty, (1...255).contains(filename.utf8.count), !filename.hasPrefix("."),
             filename == filename.trimmingCharacters(in: .whitespacesAndNewlines),
-            filename.rangeOfCharacter(from: forbidden) == nil else { return nil }
+            filename.rangeOfCharacter(from: forbidden) == nil, !ext.isEmpty,
+            UTType(filenameExtension: ext)?.conforms(to: .image) == true else { return nil }
       self.bytes = bytes
       self.filename = filename
     }

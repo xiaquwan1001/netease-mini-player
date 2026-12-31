@@ -162,6 +162,25 @@ struct ImageSaveTests {
     #expect(files.stops == [files.folder, link, files.grant, files.root, files.root])
   }
 
+  @Test func matchingInodeOnAnotherVolumeIsNotTheSameGrant() throws {
+    let files = try ImageFiles()
+    let service = files.images
+    _ = try service.remember(files.folder).get()
+    // Simulate a remount without accessing a real external volume.
+    let plist = try PropertyListSerialization.propertyList(
+      from: Data(contentsOf: files.grant), options: [], format: nil)
+    var grant = try #require(plist as? [String: Any])
+    let device = try #require(grant["device"] as? NSNumber)
+    grant["device"] = device.int32Value ^ 1
+    let data = try PropertyListSerialization.data(fromPropertyList: grant, format: .binary, options: 0)
+    try data.write(to: files.grant)
+    let result = service.save(files.bytes, named: "card.png", in: files.folder.path)
+    #expect(result == .failure(.denied))
+    #expect(files.starts == [files.folder])
+    #expect(files.stops == [files.folder, files.folder])
+    #expect(!files.fm.fileExists(atPath: files.target.path))
+  }
+
   @Test func replacedOrSymlinkedDirectoryCannotReceiveWrites() throws {
     let files = try ImageFiles()
     let service = files.images
