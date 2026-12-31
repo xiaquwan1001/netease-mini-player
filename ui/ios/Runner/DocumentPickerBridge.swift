@@ -12,11 +12,14 @@ final class DocumentPickerBridge: NSObject, UIDocumentPickerDelegate,
     case audio
     case directory
     case save(ImageSave.Image)
+    case download(DownloadRequest, Download)
   }
 
   private let access: FileAccess
   private let images: ImageSave
   private let sharing: ImageShare
+  private let downloader: Download?
+  private var downloadTask: Task<Void, Never>?
   private var dismissShare: ImageShare.Dismiss?
   private var selection: Selection?
   private var progress: Progress?
@@ -30,7 +33,7 @@ final class DocumentPickerBridge: NSObject, UIDocumentPickerDelegate,
   }
 
   static func system() -> DocumentPickerBridge {
-    DocumentPickerBridge(access: FileAccess(), present: presentSystemPanel)
+    DocumentPickerBridge(access: FileAccess(), downloader: Download(), present: presentSystemPanel)
   }
 
   private static func presentSystemPanel(_ panel: UIViewController) -> Bool {
@@ -49,15 +52,18 @@ final class DocumentPickerBridge: NSObject, UIDocumentPickerDelegate,
   }
 
   init(
-    access: FileAccess, images: ImageSave? = nil, sharing: ImageShare? = nil,
+    access: FileAccess, images: ImageSave? = nil, sharing: ImageShare? = nil, downloader: Download? = nil,
     present: @escaping (UIDocumentPickerViewController) -> Bool
   ) {
     self.access = access
     self.images = images ?? ImageSave(access: access)
     self.sharing = sharing ?? ImageShare.system(present: Self.presentSystemPanel)
+    self.downloader = downloader
     self.present = present
     super.init()
   }
+
+  deinit { downloadTask?.cancel() }
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any]
@@ -65,8 +71,17 @@ final class DocumentPickerBridge: NSObject, UIDocumentPickerDelegate,
     case "probe":
       let capability = args?["capability"] as? String ?? ""
       let supported = args?.count == 1 &&
-        (["pickFile", "pickDirectory", "saveImage"].contains(capability) || sharing.supports(capability))
+        (["pickFile", "pickDirectory", "saveImage"].contains(capability) || sharing.supports(capability) ||
+         (capability == "download" && downloader != nil))
       result(["protocolVersion": 1, "supported": supported] as [String: Any])
+    case "download":
+      guard let downloader else { result(FlutterMethodNotImplemented); return }
+      guard let args, let request = DownloadRequest(args) else {
+        result(Self.error("permission_denied"))
+        return
+      }
+      guard start(result) else { return }
+      show(.download(request, downloader), type: .folder, title: request.filename)
     case "share", "copyImage":
       guard start(result) else { return }
       let expected = generation
@@ -193,6 +208,17 @@ final class DocumentPickerBridge: NSObject, UIDocumentPickerDelegate,
     case .save(let image):
       runImage { try $0.save(image, picked: url, progress: $1) }
       return
+    case .download(let request, let downloader):
+      let expected = generation
+      let files = access
+      downloadTask = Task { [weak self] in
+        let value: Any
+        do { value = try await downloader.save(request, picked: url, access: files) }
+        catch { value = Self.error(Download.errorCode(error)) }
+        guard let self, self.generation == expected, self.reply != nil else { return }
+        self.finish(value)
+      }
+      return
     case .audio: break
     }
     let expected = generation
@@ -217,6 +243,7 @@ final class DocumentPickerBridge: NSObject, UIDocumentPickerDelegate,
   /// never delete a user file if the exclusive rename has already committed.
   func cancelActive() {
     generation &+= 1
+    downloadTask?.cancel()
     progress?.cancel()
     dismissShare?()
     let controller = picker
@@ -234,6 +261,7 @@ final class DocumentPickerBridge: NSObject, UIDocumentPickerDelegate,
 
   private func finish(_ value: Any) {
     detachPicker()
+    downloadTask = nil
     progress = nil
     dismissShare = nil
     let callback = reply
