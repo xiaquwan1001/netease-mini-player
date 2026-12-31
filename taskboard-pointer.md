@@ -5,16 +5,16 @@
 > 时间口径：UTC（到期/过期按当前时刻现算；块内不含生成时间，重复生成幂等）。
 
 ## 总览
-- active=97 archived=1 ready=2 doing=0 blocked=0 overdue=0 stale=0
-- 状态：done=73 new=4 todo=20
+- active=97 archived=1 ready=0 doing=2 blocked=0 overdue=0 stale=0
+- 状态：doing=2 done=73 new=4 todo=18
 - 等级（未终态）：p1=24
 
 ## 待领取（ready，按 priority/level/seq）
-- t-20261230-cfb647 [p1｜P75] C8 · iOS 目录授权与图片保存 · 验收=成功校验落盘位置，授权过期、拒绝、取消、冲突、写失败不另存或误报。 交付含可运行原生测试与 git diff --check；source tools/env…
-- t-20261230-e5005b [p1｜P75] D8 · macOS 目录授权与图片保存 · 验收=成功校验落盘位置，授权过期、拒绝、取消、冲突、写失败不另存或误报。 交付含可运行原生测试与 git diff --check；source tools/env…
+- （无）
 
 ## 进行中 / 阻塞
-- （无）
+- t-20261230-cfb647 [p1｜P75] doing 10% C8 · iOS 目录授权与图片保存 · 验收=成功校验落盘位置，授权过期、拒绝、取消、冲突、写失败不另存或误报。 交付含可运行原生测试与 git diff --check；source tools/env… — 已并行派发 C8 至独立 worktree apple/m3-c8 @ bd565e7，worker ef472f24 已启动；父负责复核、合并与无签名 Ap…
+- t-20261230-e5005b [p1｜P75] doing 10% D8 · macOS 目录授权与图片保存 · 验收=成功校验落盘位置，授权过期、拒绝、取消、冲突、写失败不另存或误报。 交付含可运行原生测试与 git diff --check；source tools/env… — 已并行派发 D8 至独立 worktree apple/m3-d8 @ bd565e7，worker 00bcc4ee 已启动；父负责复核、合并与无签名 Ap…
 
 ## 到期 / 过期（时效性）
 - （无）
