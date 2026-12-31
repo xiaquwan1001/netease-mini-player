@@ -16,6 +16,8 @@ final class DocumentPickerBridge: NSObject, UIDocumentPickerDelegate,
 
   private let access: FileAccess
   private let images: ImageSave
+  private let sharing: ImageShare
+  private var dismissShare: ImageShare.Dismiss?
   private var selection: Selection?
   private var progress: Progress?
   private let present: (UIDocumentPickerViewController) -> Bool
@@ -28,25 +30,31 @@ final class DocumentPickerBridge: NSObject, UIDocumentPickerDelegate,
   }
 
   static func system() -> DocumentPickerBridge {
-    DocumentPickerBridge(access: FileAccess()) { picker in
-      let windows = UIApplication.shared.connectedScenes
-        .compactMap { $0 as? UIWindowScene }
-        .filter { $0.activationState == .foregroundActive }
-        .flatMap { $0.windows }
-      guard let presenter = windows.first(where: { $0.isKeyWindow })?.rootViewController,
-            presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
-            !presenter.isBeingDismissed, !presenter.isBeingPresented else { return false }
-      presenter.present(picker, animated: true)
-      return picker.presentingViewController != nil
+    DocumentPickerBridge(access: FileAccess(), present: presentSystemPanel)
+  }
+
+  private static func presentSystemPanel(_ panel: UIViewController) -> Bool {
+    let windows = UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .filter { $0.activationState == .foregroundActive }
+      .flatMap { $0.windows }
+    guard let presenter = windows.first(where: { $0.isKeyWindow })?.rootViewController,
+          presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
+          !presenter.isBeingDismissed, !presenter.isBeingPresented else { return false }
+    if let sheet = panel as? UIActivityViewController {
+      ImageShare.anchor(sheet, in: presenter.view)
     }
+    presenter.present(panel, animated: true)
+    return panel.presentingViewController != nil
   }
 
   init(
-    access: FileAccess, images: ImageSave? = nil,
+    access: FileAccess, images: ImageSave? = nil, sharing: ImageShare? = nil,
     present: @escaping (UIDocumentPickerViewController) -> Bool
   ) {
     self.access = access
     self.images = images ?? ImageSave(access: access)
+    self.sharing = sharing ?? ImageShare.system(present: Self.presentSystemPanel)
     self.present = present
     super.init()
   }
@@ -55,10 +63,19 @@ final class DocumentPickerBridge: NSObject, UIDocumentPickerDelegate,
     let args = call.arguments as? [String: Any]
     switch call.method {
     case "probe":
-      let capability = args?["capability"] as? String
+      let capability = args?["capability"] as? String ?? ""
       let supported = args?.count == 1 &&
-        ["pickFile", "pickDirectory", "saveImage"].contains(capability ?? "")
+        (["pickFile", "pickDirectory", "saveImage"].contains(capability) || sharing.supports(capability))
       result(["protocolVersion": 1, "supported": supported] as [String: Any])
+    case "share", "copyImage":
+      guard start(result) else { return }
+      let expected = generation
+      let dismiss = sharing.run(call.method, arguments: args) { [weak self] value in
+        guard let self, self.generation == expected, self.reply != nil else { return }
+        self.finish(value)
+      }
+      // A synchronous completion may already have started a new request.
+      if generation == expected, reply != nil { dismissShare = dismiss }
     case "pickFile":
       guard args?.count == 1, let directory = args?["directory"] as? String,
             !directory.isEmpty else {
@@ -199,7 +216,9 @@ final class DocumentPickerBridge: NSObject, UIDocumentPickerDelegate,
   /// Engine teardown is not a user cancellation. Stop pending publication;
   /// never delete a user file if the exclusive rename has already committed.
   func cancelActive() {
+    generation &+= 1
     progress?.cancel()
+    dismissShare?()
     let controller = picker
     detachPicker()
     controller?.dismiss(animated: false)
@@ -216,6 +235,7 @@ final class DocumentPickerBridge: NSObject, UIDocumentPickerDelegate,
   private func finish(_ value: Any) {
     detachPicker()
     progress = nil
+    dismissShare = nil
     let callback = reply
     reply = nil
     callback?(value)

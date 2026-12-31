@@ -50,7 +50,7 @@ final class DocumentPickerTests: XCTestCase {
   func testProbeIsPureAndOtherOperationsAreUnimplemented() {
     let bridge = DocumentPickerBridge(access: files) { _ in XCTFail("unexpected UI"); return false }
     for capability in ["pickFile", "pickDirectory", "download", "share", "copyImage", "saveImage"] {
-      let supported = ["pickFile", "pickDirectory", "saveImage"].contains(capability)
+      let supported = ["pickFile", "pickDirectory", "saveImage", "share", "copyImage"].contains(capability)
       let probe = FlutterMethodCall(methodName: "probe", arguments: ["capability": capability])
       var responses = 0
       bridge.handle(probe) { value in
