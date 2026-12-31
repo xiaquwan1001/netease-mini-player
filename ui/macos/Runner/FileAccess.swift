@@ -99,9 +99,16 @@ struct FileAccessStore {
     let copied = transfer(input, output)
     let failure = Self.fileError
     var file = stat()
-    let complete = copied == 0 && fstat(output, &file) == 0 && file.st_size == source.st_size
-    guard Darwin.close(output) == 0, complete else {
-      unlinkat(folder, name, 0)
+    let inspected = fstat(output, &file) == 0
+    func removePartial() {
+      var entry = stat()
+      if inspected, fstatat(folder, name, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+         entry.st_dev == file.st_dev, entry.st_ino == file.st_ino {
+        unlinkat(folder, name, 0)
+      }
+    }
+    guard Darwin.close(output) == 0, copied == 0, inspected, file.st_size == source.st_size else {
+      removePartial()
       return .failure(copied == 0 ? .failed : failure)
     }
     // Check that the path Dart will construct still names the file we wrote.
@@ -111,7 +118,7 @@ struct FileAccessStore {
     guard current >= 0, fstatat(current, name, &published, AT_SYMLINK_NOFOLLOW) == 0,
           published.st_dev == file.st_dev, published.st_ino == file.st_ino,
           published.st_nlink == 1, published.st_mode & S_IFMT == S_IFREG else {
-      unlinkat(folder, name, 0)
+      removePartial()
       return .failure(.denied)
     }
     return .success(name)
