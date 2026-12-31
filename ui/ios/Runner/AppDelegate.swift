@@ -10,6 +10,7 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    DocumentPickerBridge.cleanUpAtLaunch()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -37,6 +38,8 @@ final class RunnerChannels {
   private weak var messenger: FlutterBinaryMessenger?
   private var applePathsChannel: FlutterMethodChannel?
   private var openChannel: FlutterMethodChannel?
+  private var filesChannel: FlutterMethodChannel?
+  private var pickerBridge: DocumentPickerBridge?
   private var authChannel: FlutterMethodChannel?
   private var authBridge: AuthWebViewBridge?
   private var activityBridge: ActivityWebBridge?
@@ -53,6 +56,8 @@ final class RunnerChannels {
     self.messenger = messenger
     applePathsChannel?.setMethodCallHandler(nil)
     openChannel?.setMethodCallHandler(nil)
+    filesChannel?.setMethodCallHandler(nil)
+    pickerBridge?.cancelActive()
     authChannel?.setMethodCallHandler(nil)
     self.activityBridge?.cancelActive()
     self.authBridge?.cancelActive()
@@ -84,6 +89,14 @@ final class RunnerChannels {
       openBridge.handle(call, result: result)
     }
     openChannel = open
+
+    let picker = DocumentPickerBridge.system()
+    let files = FlutterMethodChannel(name: "ncm/files", binaryMessenger: messenger)
+    files.setMethodCallHandler { call, result in
+      picker.handle(call, result: result)
+    }
+    pickerBridge = picker
+    filesChannel = files
 
     let auth = FlutterMethodChannel(name: "ncm/auth", binaryMessenger: messenger)
     auth.setMethodCallHandler { call, result in

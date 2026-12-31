@@ -450,7 +450,7 @@ struct AuthWebViewTests {
     #expect(h.timeout.cancellations == 1)
     #expect(h.messenger.handlers.isEmpty)
     #expect(
-      replacement.registrations.sorted() == ["ncm/apple_paths", "ncm/auth", "ncm/open"])
+      replacement.registrations.sorted() == ["ncm/apple_paths", "ncm/auth", "ncm/files", "ncm/open"])
     session.closeByUser()
     session.authorize([musicCookie("late")])
     #expect(active.values.count == 1)
