@@ -17,6 +17,12 @@ class MainFlutterWindow: NSWindow {
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
 
+    // Flutter 3.50 的控制器根视图是包装层，实际接键的是其中的 FlutterView。
+    if let root = contentView {
+      initialFirstResponder = root.acceptsFirstResponder
+        ? root : root.subviews.first(where: \.acceptsFirstResponder)
+    }
+
     audioEvents.start()
     RegisterGeneratedPlugins(registry: flutterViewController)
 
@@ -45,6 +51,29 @@ class MainFlutterWindow: NSWindow {
     authBridge.register(with: flutterViewController.engine.binaryMessenger)
 
     super.awakeFromNib()
+  }
+
+  override func becomeKey() {
+    super.becomeKey()
+    restoreKeyboardFocusIfNeeded()
+  }
+
+  // 重开可能只剩窗口自身为响应者；勿顶掉原生 field editor 或 Flutter 的输入法视图。
+  func restoreKeyboardFocusIfNeeded() {
+    guard firstResponder == nil || firstResponder === self, attachedSheet == nil,
+          let view = initialFirstResponder, view.window === self else { return }
+    makeFirstResponder(view)
+  }
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    // 首击只走一次正常响应链：Flutter DesktopKeys 处理 ⌘F，未处理的键交给系统菜单。
+    // 长按不应在焦点切换后再触发原生查找、关闭下一扇窗口或重复请求退出。
+    if event.type == .keyDown, event.isARepeat,
+       event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command,
+       let key = event.charactersIgnoringModifiers, ["f", "w", "q"].contains(key.lowercased()) {
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
   }
 
   /// macOS(含 App Sandbox 容器)的 Application Support 数据根目录.
