@@ -18,7 +18,7 @@ struct FileAccess {
   private static let folder = "cloud_upload"
   private static let prefix = "minincm-"
   private let temporary: URL
-  private let beginAccess: (URL) -> (() -> Void)?
+  let beginAccess: (URL) -> (() -> Void)?
   private let newID: () -> UUID
   private let transfer: (Int32, Int32) throws -> Void
 
@@ -43,7 +43,7 @@ struct FileAccess {
 
   // iOS may use either spelling of /private/var. Do not resolve arbitrary links,
   // normalize '..', or let a caller supply even a different child of tmp.
-  private static func path(_ raw: String) -> String {
+  static func path(_ raw: String) -> String {
     if raw.hasPrefix("/var/") || raw.hasPrefix("/tmp/") { return "/private" + raw }
     return raw
   }
@@ -62,9 +62,9 @@ struct FileAccess {
     return ext
   }
 
-  private static func systemFailure() -> Failure {
+  static func systemFailure() -> Failure {
     switch errno {
-    case EACCES, EPERM, ELOOP, ENOTDIR, ENOENT: return .denied
+    case EACCES, EPERM, ELOOP, ENOTDIR, ENOENT, EROFS: return .denied
     default: return .failed
     }
   }
