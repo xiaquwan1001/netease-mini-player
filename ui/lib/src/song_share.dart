@@ -11,7 +11,7 @@ import 'cover_art.dart';
 import 'file_platform.dart';
 import 'image_io.dart';
 import 'net_retry.dart';
-import 'platform_capabilities.dart' show PlatformCancelled;
+import 'platform_capabilities.dart';
 import 'platform_is.dart' show isAndroidPlatform;
 import 'rust/api_all.dart' as rust;
 import 'share_qr.dart';
@@ -62,7 +62,67 @@ List<String> shareableLyricLines(
 class SongShare {
   static const MethodChannel _channel = MethodChannel('ncm/share');
 
-  /// Apple 分享不可用时只提示替代操作，不擅自把图片写入剪贴板。
+  /// 四种分享面板共用同一份截图。只有宿主明确支持复制且用户确认，
+  /// 才能用复制图片替代不可用的系统分享；取消、拒绝和失败不降级。
+  static Future<String> shareCard(
+    BuildContext context,
+    GlobalKey boundary, {
+    required String filename,
+    required String text,
+    FilePlatform? files,
+  }) async {
+    final png = await capturePng(boundary);
+    if (png == null) return tr('生成图片失败');
+    if (!context.mounted) throw const FileActionException(PlatformCancelled());
+    try {
+      return await shareImage(
+        png,
+        filename: filename,
+        text: text,
+        files: files,
+      );
+    } on FileActionException catch (error) {
+      final result = error.result;
+      if (result is! PlatformUnsupported ||
+          result.alternative != PlatformAlternative.copyImage) {
+        rethrow;
+      }
+      final host = files ?? FilePlatform.current;
+      final available = await host.capabilities.probe(
+        PlatformCapability.copyImage,
+      );
+      // 两者均不支持时保留分享错误，提示用户手动保存；探测出错则展示原因。
+      if (available is PlatformUnsupported) rethrow;
+      available.requireValue();
+      if (!context.mounted) {
+        throw const FileActionException(PlatformCancelled());
+      }
+      final confirmed = await showAppDialog<bool>(
+        context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(tr('系统分享不可用')),
+          content: Text(tr('要改为将图片复制到剪贴板吗？')),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(tr('取消')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(tr('复制')),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !context.mounted) {
+        throw const FileActionException(PlatformCancelled());
+      }
+      await copyImageToClipboard(png, files: host);
+      return tr('图片已复制到剪贴板');
+    }
+  }
+
+  /// 不自行降级；调用方必须区分明确取消与成功。
   static Future<String> shareImage(
     Uint8List png, {
     required String filename,
@@ -72,9 +132,7 @@ class SongShare {
   }) async {
     final host = files ?? FilePlatform.current;
     if (host.isApple) {
-      final result = await host.share(png, filename, text);
-      if (result is PlatformCancelled) return tr('操作已取消');
-      result.requireValue();
+      (await host.share(png, filename, text)).requireValue();
       return tr('已打开系统分享');
     }
     if (files?.isAndroid ?? isAndroidPlatform) {
@@ -452,16 +510,16 @@ class _SongShareSheetState extends State<_SongShareSheet> {
                       ),
                       onPressed: _busy
                           ? null
-                          : () => _run(() async {
-                              final png = await _png();
-                              if (png == null) return tr('生成图片失败');
-                              return SongShare.shareImage(
-                                png,
+                          : () => _run(
+                              () => SongShare.shareCard(
+                                context,
+                                _boundary,
                                 filename: _filename,
                                 text:
                                     '${widget.song.artist} - ${widget.song.name}',
-                              );
-                            }),
+                                files: widget.saveFiles,
+                              ),
+                            ),
                       icon: const Icon(Icons.share),
                       label: Text(tr('分享')),
                     ),

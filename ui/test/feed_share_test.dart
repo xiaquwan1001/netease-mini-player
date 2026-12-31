@@ -185,95 +185,176 @@ void main() {
     expect(find.text(kShareWatermarkText), findsOneWidget);
   });
 
+  Future<void> openSheet(
+    WidgetTester tester,
+    String name,
+    FilePlatform files,
+  ) async {
+    trackClipboard(tester);
+    await tester.pumpWidget(
+      host(switch (name) {
+        '动态' => FeedShareSheet(event: event(), saveFiles: files),
+        '转发' => FeedForwardSheet(event: event(), saveFiles: files),
+        '评论' => CommentShareSheet(comment: comment(), saveFiles: files),
+        _ => Builder(
+          builder: (context) => TextButton(
+            onPressed: () =>
+                showSongShareSheet(context, song: fakeSong(), saveFiles: files),
+            child: const Text('open'),
+          ),
+        ),
+      }),
+    );
+    if (name == '歌曲') await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+  }
+
+  // 引擎在 FakeAsync 之外截图、编码，等到面板解除忙碌或弹出确认框。
+  Future<void> tapCardAction(WidgetTester tester, IconData icon) async {
+    final button = find.ancestor(
+      of: find.byIcon(icon),
+      matching: find.bySubtype<ButtonStyleButton>(),
+    );
+    await tester.tap(button);
+    await tester.pump();
+    for (var i = 0; i < 100; i++) {
+      if (find.byType(AlertDialog).evaluate().isNotEmpty) {
+        await tester.pumpAndSettle();
+        return;
+      }
+      if (tester.widget<ButtonStyleButton>(button).onPressed != null) return;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    fail('面板按钮未恢复');
+  }
+
+  void expectSilent() {
+    expect(find.byKey(const ValueKey('sheet-toast')), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+  }
+
+  const channel = MethodChannel('ncm/files');
   for (final (name, platform, error, message) in [
     ('动态', TargetPlatform.iOS, 'permission_denied', '访问被拒绝，请检查权限或重新授权'),
     ('转发', TargetPlatform.macOS, 'missing', '系统暂不支持此操作'),
     ('评论', TargetPlatform.iOS, 'host_error', '系统未能完成此操作'),
     ('歌曲', TargetPlatform.macOS, null, '已保存到 gallery'),
   ]) {
-    testWidgets('$name面板: 取消保存不弹提示，手动重试才再次请求宿主', (tester) async {
-      final files = FilePlatform(platform: platform);
+    for (final share in [false, true]) {
+      final action = share ? '分享' : '保存';
+      final method = share ? 'share' : 'saveImage';
+      final icon = share ? Icons.share : Icons.download_outlined;
+      testWidgets('$name面板: 取消$action不弹提示，手动重试才再次请求宿主', (tester) async {
+        final calls = <String>[];
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final previousDir = AppSettings.instance.imageSaveDir;
+        AppSettings.instance.imageSaveDir = '/chosen';
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(channel, null);
+          AppSettings.instance.imageSaveDir = previousDir;
+        });
+        var retry = false;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'probe') {
+            calls.add('probe:${call.arguments['capability']}');
+            if (retry && error == 'missing') throw MissingPluginException();
+            return {
+              'protocolVersion': PlatformCapabilities.protocolVersion,
+              'supported': true,
+            };
+          }
+          calls.add(call.method);
+          expect(call.arguments['directory'], share ? isNull : '/chosen');
+          if (!retry) throw PlatformException(code: 'cancelled');
+          if (error != null) throw PlatformException(code: error);
+          return share ? true : 'gallery';
+        });
+        await openSheet(tester, name, FilePlatform(platform: platform));
+        await tapCardAction(tester, icon);
+        expect(calls, ['probe:$method', method]);
+        expectSilent();
+
+        retry = true;
+        await tapCardAction(tester, icon);
+        expect(calls, [
+          'probe:$method',
+          method,
+          'probe:$method',
+          if (error != 'missing') method,
+          if (share && error == 'missing') 'probe:copyImage',
+        ]);
+        final expected = switch ((share, error)) {
+          (true, null) => '已打开系统分享',
+          (true, 'missing') => '系统分享不可用，请尝试先保存图片',
+          _ => message,
+        };
+        expect(find.textContaining(expected), findsOneWidget);
+        expect(_clipboardGetter(), isNull);
+        expect(AppSettings.instance.imageSaveDir, '/chosen');
+      });
+    }
+  }
+
+  for (final hasPanel in [false, true]) {
+    final unavailable = hasPanel ? '分享时无服务' : '无分享面板';
+    testWidgets('$unavailable: 拒绝替代不复制，确认只写一次，写入失败不报成功', (tester) async {
       final calls = <String>[];
       final messenger = tester.binding.defaultBinaryMessenger;
-      const channel = MethodChannel('ncm/files');
-      final previousDir = AppSettings.instance.imageSaveDir;
-      AppSettings.instance.imageSaveDir = '/chosen';
-      addTearDown(() {
-        messenger.setMockMethodCallHandler(channel, null);
-        AppSettings.instance.imageSaveDir = previousDir;
-      });
-      var retry = false;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      var denied = true;
+      Uint8List? shared;
       messenger.setMockMethodCallHandler(channel, (call) async {
-        calls.add(call.method);
         if (call.method == 'probe') {
-          if (retry && error == 'missing') {
-            throw MissingPluginException();
-          }
+          final capability = call.arguments['capability'];
+          calls.add('probe:$capability');
           return {
             'protocolVersion': PlatformCapabilities.protocolVersion,
-            'supported': true,
+            'supported': hasPanel || capability == 'copyImage',
           };
         }
-        expect(call.arguments['directory'], '/chosen');
-        if (!retry) throw PlatformException(code: 'cancelled');
-        if (error != null) throw PlatformException(code: error);
-        return 'gallery';
-      });
-      trackClipboard(tester);
-      await tester.pumpWidget(
-        host(switch (name) {
-          '动态' => FeedShareSheet(event: event(), saveFiles: files),
-          '转发' => FeedForwardSheet(event: event(), saveFiles: files),
-          '评论' => CommentShareSheet(comment: comment(), saveFiles: files),
-          _ => Builder(
-            builder: (context) => TextButton(
-              onPressed: () => showSongShareSheet(
-                context,
-                song: fakeSong(),
-                saveFiles: files,
-              ),
-              child: const Text('open'),
-            ),
-          ),
-        }),
-      );
-      if (name == '歌曲') await tester.tap(find.text('open'));
-      await tester.pumpAndSettle();
-
-      Future<void> save() async {
-        final button = find.ancestor(
-          of: find.byIcon(Icons.download_outlined),
-          matching: find.bySubtype<OutlinedButton>(),
-        );
-        await tester.tap(button);
-        await tester.pump();
-        // 引擎在 FakeAsync 之外截图、编码，等到面板真正解除忙碌再检查提示。
-        for (var i = 0; i < 100; i++) {
-          if (tester.widget<OutlinedButton>(button).onPressed != null) return;
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 20)),
-          );
-          await tester.pump();
+        calls.add(call.method);
+        final bytes = call.arguments['bytes'] as Uint8List;
+        expect(bytes, isNotEmpty);
+        if (call.method == 'share') {
+          shared = bytes;
+          throw PlatformException(code: 'unsupported');
         }
-        fail('保存按钮未恢复');
+        if (hasPanel) expect(bytes, shared);
+        if (denied) throw PlatformException(code: 'permission_denied');
+        return true;
+      });
+      final files = FilePlatform(platform: TargetPlatform.macOS);
+      await openSheet(tester, '动态', files);
+      final offer = ['probe:share', if (hasPanel) 'share', 'probe:copyImage'];
+      for (final choice in [null, '取消', '复制', '复制']) {
+        calls.clear();
+        await tapCardAction(tester, Icons.share);
+        expect(find.text('要改为将图片复制到剪贴板吗？'), findsOneWidget);
+        expect(calls, offer);
+        if (choice == null) {
+          await tester.tapAt(const Offset(2, 2));
+        } else {
+          await tester.tap(find.text(choice));
+        }
+        await tester.pumpAndSettle();
+        if (choice == '复制') {
+          expect(calls, [...offer, 'probe:copyImage', 'copyImage']);
+          expect(
+            find.text('图片已复制到剪贴板'),
+            denied ? findsNothing : findsOneWidget,
+          );
+          if (denied) expect(find.text('访问被拒绝，请检查权限或重新授权'), findsOneWidget);
+          denied = false;
+        } else {
+          expect(calls, offer);
+          expectSilent();
+        }
+        expect(_clipboardGetter(), isNull);
       }
-
-      await save();
-      expect(calls, ['probe', 'saveImage']);
-      expect(find.byKey(const ValueKey('sheet-toast')), findsNothing);
-      expect(find.byType(SnackBar), findsNothing);
-
-      retry = true;
-      await save();
-      expect(calls, [
-        'probe',
-        'saveImage',
-        'probe',
-        if (error != 'missing') 'saveImage',
-      ]);
-      expect(find.textContaining(message), findsOneWidget);
-      expect(_clipboardGetter(), isNull);
-      expect(AppSettings.instance.imageSaveDir, '/chosen');
     });
   }
 

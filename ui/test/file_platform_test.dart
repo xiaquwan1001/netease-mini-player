@@ -174,8 +174,7 @@ void main() {
         handler = (_) => throw PlatformException(code: 'cancelled');
         expect(await pickAudioFile(files: files), isNull);
         expect(await files.pickDirectory(''), isA<PlatformCancelled>());
-        expect(await share(), '操作已取消');
-        for (final op in [save, copy, download]) {
+        for (final op in [share, save, copy, download]) {
           await expectLater(op(), throwsA(_error(isA<PlatformCancelled>())));
         }
         expect(calls, hasLength(12));

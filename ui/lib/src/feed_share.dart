@@ -18,8 +18,7 @@ import 'i18n/i18n.dart';
 /// 与歌曲分享(`song_share.dart`)同一套模式:
 /// - 卡片是普通 widget, 面板里先预览, 再由 RepaintBoundary 截图导出 PNG
 ///   (预览与导出像素一致, 不维护第二套排版);
-/// - 平台差异只在 `SongShare.shareImage / saveImage`(Android 走自建 `ncm/share`
-///   通道, 桌面分享 = 写系统剪贴板、保存 = 落图片保存目录), 这里不碰平台插件;
+/// - 分享与保存走 SongShare，系统分享不可用时仅在用户确认后复制图片;
 /// - 「添加应用水印」开关默认关: 打开后卡片右下角画一行「轻音 MiniNCM」,
 ///   因为它在截图边界内, 导出的 PNG 里自然带上, 不需要二次合成。
 
@@ -578,15 +577,13 @@ class _FeedShareSheetState extends State<FeedShareSheet> {
     }
   }
 
-  Future<String> _shareImage() async {
-    final png = await capturePng(_boundary, pixelRatio: 2);
-    if (png == null) return tr('生成图片失败');
-    return SongShare.shareImage(
-      png,
-      filename: _filename,
-      text: widget.event.text.trim(),
-    );
-  }
+  Future<String> _shareImage() => SongShare.shareCard(
+    context,
+    _boundary,
+    filename: _filename,
+    text: widget.event.text.trim(),
+    files: widget.saveFiles,
+  );
 
   Future<String> _saveImage() async {
     final png = await capturePng(_boundary, pixelRatio: 2);
@@ -760,14 +757,16 @@ class _FeedForwardSheetState extends State<FeedForwardSheet> {
     }
 
     try {
-      final png = await capturePng(_boundary, pixelRatio: 2);
-      if (png == null) return;
-      final msg = await SongShare.shareImage(
-        png,
+      final msg = await SongShare.shareCard(
+        context,
+        _boundary,
         filename: _filename,
         text: _controller.text.trim(),
+        files: widget.saveFiles,
       );
       notify(msg);
+    } on FileActionException catch (e) {
+      if (!e.cancelled) notify(e.toString(), isError: true);
     } catch (e) {
       notify(trArgs('分享失败: {0}', <Object?>[describeError(e)]), isError: true);
     }
@@ -972,15 +971,15 @@ class _CommentShareSheetState extends State<CommentShareSheet> {
         FilledButton.icon(
           onPressed: _busy
               ? null
-              : () => _run(() async {
-                  final png = await capturePng(_boundary, pixelRatio: 2);
-                  if (png == null) return tr('生成图片失败');
-                  return SongShare.shareImage(
-                    png,
+              : () => _run(
+                  () => SongShare.shareCard(
+                    context,
+                    _boundary,
                     filename: _filename,
                     text: widget.comment.content,
-                  );
-                }),
+                    files: widget.saveFiles,
+                  ),
+                ),
           icon: const Icon(Icons.share),
           label: Text(tr('分享')),
         ),
