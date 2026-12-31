@@ -5,16 +5,16 @@
 > 时间口径：UTC（到期/过期按当前时刻现算；块内不含生成时间，重复生成幂等）。
 
 ## 总览
-- active=97 archived=1 ready=2 doing=0 blocked=0 overdue=0 stale=0
-- 状态：done=71 new=4 todo=22
+- active=97 archived=1 ready=0 doing=2 blocked=0 overdue=0 stale=0
+- 状态：doing=2 done=71 new=4 todo=20
 - 等级（未终态）：p1=26
 
 ## 待领取（ready，按 priority/level/seq）
-- t-20261230-f15c92 [p1｜P76] C7 · iOS 受控文件选择和导入 · 验收=取消、拒绝、空目录、重名、符号链接、越界、失效授权；不返回外部路径；不报未实现能力。 交付含可运行原生测试与 git diff --check；source …
-- t-20261230-d0d0c4 [p1｜P76] D7 · macOS 受控文件选择和导入 · 验收=取消、拒绝、空目录、重名、符号链接、越界、失效授权；不返回外部路径；不报未实现能力。 交付含可运行原生测试与 git diff --check；source …
+- （无）
 
 ## 进行中 / 阻塞
-- （无）
+- t-20261230-f15c92 [p1｜P76] doing 5% C7 · iOS 受控文件选择和导入 · 验收=取消、拒绝、空目录、重名、符号链接、越界、失效授权；不返回外部路径；不报未实现能力。 交付含可运行原生测试与 git diff --check；source … — 已派 f25a8cbe-1c7e-481b-84e7-76d83c9f7322，独立 worktree apple-m3-c7 / apple/m3-c7 @…
+- t-20261230-d0d0c4 [p1｜P76] doing 5% D7 · macOS 受控文件选择和导入 · 验收=取消、拒绝、空目录、重名、符号链接、越界、失效授权；不返回外部路径；不报未实现能力。 交付含可运行原生测试与 git diff --check；source … — 已派 de3f3381-b17e-4b8b-a0aa-1312423c165c，独立 worktree apple-m3-d7 / apple/m3-d7 @…
 
 ## 到期 / 过期（时效性）
 - （无）
