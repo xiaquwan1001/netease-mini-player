@@ -323,7 +323,7 @@ struct ActivityWebTests {
   @Test func probeSupportsEachCapabilityOnlyWhenHostAvailable() throws {
     let h = ActivityHarness()
     let client = attach(h)
-    #expect(h.messenger.registrations.sorted() == ["ncm/apple_paths", "ncm/auth", "ncm/open"])
+    #expect(h.messenger.registrations.sorted() == ["ncm/apple_paths", "ncm/auth", "ncm/files", "ncm/open"])
 
     for capability in ["loginWeb", "webCookie", "openWebPage"] {
       let value = try invoke(client, "probe", ["capability": capability]).single()
@@ -750,7 +750,7 @@ struct ActivityWebTests {
     #expect(h.timeout.cancellations == 1)
     #expect(h.messenger.handlers.isEmpty)
     #expect(
-      replacement.registrations.sorted() == ["ncm/apple_paths", "ncm/auth", "ncm/open"])
+      replacement.registrations.sorted() == ["ncm/apple_paths", "ncm/auth", "ncm/files", "ncm/open"])
     session.ready()
     session.closeByUser()
     #expect(open.values.count == 1)

@@ -96,7 +96,11 @@ struct RunnerTests {
     channels.register(on: messenger, openBridge: app.bridge, authBridge: .system) {
       Issue.record("Plugins registered twice for one engine")
     }
-    #expect(messenger.registrations.sorted() == ["ncm/apple_paths", "ncm/auth", "ncm/open"])
+    #expect(messenger.registrations.sorted() == ["ncm/apple_paths", "ncm/auth", "ncm/files", "ncm/open"])
+    let files = try call("probe", ["capability": "pickFile"], channel: "ncm/files").single()
+    let probe = try #require(files as? [String: Any])
+    #expect(probe["protocolVersion"] as? Int == 1)
+    #expect(probe["supported"] as? Bool == true)
     let value = try call("openUrl", ["url": media], channel: "ncm/apple_paths").single()
     #expect(value as AnyObject === FlutterMethodNotImplemented)
     #expect(app.checks == 0)
@@ -104,7 +108,7 @@ struct RunnerTests {
     let replacement = LoopbackMessenger()
     channels.register(on: replacement, openBridge: app.bridge, authBridge: .system) {}
     #expect(messenger.handlers.isEmpty)
-    #expect(replacement.registrations.sorted() == ["ncm/apple_paths", "ncm/auth", "ncm/open"])
+    #expect(replacement.registrations.sorted() == ["ncm/apple_paths", "ncm/auth", "ncm/files", "ncm/open"])
   }
 
   @Test func probeOnlyAdvertisesOpenUrlAndDoesNotQuerySystem() throws {
