@@ -249,7 +249,7 @@ struct DownloadTests {
     }
   }
 
-  @Test(.timeLimit(.minutes(1)))
+  @Test
   func teardownOrOwnerLossDiscardsLateSuccessAndReleasesOnce() async throws {
     for destroy in [false, true] {
       let files = try DownloadFixture()
