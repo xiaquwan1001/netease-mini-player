@@ -333,18 +333,18 @@ class _HistoryDayView extends StatelessWidget {
     if (entry.remote && songs.isEmpty) {
       rows.add(ListTile(dense: true, title: Text(tr('这一天没有记录'))));
     }
+    final source = entry.date == DailyRefresh.todayKey()
+        ? SongActionSource.dailyRecommend
+        : SongActionSource.other;
     Widget songRow(rust.SongDto s, int i) => SongRow.pageIndexed(
       song: s,
       indexText: '${i + 1}',
-      // 历史日推与「推荐歌曲」页签同一来源: 菜单保留「不感兴趣」
-      menuSource: SongActionSource.dailyRecommend,
-      // 同「推荐歌曲」页签: 点播不退出历史日推列表
+      // 只有今天的日推仍接受当天专属的「不感兴趣」操作; 历史日期只是回看,
+      // 不能把历史曲目冒充当天日推交给菜单或播放队列。
+      menuSource: source,
+      // 同「推荐歌曲」页签: 点播不退出历史日推列表, 但队列来源必须保留日期能力。
       onTap: s.playable
-          ? () => PlaybackBridge.instance.playSongs(
-              songs,
-              i,
-              source: SongActionSource.dailyRecommend,
-            )
+          ? () => PlaybackBridge.instance.playSongs(songs, i, source: source)
           : null,
     );
     for (var i = 0; i < songs.length; i++) {

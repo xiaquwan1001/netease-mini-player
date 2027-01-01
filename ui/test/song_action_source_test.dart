@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:minincm/src/daily_refresh.dart' show DailyRefresh;
+import 'package:minincm/src/discover.dart';
 import 'package:minincm/src/playback_bridge.dart';
 import 'package:minincm/src/recommend_view.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
@@ -66,6 +68,81 @@ Future<void> openMenu(
 }
 
 void main() {
+  testWidgets('历史日推按日期门控菜单与点播来源', (tester) async {
+    final fake = FakeHost();
+    final today = DailyRefresh.todayKey();
+    const oldDate = '2024-06-20';
+    SongActionSource? playedFrom;
+    PlaybackBridge.instance.debugOverride(
+      playSongs:
+          (
+            songs,
+            index, {
+            playlistId,
+            source = SongActionSource.other,
+            loadMore,
+          }) async {
+            playedFrom = source;
+          },
+    );
+    addTearDown(PlaybackBridge.instance.resetDebugOverride);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (_, child) => AppActions(host: fake.host, child: child!),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showDiscoverPage(
+                context,
+                initialTab: 2,
+                onOpenPlaylist: (_) {},
+                loadSongs: () async => const [],
+                loadPlaylists: () async => const [],
+                loadHistoryDates: () async => [today, oldDate],
+                loadHistorySongs: (date) async => [
+                  fakes.fakeSong(
+                    id: date == today ? 1 : 2,
+                    name: date == today ? '今日曲目' : '历史曲目',
+                  ),
+                ],
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(today));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('今日曲目'));
+    await tester.pumpAndSettle();
+    expect(playedFrom, SongActionSource.dailyRecommend);
+    await tester.longPress(find.text('今日曲目'));
+    await tester.pumpAndSettle();
+    expect(find.text('不感兴趣'), findsOneWidget);
+    await tester.ensureVisible(find.text('不感兴趣'));
+    await tester.tap(find.text('不感兴趣'));
+    await tester.pumpAndSettle();
+    expect(fake.dislikeCalls, 1);
+    expect(fake.dislikedFrom, SongActionSource.dailyRecommend);
+
+    await tester.tap(find.byTooltip('返回日期列表'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(oldDate));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('历史曲目'));
+    await tester.pumpAndSettle();
+    expect(playedFrom, SongActionSource.other);
+    await tester.longPress(find.text('历史曲目'));
+    await tester.pumpAndSettle();
+    expect(find.text('不感兴趣'), findsNothing);
+    expect(fake.dislikeCalls, 1, reason: '历史日期不能调用当天日推操作');
+  });
+
   testWidgets('搜索来源: 菜单不含"不感兴趣"', (tester) async {
     final fake = FakeHost();
     await openMenu(tester, fake, source: SongActionSource.search);
