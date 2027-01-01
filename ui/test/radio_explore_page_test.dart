@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:minincm/src/i18n/i18n.dart';
 import 'package:minincm/src/playback_bridge.dart';
 import 'package:minincm/src/radio_explore_page.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
@@ -165,6 +167,84 @@ void main() {
     expect(find.text('播客榜单'), findsOneWidget);
     expect(find.text('榜单电台0'), findsOneWidget); // hot 榜电台
   });
+
+  for (final (label, pick, select) in [
+    ('短分组', '故事', false),
+    ('长分组', '音乐创作与独立音乐人的幕后故事', false),
+    ('英文分类推荐', '故事', true),
+  ]) {
+    testWidgets('窄屏大字号：$label 标题单行，首屏可点第三个播客', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      // 窄屏分屏窗口：一组 3 个播客，标题不应把最后一个名称挤到首屏外。
+      tester.view.physicalSize = const Size(300, 400);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.625;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      I18n.debugSetLanguage(select ? 'en' : 'zh');
+      addTearDown(() => I18n.debugSetLanguage(null));
+      addTearDown(resetPlaybackSpy);
+      final opened = <BigInt>[];
+      final requests = <BigInt>[];
+      var plays = 0;
+      final category = _cat(7, '音乐');
+      await _pump(
+        tester,
+        home: () async => rust.RadioExploreHome(
+          categories: [category],
+          picks: [
+            rust.RadioPick(
+              categoryId: BigInt.one,
+              categoryName: pick,
+              radios: List.generate(3, (i) => _radio(10 + i, '精选$i')),
+            ),
+          ],
+        ),
+        recommend: (id) async {
+          requests.add(id);
+          return List.generate(3, (i) => _radio(20 + i, '推荐$i'));
+        },
+        toplist: (_) async => null,
+        onOpenRadio: (_, radio) => opened.add(radio.id),
+        onPlaySongs: (_, _) => plays++,
+      );
+      if (select) {
+        await tester.ensureVisible(find.text(category.name));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(category.name));
+        await tester.pumpAndSettle();
+      }
+      final title = select ? trArgs('「{0}」推荐播客', [category.name]) : pick;
+      final third = find.text(select ? '推荐2' : '精选2');
+      final heading = find.text(title);
+      expect(
+        third.hitTestable(),
+        findsOneWidget,
+        reason:
+            '标题 ${tester.getRect(heading)} 不应把第三项 ${tester.getRect(third)} 挤出首屏',
+      );
+      expect(
+        tester.getSize(heading).height,
+        lessThanOrEqualTo(tester.getSize(third).height),
+      );
+      if (select) {
+        // 不能仅截断英文标题，导致末尾的分类名也被省略。
+        expect(title, contains(category.name));
+        final end = title.indexOf(category.name) + category.name.length;
+        final paragraph = tester.renderObject<RenderParagraph>(heading);
+        expect(
+          paragraph.getBoxesForSelection(
+            TextSelection(baseOffset: end - 1, extentOffset: end),
+          ),
+          isNotEmpty,
+        );
+      }
+      expect(opened, isEmpty);
+      await tester.tap(third);
+      expect(opened, [BigInt.from(select ? 22 : 12)]);
+      expect(requests, select ? [category.id] : isEmpty);
+      expect(plays, 0);
+    });
+  }
 
   testWidgets('分类切换: 点分类拉推荐电台, 切回精选恢复分组', (tester) async {
     var recommendCalls = 0;

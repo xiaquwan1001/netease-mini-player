@@ -10,6 +10,7 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '播客广场的分组标题在窄屏和大字号下保持单行，给播客列表留出更多空间': 'Section headings in Podcast square now stay on one line on narrow screens and at large text sizes, leaving more room for podcasts.',
   '切换账号或退出详情后，旧的撤销按钮不再改动歌单或播客收藏；播客详情加载较慢时，收藏状态和人数也能正确更新': 'After you switch accounts or leave the details page, an old Undo button can no longer change your saved playlists or podcasts. Podcast subscription status and counts now stay accurate even when details load slowly.',
   '更换播放队列后，旧的清空确认框和撤销按钮会自动收起，不再影响新队列': 'When you switch queues, the previous clear confirmation and Undo button now close automatically and cannot affect the new queue.',
   '修复从专辑页或歌曲菜单查看艺人时，可能误入同曲其他艺人主页的问题': 'Fixed a bug where tapping an artist on an album page or in the song menu could open another artist credited on the same track.',
@@ -309,7 +310,7 @@ const Map<String, String> kEnStrings = <String, String>{
   '《{0}》的评论': 'Comments on "{0}"',
   '「{0}」删除后需要重新上传才能恢复。':
       'After deleting "{0}", you must upload it again to restore it.',
-  '「{0}」推荐播客': 'Recommended podcasts for "{0}"',
+  '「{0}」推荐播客': '{0} · Recommended podcasts',
   '「{0}」没有匹配结果': 'No results for "{0}"',
   '「{0}」的听众': 'Listeners of "{0}"',
   '「不感兴趣」点了立刻从列表消失: 服务端排掉之后本地当天索引也删掉, 不再出现"点了没反应"': '"Not interested" now removes the item from the list immediately: after the server filters it out, the local index for that day is deleted too, so it no longer feels like nothing happened',

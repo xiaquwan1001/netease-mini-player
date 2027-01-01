@@ -16,6 +16,7 @@ import 'error_views.dart';
 import 'net_retry.dart';
 import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
+import 'section_header.dart';
 import 'song_actions.dart';
 import 'state_views.dart';
 import 'format.dart' show formatDurationMs;
@@ -170,9 +171,9 @@ class _RadioExplorePageState extends State<RadioExplorePage> {
                 ),
                 const SliverToBoxAdapter(child: SizedBox(height: 12)),
                 if (selected == null)
-                  SliverList.list(children: _buildPicks(context, home))
+                  SliverList.list(children: _buildPicks(home))
                 else
-                  _buildRecommend(context, selected),
+                  _buildRecommend(selected),
                 const SliverToBoxAdapter(child: SizedBox(height: 16)),
                 _ToplistTabs(
                   kind: _topKind,
@@ -189,7 +190,7 @@ class _RadioExplorePageState extends State<RadioExplorePage> {
     );
   }
 
-  List<Widget> _buildPicks(BuildContext context, rust.RadioExploreHome? home) {
+  List<Widget> _buildPicks(rust.RadioExploreHome? home) {
     final picks = home?.picks ?? const <rust.RadioPick>[];
     if (picks.isEmpty) {
       return [
@@ -204,13 +205,7 @@ class _RadioExplorePageState extends State<RadioExplorePage> {
     }
     return [
       for (final g in picks) ...[
-        Padding(
-          padding: const EdgeInsets.only(top: 4, bottom: 4),
-          child: Text(
-            g.categoryName,
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-        ),
+        SectionTitle(g.categoryName),
         for (final r in g.radios)
           _RadioRow(
             radio: r,
@@ -221,7 +216,7 @@ class _RadioExplorePageState extends State<RadioExplorePage> {
     ];
   }
 
-  Widget _buildRecommend(BuildContext context, rust.RadioCategory category) {
+  Widget _buildRecommend(rust.RadioCategory category) {
     final load = widget.loadRecommend;
     return _radioList<List<rust.PodcastRadio>>(
       requestKey: _recommendKey,
@@ -230,13 +225,7 @@ class _RadioExplorePageState extends State<RadioExplorePage> {
       emptyText: tr('该分类暂无推荐播客'),
       emptyIcon: Icons.radio,
       rows: (list) => [
-        Padding(
-          padding: const EdgeInsets.only(top: 4, bottom: 4),
-          child: Text(
-            trArgs('「{0}」推荐播客', <Object?>[category.name]),
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-        ),
+        SectionTitle(trArgs('「{0}」推荐播客', <Object?>[category.name])),
         for (final r in list)
           _RadioRow(
             radio: r,
@@ -390,8 +379,7 @@ class _ToplistTabs extends StatelessWidget {
       slivers: [
         SliverList.list(
           children: [
-            Text(tr('播客榜单'), style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: 4),
+            SectionTitle(tr('播客榜单')),
             SizedBox(
               height: chipStripHeightFor(context),
               child: ListView(

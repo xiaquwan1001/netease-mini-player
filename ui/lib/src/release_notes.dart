@@ -14,6 +14,7 @@ import 'i18n/i18n.dart';
 ///
 /// 发版时在表头补上新版本和对应英文, release_notes_test 会检查当前版本。
 Map<String, List<String>> get kReleaseHighlights => <String, List<String>>{
+  'v0.65.10': <String>[tr('播客广场的分组标题在窄屏和大字号下保持单行，给播客列表留出更多空间')],
   'v0.65.9': <String>[
     tr('切换账号或退出详情后，旧的撤销按钮不再改动歌单或播客收藏；播客详情加载较慢时，收藏状态和人数也能正确更新'),
   ],
