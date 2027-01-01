@@ -72,9 +72,6 @@ echo "== 全量测试(含 golden, 只排 network)"
 ( cd ui && flutter pub get )
 bash tools/ci-gates.sh flutter-test
 
-echo "== bridge test (loads cdylib directly)"
-cargo build -p ncm_ffi --manifest-path core/Cargo.toml
-
 echo "== build linux"
 ( cd ui && flutter build linux --debug )
 

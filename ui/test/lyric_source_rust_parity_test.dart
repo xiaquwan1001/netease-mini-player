@@ -4,8 +4,8 @@
 // 镜像下沉到 Rust 之后, 数值口径由本文件用**真实 Rust 纯函数**锁住(loader 仍是
 // 内存假实现, 不联网)。需要本机编好的 cdylib:
 //   cargo build -p ncm_ffi --manifest-path core/Cargo.toml
-// CI 的 flutter job 只跑 dart、不编 Rust ⇒ 缺库时整组 skip; 同一批数值在
-// `cargo test -p ncm-service ttml_source` 里有等价断言, 不会失去覆盖。
+// Linux 的 flutter-test 门先编译 cdylib。Rust 单测和 Dart 替身各测一端，
+// 不能代替实际跨桥传递两路候选、行级时间和择优结果。
 import 'dart:io';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
@@ -18,8 +18,11 @@ final File _libFile = File(
   '${Directory.current.path}/../core/target/debug/libncm_ffi.'
   '${Platform.isMacOS ? "dylib" : "so"}',
 );
-// Darwin 共享门先编译 dylib；路径漂移也必须红，不能让整组静默跳过。
-final String? _skip = Platform.isMacOS || _libFile.existsSync()
+// 本地直接跑 flutter test 允许缺 so；Linux CI 和 Darwin 共享门缺库必须失败。
+final bool _required =
+    Platform.isMacOS ||
+    (Platform.isLinux && Platform.environment['CI'] == 'true');
+final String? _skip = _required || _libFile.existsSync()
     ? null
     : '缺 core/target/debug/libncm_ffi.so(先 cargo build -p ncm_ffi --manifest-path core/Cargo.toml)';
 

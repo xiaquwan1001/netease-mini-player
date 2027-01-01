@@ -57,7 +57,15 @@ jobs:
       # golden(视觉回归)靠 FontLoader 读系统 CJK 字体, 缺了整组 skip(= 没测)。
       # 发版门不许比 CI 弱 ⇒ 与 ci.yml 一样先装字体(审计 P-13)。
       - name: System deps (fonts-noto-cjk, golden 视觉基准需要)
-        run: bash tools/apt-install.sh fonts-noto-cjk
+        run: bash tools/apt-install.sh fonts-noto-cjk libasound2-dev libdbus-1-dev pkg-config
+      # flutter-test 还要加载同一提交的 Linux cdylib，不能依赖独立 Rust 作业的产物。
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: flutter-ffi
       - uses: subosito/flutter-action@v2
         with:
           channel: stable

@@ -20,13 +20,13 @@ bash tools/build-android.sh  # Android debug APK(按 ABI 分包: x86_64 = 模拟
 |---|---|
 | Rust 单测 | `cargo test --manifest-path core/Cargo.toml --workspace --exclude ncm-api-rs` |
 | Dart 静态检查 | `cd ui && dart analyze`(0 error / 0 warning) |
-| Flutter 单测 | `bash tools/ci-gates.sh flutter-test`（只排除 network，含 golden） |
+| Flutter 单测 | `bash tools/ci-gates.sh flutter-test`（Linux 先构建并加载真实 Rust 动态库；只排除 network，含 golden） |
 | API 接线 | `bash tools/ci-gates.sh golden-line` |
 | 写入规范 | `bash tools/ci-gates.sh write-guard` |
 | 写入行为回归 | `bash tools/ci-gates.sh flutter-test --plain-name 写入契约` |
 | 多端构建 | `bash tools/build-linux.sh` + `bash tools/build-android.sh`(Windows 只能在 Windows 上编, 见 `.github/workflows/windows.yml`) |
 | 真机安装 + 首屏日志 | [安装脚本](tools/install-android.sh) · [设备入口](tools/devui/README.md) |
-| 全量离线门禁(推荐) | 先 `(cd core && cargo build --locked -p ncm_ffi)`，再 `bash tools/ci-gates.sh verify`；与 CI、发版同源，不替代多端构建和真机验证 |
+| 全量离线门禁(推荐) | `bash tools/ci-gates.sh verify`（Linux 自动构建测试用动态库）；与 CI、发版同源，不替代多端构建和真机验证 |
 
 - 真实联网 smoke 打了 `network` 标签(上游风控会抖),本地可跑 `flutter test`,
   CI 默认跳过。

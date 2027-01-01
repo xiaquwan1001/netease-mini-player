@@ -30,7 +30,7 @@
 #                                          # 缓存 tr()/trArgs(): 切语言后文案必须跟着变; 只读≈1s)
 #   tools/ci-gates.sh docs                 # tools/check-docs.sh(docs/** 与根 *.md 的相对链接死链 + docs 根索引覆盖)
 #   tools/ci-gates.sh golden-line          # tools/golden-line.py check(最优线: 接线完整性 + 回归棘轮; 只读≈2s)
-#   tools/ci-gates.sh flutter-test         # flutter test --exclude-tags network(**含 golden**)
+#   tools/ci-gates.sh flutter-test         # Linux 先构建 ncm_ffi；flutter test --exclude-tags network(**含 golden**)
 #   tools/ci-gates.sh android-unit         # :app:testDebugUnitTest(Android JVM 单测, 不用设备/NDK)
 #   tools/ci-gates.sh android-instrumented # 真机测试，目标离线则 SKIP。
 #   tools/ci-gates.sh android-lint         # :app:lintDebug(AGP 自带 lint; 已 0 error, 在 verify 里)
@@ -215,6 +215,11 @@ cmd_row_padding() {
 }
 
 cmd_flutter_test() {
+  # cargo test 不会替 Flutter 生成可加载的 cdylib；缺库会跳过整组真实跨桥测试。
+  if [ "$(uname -s)" = Linux ]; then
+    ( cd core && run cargo build --locked -p ncm_ffi --target-dir target )
+    [ -s core/target/debug/libncm_ffi.so ] || die "flutter-test: 缺少 libncm_ffi.so"
+  fi
   # golden 在内: 缺 CJK 字体会整组 skip(= 没测), 所以跑这条之前必须装 fonts-noto-cjk
   # (CI 见 .github/workflows/*.yml 的 "System deps (fonts-noto-cjk ...)" 步骤)。
   ( cd ui && run flutter test --exclude-tags network "$@" )
