@@ -41,6 +41,7 @@ class _FakeApi implements RustLibApi {
   int fetchCalls = 0;
   final List<BigInt> fetchUids = <BigInt>[];
   final List<BigInt> dislikeCalls = <BigInt>[];
+  final List<BigInt> fmTrashCalls = <BigInt>[];
   final List<BigInt> switchCalls = <BigInt>[];
   List<rust.AccountDto> accounts = const <rust.AccountDto>[];
   int logoutCalls = 0;
@@ -54,6 +55,7 @@ class _FakeApi implements RustLibApi {
     fetchCalls = 0;
     fetchUids.clear();
     dislikeCalls.clear();
+    fmTrashCalls.clear();
     switchCalls.clear();
     accounts = const <rust.AccountDto>[];
     logoutCalls = 0;
@@ -139,6 +141,12 @@ class _FakeApi implements RustLibApi {
   @override
   Future<List<rust.Playlist>>
   crateApiRecommendDailyRecommendPlaylists() async => const <rust.Playlist>[];
+
+  @override
+  Future<bool> crateApiRecommendTrashFmSong({required BigInt songId}) async {
+    fmTrashCalls.add(songId);
+    return true;
+  }
 
   @override
   Future<bool> crateApiLibraryDislikeRecommendSong({
@@ -381,11 +389,11 @@ void main() {
       loggedIn: () => true,
       isLiked: (_) => false,
       markLiked: (_, _) {},
-      rebuild: () {},
+      queueChanged: () {},
       queue: PlayQueue<rust.SongDto>(),
       playSongsList: (_, _) async {},
       currentSong: () => null,
-      playSource: () => SongActionSource.dailyRecommend,
+      markManualEntry: (_) {},
       syncActionState: () async {},
       openPlaylist: (_) async {},
     );
@@ -393,7 +401,7 @@ void main() {
     final host = wiring.buildHost();
     expect(host.dislike, isNotNull);
 
-    await host.dislike!(fakeSong(id: 777));
+    await host.dislike!(fakeSong(id: 777), SongActionSource.dailyRecommend);
     expect(api.dislikeCalls, [BigInt.from(777)]);
     expect(
       DailyRefresh.tick.value,
@@ -401,5 +409,11 @@ void main() {
       reason: '服务端成功就必须刷新, 不能因本地缓存没删到而不刷新',
     );
     expect(h.toasts.single, contains('已减少'));
+    expect(api.fmTrashCalls, isEmpty);
+    await host.dislike!(fakeSong(id: 888), SongActionSource.personalFm);
+    await host.dislike!(fakeSong(id: 999), SongActionSource.search);
+    expect(api.fmTrashCalls, [BigInt.from(888)]);
+    expect(api.dislikeCalls, [BigInt.from(777)]);
+    expect(DailyRefresh.tick.value, tickBefore + 1);
   });
 }

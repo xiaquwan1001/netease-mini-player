@@ -146,7 +146,7 @@ void main() {
       SuggestionPanel(
         items: [item('song', '晴天', 1)],
         onSelected: (_) {},
-        onSongMenu: (s) async => opened.add(s.title),
+        onSongMenu: (_, s) async => opened.add(s.title),
       ),
     );
 
@@ -162,7 +162,7 @@ void main() {
       SuggestionPanel(
         items: [item('artist', '周杰伦', 2)],
         onSelected: (_) {},
-        onSongMenu: (s) async => opened.add(s.title),
+        onSongMenu: (_, s) async => opened.add(s.title),
       ),
     );
     await tester.longPress(find.text('周杰伦'));

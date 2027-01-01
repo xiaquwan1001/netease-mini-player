@@ -61,6 +61,16 @@ class SearchController extends ChangeNotifier {
   int _searchToken = 0;
 
   Timer? _suggestDebounce;
+  int _suggestToken = 0;
+
+  // 已发出的请求不能靠取消 Timer 收回。提交/失焦后即使输入框没变也要作废。
+  void _cancelSuggestions() {
+    _suggestToken++;
+    _suggestDebounce?.cancel();
+    _suggestions = const [];
+    _exact = null;
+    _keywordSuggestions = const [];
+  }
 
   rust.SearchBundleDto? _bundle;
 
@@ -130,12 +140,9 @@ class SearchController extends ChangeNotifier {
     final keyword = text.text.trim();
     if (keyword.isEmpty) return;
     final token = ++_searchToken;
-    _suggestDebounce?.cancel();
+    _cancelSuggestions();
     focus.unfocus();
     _busy = true;
-    _suggestions = const [];
-    _exact = null;
-    _keywordSuggestions = const [];
     onClearSearchError();
     // 搜索即离开歌单浏览态, 结果列表要保持"这一屏是什么"的唯一来源
     onLeaveLibrary();
@@ -170,13 +177,10 @@ class SearchController extends ChangeNotifier {
   /// 显式取消: 清掉输入、上一轮结果、联想和错误, 回到搜索落地页
   void clear() {
     _searchToken += 1;
-    _suggestDebounce?.cancel();
+    _cancelSuggestions();
     text.clear();
     focus.unfocus();
     _bundle = null;
-    _suggestions = const [];
-    _exact = null;
-    _keywordSuggestions = const [];
     _busy = false;
     onClearSearchError();
     onLeaveLibrary();
@@ -197,9 +201,7 @@ class SearchController extends ChangeNotifier {
   void _onFocusChanged() {
     if (_disposed) return;
     if (!focus.hasFocus) {
-      _suggestions = const [];
-      _exact = null;
-      _keywordSuggestions = const [];
+      _cancelSuggestions();
     } else {
       // 重新获得焦点: 刷新历史(别处可能新增过)
       unawaited(loadHistory());
@@ -315,24 +317,25 @@ class SearchController extends ChangeNotifier {
   }
 
   void onQueryChanged(String value) {
-    _suggestDebounce?.cancel();
-    // 让"清空/取消"按钮随输入内容即时出现
-    if (!_disposed) notifyListeners();
     final q = value.trim();
     if (q.isEmpty) {
-      _suggestions = const [];
-      _exact = null;
-      _keywordSuggestions = const [];
-      notifyListeners();
+      _cancelSuggestions();
+      if (!_disposed) notifyListeners();
       return;
     }
+    _suggestDebounce?.cancel();
+    final token = ++_suggestToken;
+    bool stale() =>
+        _disposed || token != _suggestToken || text.text.trim() != q;
+    // 让"清空/取消"按钮随输入内容即时出现
+    if (!_disposed) notifyListeners();
     _suggestDebounce = Timer(const Duration(milliseconds: 300), () async {
       // 三个来源并行: 联想卡片(web) / 精确实体(multimatch) / 纯关键词(mobile)
       final exactFuture = _loadExact(q);
       final keywordsFuture = _loadSuggestKeywords(q);
       try {
         final items = await rust.searchSuggest(keywords: q);
-        if (_disposed || text.text.trim() != q) return;
+        if (stale()) return;
         _suggestions = items;
         notifyListeners();
       } catch (_) {
@@ -340,7 +343,7 @@ class SearchController extends ChangeNotifier {
       }
       final exact = await exactFuture;
       final keywords = await keywordsFuture;
-      if (_disposed || text.text.trim() != q) return;
+      if (stale()) return;
       _exact = exact;
       _keywordSuggestions = keywords;
       notifyListeners();
@@ -401,10 +404,6 @@ class SearchController extends ChangeNotifier {
   Future<void> searchKeyword(String keyword) async {
     text.text = keyword;
     text.selection = TextSelection.collapsed(offset: keyword.length);
-    _suggestions = const [];
-    _exact = null;
-    _keywordSuggestions = const [];
-    if (!_disposed) notifyListeners();
     await search();
   }
 

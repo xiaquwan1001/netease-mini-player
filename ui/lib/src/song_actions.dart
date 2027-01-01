@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
 
 import 'app_sheet.dart';
@@ -5,7 +6,9 @@ import 'artist_lookup.dart' show splitArtistLine;
 import 'copy_title.dart';
 import 'cover_art.dart';
 import 'layout.dart' show AppMetrics, kPagePadding, kSectionTitleGap;
+import 'local_audio.dart' show isLocalAudioTrackId;
 import 'net_retry.dart';
+import 'platform_is.dart' show isAndroidPlatform;
 import 'toast.dart' show showToastWith;
 import 'rust/api_all.dart' as rust;
 import 'section_header.dart' show SectionTitle;
@@ -105,8 +108,9 @@ class SongActionHost {
   /// 相似歌曲(不传就不显示这一项)
   final Future<void> Function(rust.SongDto song)? similarSongs;
 
-  /// 不感兴趣(每日推荐/FM; 不传就不显示这一项)
-  final Future<void> Function(rust.SongDto song)? dislike;
+  /// 必须使用打开面板时的来源, 不能从正在播放的另一份队列反推。
+  final Future<void> Function(rust.SongDto song, SongActionSource source)?
+  dislike;
 
   /// 歌曲百科(曲风/语种/BPM/获奖; 不传就不显示这一项)
   final Future<void> Function(rust.SongDto song)? songWiki;
@@ -138,6 +142,35 @@ class AppActions extends InheritedWidget {
   @override
   bool updateShouldNotify(AppActions oldWidget) => host != oldWidget.host;
 }
+
+/// 手写歌曲行与 SongRow 复用同一菜单入口。没有宿主时不抢外层手势。
+VoidCallback? songMenuAction(
+  BuildContext context,
+  rust.SongDto song, {
+  SongActionSource source = SongActionSource.other,
+}) {
+  final host = AppActions.maybeOf(context);
+  if (host == null) return null;
+  return () => showSongActionsSheet(context, song, host, source: source);
+}
+
+/// Android 只在长按时补触感, 鼠标右键不振动。
+VoidCallback? songMenuLongPress(VoidCallback? action) {
+  if (action == null) return null;
+  return () {
+    if (isAndroidPlatform) HapticFeedback.selectionClick();
+    action();
+  };
+}
+
+/// ListTile 没有右键回调。两种手势始终成对装配, 点击/水波纹仍交给行本身。
+Widget songMenuTile({
+  required VoidCallback? onMenu,
+  required ListTile Function(VoidCallback? onLongPress) builder,
+}) => GestureDetector(
+  onSecondaryTap: onMenu,
+  child: builder(songMenuLongPress(onMenu)),
+);
 
 /// 行尾 "..." 按钮; host 为空(只从参数/Inherited 取)时渲染 SizedBox.shrink()
 class SongOverflowButton extends StatelessWidget {
@@ -178,6 +211,21 @@ Future<void> showSongActionsSheet(
   SongActionHost host, {
   SongActionSource source = SongActionSource.other,
 }) {
+  // 本地文件没有云端曲目。不要用哨兵 ID 预取计数、MV 或执行收藏/分享等操作。
+  if (isLocalAudioTrackId(song.id)) {
+    return showAppSheet<void>(
+      context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SheetHeader(title: tr('歌曲操作'), subtitle: song.name),
+            _copySongName(context, song),
+          ],
+        ),
+      ),
+    );
+  }
   return showAppSheet<void>(
     context,
     isScrollControlled: true,
@@ -186,6 +234,15 @@ Future<void> showSongActionsSheet(
         _SongActionsSheet(song: song, host: host, source: source),
   );
 }
+
+Widget _copySongName(BuildContext context, rust.SongDto song) => ListTile(
+  leading: const Icon(Icons.copy_outlined),
+  title: Text(tr('复制歌曲名')),
+  onTap: () {
+    copyTitle(context, song.name);
+    Navigator.pop(context);
+  },
+);
 
 /// 面板本体: 打开时异步补上"喜欢/评论/分享"的数量级(与原版行为对齐),
 /// 取不到就保持没有计数, 不影响任何菜单项可用性。
@@ -372,15 +429,7 @@ List<Widget> _menu(
           trailing: _countLabel(context, counts?.shares),
           onTap: () => run(() => host.share(song)),
         ),
-        if (song.name.trim().isNotEmpty)
-          ListTile(
-            leading: const Icon(Icons.copy_outlined),
-            title: Text(tr('复制歌曲名')),
-            onTap: () {
-              copyTitle(context, song.name);
-              Navigator.pop(context);
-            },
-          ),
+        if (song.name.trim().isNotEmpty) _copySongName(context, song),
         ListTile(
           leading: const Icon(Icons.comment_outlined),
           title: Text(tr('查看评论')),
@@ -446,7 +495,7 @@ List<Widget> _menu(
             leading: const Icon(Icons.do_not_disturb_on_outlined),
             title: Text(tr('不感兴趣')),
             subtitle: Text(tr('少推这类歌(日推/FM)')),
-            onTap: () => run(() => host.dislike!(song)),
+            onTap: () => run(() => host.dislike!(song, source)),
           ),
       ],
     ),

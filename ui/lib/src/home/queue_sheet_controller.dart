@@ -10,6 +10,7 @@ import '../player_bar.dart' show isDesktopPlatform, playModeLabels;
 import '../popup_routes.dart' show buildAppSheetRoute, dismissPopupRoute;
 import '../queue.dart';
 import '../rust/api_all.dart' as rust;
+import '../song_actions.dart' show SongActionSource;
 import '../i18n/i18n.dart';
 
 /// 播放队列面板 + 播放模式轮转(从 main.dart 的 `_HomePageState` 搬出,
@@ -64,6 +65,7 @@ class QueueSheetController extends ChangeNotifier {
     required this.clearSavedState,
     required this.setUserStopped,
     required this.leaveHeartMode,
+    this.menuSourceOf,
     required this.syncActionState,
   });
 
@@ -96,6 +98,8 @@ class QueueSheetController extends ChangeNotifier {
   /// 必须与 `queue.mode` 一起改: [heartActive] 读的是浏览态标题, 只改 mode
   /// 会出现「图标还是心动 / 再点只弹列表循环 / 歌单不重排」三连(2026-11-18 用户反馈)。
   final void Function() leaveHeartMode;
+
+  final SongActionSource Function(rust.SongDto song)? menuSourceOf;
 
   /// 把红心/播放模式回传原生通知栏(原 `_syncActionState`)。
   final Future<void> Function() syncActionState;
@@ -250,6 +254,7 @@ class QueueSheetController extends ChangeNotifier {
           // 面板跟着真实队列走: 心动模式切换/自动续播/别处删歌立刻重排(用户反馈)
           queue: queue,
           changes: this,
+          menuSourceOf: menuSourceOf,
         ),
       ),
     );

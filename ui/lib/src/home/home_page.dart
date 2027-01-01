@@ -24,6 +24,7 @@ import '../detail_pane.dart'
 import '../layout.dart'
     show LayoutTier, kRailWidth, layoutTierFor, rowExtentFor;
 import '../library_view.dart';
+import '../local_audio.dart' show isLocalAudioTrackId;
 import '../net_retry.dart';
 import '../notification_mode.dart';
 import '../platform.dart' show currentProcessPlatform;
@@ -320,11 +321,11 @@ class _HomePageState extends State<HomePage> {
       loggedIn: () => _info?.loggedIn == true,
       isLiked: _isLiked,
       markLiked: _markLiked,
-      rebuild: () => setState(() {}),
+      queueChanged: () => _queueUI.queueChanged(),
       queue: _queue,
       playSongsList: _coordinator.playSongsList,
       currentSong: () => _current,
-      playSource: () => _account.playSource,
+      markManualEntry: _account.markManualEntry,
       syncActionState: _syncActionState,
       openPlaylist: _account.openPlaylist,
     );
@@ -340,6 +341,7 @@ class _HomePageState extends State<HomePage> {
       clearSavedState: _coordinator.clearSavedState,
       setUserStopped: (stopped) => _coordinator.userStopped = stopped,
       leaveHeartMode: _account.exitHeartMode,
+      menuSourceOf: _account.queueSourceFor,
       syncActionState: _syncActionState,
     )..addListener(_onQueueChanged);
     _playerBarActions = PlayerBarActions(
@@ -393,7 +395,7 @@ class _HomePageState extends State<HomePage> {
           context,
           song,
           _songActions.buildHost(),
-          source: _account.playSource,
+          source: _account.queueSourceFor(song),
         );
       },
     );
@@ -466,7 +468,8 @@ class _HomePageState extends State<HomePage> {
       likedOf: () => _liked,
       errorOf: () => _error,
       isLiked: _isLiked,
-      playFromList: _playFromList,
+      // 「正在播放」和队列面板是同一份队列的两个视图, 点行只跳播。
+      playFromList: _queueUI.jumpTo,
       playFromSearch: _playFromSearch,
       notifyUnplayable: _notifyUnplayable,
       buildActionsHost: _songActions.buildHost,
@@ -719,7 +722,11 @@ class _HomePageState extends State<HomePage> {
     final nextGuide = source == SongActionSource.personalFm
         ? QueueGuide.fm
         : QueueGuide.none;
-    if (nextGuide != _queueUI.guide) _queueUI.enterGuide(nextGuide);
+    if (nextGuide != _queueUI.guide) {
+      _queueUI.enterGuide(nextGuide);
+      // 从搜索重新点了 FM 正在播放的同一首时, 曲目 ID 没变也要同步模式图标。
+      unawaited(_syncActionState());
+    }
   }
 
   /// 启动恢复播放现场后的页面态: 不进"歌单浏览态"(与原 _restorePlayback 同一批字段)。
@@ -763,7 +770,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> _heartMode({rust.SongDto? seed}) async {
     final current = seed ?? _current;
     final id = current?.id;
-    if (id == null) {
+    if (id == null || isLocalAudioTrackId(id)) {
       _toast(tr('先播一首歌, 再开启心动模式'));
       return;
     }
@@ -804,8 +811,7 @@ class _HomePageState extends State<HomePage> {
         _toast(tr('心动模式暂时没有推荐(登录后推荐更准)'));
         return;
       }
-      _queue.setAll(list, startAt: 0);
-      _account.setPlaySource(SongActionSource.other);
+      _coordinator.replaceQueue(list, startAt: 0);
       _coordinator.userStopped = false;
       // 引导态 + 歌单浏览态标题一起改: 引导态决定"下一首怎么来"(不受 PlayMode 约束),
       // 标题决定列表/播放条显示什么。只改一处会出现图标/列表对不上的老问题。
@@ -816,6 +822,7 @@ class _HomePageState extends State<HomePage> {
       // 顺序前进一首(种子曲就是 list[0], 从第一条推荐开始播); 不能用 queue.next(),
       // 随机播放下它会随机挑一首, 心动模式的"顺序"就没了
       final next = _queue.advanceSequential();
+      _queueUI.queueChanged();
       if (next != null) await _coordinator.playSong(next);
     } catch (e) {
       if (!committed && stale()) return;
@@ -838,44 +845,41 @@ class _HomePageState extends State<HomePage> {
     unawaited(AppSettings.instance.touchInteraction(kind, id));
   }
 
-  /// 点列表: 用当前可见列表(搜索/歌单)重置队列, 从被点那首开始
-  Future<void> _playFromList(rust.SongDto song) async {
-    final songs = _visibleSongs;
-    final start = songs.indexWhere((s) => s.id == song.id);
-    _queue.setAll(songs, startAt: start < 0 ? 0 : start);
-    _account.setPlaySource(SongActionSource.other);
-    _coordinator.userStopped = false;
-    // 搜索列表点播不算歌单队列
-    _account.clearQueuePlaylistId();
-    await _coordinator.playSong(song, explicit: true);
-  }
-
-  /// 搜索结果里点单曲: 用"可见单曲"重置队列(跳过无版权), 并定位到这首
+  /// 搜索结果与联想共用换队列入口: 清掉旧的 FM/心动引导和分页续播, 保留搜索页。
   Future<void> _playFromSearch(rust.SongDto song) async {
+    // 已收藏的无版权歌仍然可见, 点灰行只提示, 不换队列去播别的歌。
+    if (!song.playable) {
+      _notifyUnplayable(song);
+      return;
+    }
     final songs = visibleSongs(
       _search.bundle?.songs ?? const <rust.SongDto>[],
       _liked,
     );
     final start = songs.indexWhere((s) => s.id == song.id);
-    if (songs.isEmpty) return;
-    _queue.setAll(songs, startAt: start < 0 ? 0 : start);
-    _account.setPlaySource(SongActionSource.other);
-    _coordinator.userStopped = false;
-    _account.clearQueuePlaylistId();
-    await _coordinator.playSong(song, explicit: true);
+    if (start < 0) return;
+    await _coordinator.playSongsList(
+      songs,
+      start,
+      source: SongActionSource.search,
+    );
   }
 
-  /// 联想里点单曲: 立刻起播这一首(2026-12-10 用户口径, 不再要求二次点击)。
-  ///
-  /// **先收面板再 await**: `songDetail` 是真实往返(几百 ms), 面板是 Positioned.fill
-  /// + 不透明底, 盖着时看不到播放条, 用户会以为"点了没反应"而重复点。
-  /// `unfocus()` 经 `_onFocusChanged` 清空 suggestions ⇒ 面板可见条件立刻为 false;
-  /// 不用 `_search.clear()`, 那会连用户输入与上一轮结果一起清掉。
-  /// 联想里长按单曲: 取完整 SongDto 后打开统一歌曲动作面板(与点播同一次详情请求)。
-  Future<void> _openSuggestSongMenu(rust.SuggestItem item) async {
+  int _suggestMenuSeq = 0;
+
+  /// 详情返回时必须仍在原联想列表, 不在新页面弹旧菜单或覆盖新操作。
+  Future<void> _openSuggestSongMenu(
+    BuildContext row,
+    rust.SuggestItem item,
+  ) async {
+    final seq = ++_suggestMenuSeq;
+    final route = ModalRoute.of(row);
+    // 联想列表的 key 包含输入词、候选集和分类, 任一变化都会卸载原行。
+    bool stale() =>
+        !row.mounted || seq != _suggestMenuSeq || route?.isCurrent != true;
     try {
       final song = await rust.songDetail(songId: item.id);
-      if (!mounted) return;
+      if (!mounted || stale()) return;
       if (song == null) {
         _toast(tr('找不到这首歌'));
         return;
@@ -887,49 +891,35 @@ class _HomePageState extends State<HomePage> {
         source: SongActionSource.search,
       );
     } catch (e) {
-      if (mounted) _toast(friendlyError(e));
+      if (mounted && !stale()) _toast(friendlyError(e));
     }
   }
 
+  /// 联想里点单曲: 先收面板再取详情, 不清输入与上一轮结果。
   Future<void> _playSuggestSong(rust.SuggestItem item) async {
+    _suggestMenuSeq++;
     _searchFocus.unfocus();
-    // 取详情是真实往返: 期间用户可能从列表点了别的歌/又发起了新操作(队列与
-    // 起播都已换代), 旧回包不许把队列重置成 [A] 并抢播 A, 失败提示也不许盖新操作。
     final action = PlaybackCoordinator.bumpPlayActionSeq();
-    var queueShape = QueueShape<rust.SongDto>.of(_queue);
+    final queueShape = QueueShape.of(_queue);
     bool stale() =>
         !mounted ||
         action != PlaybackCoordinator.playActionSeq ||
         !queueShape.matches(_queue);
-    // 入队是否已落地: enqueue 自己的 `_queue.setAll` 会换掉队列快照, 落地后起播
-    // 由协调器的代际守卫兜底, 返回后不再用入口序号判旧回包(会被本次起播
-    // 对 playActionSeq 的自增误伤); 未落地时才受旧回包守卫约束。
+    // 只在入队前守卫。换队列和起播是协调器的一次操作, 本身会推进代际。
     var committed = false;
     final r = await playSuggestSong(
       item,
-      load: (id) => rust.songDetail(songId: id),
-      // 单曲队列(同 _playFromSearch 的收尾口径): 不走 PlaybackBridge.playSongs,
-      // 那会经 applyPlaybackStarted 把页面切进"正在播放"列表态。
-      enqueue: (song) {
-        if (stale()) return;
-        _queue.setAll(<rust.SongDto>[song], startAt: 0);
-        _account.setPlaySource(SongActionSource.other);
-        _coordinator.userStopped = false;
-        _account.clearQueuePlaylistId();
-        // 入队是本次操作自己的落地动作: 立刻重拍队列快照, 后续 stale() 比的是
-        // "入队之后有没有被外部动过", 而不是被自己的 setAll 判过期(P0-1)。
-        queueShape = QueueShape<rust.SongDto>.of(_queue);
-        committed = true;
-      },
       play: (song) async {
         if (stale()) return;
-        await _coordinator.playSong(song, explicit: true);
+        committed = true;
+        await _coordinator.playSongsList(
+          [song],
+          0,
+          source: SongActionSource.search,
+        );
       },
     );
-    if (!mounted) return;
-    // 未入队(notFound/unplayable/取详情失败)才受入口守卫约束; enqueue 已落地后
-    // 起播由协调器代际守卫兜底, 不再拿入口序号判(会被本次 playSong 自增误伤)。
-    if (!committed && stale()) return;
+    if (!mounted || (!committed && stale())) return;
     switch (r.result) {
       case SuggestPlayResult.played:
         break;
@@ -1368,18 +1358,21 @@ class _HomePageState extends State<HomePage> {
         Positioned.fill(
           // 不透明底色: 联想面板铺满后, 下面的 tab 内容不该从卡片外边
           // 那 12dp 的缝里透出来。
-          child: ColoredBox(
-            color: Theme.of(context).colorScheme.surface,
-            child: SuggestionPanel(
-              items: _search.suggestions,
-              // 分类 tab 与底部「看全部结果」都要知道当前输入词
-              keyword: _controller.text.trim(),
-              onSelected: (item) => _search.searchKeyword(item.title),
-              // 单曲候选: 点了就播(见 [_playSuggestSong]); 其它 kind 仍走 onSelected
-              onPlaySong: _playSuggestSong,
-              // 长按/右键单曲候选 = 统一歌曲动作菜单(收藏到歌单/下一首播放等)
-              onSongMenu: _openSuggestSongMenu,
-              onSearchAll: _search.busy ? null : _search.search,
+          child: TextFieldTapRegion(
+            // 鼠标按下时不要先让搜索框失焦, 否则抬起前候选行已被移除。
+            child: ColoredBox(
+              color: Theme.of(context).colorScheme.surface,
+              child: SuggestionPanel(
+                items: _search.suggestions,
+                // 分类 tab 与底部「看全部结果」都要知道当前输入词
+                keyword: _controller.text.trim(),
+                onSelected: (item) => _search.searchKeyword(item.title),
+                // 单曲候选: 点了就播(见 [_playSuggestSong]); 其它 kind 仍走 onSelected
+                onPlaySong: _playSuggestSong,
+                // 长按/右键单曲候选 = 统一歌曲动作菜单(收藏到歌单/下一首播放等)
+                onSongMenu: _openSuggestSongMenu,
+                onSearchAll: _search.busy ? null : _search.search,
+              ),
             ),
           ),
         ),

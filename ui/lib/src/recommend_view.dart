@@ -745,10 +745,10 @@ class _DailySongsSection extends StatelessWidget {
                       tapOnlyWhenPlayable: true,
                       onTap: () {
                         final index = playable.indexWhere((x) => x.id == s.id);
-                        // 推荐页的日推预览行按普通队列起播(与 main 注入的口径一致)
                         PlaybackBridge.instance.playSongs(
                           playable,
                           index < 0 ? 0 : index,
+                          source: SongActionSource.dailyRecommend,
                         );
                       },
                     ),

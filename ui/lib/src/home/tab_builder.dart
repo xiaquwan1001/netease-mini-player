@@ -34,7 +34,7 @@ import '../i18n/i18n.dart';
 /// 边界(为什么这些能搬、那些不能):
 /// - **依赖都是"读"**: 登录态/搜索控制器/账号动作/导航/可见曲目 —— 一律按
 ///   回调或既有 controller 注入, 本类不持有 BuildContext、不写任何状态;
-/// - **不搬播放**: `_playFromList` / `_playFromSearch` / 心动模式起播仍是页面的
+/// - **不搬播放**: `QueueSheetController.jumpTo` / `_playFromSearch` / 心动模式起播仍是页面的
 ///   [playFromList] / [playFromSearch] / [openHeartMode](队列与协调器在页面那侧);
 /// - **不搬搜索条与 AppBar**: 输入框/焦点/顶栏仍留在页面(那是"一次构建里最先
 ///   画出来的壳"), 这里只出 tab 正文。
@@ -103,7 +103,7 @@ class HomeTabBuilder {
 
   final bool Function(BigInt? trackId) isLiked;
 
-  /// 点列表: 用当前可见列表重置队列, 从被点那首开始(播放归页面/协调器)
+  /// 「正在播放」列表只在现有队列内跳播, 保留来源、分页与引导态。
   final Future<void> Function(rust.SongDto song) playFromList;
 
   /// 搜索结果里点单曲(跳过无版权)
@@ -372,8 +372,8 @@ class HomeTabBuilder {
             context,
             s,
             buildActionsHost(),
-            // 库内歌单/列表详情
-            source: SongActionSource.playlist,
+            // 这里是播放队列的视图, 不是固定的歌单来源。
+            source: account.queueSourceFor(s),
           ),
         );
       },

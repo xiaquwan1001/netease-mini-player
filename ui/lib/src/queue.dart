@@ -180,6 +180,8 @@ class PlayQueue<T> {
   /// 已在队列里则不重复插入, 只把它的位置挪到当前之后.
   int insertNext(T item) {
     final existing = _items.indexOf(item);
+    // 移走当前项会让下标指向另一首, 而播放器并未切歌。
+    if (existing >= 0 && existing == _index) return _index;
     var insertAt = _index < 0 ? 0 : _index + 1;
     if (existing >= 0) {
       _items.removeAt(existing);

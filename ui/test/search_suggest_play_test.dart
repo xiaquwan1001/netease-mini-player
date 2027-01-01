@@ -4,7 +4,7 @@
 //   C1 单曲命中 onPlaySong(且不再 onSelected)、行上有 play_arrow
 //   C2 非单曲行为不变(onSelected)
 //   C3 不传 onPlaySong 时向后兼容(仍走 onSelected)
-//   C4 起播成功: load 收到 item.id、enqueue 与 play 收到同一首、enqueue 先于 play
+//   C4 起播成功: load 收到 item.id，交给统一换队列入口起播
 //   C5 取不到 / 无版权 / 异常 三种失败各自不越权(不抛、不乱入队)
 //   C6 非单曲守卫: 三个依赖都不被调用
 import 'package:material_ui/material_ui.dart';
@@ -95,12 +95,11 @@ void main() {
   });
 
   group('playSuggestSong 编排', () {
-    test('C4 命中可播: load 收到 item.id, enqueue 先于 play 且是同一首', () async {
+    test('C4 命中可播: load 收到 item.id, play 拿到同一首', () async {
       final target = fakeSong(id: 42, name: '晴天');
       final suggestItem = item('song', '晴天', id: 42);
       final events = <String>[];
       BigInt? loadedId;
-      rust.SongDto? enqueued;
       rust.SongDto? played;
 
       final r = await playSuggestSong(
@@ -109,10 +108,6 @@ void main() {
           loadedId = id;
           events.add('load');
           return target;
-        },
-        enqueue: (s) {
-          enqueued = s;
-          events.add('enqueue');
         },
         play: (s) async {
           played = s;
@@ -123,56 +118,48 @@ void main() {
       expect(r.result, SuggestPlayResult.played);
       expect(r.song, same(target));
       expect(loadedId, suggestItem.id);
-      expect(enqueued, same(target));
       expect(played, same(target));
-      expect(events, ['load', 'enqueue', 'play'], reason: '入队必须先于起播');
+      expect(events, ['load', 'play']);
     });
 
     test('C5a 取不到详情: notFound, 不入队不起播', () async {
-      var enqueueCalls = 0;
       var playCalls = 0;
       final r = await playSuggestSong(
         item('song', '晴天'),
         load: (_) async => null,
-        enqueue: (_) => enqueueCalls++,
         play: (_) async => playCalls++,
       );
 
       expect(r.result, SuggestPlayResult.notFound);
       expect(r.song, isNull);
-      expect(enqueueCalls, 0);
       expect(playCalls, 0);
     });
 
     test('C5b 无版权: unplayable, 不入队不起播但回带曲目(供提示用)', () async {
       final song = fakeSong(id: 9, name: '晴天', playable: false);
-      var enqueueCalls = 0;
       var playCalls = 0;
       final r = await playSuggestSong(
         item('song', '晴天', id: 9),
         load: (_) async => song,
-        enqueue: (_) => enqueueCalls++,
         play: (_) async => playCalls++,
       );
 
       expect(r.result, SuggestPlayResult.unplayable);
       expect(r.song, same(song));
-      expect(enqueueCalls, 0);
       expect(playCalls, 0);
     });
 
     test('C5c load 抛异常: failed, 不向上抛', () async {
-      var enqueueCalls = 0;
+      var playCalls = 0;
       final r = await playSuggestSong(
         item('song', '晴天'),
         load: (_) async => throw StateError('boom'),
-        enqueue: (_) => enqueueCalls++,
-        play: (_) async {},
+        play: (_) async => playCalls++,
       );
 
       expect(r.result, SuggestPlayResult.failed);
       expect(r.song, isNull);
-      expect(enqueueCalls, 0);
+      expect(playCalls, 0);
     });
 
     test('C5d play 抛异常: failed, 不向上抛', () async {
@@ -180,7 +167,6 @@ void main() {
       final r = await playSuggestSong(
         item('song', '晴天', id: 7),
         load: (_) async => song,
-        enqueue: (_) {},
         play: (_) async => throw StateError('no device'),
       );
 
@@ -188,7 +174,7 @@ void main() {
       expect(r.song, same(song));
     });
 
-    test('C6 非单曲候选: failed, 三个依赖都不被调用', () async {
+    test('C6 非单曲候选: failed, 两个依赖都不被调用', () async {
       var calls = 0;
       final r = await playSuggestSong(
         item('artist', '周杰伦'),
@@ -196,7 +182,6 @@ void main() {
           calls++;
           return fakeSong();
         },
-        enqueue: (_) => calls++,
         play: (_) async => calls++,
       );
 

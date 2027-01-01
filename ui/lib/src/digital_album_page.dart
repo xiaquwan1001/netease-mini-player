@@ -3,13 +3,11 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart' show HapticFeedback;
 
 import 'app_sheet.dart';
 import 'cover_art.dart';
 import 'layout.dart' show rowHeightBox;
 import 'net_retry.dart';
-import 'platform_is.dart' show isAndroidPlatform;
 import 'playback_bridge.dart';
 import 'paged_list_view.dart';
 import 'rust/api_all.dart' as rust;
@@ -197,21 +195,13 @@ class _DigitalAlbumPageState extends State<DigitalAlbumPage> {
 
   /// 已购单曲行: 点击播放 + 长按/行尾 ... 走统一歌曲操作菜单.
   Widget _songRow(BuildContext context, rust.PurchasedSongEntry entry) {
-    final actionsHost = AppActions.maybeOf(context);
     final song = _purchasedSongAsSong(entry);
-    final VoidCallback? menuAction = actionsHost == null
-        ? null
-        : () => showSongActionsSheet(
-            context,
-            song,
-            actionsHost,
-            source: SongActionSource.other,
-          );
+    final menuAction = songMenuAction(context, song);
     return rowHeightBox(
       context,
-      GestureDetector(
-        onSecondaryTap: menuAction,
-        child: ListTile(
+      songMenuTile(
+        onMenu: menuAction,
+        builder: (onLongPress) => ListTile(
           leading: CoverArt(url: entry.coverUrl, size: 40, radius: 4),
           title: Text(entry.name, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(
@@ -219,21 +209,9 @@ class _DigitalAlbumPageState extends State<DigitalAlbumPage> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          trailing: actionsHost == null
-              ? null
-              : SongOverflowButton(
-                  song: song,
-                  host: actionsHost,
-                  size: 20,
-                  source: SongActionSource.other,
-                ),
+          trailing: menuAction == null ? null : SongOverflowButton(song: song),
           onTap: () => PlaybackBridge.instance.playSongs([song], 0),
-          onLongPress: menuAction == null
-              ? null
-              : () {
-                  if (isAndroidPlatform) HapticFeedback.selectionClick();
-                  menuAction();
-                },
+          onLongPress: onLongPress,
         ),
       ),
     );

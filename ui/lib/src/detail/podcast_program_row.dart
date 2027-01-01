@@ -43,19 +43,12 @@ class PodcastProgramRow extends StatelessWidget {
     final theme = Theme.of(context).textTheme;
     final song = program.song;
     // 长按/右键 = 这一集的歌曲菜单(与行尾"..."同一个面板, 来源 radio)。
-    final host = song == null ? null : AppActions.maybeOf(context);
-    VoidCallback? openMenu;
-    if (song != null && host != null) {
-      openMenu = () => showSongActionsSheet(
-        context,
-        song,
-        host,
-        source: SongActionSource.radio,
-      );
-    }
+    final openMenu = song == null
+        ? null
+        : songMenuAction(context, song, source: SongActionSource.radio);
     return InkWell(
       onTap: onTap,
-      onLongPress: openMenu,
+      onLongPress: songMenuLongPress(openMenu),
       // 鼠标右键与长按同一语义(桌面端没有长按手势)
       onSecondaryTap: openMenu,
       child: Padding(
@@ -105,7 +98,7 @@ class PodcastProgramRow extends StatelessWidget {
             ),
             // 行尾只留一个 "..."(工具提示沿用歌曲菜单的「更多操作」):
             // 首项 = 节目详情(打开 ProgramDetailSheet, 内容不变), 之后进歌曲菜单。
-            if (onInfo != null || (song != null && host != null))
+            if (onInfo != null || openMenu != null)
               PopupMenuButton<_ProgramRowAction>(
                 tooltip: tr('更多操作'),
                 icon: const Icon(Icons.more_vert, size: 20),
@@ -117,14 +110,7 @@ class PodcastProgramRow extends StatelessWidget {
                     case _ProgramRowAction.info:
                       onInfo?.call();
                     case _ProgramRowAction.songActions:
-                      if (song != null && host != null) {
-                        showSongActionsSheet(
-                          context,
-                          song,
-                          host,
-                          source: SongActionSource.radio,
-                        );
-                      }
+                      openMenu?.call();
                   }
                 },
                 itemBuilder: (_) => [
@@ -133,7 +119,7 @@ class PodcastProgramRow extends StatelessWidget {
                       value: _ProgramRowAction.info,
                       child: Text(tr('节目详情')),
                     ),
-                  if (song != null && host != null)
+                  if (openMenu != null)
                     PopupMenuItem(
                       value: _ProgramRowAction.songActions,
                       child: Text(tr('歌曲操作')),

@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/layout.dart';
@@ -195,7 +196,7 @@ void main() {
     expect(attempts, 4);
   });
 
-  testWidgets('排行行支持行尾 ... 与长按打开歌曲操作面板', (tester) async {
+  testWidgets('排行行支持行尾 ...、右键与长按打开同一歌曲操作面板', (tester) async {
     final host = SongActionHost(
       loggedIn: true,
       isLiked: (_) => false,
@@ -221,6 +222,12 @@ void main() {
     await pumpFrames(tester);
     expect(find.byType(SongOverflowButton), findsOneWidget);
     await tester.tap(find.byType(SongOverflowButton));
+    await tester.pumpAndSettle();
+    expect(find.text('收藏到歌单'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('常听单曲'), buttons: kSecondaryButton);
     await tester.pumpAndSettle();
     expect(find.text('收藏到歌单'), findsOneWidget);
     await tester.tapAt(const Offset(10, 10));

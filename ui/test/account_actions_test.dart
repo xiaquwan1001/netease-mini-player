@@ -524,12 +524,22 @@ void main() {
       expect(h.notifies, 6);
     });
 
-    test('setPlaySource / clearQueuePlaylistId 不重建界面(与拆分前一致)', () {
-      h.actions.setPlaySource(SongActionSource.personalFm);
-      h.actions.clearQueuePlaylistId();
-      expect(h.actions.playSource, SongActionSource.personalFm);
-      expect(h.actions.queuePlaylistId, isNull);
-      expect(h.notifies, 0);
+    test('插队标记仅对当前队列中的对象生效, 换来源后不会串到新队列', () {
+      final manual = fakeSong(id: 1);
+      h.actions.applyPlaybackStarted(null, SongActionSource.personalFm);
+      h.actions.markManualEntry(manual);
+      expect(h.actions.queueSourceFor(manual), SongActionSource.other);
+      expect(
+        h.actions.queueSourceFor(fakeSong(id: 1)),
+        SongActionSource.personalFm,
+      );
+      h.actions.applyPlaybackStarted(null, SongActionSource.dailyRecommend);
+      expect(h.actions.queueSourceFor(manual), SongActionSource.dailyRecommend);
+      h.actions.enterHeartMode();
+      expect(h.actions.queueSourceFor(manual), SongActionSource.other);
+      h.actions.applyPlaybackStarted(null, SongActionSource.search);
+      expect(h.actions.queueSourceFor(manual), SongActionSource.search);
+      expect(h.actions.libraryOpen, isFalse);
     });
   });
 

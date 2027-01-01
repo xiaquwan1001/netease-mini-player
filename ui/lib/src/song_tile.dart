@@ -1,13 +1,14 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart' show HapticFeedback;
 
 import 'adaptive_text_row.dart';
 import 'cover_art.dart';
 import 'format.dart' show formatDurationMs;
 import 'layout.dart'
     show capRowTrailing, kPageRowPadding, kPreviewRowPadding, rowHeightBox;
+import 'local_audio.dart' show isLocalAudioTrackId;
+import 'net_retry.dart' show friendlyError;
 import 'now_playing.dart';
-import 'platform_is.dart' show isAndroidPlatform;
+import 'toast.dart' show showToastWith;
 import 'rust/api_all.dart' as rust;
 import 'song_actions.dart';
 import 'i18n/i18n.dart';
@@ -525,11 +526,26 @@ class SongRow extends StatelessWidget {
 
   /// 点红心的动作: 显式 [onToggleLike] 优先, 否则退到动作宿主的 `toggleLike`。
   VoidCallback? _likeAction(BuildContext context) {
-    if (!showLike) return null;
+    if (!showLike || isLocalAudioTrackId(song.id)) return null;
     final explicit = onToggleLike;
     if (explicit != null) return explicit;
     final host = AppActions.maybeOf(context);
-    return host == null ? null : () => host.toggleLike(song);
+    if (host == null) return null;
+    return () async {
+      // 宿主失败会回滚再抛出, 行内红心和菜单一样必须消费异常。
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      try {
+        await host.toggleLike(song);
+      } catch (e) {
+        if (messenger != null && messenger.mounted) {
+          showToastWith(
+            messenger,
+            trArgs('收藏失败: {0}', <Object?>[friendlyError(e)]),
+            isError: true,
+          );
+        }
+      }
+    };
   }
 
   /// 红心: 命中区 40x48dp(高仍 48 便于点按, 宽度让给歌名), 与各页原口径一致。
@@ -570,27 +586,7 @@ class SongRow extends StatelessWidget {
     if (onMenu != null) return onMenu;
     final source = menuSource;
     if (source == null) return null;
-    final host = AppActions.maybeOf(context);
-    if (host == null) return null;
-    return () => showSongActionsSheet(context, song, host, source: source);
-  }
-
-  /// 长按唤起菜单前给一声轻触感(2026-11-26 安卓交互审计 P2#5)。
-  ///
-  /// **只挂长按**不挂右键: 桌面右键是鼠标动作, 没有振动器也不该假装有 —— 平台
-  /// 判据走 [isAndroidPlatform](桌面恒 false), 不靠窗口宽度猜。
-  ///
-  /// 注意: Material 的 InkWell 长按本来就发一次 `HapticFeedback.vibrate`(系统
-  /// LONG_PRESS 触感, arguments 为 null)。这里是**再补**一次 selectionClick,
-  /// 目的是让「长按开菜单 / 队列左滑删 / 播放条播放键」三处是同一个触感语汇
-  /// (实机上连着两下短震几乎分辨不出); 若将来觉得重复, 删这一处即可 ——
-  /// 回归用例断的是 selectionClick 这一条, 不是"长按有没有震"。
-  VoidCallback? _withHaptic(VoidCallback? action) {
-    if (action == null) return null;
-    return () {
-      if (isAndroidPlatform) HapticFeedback.selectionClick();
-      action();
-    };
+    return songMenuAction(context, song, source: source);
   }
 
   /// 歌名(含徽标 / 只读红心)
@@ -752,7 +748,7 @@ class SongRow extends StatelessWidget {
     final menuAction = _menuCallback(context);
     return InkWell(
       onTap: tapOnlyWhenPlayable && !playable ? null : onTap,
-      onLongPress: _withHaptic(menuAction),
+      onLongPress: songMenuLongPress(menuAction),
       // 鼠标右键与长按同一语义(桌面端没有长按手势)
       onSecondaryTap: menuAction,
       child: Container(
@@ -810,11 +806,9 @@ class SongRow extends StatelessWidget {
         final maxTrailingWidth = capTrailing && box.maxWidth.isFinite
             ? box.maxWidth
             : null;
-        // ListTile 没有右键手势: 外层 GestureDetector 只接 secondary tap, 不碰
-        // 已有的 onTap/onLongPress(ListTile 自己处理这两个)。
-        return GestureDetector(
-          onSecondaryTap: menuAction,
-          child: ListTile(
+        return songMenuTile(
+          onMenu: menuAction,
+          builder: (onLongPress) => ListTile(
             dense: true,
             visualDensity: visualDensity,
             selected: playing,
@@ -841,7 +835,7 @@ class SongRow extends StatelessWidget {
               maxWidth: maxTrailingWidth,
             ),
             onTap: tapOnlyWhenPlayable && !playable ? null : onTap,
-            onLongPress: _withHaptic(menuAction),
+            onLongPress: onLongPress,
           ),
         );
       },
@@ -917,10 +911,6 @@ class SongTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 红心可点: 显式回调 > 全局动作宿主 > 无(退回只读指示器)
-    final host = onToggleLike == null ? AppActions.maybeOf(context) : null;
-    final onLike =
-        onToggleLike ?? (host == null ? null : () => host.toggleLike(song));
     final grey = TextStyle(color: Theme.of(context).colorScheme.outline);
     return SongRow(
       song: song,
@@ -934,7 +924,7 @@ class SongTile extends StatelessWidget {
       playingTitleStyle: false,
       readOnlyHeart: true,
       liked: liked,
-      onToggleLike: onLike,
+      onToggleLike: onToggleLike,
       subtitleStyle: song.playable ? null : grey,
       onMenu: onMenu,
       onTap: onTap,

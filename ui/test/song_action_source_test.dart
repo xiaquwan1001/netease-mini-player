@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:minincm/src/playback_bridge.dart';
 import 'package:minincm/src/recommend_view.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/song_actions.dart';
@@ -22,6 +23,7 @@ class FakeHost {
   final bool withDislike;
 
   int dislikeCalls = 0;
+  SongActionSource? dislikedFrom;
   int playNextCalls = 0;
 
   late final SongActionHost host = SongActionHost(
@@ -35,7 +37,12 @@ class FakeHost {
     openArtist: (_) async {},
     openAlbum: (_) async {},
     download: (_) async {},
-    dislike: withDislike ? (_) async => dislikeCalls++ : null,
+    dislike: withDislike
+        ? (_, source) async {
+            dislikeCalls++;
+            dislikedFrom = source;
+          }
+        : null,
   );
 }
 
@@ -91,6 +98,7 @@ void main() {
     await tester.tap(find.text('不感兴趣'));
     await tester.pumpAndSettle();
     expect(fake.dislikeCalls, 1);
+    expect(fake.dislikedFrom, SongActionSource.dailyRecommend);
   });
 
   testWidgets('FM 来源: 含"不感兴趣"且点击调用 host.dislike', (tester) async {
@@ -102,6 +110,7 @@ void main() {
     await tester.tap(find.text('不感兴趣'));
     await tester.pumpAndSettle();
     expect(fake.dislikeCalls, 1);
+    expect(fake.dislikedFrom, SongActionSource.personalFm);
   });
 
   testWidgets('host.dislike == null: 任何来源都不显示"不感兴趣"', (tester) async {
@@ -179,6 +188,22 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    SongActionSource? playedFrom;
+    PlaybackBridge.instance.debugOverride(
+      playSongs:
+          (
+            songs,
+            index, {
+            playlistId,
+            source = SongActionSource.other,
+            loadMore,
+          }) async {
+            playedFrom = source;
+          },
+    );
+    addTearDown(PlaybackBridge.instance.resetDebugOverride);
+    await tester.tap(find.text('每日一歌'));
+    expect(playedFrom, SongActionSource.dailyRecommend);
     expect(find.byTooltip('更多操作'), findsWidgets);
     await tester.tap(find.byTooltip('更多操作').first);
     await tester.pumpAndSettle();

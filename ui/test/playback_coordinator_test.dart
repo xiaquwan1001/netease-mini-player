@@ -592,6 +592,31 @@ void main() {
       );
     });
 
+    test('分页续播在途时换队列: 旧页不能拼进新队列或移动新下标', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      h.queue.mode = PlayMode.sequence;
+      final page = Completer<List<rust.SongDto>>();
+      var loads = 0;
+      await h.coordinator.playSongsList(
+        [fakeSong(id: 1)],
+        0,
+        loadMore: () {
+          loads++;
+          return page.future;
+        },
+      );
+      h.coordinator.onNativeTrackEnded();
+      await pumpEventQueue();
+      expect(loads, 1);
+      await h.coordinator.playSongsList([fakeSong(id: 9), fakeSong(id: 8)], 0);
+      page.complete([fakeSong(id: 2)]);
+      await pumpEventQueue();
+      expect(h.queue.items.map((s) => s.id.toInt()), [9, 8]);
+      expect(h.queue.index, 0);
+      expect(h.playback.plays.last.trackId, BigInt.from(9));
+    });
+
     test('分页队列: 续页为空/失败时仍停在队尾(不改变原有行为)', () async {
       final h = _Harness();
       addTearDown(h.dispose);

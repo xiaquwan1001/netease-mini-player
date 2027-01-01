@@ -23,6 +23,7 @@ import 'layout.dart'
         kPlayerBarRoomyWidth,
         kRowTitleGap,
         layoutTierFor;
+import 'local_audio.dart' show isLocalAudioTrackId;
 import 'platform.dart' show currentProcessPlatform;
 import 'platform_capabilities.dart' show PlatformCapabilities;
 import 'platform_is.dart' show isAndroidPlatform;
@@ -451,7 +452,9 @@ class MiniPlayerBar extends StatelessWidget {
       size: 22,
       color: liked ? Theme.of(context).colorScheme.primary : null,
     ),
-    onPressed: actions.onToggleLike,
+    onPressed: isLocalAudioTrackId(data.current?.id)
+        ? null
+        : actions.onToggleLike,
     maxWidth: maxWidth,
   );
 

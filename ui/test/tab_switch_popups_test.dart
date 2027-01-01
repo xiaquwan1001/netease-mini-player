@@ -27,7 +27,7 @@ import 'package:minincm/src/home/song_action_wiring.dart';
 import 'package:minincm/src/queue.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/song_actions.dart'
-    show SongActionHost, SongActionSource, showSongActionsSheet;
+    show SongActionHost, showSongActionsSheet;
 import 'package:minincm/src/song_share.dart' show showSongShareSheet;
 import 'package:minincm/src/update_checker.dart' show UpdateInfo;
 import 'package:minincm/src/update_dialog.dart' show showUpdateDialog;
@@ -241,11 +241,11 @@ void main() {
       loggedIn: () => false,
       isLiked: (_) => false,
       markLiked: (_, _) {},
-      rebuild: () {},
+      queueChanged: () {},
       queue: PlayQueue<rust.SongDto>(),
       playSongsList: (songs, index) async {},
       currentSong: () => null,
-      playSource: () => SongActionSource.other,
+      markManualEntry: (_) {},
       syncActionState: () async {},
       openPlaylist: (_) async {},
     );

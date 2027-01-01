@@ -41,8 +41,8 @@ import '../i18n/i18n.dart';
 ///
 /// 所有权边界(为什么这些仍留在页面):
 /// - **红心集合 / 登录态 / 播放来源 / 队列** 都是页面状态, 这里只拿访问器与队列
-///   引用(与 [PlaybackCoordinator] 同一口径, 不复制), 改动回灌 [markLiked] /
-///   [rebuild] 由页面 setState。
+///   引用(与 [PlaybackCoordinator] 同一口径, 不复制), 变更回灌 [markLiked] /
+///   [queueChanged] 同步页面与队列面板。
 /// - **播放动作**落到注入的 [playSongsList](PlaybackCoordinator) 与队列上, 这里
 ///   不碰播放器/歌词/搜索。
 /// - **需要 BuildContext 的东西**一律不进来: 面板/对话框/路由跳转都经 [contextOf]
@@ -58,11 +58,11 @@ class SongActionWiring {
     required this.loggedIn,
     required this.isLiked,
     required this.markLiked,
-    required this.rebuild,
+    required this.queueChanged,
     required this.queue,
     required this.playSongsList,
     required this.currentSong,
-    required this.playSource,
+    required this.markManualEntry,
     required this.syncActionState,
     required this.openPlaylist,
     this.resolveArtistId,
@@ -87,8 +87,8 @@ class SongActionWiring {
   /// 页面侧改动红心集合(原 `setState(() => _liked.add/remove)`)。
   final void Function(BigInt trackId, bool liked) markLiked;
 
-  /// 页面侧重建(原队列增删后的 `setState(() {})`)。
-  final void Function() rebuild;
+  /// 队列变动必须通知面板, 仅重建首页不能更新已打开的路由。
+  final void Function() queueChanged;
 
   /// 播放队列(真相在页面, 这里只持有引用)。
   final PlayQueue<rust.SongDto> queue;
@@ -100,8 +100,8 @@ class SongActionWiring {
   /// 当前曲目(通知栏红心只同步当前曲目)。
   final rust.SongDto? Function() currentSong;
 
-  /// 当前队列来源(决定"不感兴趣"走 FM 还是日推口径)。
-  final SongActionSource Function() playSource;
+  /// 手动插入的歌不继承所在队列的日推/FM 操作权限。
+  final void Function(rust.SongDto song) markManualEntry;
 
   /// 换曲/喜欢后把红心状态回传原生通知栏(页面的 `_syncActionState`)。
   final Future<void> Function() syncActionState;
@@ -194,6 +194,7 @@ class SongActionWiring {
 
   /// 任意曲目的红心切换(列表/播放条共用; 先乐观更新, 失败回滚)
   Future<void> toggleLikeFor(rust.SongDto song) async {
+    if (isLocalAudioTrackId(song.id)) return;
     if (!loggedIn()) {
       toast(tr('收藏需要先登录'));
       return;
@@ -236,17 +237,28 @@ class SongActionWiring {
       await playSongsList([song], 0);
       return;
     }
-    final existed = queue.items.any((s) => s.id == song.id);
+    if (queue.items.any((s) => s.id == song.id)) {
+      if (isMounted()) toast(tr('这首歌已在播放队列中'));
+      return;
+    }
+    markManualEntry(song);
     queue.append(song);
     if (!isMounted()) return;
-    rebuild();
-    toast(existed ? tr('这首歌已在播放队列中') : tr('已添加到播放队列'));
+    queueChanged();
+    toast(tr('已添加到播放队列'));
   }
 
   Future<void> playNextSong(rust.SongDto song) async {
-    queue.insertNext(song);
+    // SongDto 的相等性包含全部元数据。按 ID 找回在队项, 保留其来源和完整信息。
+    if (queue.current?.id == song.id) {
+      if (isMounted()) toast(tr('这首歌已在播放队列中'));
+      return;
+    }
+    final existing = queue.items.where((s) => s.id == song.id).firstOrNull;
+    if (existing == null) markManualEntry(song);
+    queue.insertNext(existing ?? song);
     if (isMounted()) {
-      rebuild();
+      queueChanged();
       toast(tr('已添加到下一首播放'));
     }
   }
@@ -258,6 +270,7 @@ class SongActionWiring {
       return;
     }
     final lists = await retryNetwork(rust.myPlaylists);
+    if (!isMounted()) return;
     final context = contextOf();
     if (!context.mounted) return;
     // 返回 PlaylistDto(选已有歌单) 或 'create'(新建歌单)
@@ -327,6 +340,7 @@ class SongActionWiring {
       await rust.setLiked(trackId: song.id, liked: true);
       if (!isMounted()) return;
       markLiked(song.id, true);
+      if (song.id == currentSong()?.id) unawaited(syncActionState());
       toast(tr('已加入我喜欢的音乐'));
       return;
     }
@@ -553,14 +567,15 @@ class SongActionWiring {
     }
   }
 
-  /// 不感兴趣: FM 队列里走"不再播放", 其它场景走"少推这类歌"
-  Future<void> _dislikeSong(rust.SongDto song) async {
+  /// 不感兴趣: 按用户打开的菜单分流, 与后台正在播放什么无关。
+  Future<void> _dislikeSong(rust.SongDto song, SongActionSource source) async {
+    if (!source.allowsDislike || isLocalAudioTrackId(song.id)) return;
     if (!loggedIn()) {
       toast(tr('不感兴趣需要先登录'));
       return;
     }
     try {
-      if (playSource() == SongActionSource.personalFm) {
+      if (source == SongActionSource.personalFm) {
         await rust.trashFmSong(songId: song.id);
         if (!isMounted()) return;
         toast(trArgs('已从私人FM里去掉《{0}》', <Object?>[song.name]));

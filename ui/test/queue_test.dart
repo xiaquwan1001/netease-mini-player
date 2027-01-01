@@ -43,6 +43,13 @@ void main() {
       expect(q.next(), 'b');
     });
 
+    test('把正在播放的歌设为下一首不能偷换当前曲目', () {
+      final q = PlayQueue<String>()..setAll(['a', 'b', 'c'], startAt: 1);
+      expect(q.insertNext('b'), 1);
+      expect(q.items, ['a', 'b', 'c']);
+      expect(q.current, 'b');
+    });
+
     test('jumpTo 越界返回 null 且不改变当前', () {
       final q = PlayQueue<String>()..setAll(['a', 'b'], startAt: 0);
       expect(q.jumpTo(5), isNull);

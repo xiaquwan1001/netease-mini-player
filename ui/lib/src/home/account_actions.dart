@@ -31,7 +31,7 @@ import '../i18n/i18n.dart';
 /// - **二级页导航(原 G9)**: 关注/粉丝 [openUserList]、歌单详情 [openPlaylist]、
 ///   "我喜欢的音乐"详情 [openLikedDetail] 与 id 懒解析 [resolveLikedPlaylistId]。
 /// - **歌单浏览态(列表态)的写入口**: [applyPlaybackStarted] / [applyPlaybackRestored] /
-///   [leaveLibrary] / [enterHeartMode] / [setPlaySource] / [clearQueuePlaylistId]。
+///   [leaveLibrary] / [enterHeartMode] / [exitHeartMode]。
 ///   字段本体(标题/歌单 id/队列来源/来源标记)搬到这里持有, 页面只读。
 /// - **日推缓存按 uid 分区的入口**: [dailyPlaylists] / [dailyLocalDays] /
 ///   [purgeDailyCache](登出/切号时清上一个账号的缓存)。
@@ -41,11 +41,10 @@ import '../i18n/i18n.dart';
 ///   `_visibleSongs`、[SongActionWiring] 都直接读它们, 这里通过 [infoOf] /
 ///   [likedOf] 只读, 改动回灌 [setInfo] / [setLiked] / [clearLiked] / [markLiked]。
 /// - **歌单浏览态的"单写"归属**: [_libraryTitle] 是搜索态/心动模式/现场恢复
-///   三处共享的真相, **只在本类里被赋值**(唯一写入口就是下面那四个 apply/enter/
-///   leave 方法 + [setPlaySource] / [clearQueuePlaylistId]), 页面与
+///   三处共享的真相, **只在本类里被赋值**, 页面与
 ///   [QueueSheetController]/[PlaybackCoordinator] 的 `libraryTitleOf` 注入都只读
 ///   [libraryTitle], 所以不会出现两处各自 setState 打架。
-/// - **心动模式取数**(`_heartMode`)、`_playFromList`/`_playFromSearch`、播放轮询
+/// - **心动模式取数**(`_heartMode`)、`_playFromSearch`、播放轮询
 ///   仍在页面/协调器: 它们只是**调用**上面的写入口, 不直接碰字段。
 /// - **需要 BuildContext 的东西**一律不进来: 登录 sheet / 账号页 / 歌单详情 /
 ///   关注列表 / toast 都经 [contextOf] 在调用瞬间取, 本类不持有 BuildContext
@@ -153,6 +152,15 @@ class AccountActions extends ChangeNotifier {
   SongActionSource get playSource => _playSource;
   SongActionSource _playSource = SongActionSource.other;
 
+  // 手动插入的歌曲不属于日推/FM。按对象标记, 删除后由 provider 重新推荐同 ID
+  // 不受影响; 换队列也要重置, 因为列表可能复用同一份 SongDto。
+  Expando<bool> _manualEntries = Expando<bool>();
+
+  void markManualEntry(rust.SongDto song) => _manualEntries[song] = true;
+
+  SongActionSource queueSourceFor(rust.SongDto song) =>
+      _manualEntries[song] == true ? SongActionSource.other : _playSource;
+
   /// 是否处于"歌单浏览态"(顶栏返回键/返回策略用, 等价于 `libraryTitle != null`)
   bool get libraryOpen => _libraryTitle != null;
 
@@ -199,10 +207,11 @@ class AccountActions extends ChangeNotifier {
 
   /// 起播一批曲目后的列表态(原 `_onPlaybackStarted` 里的那一处 setState)。
   void applyPlaybackStarted(BigInt? playlistId, SongActionSource source) {
-    _libraryTitle = tr('正在播放');
+    // 搜索点播和联想点播也走统一换队列流程, 但保留搜索结果, 不切到队列视图。
+    _libraryTitle = source == SongActionSource.search ? null : tr('正在播放');
     _libraryPlaylistId = null;
     _queuePlaylistId = playlistId;
-    _playSource = source;
+    _setPlaySource(source);
     notifyListeners();
   }
 
@@ -211,6 +220,7 @@ class AccountActions extends ChangeNotifier {
     _libraryTitle = null;
     _libraryPlaylistId = null;
     _queuePlaylistId = null;
+    _setPlaySource(SongActionSource.other);
     notifyListeners();
   }
 
@@ -230,6 +240,7 @@ class AccountActions extends ChangeNotifier {
   void enterHeartMode() {
     _libraryTitle = tr('心动模式');
     _queuePlaylistId = null;
+    _setPlaySource(SongActionSource.other);
     notifyListeners();
   }
 
@@ -247,13 +258,9 @@ class AccountActions extends ChangeNotifier {
   }
 
   /// 记队列来源(原 `_playSource = ...`; 不重建界面, 与拆分前一致)。
-  void setPlaySource(SongActionSource source) {
+  void _setPlaySource(SongActionSource source) {
     _playSource = source;
-  }
-
-  /// 清队列来源歌单(原 `_queuePlaylistId = null`; 不重建界面, 与拆分前一致)。
-  void clearQueuePlaylistId() {
-    _queuePlaylistId = null;
+    _manualEntries = Expando<bool>();
   }
 
   // ---------------- 登录 / 账号 ----------------

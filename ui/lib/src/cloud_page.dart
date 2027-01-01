@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show Uint64List;
 
 import 'adaptive_text.dart';
@@ -11,7 +10,6 @@ import 'cover_art.dart';
 import 'file_pick.dart' show pickAudioFile;
 import 'layout.dart';
 import 'net_retry.dart';
-import 'platform_is.dart' show isAndroidPlatform;
 import 'paged_list_view.dart' show OffsetPager;
 import 'rust/api_all.dart' as rust;
 import 'song_actions.dart';
@@ -371,23 +369,15 @@ class _CloudPageState extends State<CloudPage> {
           return _footer(context, songs, bodySmall);
         }
         final song = songs[index - 1];
-        final actionsHost = AppActions.maybeOf(context);
         final menuSong = _cloudSongAsSong(song);
-        final VoidCallback? menuAction = actionsHost == null
-            ? null
-            : () => showSongActionsSheet(
-                context,
-                menuSong,
-                actionsHost,
-                source: SongActionSource.other,
-              );
+        final menuAction = songMenuAction(context, menuSong);
         // 行高统一 56 × 系统字号(列表行审计 C 级 · 纵向 pitch)
         return LayoutBuilder(
           builder: (context, box) => rowHeightBox(
             context,
-            GestureDetector(
-              onSecondaryTap: menuAction,
-              child: ListTile(
+            songMenuTile(
+              onMenu: menuAction,
+              builder: (onLongPress) => ListTile(
                 contentPadding: kCardRowPadding,
                 leading: CoverArt(url: song.coverUrl, size: 48, radius: 6),
                 title: AdaptiveText(song.name),
@@ -406,25 +396,15 @@ class _CloudPageState extends State<CloudPage> {
                         icon: const Icon(Icons.delete_outline),
                         onPressed: _deleting ? null : () => _delete(song),
                       ),
-                      if (actionsHost != null)
-                        SongOverflowButton(
-                          song: menuSong,
-                          host: actionsHost,
-                          size: 20,
-                          source: SongActionSource.other,
-                        ),
+                      if (menuAction != null)
+                        SongOverflowButton(song: menuSong),
                     ],
                   ),
                 ),
                 onTap: widget.onPlay == null
                     ? null
                     : () => widget.onPlay!(song),
-                onLongPress: menuAction == null
-                    ? null
-                    : () {
-                        if (isAndroidPlatform) HapticFeedback.selectionClick();
-                        menuAction();
-                      },
+                onLongPress: onLongPress,
               ),
             ),
           ),

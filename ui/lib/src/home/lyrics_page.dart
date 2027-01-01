@@ -6,6 +6,7 @@ import '../auth.dart';
 import '../copy_title.dart';
 import '../detail_faces.dart';
 import '../error_views.dart' show InlineError;
+import '../local_audio.dart' show isLocalAudioTrackId;
 import '../lyric.dart';
 import '../marquee_text.dart';
 import '../rust/api_all.dart' as rust;
@@ -185,13 +186,14 @@ class HomeLyricsPage {
                 song: current,
                 size: 22,
                 // 队列来源即菜单来源: 日推/FM 才显示"不感兴趣"
-                source: account.playSource,
+                source: account.queueSourceFor(current),
               ),
-            IconButton(
-              icon: const Icon(Icons.share),
-              tooltip: tr('分享这首歌'),
-              onPressed: () => shareSong(),
-            ),
+            if (!isLocalAudioTrackId(current?.id))
+              IconButton(
+                icon: const Icon(Icons.share),
+                tooltip: tr('分享这首歌'),
+                onPressed: () => shareSong(),
+              ),
           ],
         ] else if (auth.isAndroid && infoOf()?.loggedIn != true)
           // 登录(WebView)只在安卓端(桌面版还没有网页登录宿主)。
@@ -220,6 +222,7 @@ class HomeLyricsPage {
     final onTap = lyric.selecting ? (int i) => lyric.selectLine(i) : null;
     final onLong = lyric.selectLine;
     final showTranslation = AppSettings.instance.lyricTranslation;
+    final current = currentOf();
 
     final Widget body;
     if (lyric.wordLines.isNotEmpty) {
@@ -291,8 +294,8 @@ class HomeLyricsPage {
             // 歌词面 ⇄ 封面面: 轻点画面切换(再点回歌词); 歌词面用 Offstage 常驻,
             // 切回来滚动位置不丢。播客单集播放时进队列的也是 SongDto, 同一个控件。
             child: DetailFaces(
-              trackId: currentOf()?.id,
-              coverUrl: currentOf()?.coverUrl,
+              trackId: current?.id,
+              coverUrl: current?.coverUrl,
               // 多选态里点行 = 选中某句, 不是切面
               tappable: !lyric.selecting,
               // 面记忆: 面板按偏好里的记忆面初始化(控件只在建树时读 initialFace),
@@ -307,7 +310,9 @@ class HomeLyricsPage {
               durationMs: lyric.player()?.durationMs.toInt() ?? 0,
               // 封面面右下角「查看评论」: 与歌曲"..."菜单里的查看评论同一条链路;
               // 没有当前曲目(纯占位/未播放)时不显示按钮。
-              onOpenComments: currentOf() == null ? null : openComments,
+              onOpenComments: current == null || isLocalAudioTrackId(current.id)
+                  ? null
+                  : openComments,
               lyrics: Stack(
                 children: [
                   Positioned.fill(child: body),

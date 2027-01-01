@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/home/song_action_wiring.dart';
+import 'package:minincm/src/local_audio.dart' show localAudioTrackIdValue;
 import 'package:minincm/src/queue.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/section_header.dart' show SectionTitle;
@@ -25,6 +26,7 @@ class FakeHost {
   int openArtistCalls = 0;
   int openAlbumCalls = 0;
   int downloadCalls = 0;
+  int preloadCalls = 0;
 
   /// 可赋值以便个别用例换成抛异常的实现
   Future<void> Function(rust.SongDto song)? playNextOverride;
@@ -43,6 +45,15 @@ class FakeHost {
     openArtist: (_) async => openArtistCalls++,
     openAlbum: (_) async => openAlbumCalls++,
     download: (_) async => downloadCalls++,
+    counts: (_) async {
+      preloadCalls++;
+      return const SongActionCounts();
+    },
+    mvId: (_) async {
+      preloadCalls++;
+      return null;
+    },
+    openMv: (_, _) async {},
   );
 }
 
@@ -74,6 +85,20 @@ void main() {
       ),
     ),
   );
+
+  testWidgets('本地文件只允许复制标题, 不向云端预取或提交哨兵 ID', (tester) async {
+    final host = FakeHost();
+    await tester.pumpWidget(
+      app(host, fakes.fakeSong(id: localAudioTrackIdValue)),
+    );
+    await tester.tap(find.byType(SongOverflowButton));
+    await tester.pumpAndSettle();
+    expect(find.text('复制歌曲名'), findsOneWidget);
+    expect(find.text('收藏到歌单'), findsNothing);
+    expect(find.text('查看评论'), findsNothing);
+    expect(find.text('分享'), findsNothing);
+    expect(host.preloadCalls, 0);
+  });
 
   testWidgets('点击 ... 打开动作面板并展示全部菜单项', (tester) async {
     final host = FakeHost();
@@ -242,11 +267,11 @@ void main() {
         loggedIn: () => true,
         isLiked: (_) => false,
         markLiked: (_, _) {},
-        rebuild: () {},
+        queueChanged: () {},
         queue: PlayQueue<rust.SongDto>(),
         playSongsList: (_, _) async {},
         currentSong: () => null,
-        playSource: () => SongActionSource.other,
+        markManualEntry: (_) {},
         syncActionState: () async {},
         openPlaylist: (_) async {},
         resolveArtistId: (name) async {
@@ -357,7 +382,7 @@ void main() {
       openArtist: (_) async {},
       openAlbum: (_) async {},
       download: (_) async {},
-      dislike: (_) async => disliked++,
+      dislike: (_, _) async => disliked++,
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -495,7 +520,7 @@ void main() {
       openAlbum: (_) async {},
       download: (_) async {},
       similarSongs: (_) async {},
-      dislike: (_) async {},
+      dislike: (_, _) async {},
       songWiki: (_) async {},
       mvId: (_) async => BigInt.from(5432),
       openMv: (_, _) async {},

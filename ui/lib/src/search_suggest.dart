@@ -1,12 +1,11 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart' show HapticFeedback;
 
 import 'category_bar.dart';
-import 'platform_is.dart' show isAndroidPlatform;
 import 'cover_art.dart';
 import 'layout.dart';
 import 'nav_autohide.dart';
 import 'rust/api_all.dart' as rust;
+import 'song_actions.dart' show songMenuTile;
 import 'i18n/i18n.dart';
 
 IconData suggestIcon(String kind) {
@@ -52,14 +51,13 @@ enum SuggestPlayResult { played, notFound, unplayable, failed }
 
 /// 点联想里的单曲: 取详情 → 入队(单曲队列) → 起播。
 ///
-/// 三个依赖由调用方注入(队列/协调器在页面 State 里, 这里不持全局), 单测可喂假实现;
+/// 入队与起播必须走同一个回调, 由播放协调器统一处理队列来源和续播。
 /// [load] 不传就是生产默认 `rust.songDetail(songId: id)`。
 /// **已知代价**: 每点一次 = 1 次 `/api/v3/song/detail` + 取直链, 该端点风控敏感且不缓存;
 /// 只在**点击**时请求(不预取), 见 PLAN §10。
 Future<({SuggestPlayResult result, rust.SongDto? song})> playSuggestSong(
   rust.SuggestItem item, {
   Future<rust.SongDto?> Function(BigInt id)? load,
-  required void Function(rust.SongDto song) enqueue,
   required Future<void> Function(rust.SongDto song) play,
 }) async {
   if (item.kind != 'song') {
@@ -75,7 +73,6 @@ Future<({SuggestPlayResult result, rust.SongDto? song})> playSuggestSong(
   if (song == null) return (result: SuggestPlayResult.notFound, song: null);
   if (!song.playable) return (result: SuggestPlayResult.unplayable, song: song);
   try {
-    enqueue(song);
     await play(song);
   } catch (_) {
     return (result: SuggestPlayResult.failed, song: song);
@@ -121,7 +118,7 @@ class SuggestionPanel extends StatefulWidget {
 
   /// 长按/右键**单曲**候选: 打开这首歌的统一动作菜单(调用方负责取详情/弹面板)。
   /// 不传 ⇒ 单曲候选只响应点击, 没有长按菜单。
-  final Future<void> Function(rust.SuggestItem)? onSongMenu;
+  final Future<void> Function(BuildContext row, rust.SuggestItem)? onSongMenu;
 
   /// 当前输入词(底部「搜索全部结果」按钮用)
   final String keyword;
@@ -200,10 +197,10 @@ class _SuggestionPanelState extends State<SuggestionPanel> {
                       : null;
                   final VoidCallback? menuAction = songMenu == null
                       ? null
-                      : () => songMenu(item);
-                  return GestureDetector(
-                    onSecondaryTap: menuAction,
-                    child: ListTile(
+                      : () => songMenu(context, item);
+                  return songMenuTile(
+                    onMenu: menuAction,
+                    builder: (onLongPress) => ListTile(
                       dense: true,
                       leading: item.coverUrl == null
                           ? Icon(_iconOf(item.kind), size: 22)
@@ -231,14 +228,7 @@ class _SuggestionPanelState extends State<SuggestionPanel> {
                         }
                         widget.onSelected(item);
                       },
-                      onLongPress: menuAction == null
-                          ? null
-                          : () {
-                              if (isAndroidPlatform) {
-                                HapticFeedback.selectionClick();
-                              }
-                              menuAction();
-                            },
+                      onLongPress: onLongPress,
                     ),
                   );
                 },

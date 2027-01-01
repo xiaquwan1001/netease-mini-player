@@ -224,6 +224,39 @@ void main() {
     expect(nameBox.size.width, greaterThan(120));
   });
 
+  testWidgets('搜索行与普通歌曲行的红心失败均有提示, 不泄漏异步异常', (tester) async {
+    final host = SongActionHost(
+      loggedIn: true,
+      isLiked: (_) => false,
+      toggleLike: (_) async => throw StateError('offline'),
+      playNext: (_) async {},
+      addToPlaylist: (_) async {},
+      share: (_) async {},
+      comments: (_) async {},
+      openArtist: (_) async {},
+      openAlbum: (_) async {},
+      download: (_) async {},
+    );
+    for (final row in [
+      SongTile(song: song(id: 1), liked: false, onTap: () {}),
+      SongRow.cardPreview(song: song(id: 2), onTap: () {}),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AppActions(
+            host: host,
+            child: Scaffold(body: row),
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('喜欢'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('收藏失败'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
   // 2026-12-14 回归: 推荐/专辑/艺人/日推等页的 SongRow(不逐个传 liked/onToggleLike)
   // 之前红心全丢 —— 已收藏的歌必须能看到实心红心, 且点它走全局动作宿主。
   testWidgets('SongRow 未显式传 liked/onToggleLike 时退到 AppActions 宿主红心', (

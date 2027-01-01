@@ -9,16 +9,21 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart'
     show Uint64List;
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/app_shell.dart'
     show
+        actionsHost,
         NcmRouteObserver,
+        playerBarActions,
+        playerBarData,
         PlayerBarHost,
         modalRouteOpen,
         pageDepth,
@@ -26,11 +31,13 @@ import 'package:minincm/src/app_shell.dart'
 import 'package:minincm/src/category_bar.dart';
 import 'package:minincm/src/home/home_page.dart';
 import 'package:minincm/src/platform_is.dart' show debugForceAndroid;
+import 'package:minincm/src/play_queue_sheet.dart';
 import 'package:minincm/src/playback.dart';
 import 'package:minincm/src/playback_bridge.dart';
 import 'package:minincm/src/recommend_view.dart' show RecommendView;
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/rust/frb_generated.dart';
+import 'package:minincm/src/song_actions.dart';
 import 'package:minincm/src/update_checker.dart'
     show UpdateCheckHost, UpdateInfo;
 
@@ -57,7 +64,10 @@ class _FakeApi implements RustLibApi {
   final Queue<Completer<rust.SongDto?>> detailQueue =
       Queue<Completer<rust.SongDto?>>();
 
+  Completer<List<rust.SuggestItem>>? suggestGate;
   List<rust.SuggestItem> suggestions = const <rust.SuggestItem>[];
+  List<rust.Playlist> playlists = const [];
+  final liked = <BigInt>[];
   final List<BigInt> lyricCalls = <BigInt>[];
 
   void reset() {
@@ -69,7 +79,10 @@ class _FakeApi implements RustLibApi {
     fmSongs = const <rust.SongDto>[];
     detailCalls.clear();
     detailQueue.clear();
+    suggestGate = null;
     suggestions = const <rust.SuggestItem>[];
+    playlists = const [];
+    liked.clear();
     lyricCalls.clear();
   }
 
@@ -107,8 +120,16 @@ class _FakeApi implements RustLibApi {
       const <rust.AccountDto>[];
 
   @override
-  Future<List<rust.Playlist>> crateApiLibraryMyPlaylists() async =>
-      const <rust.Playlist>[];
+  Future<List<rust.Playlist>> crateApiLibraryMyPlaylists() async => playlists;
+
+  @override
+  Future<bool> crateApiLibrarySetLiked({
+    required BigInt trackId,
+    required bool liked,
+  }) async {
+    if (liked) this.liked.add(trackId);
+    return true;
+  }
 
   @override
   Future<List<rust.SongDto>> crateApiRecommendHeartModeSongs({
@@ -159,7 +180,11 @@ class _FakeApi implements RustLibApi {
   }) async => rust.SearchBundleDto(
     songs: [
       for (var i = 0; i < (keywords == 'short' ? 1 : limit); i++)
-        fakeSong(id: i + 1, name: '$keywords-$i'),
+        fakeSong(
+          id: i + 1,
+          name: '$keywords-$i',
+          playable: keywords != 'grey' || i > 0,
+        ),
     ],
     songTotal: BigInt.from(keywords == 'short' ? 1 : limit),
     artists: const [],
@@ -178,7 +203,7 @@ class _FakeApi implements RustLibApi {
   @override
   Future<List<rust.SuggestItem>> crateApiSearchSearchSuggest({
     required String keywords,
-  }) async => suggestions;
+  }) async => suggestGate == null ? suggestions : await suggestGate!.future;
 
   @override
   Future<rust.SearchExact> crateApiSearchSearchExact({
@@ -339,8 +364,12 @@ Future<void> _pumpHome(WidgetTester tester, _Handler handler) async {
   await tester.pumpWidget(
     MaterialApp(
       navigatorObservers: [NcmRouteObserver()],
-      builder: (context, child) =>
-          PlayerBarHost(content: child ?? const SizedBox.shrink()),
+      builder: (context, child) => ValueListenableBuilder<SongActionHost?>(
+        valueListenable: actionsHost,
+        builder: (_, host, inner) =>
+            host == null ? inner! : AppActions(host: host, child: inner!),
+        child: PlayerBarHost(content: child ?? const SizedBox.shrink()),
+      ),
       home: const HomePage(),
     ),
   );
@@ -575,6 +604,99 @@ void main() {
     expect(ch.plays, [2, 3], reason: '旧 FM 回包不许把用户后来点的 C 替换掉');
   });
 
+  testWidgets('FM 后从搜索结果换队列: 留在搜索页, 下一首不再续 FM', (tester) async {
+    final ch = makeChannel();
+    await _pumpHome(tester, ch.handler);
+    addTearDown(() => _teardownHome(tester));
+    await PlaybackBridge.instance.playSongs(
+      [fakeSong(id: 77)],
+      0,
+      source: SongActionSource.personalFm,
+    );
+    await _settle(tester);
+    expect(playerBarData.value!.fmActive, isTrue);
+    await tester.tap(
+      find.descendant(of: navChromeFinder, matching: find.text('搜索')),
+    );
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField).first, 'short');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await _settle(tester, frames: 20);
+    await tester.tap(find.text('short-0'));
+    await _settle(tester);
+    expect(ch.plays, [77, 1]);
+    expect(playerBarData.value!.fmActive, isFalse);
+    expect(find.byType(CategoryBar), findsOneWidget);
+    final calls = api.fmCalls;
+    playerBarActions.value!.onNext();
+    await _settle(tester);
+    expect(api.fmCalls, calls);
+    expect(ch.plays, [77, 1, 1]);
+  });
+
+  testWidgets('搜索结果点已收藏的无版权歌只提示, 不替换队列误播下一首', (tester) async {
+    final ch = makeChannel();
+    await _pumpHome(tester, ch.handler);
+    addTearDown(() => _teardownHome(tester));
+    await PlaybackBridge.instance.playSongs([fakeSong(id: 77)], 0);
+    await _settle(tester);
+    await actionsHost.value!.toggleLike(fakeSong(id: 1));
+    await tester.tap(
+      find.descendant(of: navChromeFinder, matching: find.text('搜索')),
+    );
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField).first, 'grey');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await _settle(tester, frames: 20);
+    await tester.tap(find.text('grey-0'));
+    await _settle(tester);
+    expect(find.textContaining('暂无版权, 无法播放'), findsOneWidget);
+    expect(ch.plays, [77]);
+    expect(playerBarData.value!.queueLength, 1);
+  });
+
+  testWidgets('队列菜单的下一首播放立即重排面板, 同 ID 的不同版本不重复入队', (tester) async {
+    final ch = makeChannel();
+    await _pumpHome(tester, ch.handler);
+    addTearDown(() => _teardownHome(tester));
+    final hint = settings.queueSwipeHintDismissed;
+    settings.queueSwipeHintDismissed = true;
+    addTearDown(() => settings.queueSwipeHintDismissed = hint);
+    await PlaybackBridge.instance.playSongs(
+      [for (var i = 1; i <= 3; i++) fakeSong(id: i, name: '队列歌曲$i')],
+      0,
+      source: SongActionSource.dailyRecommend,
+    );
+    await _settle(tester);
+    playerBarActions.value!.onOpenQueue();
+    await _settle(tester, frames: 30);
+    Finder row(int i) => find.descendant(
+      of: find.byType(PlayQueueSheet),
+      matching: find.text('队列歌曲$i'),
+    );
+    await tester.longPress(row(3));
+    await _settle(tester, frames: 30);
+    expect(find.text('不感兴趣'), findsOneWidget);
+    await tester.tap(find.text('下一首播放'));
+    await _settle(tester, frames: 30);
+    expect(
+      tester.getTopLeft(row(3)).dy,
+      lessThan(tester.getTopLeft(row(2)).dy),
+    );
+    await actionsHost.value!.playNext(fakeSong(id: 3, name: '同曲异名'));
+    await PlaybackBridge.instance.appendNext(fakeSong(id: 2, name: '另一版本'));
+    await _settle(tester);
+    expect(playerBarData.value!.queueLength, 3);
+    expect(playerBarData.value!.current!.id, BigInt.one);
+    expect(ch.plays, [1]);
+    await actionsHost.value!.playNext(fakeSong(id: 4, name: '队列歌曲4'));
+    await _settle(tester, frames: 30);
+    await tester.tap(row(4), buttons: kSecondaryButton);
+    await _settle(tester, frames: 30);
+    expect(find.text('歌曲操作'), findsOneWidget);
+    expect(find.text('不感兴趣'), findsNothing, reason: '手动插队不算日推');
+  });
+
   testWidgets('搜索结果下翻后提交新搜索: 短列表也能同时找回分类和底栏', (tester) async {
     await _pumpHome(tester, makeChannel().handler);
     addTearDown(() => _teardownHome(tester));
@@ -646,6 +768,123 @@ void main() {
     expect(ch.plays, [2], reason: '旧联想回包不许把用户后来点的歌覆盖抢播');
   });
 
+  testWidgets('提交搜索后同词联想晚到: 不能再遮住结果', (tester) async {
+    final gate = api.suggestGate = Completer<List<rust.SuggestItem>>();
+    await _pumpHome(tester, makeChannel().handler);
+    addTearDown(() => _teardownHome(tester));
+    await tester.tap(
+      find.descendant(of: navChromeFinder, matching: find.text('搜索')),
+    );
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField).first, 'short');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await _settle(tester);
+    gate.complete([
+      rust.SuggestItem(
+        kind: 'song',
+        id: BigInt.one,
+        title: '旧候选',
+        subtitle: '',
+      ),
+    ]);
+    await _settle(tester);
+    expect(find.text('旧候选'), findsNothing);
+    expect(find.text('short-0').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('桌面右键联想行: 按下和抬起跨帧仍能打开菜单, 不起播', (tester) async {
+    final ch = makeChannel();
+    api.suggestions = [
+      rust.SuggestItem(
+        kind: 'song',
+        id: BigInt.one,
+        title: '候选单曲',
+        subtitle: '',
+      ),
+    ];
+    final gate = Completer<rust.SongDto?>();
+    api.detailQueue.add(gate);
+    await _pumpHome(tester, ch.handler);
+    addTearDown(() => _teardownHome(tester));
+    await tester.tap(
+      find.descendant(of: navChromeFinder, matching: find.text('搜索')),
+    );
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField).first, '候选');
+    await tester.pump(const Duration(milliseconds: 350));
+    await _settle(tester);
+    final mouse = await tester.startGesture(
+      tester.getCenter(find.text('候选单曲')),
+      buttons: kSecondaryButton,
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    await mouse.up();
+    await _settle(tester);
+    expect(api.detailCalls, [BigInt.one]);
+    gate.complete(fakeSong(id: 1, name: '已取回详情'));
+    await _settle(tester, frames: 30);
+    expect(find.text('已取回详情'), findsOneWidget);
+    expect(find.text('歌曲操作'), findsOneWidget);
+    expect(ch.plays, isEmpty);
+  });
+
+  testWidgets('从收藏到歌单加入我喜欢: 当前曲红心同步播放条和系统通知', (tester) async {
+    final ch = makeChannel();
+    final states = <bool>[];
+    await _pumpHome(tester, (call) async {
+      if (call.method == 'setActionState') {
+        states.add((call.arguments as Map)['liked'] as bool);
+      }
+      return ch.handler(call);
+    });
+    addTearDown(() => _teardownHome(tester));
+    final song = fakeSong(id: 27);
+    await PlaybackBridge.instance.playSongs([song], 0);
+    await _settle(tester);
+    api.playlists = [fakePlaylist(special: true)];
+    unawaited(actionsHost.value!.addToPlaylist(song));
+    await _settle(tester, frames: 30);
+    await tester.tap(find.text('我喜欢的音乐').last);
+    await _settle(tester, frames: 30);
+    expect(api.liked, [song.id]);
+    expect(playerBarData.value!.liked, isTrue);
+    expect(states.last, isTrue);
+  });
+
+  testWidgets('联想面板切走后，右键详情晚到不能在新页弹出歌曲菜单', (tester) async {
+    api.suggestions = [
+      rust.SuggestItem(
+        kind: 'song',
+        id: BigInt.one,
+        title: '旧候选',
+        subtitle: '歌手',
+      ),
+    ];
+    final gate = Completer<rust.SongDto?>();
+    api.detailQueue.add(gate);
+    await _pumpHome(tester, makeChannel().handler);
+    addTearDown(() => _teardownHome(tester));
+    await tester.tap(
+      find.descendant(of: navChromeFinder, matching: find.text('搜索')),
+    );
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField).first, '旧候选');
+    await tester.pump(const Duration(milliseconds: 350));
+    await _settle(tester);
+    await tester.tap(find.text('旧候选').last, buttons: kSecondaryButton);
+    await _settle(tester);
+    expect(api.detailCalls, [BigInt.one]);
+    await tester.tap(
+      find.descendant(of: navChromeFinder, matching: find.text('推荐')),
+    );
+    await _settle(tester);
+    gate.complete(fakeSong(id: 1));
+    await _settle(tester, frames: 30);
+    expect(find.text('歌曲操作'), findsNothing);
+  });
+
   testWidgets('联想单曲正常路径: 详情返回后真的起播这一首', (tester) async {
     final ch = makeChannel();
     api.suggestions = <rust.SuggestItem>[
@@ -676,8 +915,7 @@ void main() {
     expect(api.detailCalls, [BigInt.from(42)]);
     expect(ch.plays, isEmpty);
 
-    // 详情正常返回: enqueue 重拍队列快照后 play 闭包不许被自己的 setAll 判 stale,
-    // 必须真的把 42 交给协调器起播。
+    // 入队与起播交给协调器一次完成, 必须真的播出 42。
     detailGate.complete(fakeSong(id: 42, name: '联想歌'));
     await _settle(tester);
     expect(ch.plays, [42], reason: '点击联想单曲应真的起播, 不能只改队列');

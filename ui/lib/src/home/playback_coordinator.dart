@@ -12,6 +12,7 @@ import '../playback_bridge.dart' show ExpandPlaylist, LoadMoreSongs;
 import '../playback_policy.dart' show shouldSkipVipSong;
 import '../playback_state.dart';
 import '../queue.dart';
+import '../queue_guide.dart' show QueueShape;
 import '../rust/api_all.dart' as rust;
 import '../sleep_timer.dart';
 import '../song_actions.dart' show SongActionSource;
@@ -48,7 +49,7 @@ enum _StartOutcome { started, skipped, playbackFailed }
 ///   / seek / 起播后的列表标题, 全部由页面构造注入回调。
 /// - **帧后投递契约不变**: `playerBarSlot` / `playerBarData` / `nowPlayingSongId`
 ///   仍在页面的 `_publishPlayerBar` 里 `addPostFrameCallback` 写, 这里不碰。
-/// - **页面仍保留用户起播入口**(`_playFromList` / `_heartMode` / `_appendSongToQueue`
+/// - **页面仍保留用户起播入口**(`_playFromSearch` / `_heartMode` / `_appendSongToQueue`
 ///   等): 它们同时改搜索态/列表态, 属于页面语义; 真正"上播放器"的动作走
 ///   [playSongsList] / [playSong] / [toggle]。
 ///
@@ -472,7 +473,9 @@ class PlaybackCoordinator extends ChangeNotifier {
       // 先补一页再续播(否则连续播放会停在「第 100 首」)。repeatAll/shuffle 在
       // onEnded 里永远不会返回 null, 所以它们的行为一字不变。
       if (next == null && guideOf() == QueueGuide.none) {
-        if (await _appendQueuePage()) next = queue.onEnded();
+        final appended = await _appendQueuePage(endGen);
+        if (_disposed || _superseded(endGen)) return;
+        if (appended) next = queue.onEnded();
       }
       if (next == null) {
         // 顺序播放到队尾 / 引导态续不到新歌: 停在最后一首
@@ -566,15 +569,12 @@ class PlaybackCoordinator extends ChangeNotifier {
     SongActionSource source = SongActionSource.other,
     LoadMoreSongs? loadMore,
   }) async {
-    if (_inBackground || songs.isEmpty) return;
+    if (_disposed || _inBackground || songs.isEmpty) return;
     final start = index.clamp(0, songs.length - 1);
-    queue.setAll(songs, startAt: start);
-    _queueLoadMore = loadMore;
-    _queueLoadMoreSeed = loadMore == null
-        ? null
-        : <BigInt>[for (final s in songs) s.id];
+    replaceQueue(songs, startAt: start, loadMore: loadMore);
     userStopped = false;
     onPlaybackStarted(playlistId, source);
+    queueChanged();
     await playSong(songs[start], explicit: true);
   }
 
@@ -593,8 +593,7 @@ class PlaybackCoordinator extends ChangeNotifier {
       if (!current() || !listEquals(before, queue.items)) return;
       final index = all.indexWhere((s) => s.id == selected.id);
       if (index < 0) return;
-      queue.setAll(all, startAt: index);
-      _clearQueueLoadMore();
+      replaceQueue(all, startAt: index);
       queueChanged();
       _persist(force: true);
     } catch (_) {
@@ -613,10 +612,17 @@ class PlaybackCoordinator extends ChangeNotifier {
   /// 续页并发保护(只在协调器侧; 页面侧另有一份)
   bool _queueLoadMoreBusy = false;
 
-  /// 换了一份队列: 续页闭包不再适用于新队列。
-  void _clearQueueLoadMore() {
-    _queueLoadMore = null;
-    _queueLoadMoreSeed = null;
+  /// 整批换队列时一起换分页游标。心动模式/本地文件/恢复现场也不能沿用旧闭包。
+  void replaceQueue(
+    List<rust.SongDto> songs, {
+    required int startAt,
+    LoadMoreSongs? loadMore,
+  }) {
+    queue.setAll(songs, startAt: startAt);
+    _queueLoadMore = loadMore;
+    _queueLoadMoreSeed = loadMore == null
+        ? null
+        : [for (final song in songs) song.id];
   }
 
   bool get _queueLoadMoreApplies {
@@ -633,14 +639,21 @@ class PlaybackCoordinator extends ChangeNotifier {
   /// 顺序播放到队尾: 补一页进队列(只补一页)。返回是否真的追加到了新曲目。
   ///
   /// 失败/空页/闭包缺失一律返回 false —— 调用方按原行为停在最后一首。
-  Future<bool> _appendQueuePage() async {
+  Future<bool> _appendQueuePage(int endGen) async {
     if (_queueLoadMoreBusy) return false;
     final loadMore = _queueLoadMore;
     if (loadMore == null || !_queueLoadMoreApplies) return false;
     _queueLoadMoreBusy = true;
+    final shape = QueueShape.of(queue);
     try {
       final page = await loadMore();
-      if (_disposed) return false;
+      // 和引导续播一样, 先验代际和队列再落地, 不能先污染新队列再检查。
+      if (_disposed ||
+          _superseded(endGen) ||
+          !identical(_queueLoadMore, loadMore) ||
+          !shape.matches(queue)) {
+        return false;
+      }
       final known = <BigInt>{for (final s in queue.items) s.id};
       var appended = false;
       for (final song in page) {
@@ -648,8 +661,7 @@ class PlaybackCoordinator extends ChangeNotifier {
         queue.append(song);
         appended = true;
       }
-      // 补页期间队列被动过(面板重排/删歌/换队列): 这一份闭包到此为止。
-      if (!_queueLoadMoreApplies) _clearQueueLoadMore();
+      if (appended) _queueLoadMoreSeed = [for (final s in queue.items) s.id];
       return appended;
     } catch (_) {
       return false;
@@ -776,8 +788,7 @@ class PlaybackCoordinator extends ChangeNotifier {
     final gen = _beginPlay();
     _restoredFromDisk = false;
     // 本地音频不是分页列表: 上一份队列的续页闭包到此失效
-    _clearQueueLoadMore();
-    queue.setAll(<rust.SongDto>[_localSongDto(intent)], startAt: 0);
+    replaceQueue([_localSongDto(intent)], startAt: 0);
     onPlaybackStarted(null, SongActionSource.other);
     queueChanged();
     try {
@@ -1199,8 +1210,7 @@ class PlaybackCoordinator extends ChangeNotifier {
     if (saved == null || saved.songs.isEmpty || _disposed) return;
     if (queue.items.isNotEmpty) return; // 期间用户已经点歌了, 不覆盖
     // 恢复出来的队列没有分页上下文(续页闭包不可序列化)
-    _clearQueueLoadMore();
-    queue.setAll(saved.songs, startAt: saved.index);
+    replaceQueue(saved.songs, startAt: saved.index);
     queue.mode = saved.mode;
     final song = saved.current;
     _player = PlayerView(
