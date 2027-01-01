@@ -10,6 +10,7 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '切换账号或退出详情后，旧的撤销按钮不再改动歌单或播客收藏；播客详情加载较慢时，收藏状态和人数也能正确更新': 'After you switch accounts or leave the details page, an old Undo button can no longer change your saved playlists or podcasts. Podcast subscription status and counts now stay accurate even when details load slowly.',
   '更换播放队列后，旧的清空确认框和撤销按钮会自动收起，不再影响新队列': 'When you switch queues, the previous clear confirmation and Undo button now close automatically and cannot affect the new queue.',
   '修复从专辑页或歌曲菜单查看艺人时，可能误入同曲其他艺人主页的问题': 'Fixed a bug where tapping an artist on an album page or in the song menu could open another artist credited on the same track.',
   '补充音乐云盘歌曲菜单的回归测试，检查长按、右键和行尾菜单能否将所选歌曲排到下一首': 'Added tests for Play next in the music cloud drive. They check that a long press, a right-click and the overflow menu all queue the selected song.',
