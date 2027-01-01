@@ -10,6 +10,7 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '更换播放队列后，旧的清空确认框和撤销按钮会自动收起，不再影响新队列': 'When you switch queues, the previous clear confirmation and Undo button now close automatically and cannot affect the new queue.',
   '修复从专辑页或歌曲菜单查看艺人时，可能误入同曲其他艺人主页的问题': 'Fixed a bug where tapping an artist on an album page or in the song menu could open another artist credited on the same track.',
   '补充音乐云盘歌曲菜单的回归测试，检查长按、右键和行尾菜单能否将所选歌曲排到下一首': 'Added tests for Play next in the music cloud drive. They check that a long press, a right-click and the overflow menu all queue the selected song.',
   '播客榜的节目行现在也支持行尾菜单、长按和右键歌曲操作，菜单会针对节目中的歌曲而不是整个节目': 'Podcast chart program rows now support the overflow menu, long-press and right-click song actions. The menu targets the song in the program, not the program itself.',
