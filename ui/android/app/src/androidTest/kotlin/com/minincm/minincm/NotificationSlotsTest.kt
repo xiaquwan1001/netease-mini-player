@@ -48,7 +48,12 @@ class NotificationSlotsTest {
     @After
     fun resetActionState() {
         // 案例 3 会改静态 likedState/modeIcon, 复位避免污染后续案例与同进程 logcat 断言
-        onMain { PlaybackService.instance?.setActionState(liked = false, icon = "sequence") }
+        pushActionState(liked = false, icon = "sequence")
+    }
+
+    // 空播放器只验展示状态，不给通知提供可写入的歌曲和账号。
+    private fun pushActionState(liked: Boolean, icon: String) {
+        onMain { checkNotNull(PlaybackService.instance).setActionState(liked, icon, target = null) }
     }
 
     // ---- 案例 1: 通知渠道存在且 importance 正确 ----
@@ -110,13 +115,13 @@ class NotificationSlotsTest {
 
     @Test
     fun actionStatePushUpdatesLikeAndModeButtons() {
-        onMain { PlaybackService.instance?.setActionState(liked = true, icon = "shuffle") }
+        pushActionState(liked = true, icon = "shuffle")
 
         val titles = actionTitles(buildNotification())
         assertEquals("红心打开后第 4 位应变成「取消喜欢」, 实际 " + titles, "取消喜欢", titles[3])
         assertEquals("喜欢/取消喜欢占据的槽位不能变(仍在前 5 位内)", 5, titles.size)
 
-        onMain { PlaybackService.instance?.setActionState(liked = false, icon = "sequence") }
+        pushActionState(liked = false, icon = "sequence")
         val back = actionTitles(buildNotification())
         assertEquals("红心关回后第 4 位应回到「喜欢」, 实际 " + back, "喜欢", back[3])
     }

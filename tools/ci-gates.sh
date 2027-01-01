@@ -31,7 +31,7 @@
 #   tools/ci-gates.sh docs                 # tools/check-docs.sh(docs/** 与根 *.md 的相对链接死链 + docs 根索引覆盖)
 #   tools/ci-gates.sh golden-line          # tools/golden-line.py check(最优线: 接线完整性 + 回归棘轮; 只读≈2s)
 #   tools/ci-gates.sh flutter-test         # Linux 先构建 ncm_ffi；flutter test --exclude-tags network(**含 golden**)
-#   tools/ci-gates.sh android-unit         # :app:testDebugUnitTest(Android JVM 单测, 不用设备/NDK)
+#   tools/ci-gates.sh android-unit         # JVM 单测 + 编译 Kotlin 真机用例（不连接设备、不运行真机用例）
 #   tools/ci-gates.sh android-instrumented # 真机测试，目标离线则 SKIP。
 #   tools/ci-gates.sh android-lint         # :app:lintDebug(AGP 自带 lint; 已 0 error, 在 verify 里)
 #   tools/ci-gates.sh desktop-smoke        # 桌面无头冒烟(headless sway = vscreen profile `ncm-ui` + dbus;
@@ -255,9 +255,9 @@ cmd_android_prepare() {
 # init 脚本现在会打一行 `ci-gradle-mirror: :app repositories = …`(纯本地, 不触网);
 # CI 上这行必须出现且含镜像 URL, 否则镜像再次白装 ⇒ 当场报红(本机未装 init 脚本时跳过断言)。
 android_gradle_with_mirror_assert() {
-  local task=$1 log
+  local log
   log=$(mktemp)
-  ( cd ui/android && run "$ANDROID_ENV" ./gradlew "$task" --console=plain ) 2>&1 | tee "$log"
+  ( cd ui/android && run "$ANDROID_ENV" ./gradlew "$@" --console=plain ) 2>&1 | tee "$log"
   local rc=${PIPESTATUS[0]}
   if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
     # 断言的不只是“出现了”, 而是“**排第一**”: 之前的半成品修法把镜像追在了 maven central
@@ -276,7 +276,8 @@ cmd_android_unit() {
   cmd_android_prepare
   # CI 侧 Maven Central 429 的缓解: 只加 GCS 镜像 + 重试次数, 不改仓库顺序(本机 no-op)
   bash tools/ci-gradle-mirror.sh install
-  android_gradle_with_mirror_assert :app:testDebugUnitTest
+  # JVM 单测不编译 androidTest，通知测试曾在服务接口改动后一直缺参。只编译，不上机。
+  android_gradle_with_mirror_assert :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin
 }
 
 cmd_android_lint() {
