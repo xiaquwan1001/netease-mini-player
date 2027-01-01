@@ -14,6 +14,8 @@ import 'i18n/i18n.dart';
 ///
 /// 发版时在表头补上新版本和对应英文, release_notes_test 会检查当前版本。
 Map<String, List<String>> get kReleaseHighlights => <String, List<String>>{
+  'v0.65.18': <String>[tr('补齐中英文更新日志，修复「关于」页未标出当前版本的问题')],
+  'v0.65.17': <String>[tr('发布前会自动核对测试和打包流程，防止漏跑必要的检查')],
   'v0.65.16': <String>[tr('修复 Android 播放通知测试的编译问题，发布前会检查这些用例能否编译')],
   'v0.65.15': <String>[tr('窄屏放大字号时，歌曲的版权标记不再挤掉歌名或艺人名')],
   'v0.65.14': <String>[tr('切换账号后，专辑页不再显示上个账号的收藏状态或错误提示，也不必等旧请求结束就能收藏')],
