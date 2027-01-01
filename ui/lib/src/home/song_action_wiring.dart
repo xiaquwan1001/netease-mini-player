@@ -66,10 +66,15 @@ class SongActionWiring {
     required this.syncActionState,
     required this.openPlaylist,
     this.sessionGeneration,
+    this.canToggleLike,
+    this.accountReady,
+    this.onDailyRemoved,
+    this.staleQueueSource,
+    LikeUpdates? likeUpdates,
     this.now = DateTime.now,
     this.resolveArtistId,
     this.onOpenArtist,
-  });
+  }) : _likes = likeUpdates ?? LikeUpdates();
 
   /// 当前页面的 BuildContext(面板/对话框/路由跳转用; 调用瞬间取, 不缓存)。
   final BuildContext Function() contextOf;
@@ -85,10 +90,13 @@ class SongActionWiring {
 
   /// 切号一开始就失效旧操作, 不等依赖 profile 落定的页面换代。
   final int Function()? sessionGeneration;
+  final bool Function()? accountReady;
+  final bool Function()? canToggleLike;
+  final VoidCallback? onDailyRemoved;
+  final bool Function(rust.SongDto, SongActionSource)? staleQueueSource;
   final DateTime Function() now;
 
-  // 普通红心和特殊歌单共用同一条写入序列; 不同歌曲、不同动作互不作废。
-  final _likeWrites = <BigInt, Object>{};
+  final LikeUpdates _likes;
   final _dailyWrites = <BigInt, Object>{};
 
   /// 该歌曲当前是否已喜欢(红心集合的唯一真相在页面)。
@@ -126,25 +134,51 @@ class SongActionWiring {
   final void Function(BigInt artistId, String name)? onOpenArtist;
 
   /// "..." 菜单的回调宿主(登录态变化时由页面重建)
-  SongActionHost buildHost() => SongActionHost(
-    loggedIn: loggedIn(),
-    isLiked: isLiked,
-    toggleLike: toggleLikeFor,
-    playNext: playNextSong,
-    addToPlaylist: _showAddToPlaylist,
-    share: _showShareSong,
-    comments: _showSongComments,
-    openArtist: _openSongArtist,
-    openAlbum: _openSongAlbum,
-    download: _downloadSong,
-    dislike: _dislikeSong,
-    songWiki: (song) => showSongWiki(contextOf(), song: song),
-    counts: loadCounts,
-    mvId: loadMvId,
-    openMv: openSongMv,
-    similarSongs: (song) =>
-        showSimilarSongs(contextOf(), song: song, onOpenPlaylist: openPlaylist),
-  );
+  SongActionHost buildHost() {
+    // 菜单是独立路由，可能跨越切号或零点；执行时不能用新会话认领旧菜单。
+    final sameSession = _sessionGuard();
+    final day = DailyRefresh.todayKey(now());
+    final dailyVersion = DailyRefresh.tick.value;
+    return SongActionHost(
+      loggedIn: loggedIn(),
+      isLiked: isLiked,
+      toggleLike: (song) async {
+        if (sameSession()) await toggleLikeFor(song);
+      },
+      playNext: playNextSong,
+      addToPlaylist: (song) async {
+        if (sameSession()) await _showAddToPlaylist(song);
+      },
+      share: _showShareSong,
+      comments: _showSongComments,
+      openArtist: _openSongArtist,
+      openAlbum: _openSongAlbum,
+      download: _downloadSong,
+      dislike: (song, source) async {
+        if (!sameSession()) return;
+        if (source == SongActionSource.dailyRecommend &&
+            (day != DailyRefresh.todayKey(now()) ||
+                dailyVersion != DailyRefresh.tick.value)) {
+          return;
+        }
+        // 只核对队列中同一个对象，不能因 ID 相同误伤新账号的推荐行。
+        if (staleQueueSource?.call(song, source) == true &&
+            queue.items.any((entry) => identical(entry, song))) {
+          return;
+        }
+        await _dislikeSong(song, source);
+      },
+      songWiki: (song) => showSongWiki(contextOf(), song: song),
+      counts: loadCounts,
+      mvId: loadMvId,
+      openMv: openSongMv,
+      similarSongs: (song) => showSimilarSongs(
+        contextOf(),
+        song: song,
+        onOpenPlaylist: openPlaylist,
+      ),
+    );
+  }
 
   /// 曲目 id → 官方 MV id 的进程内缓存(含"没有 MV"的否定结果).
   ///
@@ -204,7 +238,10 @@ class SongActionWiring {
 
   bool Function() _sessionGuard() {
     final gen = sessionGeneration?.call();
-    return () => isMounted() && gen == sessionGeneration?.call();
+    return () =>
+        isMounted() &&
+        gen == sessionGeneration?.call() &&
+        (accountReady?.call() ?? true);
   }
 
   /// 任意曲目的红心切换(列表/播放条共用; 先乐观更新, 失败回滚)
@@ -223,33 +260,47 @@ class SongActionWiring {
   }) async {
     final id = song.id;
     final sameSession = _sessionGuard();
-    final request = _likeWrites[id] = Object();
-    bool isCurrent() => sameSession() && identical(_likeWrites[id], request);
+    if (!sameSession() || canToggleLike?.call() == false) return;
     final wasLiked = isLiked(id);
-    if (!addToFavorites) markLiked(id, !wasLiked);
+    final target = addToFavorites || !wasLiked;
+    final writes = _likes._begin(id, wasLiked);
+    final seq = ++writes.latest;
+    if (!addToFavorites) _markAndSync(id, target);
     try {
-      await rust.setLiked(trackId: id, liked: addToFavorites || !wasLiked);
-      if (!isCurrent()) return;
-      if (addToFavorites) markLiked(id, true);
-      if (id == currentSong()?.id) unawaited(syncActionState());
+      final ok = await rust.setLiked(trackId: id, liked: target);
+      if (!ok) throw StateError(tr('收藏未生效, 请稍后重试'));
+      if (!sameSession()) return;
+      // 较早的成功仍是后续失败时的回滚基准，但绝不能盖过更新的成功。
+      if (seq > writes.confirmedSeq) {
+        writes.confirmedSeq = seq;
+        writes.confirmed = target;
+        _likes._confirmedDuringRead?.add(id);
+      }
+      if (seq != writes.latest) return;
       if (addToFavorites) {
         toast(tr('已加入我喜欢的音乐'));
-        return;
+      } else if (wasLiked) {
+        toast(trArgs('已取消喜欢《{0}》', <Object?>[song.name]));
       }
-      // 取消喜欢只给一条 3 秒提示, 不给「撤销」按钮:
-      // 红心本身一点就回来(再点一次), 而带 action 的撤销条会在底部常驻更久、
-      // 压住播放条和内容(用户反馈"不会自动回落, 遮挡内容")。
-      if (wasLiked) toast(trArgs('已取消喜欢《{0}》', <Object?>[song.name]));
     } catch (_) {
-      if (!isCurrent()) return;
-      if (!addToFavorites) {
-        markLiked(id, wasLiked);
-        if (id == currentSong()?.id) unawaited(syncActionState());
-      }
+      if (!sameSession() || seq != writes.latest) return;
       rethrow;
     } finally {
-      if (identical(_likeWrites[id], request)) _likeWrites.remove(id);
+      if (identical(_likes._pending[id], writes)) {
+        if (--writes.inFlight == 0) _likes._pending.remove(id);
+        if (seq == writes.latest) writes.latestPending = false;
+        if (sameSession() &&
+            !writes.latestPending &&
+            isLiked(id) != writes.confirmed) {
+          _markAndSync(id, writes.confirmed);
+        }
+      }
     }
+  }
+
+  void _markAndSync(BigInt id, bool liked) {
+    markLiked(id, liked);
+    if (id == currentSong()?.id) unawaited(syncActionState());
   }
 
   /// 红心/取消红心(当前曲目). 先乐观更新, 失败回滚。
@@ -375,7 +426,7 @@ class SongActionWiring {
     );
     if (picked == null || !isCurrent()) return;
     if (picked is String) {
-      await _createPlaylistAndAdd(song);
+      await _createPlaylistAndAdd(song, isCurrent);
       return;
     }
     final pl = picked as rust.Playlist;
@@ -389,41 +440,23 @@ class SongActionWiring {
   }
 
   /// 新建歌单并把当前歌曲放进去
-  Future<void> _createPlaylistAndAdd(rust.SongDto song) async {
-    final context = contextOf();
-    final controller = TextEditingController();
+  Future<void> _createPlaylistAndAdd(
+    rust.SongDto song,
+    bool Function() isCurrent,
+  ) async {
     final name = await showAppDialog<String>(
-      context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(tr('新建歌单')),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 40,
-          decoration: InputDecoration(hintText: tr('歌单名称')),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(tr('取消')),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, controller.text.trim()),
-            child: Text(tr('创建')),
-          ),
-        ],
-      ),
+      contextOf(),
+      builder: (_) => const _CreatePlaylistDialog(),
     );
-    controller.dispose();
-    if (name == null || name.isEmpty || !isMounted()) return;
+    if (name == null || name.isEmpty || !isCurrent()) return;
     try {
       final id = await rust.createPlaylist(name: name, privacy: 0);
+      if (!isCurrent()) return;
       final ok = await rust.addToPlaylist(playlistId: id, trackId: song.id);
-      if (!isMounted()) return;
+      if (!isCurrent()) return;
       toast(ok ? trArgs('已新建《{0}》并收藏', <Object?>[name]) : tr('歌单已建, 收藏未生效'));
     } catch (e) {
-      if (!isMounted()) return;
+      if (!isCurrent()) return;
       toast(trArgs('新建歌单失败: {0}', <Object?>[friendlyError(e)]));
     }
   }
@@ -628,6 +661,7 @@ class SongActionWiring {
 
     final id = song.id;
     final day = now();
+    final dailyVersion = DailyRefresh.tick.value;
     final request = _dailyWrites[id] = Object();
     bool isCurrent() =>
         sameSession() &&
@@ -635,7 +669,7 @@ class SongActionWiring {
         DailyRefresh.todayKey(now()) == DailyRefresh.todayKey(day);
     try {
       final key = await DailySongsCache.resolveAccountKey();
-      if (!isCurrent()) return;
+      if (!isCurrent() || dailyVersion != DailyRefresh.tick.value) return;
       await rust.dislikeRecommendSong(songId: id);
       // profile 也可能在同一会话里从未落定变为实际 uid; 只核对, 不改目标分区。
       if (!isCurrent() || await DailySongsCache.resolveAccountKey() != key) {
@@ -649,7 +683,7 @@ class SongActionWiring {
       );
       // 即使缓存缺失也要刷新, 但等文件 IO 期间换人/跨天就不再通知。
       if (!isCurrent()) return;
-      DailyRefresh.bump();
+      (onDailyRemoved ?? DailyRefresh.bump)();
       toast(trArgs('已减少《{0}》这类推荐', <Object?>[song.name]));
     } catch (e) {
       if (!isCurrent()) return;
@@ -658,6 +692,92 @@ class SongActionWiring {
       if (identical(_dailyWrites[id], request)) _dailyWrites.remove(id);
     }
   }
+}
+
+/// 只保存当前会话的在飞写入，以及最新一次整表读取需要保护的歌曲。
+/// 普通红心与「加入我喜欢」共用；无关歌曲仍可从这次读取补齐。
+class LikeUpdates {
+  final _pending = <BigInt, _LikeWrites>{};
+  Set<BigInt>? _confirmedDuringRead;
+
+  _LikeWrites _begin(BigInt id, bool liked) {
+    return (_pending[id] ??= _LikeWrites(liked))
+      ..inFlight += 1
+      ..latestPending = true;
+  }
+
+  void beginRead() => _confirmedDuringRead = {};
+
+  void merge(Set<BigInt> ids, Set<BigInt> current) {
+    final keep = _confirmedDuringRead!;
+    _pending.forEach((id, writes) {
+      // 在飞期间保留乐观显示。若还没有写成功，读回的快照才是失败回滚基准。
+      if (writes.confirmedSeq == 0 && !keep.contains(id)) {
+        writes.confirmed = ids.contains(id);
+      }
+      if (writes.latestPending || writes.confirmedSeq > 0) keep.add(id);
+    });
+    for (final id in keep) {
+      current.contains(id) ? ids.add(id) : ids.remove(id);
+    }
+  }
+
+  void endRead() => _confirmedDuringRead = null;
+
+  void invalidate(void Function(BigInt, bool) markLiked) {
+    endRead();
+    // 切号被拒绝或同账号重登失败时也不能留下尚未确认的乐观值。
+    _pending.forEach((id, writes) => markLiked(id, writes.confirmed));
+    _pending.clear();
+  }
+}
+
+class _LikeWrites {
+  _LikeWrites(this.confirmed);
+  bool confirmed;
+  int confirmedSeq = 0;
+  int latest = 0;
+  int inFlight = 0;
+  bool latestPending = false;
+}
+
+// pop 的 Future 先于退场动画完成，输入框卸载后才能销毁 controller。
+class _CreatePlaylistDialog extends StatefulWidget {
+  const _CreatePlaylistDialog();
+
+  @override
+  State<_CreatePlaylistDialog> createState() => _CreatePlaylistDialogState();
+}
+
+class _CreatePlaylistDialogState extends State<_CreatePlaylistDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(tr('新建歌单')),
+    content: TextField(
+      controller: _controller,
+      autofocus: true,
+      maxLength: 40,
+      decoration: InputDecoration(hintText: tr('歌单名称')),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(tr('取消')),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _controller.text.trim()),
+        child: Text(tr('创建')),
+      ),
+    ],
+  );
 }
 
 /// 曲目 id → 官方 MV id 的进程内缓存(含"没有 MV"的否定结果)。

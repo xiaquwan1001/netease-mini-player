@@ -79,6 +79,10 @@ class _FakeApi implements RustLibApi {
   final likedReads = <BigInt>[];
   final likeWrites = <(BigInt, BigInt, bool)>[];
   final dislikes = <(BigInt, BigInt)>[];
+  final created = <(BigInt, String, int)>[];
+  final added = <(BigInt, BigInt, BigInt)>[];
+  Completer<BigInt>? createGate;
+  Completer<bool>? addGate;
   Completer<void>? likeGate;
   Completer<void>? dislikeGate;
   Completer<Uint64List>? notificationLikes;
@@ -105,6 +109,10 @@ class _FakeApi implements RustLibApi {
     likedReads.clear();
     likeWrites.clear();
     dislikes.clear();
+    created.clear();
+    added.clear();
+    createGate = null;
+    addGate = null;
     likeGate = null;
     dislikeGate = null;
     liked.clear();
@@ -161,6 +169,12 @@ class _FakeApi implements RustLibApi {
   ];
 
   @override
+  Future<bool> crateApiAccountLoginWithCookie({required String cookie}) async {
+    uid = BigInt.two;
+    return true;
+  }
+
+  @override
   Future<bool> crateApiAccountAccountSwitch({required BigInt userId}) async {
     uid = userId;
     return true;
@@ -177,6 +191,24 @@ class _FakeApi implements RustLibApi {
 
   @override
   Future<List<rust.Playlist>> crateApiLibraryMyPlaylists() async => playlists;
+
+  @override
+  Future<BigInt> crateApiLibraryCreatePlaylist({
+    required String name,
+    required int privacy,
+  }) async {
+    created.add((uid, name, privacy));
+    return createGate?.future ?? BigInt.from(760);
+  }
+
+  @override
+  Future<bool> crateApiAccountAddToPlaylist({
+    required BigInt playlistId,
+    required BigInt trackId,
+  }) async {
+    added.add((uid, playlistId, trackId));
+    return addGate?.future ?? true;
+  }
 
   @override
   Future<bool> crateApiLibrarySetLiked({
@@ -1119,20 +1151,345 @@ void main() {
     return states;
   }
 
-  Future<void> switchToB(WidgetTester tester) async {
+  Future<void> openAccountPage(WidgetTester tester) async {
     await tester.tap(
       find.descendant(of: navChromeFinder, matching: find.text('设置')),
     );
     await _settle(tester, frames: 30);
     await tester.tap(find.text('账号与同步'));
     await _settle(tester, frames: 30);
+  }
+
+  Future<void> startSwitchToB(WidgetTester tester) async {
+    await openAccountPage(tester);
     await tester.tap(find.text('账号2').last);
     await _settle(tester, frames: 30);
     expect(api.uid, BigInt.two);
+  }
+
+  Future<void> switchToB(WidgetTester tester) async {
+    await startSwitchToB(tester);
     expect(api.likedReads.last, BigInt.two);
     expect(actionsHost.value!.isLiked(accountSong.id), isFalse);
     expect(playerBarData.value!.liked, isFalse);
   }
+
+  void expectHeart(List<bool> states, bool liked) {
+    expect(actionsHost.value!.isLiked(accountSong.id), liked);
+    expect(playerBarData.value!.liked, liked);
+    expect(states.last, liked);
+  }
+
+  testWidgets('暂停时切号立即清掉旧红心，身份同步和新红心返回前各入口都不能翻转', (tester) async {
+    api.initialLikes = [27];
+    final states = await playAccountSong(tester);
+    await tester.tap(find.byTooltip('暂停').last);
+    await _settle(tester, frames: 40);
+    expectHeart(states, true);
+    final oldHost = actionsHost.value!;
+    final sync = api.notificationSync = Completer<void>();
+    final likes = api.notificationLikes = Completer<Uint64List>();
+    await startSwitchToB(tester);
+    expect(api.likedReads, [BigInt.one]);
+    for (final syncing in [true, false]) {
+      expectHeart(states, false);
+      expect(find.byTooltip('取消喜欢'), findsNothing);
+      await tester.tap(find.byTooltip('喜欢').last);
+      await actionsHost.value!.toggleLike(accountSong);
+      await notifyLike(likeTarget(27, uid: 2));
+      await _settle(tester);
+      expect(api.likeWrites, isEmpty);
+      if (syncing) {
+        sync.complete();
+        await _settle(tester);
+        expect(api.likedReads, [BigInt.one, BigInt.two]);
+      }
+    }
+    likes.complete(Uint64List.fromList([27]));
+    await _settle(tester, frames: 30);
+    expectHeart(states, true);
+    await oldHost.toggleLike(accountSong);
+    expect(api.likeWrites, isEmpty);
+    await tester.tap(find.byTooltip('取消喜欢').last);
+    await _settle(tester);
+    expect(api.likeWrites, [(BigInt.two, accountSong.id, false)]);
+    expectHeart(states, false);
+  });
+
+  testWidgets('切号后虽拿到红心但身份未落定，播放条仍不能翻转', (tester) async {
+    final states = await playAccountSong(tester);
+    final sync = api.notificationSync = Completer<void>();
+    await startSwitchToB(tester);
+    api.uid = BigInt.zero;
+    sync.complete();
+    await _settle(tester, frames: 30);
+    expect(api.likedReads.last, BigInt.zero);
+    await tester.tap(find.byTooltip('喜欢').last);
+    await _settle(tester);
+    expect(api.likeWrites, isEmpty);
+    expectHeart(states, false);
+  });
+
+  testWidgets('切号后读取失败仍不能把未知红心当成未喜欢', (tester) async {
+    api.initialLikes = [27];
+    final states = await playAccountSong(tester);
+    final likes = api.notificationLikes = Completer<Uint64List>();
+    await startSwitchToB(tester);
+    likes.completeError(StateError('读取失败'));
+    await _settle(tester, frames: 30);
+    await tester.tap(find.byTooltip('喜欢').last);
+    await _settle(tester);
+    expect(api.likeWrites, isEmpty);
+    expectHeart(states, false);
+  });
+
+  for (final readFirst in [true, false]) {
+    testWidgets('冷启动旧读取只合并未写的歌，播放条与通知接力取消: 读先返回=$readFirst', (tester) async {
+      final read = api.notificationLikes = Completer<Uint64List>();
+      final write = api.likeGate = Completer<void>();
+      final ch = makeChannel();
+      final states = <Map>[];
+      await restoreNotificationSong(tester, (call) async {
+        if (call.method == 'setActionState') states.add(call.arguments as Map);
+        return ch.handler(call);
+      });
+      expect(api.likedReads, [BigInt.one]);
+      await tester.tap(find.byTooltip('喜欢').last);
+      await _settle(tester);
+      expect(api.likeWrites, [(BigInt.one, BigInt.from(77), true)]);
+      for (final finishRead in [readFirst, !readFirst]) {
+        if (finishRead) {
+          read.complete(Uint64List.fromList([28]));
+        } else {
+          write.complete();
+        }
+        await _settle(tester, frames: 30);
+        expect(playerBarData.value!.liked, isTrue);
+        expect(actionsHost.value!.isLiked(BigInt.from(77)), isTrue);
+      }
+      expect(actionsHost.value!.isLiked(BigInt.from(28)), isTrue);
+      expect(states.last, containsPair('accountId', 1));
+      expect(states.last, containsPair('liked', true));
+      await notifyLike(likeTarget(77));
+      await _settle(tester);
+      expect(api.likeWrites.last, (BigInt.one, BigInt.from(77), false));
+      expect(playerBarData.value!.liked, isFalse);
+      expect(states.last, containsPair('liked', false));
+    });
+  }
+
+  for (final readFirst in [true, false]) {
+    testWidgets('冷启动显式喜欢失败时用读到的真实红心对账: 读先返回=$readFirst', (tester) async {
+      final read = api.notificationLikes = Completer<Uint64List>();
+      final write = api.likeGate = Completer<void>();
+      await restoreNotificationSong(tester, makeChannel().handler);
+      await tester.tap(find.byTooltip('喜欢').last);
+      await _settle(tester);
+      expect(api.likeWrites, [(BigInt.one, BigInt.from(77), true)]);
+      for (final finishRead in [readFirst, !readFirst]) {
+        if (finishRead) {
+          read.complete(Uint64List.fromList([77]));
+        } else {
+          write.completeError(StateError('写入失败'));
+        }
+        await _settle(tester);
+      }
+      expect(actionsHost.value!.isLiked(BigInt.from(77)), isTrue);
+      expect(playerBarData.value!.liked, isTrue);
+    });
+  }
+
+  for (final firstSucceeds in [true, false]) {
+    for (final reversed in [true, false]) {
+      testWidgets('连续喜欢、取消失败只回滚到最后确认值: 首笔成功=$firstSucceeds, 乱序=$reversed', (
+        tester,
+      ) async {
+        final states = await playAccountSong(tester);
+        final first = api.likeGate = Completer<void>();
+        await tester.tap(find.byTooltip('喜欢').last);
+        await _settle(tester);
+        final second = api.likeGate = Completer<void>();
+        await tester.tap(find.byTooltip('取消喜欢').last);
+        await _settle(tester);
+        expect(api.likeWrites, [
+          (BigInt.one, accountSong.id, true),
+          (BigInt.one, accountSong.id, false),
+        ]);
+        for (final gate in reversed ? [second, first] : [first, second]) {
+          if (gate == first && firstSucceeds) {
+            gate.complete();
+          } else {
+            gate.completeError(StateError('写入失败'));
+          }
+          await _settle(tester);
+          if (!second.isCompleted) expectHeart(states, false);
+        }
+        expectHeart(states, firstSucceeds);
+        expect(find.textContaining('收藏失败:'), findsOneWidget);
+      });
+    }
+  }
+
+  Future<void> openCreateDialog(WidgetTester tester) async {
+    playerBarActions.value!.onMenu!();
+    await _settle(tester, frames: 30);
+    await tester.tap(find.text('收藏到歌单').last);
+    await _settle(tester, frames: 30);
+    await tester.tap(find.text('新建歌单').last);
+    await _settle(tester, frames: 30);
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      '  账号一的新歌单  ',
+    );
+  }
+
+  testWidgets('添加账号登录在输入歌单名期间完成，点创建不发第一笔写入', (tester) async {
+    api.initialLikes = [27];
+    final states = await playAccountSong(tester);
+    expectHeart(states, true);
+    final login = Completer<String>();
+    const channel = MethodChannel('ncm/auth');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'loginWeb' ? login.future : null,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await openAccountPage(tester);
+    await tester.ensureVisible(find.text('添加账号'));
+    await _settle(tester);
+    await tester.tap(find.text('添加账号'));
+    await _settle(tester);
+    await openCreateDialog(tester);
+    final likes = api.notificationLikes = Completer<Uint64List>();
+    login.complete('synthetic');
+    await _settle(tester);
+    expect(api.likedReads, [BigInt.one, BigInt.two]);
+    likes.completeError(StateError('读取失败'));
+    await _settle(tester, frames: 30);
+    expectHeart(states, false);
+    await tester.tap(find.text('创建').last);
+    await _settle(tester, frames: 35);
+    expect(api.created, isEmpty);
+    expect(api.added, isEmpty);
+  });
+
+  for (final cancel in [true, false]) {
+    testWidgets('新建歌单输入框仍聚焦时直接点${cancel ? "取消" : "创建"}', (tester) async {
+      await playAccountSong(tester);
+      await openCreateDialog(tester);
+      await tester.tap(find.text(cancel ? '取消' : '创建').last);
+      await _settle(tester, frames: 35);
+      expect(tester.takeException(), isNull);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(api.created, [if (!cancel) (BigInt.one, '账号一的新歌单', 0)]);
+      expect(api.added, [
+        if (!cancel) (BigInt.one, BigInt.from(760), accountSong.id),
+      ]);
+      expect(
+        find.text('已新建《账号一的新歌单》并收藏'),
+        cancel ? findsNothing : findsOneWidget,
+      );
+    });
+  }
+
+  for (final duringCreate in [true, false]) {
+    for (final fail in [true, false]) {
+      testWidgets('新歌单${duringCreate ? "创建" : "加歌"}期间换人不再写入或提示: 失败=$fail', (
+        tester,
+      ) async {
+        await playAccountSong(tester);
+        await openCreateDialog(tester);
+        final create = api.createGate = Completer<BigInt>();
+        final add = api.addGate = Completer<bool>();
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await _settle(tester, frames: 25);
+        await tester.tap(find.text('创建').last);
+        await _settle(tester, frames: 35);
+        expect(api.created, [(BigInt.one, '账号一的新歌单', 0)]);
+        if (!duringCreate) {
+          create.complete(BigInt.from(760));
+          await _settle(tester);
+          expect(api.added, [(BigInt.one, BigInt.from(760), accountSong.id)]);
+        }
+        await switchToB(tester);
+        if (fail) {
+          (duringCreate ? create : add).completeError(StateError('旧账号写入失败'));
+        } else if (duringCreate) {
+          create.complete(BigInt.from(760));
+        } else {
+          add.complete(true);
+        }
+        await _settle(tester, frames: 30);
+        expect(api.added, [
+          if (!duringCreate) (BigInt.one, BigInt.from(760), accountSong.id),
+        ]);
+        expect(find.textContaining('已新建《'), findsNothing);
+        expect(find.textContaining('新建歌单失败:'), findsNothing);
+      });
+    }
+  }
+
+  Future<void> openQueueMenu(WidgetTester tester) async {
+    final hint = settings.queueSwipeHintDismissed;
+    settings.queueSwipeHintDismissed = true;
+    addTearDown(() => settings.queueSwipeHintDismissed = hint);
+    playerBarActions.value!.onOpenQueue();
+    await _settle(tester, frames: 30);
+    await tester.longPress(
+      find
+          .descendant(
+            of: find.byType(PlayQueueSheet),
+            matching: find.text(accountSong.name),
+          )
+          .first,
+    );
+    await _settle(tester, frames: 30);
+    expect(find.text('歌曲操作'), findsOneWidget);
+  }
+
+  testWidgets('切号后旧日推队列不再显示不感兴趣，旧菜单也不能对新账号写入', (tester) async {
+    await playAccountSong(tester, source: SongActionSource.dailyRecommend);
+    final oldHost = actionsHost.value!;
+    await switchToB(tester);
+    await tester.binding.handlePopRoute();
+    await _settle(tester, frames: 40);
+    final before = DailyRefresh.tick.value;
+    await openQueueMenu(tester);
+    expect(find.text('不感兴趣'), findsNothing);
+    // 挂住意外发出的请求，断言写入次数，不让缓存 IO 阻塞测试的虚拟时钟。
+    api.dislikeGate = Completer<void>();
+    for (final host in [oldHost, actionsHost.value!]) {
+      unawaited(host.dislike!(accountSong, SongActionSource.dailyRecommend));
+      await _settle(tester);
+    }
+    expect(api.dislikes, isEmpty);
+    expect(DailyRefresh.tick.value, before);
+  });
+
+  testWidgets('日推菜单开着时跨天，点击不感兴趣不写入；再开播放条菜单已隐藏', (tester) async {
+    final today = DateTime.now();
+    DailyRefresh.checkNow(today);
+    addTearDown(DailyRefresh.stop);
+    await playAccountSong(tester, source: SongActionSource.dailyRecommend);
+    await openQueueMenu(tester);
+    await tester.ensureVisible(find.text('不感兴趣'));
+    await _settle(tester);
+    DailyRefresh.checkNow(DateTime(today.year, today.month, today.day + 1));
+    final before = DailyRefresh.tick.value;
+    await tester.tap(find.text('不感兴趣'));
+    await _settle(tester, frames: 30);
+    expect(api.dislikes, isEmpty);
+    expect(DailyRefresh.tick.value, before);
+    playerBarActions.value!.onMenu!();
+    await _settle(tester, frames: 30);
+    expect(find.text('歌曲操作'), findsOneWidget);
+    expect(find.text('不感兴趣'), findsNothing);
+  });
 
   Future<void> chooseFavorites(WidgetTester tester) async {
     api.playlists = [fakePlaylist(special: true)];
@@ -1194,20 +1551,7 @@ void main() {
     testWidgets('队列日推不感兴趣只改发起账号的当天缓存和刷新信号: 切号=$switched', (tester) async {
       final gate = api.dislikeGate = Completer<void>();
       await playAccountSong(tester, source: SongActionSource.dailyRecommend);
-      final hint = settings.queueSwipeHintDismissed;
-      settings.queueSwipeHintDismissed = true;
-      addTearDown(() => settings.queueSwipeHintDismissed = hint);
-      playerBarActions.value!.onOpenQueue();
-      await _settle(tester, frames: 30);
-      await tester.longPress(
-        find
-            .descendant(
-              of: find.byType(PlayQueueSheet),
-              matching: find.text(accountSong.name),
-            )
-            .first,
-      );
-      await _settle(tester, frames: 30);
+      await openQueueMenu(tester);
       await tester.ensureVisible(find.text('不感兴趣'));
       await _settle(tester);
       await tester.tap(find.text('不感兴趣'));

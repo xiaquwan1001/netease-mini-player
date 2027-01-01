@@ -38,6 +38,8 @@ class _FakeApi implements RustLibApi {
   BigInt loginUid = BigInt.from(2);
   bool loggedIn = false;
   bool vip = false;
+  bool failLikes = false;
+  Completer<void>? syncGate;
 
   int fetchCalls = 0;
   final List<BigInt> fetchUids = <BigInt>[];
@@ -54,6 +56,8 @@ class _FakeApi implements RustLibApi {
     loginUid = BigInt.from(2);
     loggedIn = false;
     vip = false;
+    failLikes = false;
+    syncGate = null;
     fetchCalls = 0;
     fetchUids.clear();
     dislikeCalls.clear();
@@ -78,7 +82,32 @@ class _FakeApi implements RustLibApi {
   );
 
   @override
+  Future<rust.QrLoginKey> crateApiAccountLoginQrCreate() async =>
+      rust.QrLoginKey(
+        key: 'test',
+        url: 'https://example.invalid/',
+        expiresIn: BigInt.from(180),
+      );
+
+  @override
+  Future<rust.QrLoginCheck> crateApiAccountLoginQrCheck({
+    required String key,
+    String? secureCaptcha,
+  }) async {
+    currentUid = BigInt.zero;
+    pendingSyncUid = loginUid;
+    return const rust.QrLoginCheck(
+      state: rust.QrLoginState.confirmed,
+      code: 803,
+      loggedIn: true,
+      nickname: '',
+      avatarUrl: null,
+    );
+  }
+
+  @override
   Future<rust.AccountDto> crateApiAccountAccountSyncActive() async {
+    if (syncGate != null) await syncGate!.future;
     final pending = pendingSyncUid;
     if (pending != null) {
       currentUid = pending;
@@ -116,8 +145,10 @@ class _FakeApi implements RustLibApi {
   bool crateApiAccountLoggedIn() => loggedIn;
 
   @override
-  Future<Uint64List> crateApiLibraryLikedIds() async =>
-      Uint64List.fromList(const <int>[]);
+  Future<Uint64List> crateApiLibraryLikedIds() async {
+    if (failLikes) throw StateError('读取失败');
+    return Uint64List.fromList(const <int>[]);
+  }
 
   @override
   Future<List<rust.AccountDto>> crateApiAccountAccounts() async => accounts;
@@ -168,7 +199,14 @@ class _FakeAuth extends Auth {
   final _FakeApi api;
 
   @override
-  bool get isAndroid => true;
+  bool get isAndroid => !desktop;
+  bool desktop = false;
+
+  @override
+  bool get usesLoginSheet => desktop;
+
+  @override
+  Future<bool> webViewAvailable() async => false;
 
   @override
   Future<String?> loginWeb() async => 'MUSIC_U=new_cookie';
@@ -192,7 +230,8 @@ class _FakeAuth extends Auth {
 }
 
 class _Harness {
-  _Harness(this.dataDir);
+  _Harness(this.dataDir, {this.context});
+  final BuildContext? context;
 
   final _FakeApi api = _FakeApi.instance;
   final String dataDir;
@@ -204,7 +243,7 @@ class _Harness {
   final List<String> errors = <String>[];
 
   late final AccountActions actions = AccountActions(
-    contextOf: () => throw StateError('该路径不该用 BuildContext'),
+    contextOf: () => context ?? (throw StateError('该路径不该用 BuildContext')),
     isMounted: () => true,
     auth: auth,
     infoOf: () => info,
@@ -292,6 +331,63 @@ void main() {
     expect(api.fetchUids.last, BigInt.from(2));
     expect(songs.first.name, startsWith('uid2-'));
     expect(songs.first.name, isNot(startsWith('anon')));
+  });
+
+  for (final desktop in [false, true]) {
+    for (final changed in [false, true]) {
+      testWidgets('账号页添加账号后红心读取失败: 桌面扫码=$desktop, 换人=$changed', (tester) async {
+        await tester.binding.setSurfaceSize(const Size(900, 1400));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+        h = _Harness(dir.path, context: tester.element(find.byType(Scaffold)));
+        h.auth.desktop = desktop;
+        api.currentUid = BigInt.one;
+        api.loggedIn = true;
+        api.loginUid = changed ? BigInt.two : BigInt.one;
+        api.failLikes = true;
+        final sync = api.syncGate = Completer<void>();
+        h.info = h.infoValue();
+        h.liked = {BigInt.from(71)};
+        final closed = h.actions.openAccountPage();
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('添加账号'));
+        await tester.pump();
+        if (desktop) {
+          await tester.pump(const Duration(milliseconds: 350));
+          await tester.pump(const Duration(seconds: 2));
+        }
+        expect(api.pendingSyncUid, api.loginUid);
+        expect(h.liked, isEmpty, reason: '新身份未确认时不展示旧快照');
+        sync.complete();
+        await tester.pumpAndSettle();
+        expect(api.currentUid, api.loginUid);
+        expect(h.errors, isEmpty);
+        expect(h.actions.accountEpoch, 1);
+        expect(h.liked, changed ? isEmpty : equals({BigInt.from(71)}));
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await closed;
+      });
+    }
+  }
+
+  test('日推队列来源不跨天，换一个当天队列才恢复；手动插队不继承', () {
+    h = _Harness(dir.path);
+    final today = DateTime.now();
+    DailyRefresh.checkNow(today);
+    final song = fakeSong(id: 27);
+    final manual = fakeSong(id: 28);
+    h.actions.applyPlaybackStarted(null, SongActionSource.dailyRecommend);
+    h.actions.markManualEntry(manual);
+    expect(h.actions.queueSourceFor(song), SongActionSource.dailyRecommend);
+    expect(h.actions.queueSourceFor(manual), SongActionSource.other);
+    h.actions.dailySongRemoved();
+    expect(h.actions.queueSourceFor(song), SongActionSource.dailyRecommend);
+    expect(h.actions.queueSourceFor(manual), SongActionSource.other);
+    DailyRefresh.checkNow(DateTime(today.year, today.month, today.day + 1));
+    expect(h.actions.queueSourceFor(song), SongActionSource.other);
+    h.actions.applyPlaybackStarted(null, SongActionSource.dailyRecommend);
+    expect(h.actions.queueSourceFor(song), SongActionSource.dailyRecommend);
   });
 
   test('A→B 同 vip: 不保留 A 的日推, 页面换代且日推信号刷新', () async {

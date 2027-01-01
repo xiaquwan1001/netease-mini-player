@@ -12,6 +12,7 @@ import '../auth.dart';
 import '../back_policy.dart';
 import '../cover_backdrop.dart';
 import '../cover_palette.dart';
+import '../daily_refresh.dart' show DailyRefresh;
 import '../detail_faces.dart';
 import '../desktop_shell.dart';
 import '../detail_pane.dart'
@@ -261,7 +262,10 @@ class _HomePageState extends State<HomePage> {
         showToast(context, message, isError: true);
       },
       likedOf: () => _liked,
-      markLiked: _markLiked,
+      markLiked: (id, liked) {
+        _markLiked(id, liked);
+        if (id == _current?.id) unawaited(_syncActionState());
+      },
       setLiked: (ids) {
         if (!mounted) return;
         setState(() => _liked = ids);
@@ -273,7 +277,7 @@ class _HomePageState extends State<HomePage> {
       },
       clearLiked: () {
         if (!mounted) return;
-        _liked = <BigInt>{};
+        setState(() => _liked = <BigInt>{});
         _notificationOwner = null;
         unawaited(_syncActionState());
         _refreshActionsHost();
@@ -333,6 +337,11 @@ class _HomePageState extends State<HomePage> {
       isMounted: () => mounted,
       loggedIn: () => _info?.loggedIn == true,
       sessionGeneration: () => _account.sessionGeneration,
+      accountReady: () => _account.accountReady,
+      canToggleLike: () => _account.canToggleLike,
+      likeUpdates: _account.likeUpdates,
+      onDailyRemoved: _account.dailySongRemoved,
+      staleQueueSource: _account.staleQueueSource,
       isLiked: _isLiked,
       markLiked: _markLiked,
       queueChanged: () => _queueUI.queueChanged(),
@@ -343,6 +352,7 @@ class _HomePageState extends State<HomePage> {
       syncActionState: _syncActionState,
       openPlaylist: _account.openPlaylist,
     );
+    DailyRefresh.tick.addListener(_onDailyRefresh);
     // 队列面板(拆壳 S6): 队列引用与上下文访问器注入, 队列视图/开关状态由它持有;
     // 每次变更 notifyListeners -> 页面 setState(与拆分前每处 setState 一一对应)。
     _queueUI = QueueSheetController(
@@ -571,6 +581,7 @@ class _HomePageState extends State<HomePage> {
     _wiring.detach();
     _coordinator.dispose();
     _queueUI.dispose();
+    DailyRefresh.tick.removeListener(_onDailyRefresh);
     _account.dispose();
     _search.dispose();
     _searchFocus.dispose();
@@ -981,6 +992,13 @@ class _HomePageState extends State<HomePage> {
 
   bool _isLiked(BigInt? trackId) => trackId != null && _liked.contains(trackId);
 
+  // 重建首页和依赖 AppActions 的队列行：跨天后即使暂停也不能沿用旧菜单来源。
+  void _onDailyRefresh() {
+    if (!mounted || !_wiring.ownsSlots) return;
+    _refreshActionsHost();
+    setState(() {});
+  }
+
   /// 红心集合变了就重投动作宿主: [AppActions] 以 host 身份变化通知订阅者,
   /// 这样 pushed route(专辑/艺人/用户主页等)里靠宿主读红心的 [SongRow] 也会
   /// 在别处点红心/启动补拉后跟着刷新(2026-12-14 回归修复)。
@@ -1090,23 +1108,13 @@ class _HomePageState extends State<HomePage> {
     setState(() => _coverPalette = palette);
   }
 
-  // myUid 只读本地会话。未同步或查询失败不能拿未知身份做写操作。
-  Future<BigInt?> _readUid() async {
-    try {
-      final uid = await rust.myUid();
-      return uid > BigInt.zero ? uid : null;
-    } catch (_) {
-      return null;
-    }
-  }
-
   // 收到红心列表时就记录所属账号，不能等启动完成再用那时的账号认领。
   // 冷启动时 profile 可能还没同步，只有这种情况才在同步后补读。
   Future<BigInt?> _resolveNotificationOwner() async {
-    final uid = await _readUid();
+    final uid = await _account.readUid();
     await _notificationReady.future;
     if (!mounted) return null;
-    return uid ?? _readUid();
+    return uid ?? _account.readUid();
   }
 
   Future<void> _onNotificationLike(NotificationLike intent) async {
@@ -1130,7 +1138,9 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     // 切号提交和 accountEpoch 换代之间还有一段窗口，实际 uid 也要复核。
-    if (await _readUid() != uid || !mounted || !_wiring.ownsSlots) return;
+    if (await _account.readUid() != uid || !mounted || !_wiring.ownsSlots) {
+      return;
+    }
     final id = _current?.id;
     if (intent.expired ||
         owner != _notificationOwner ||

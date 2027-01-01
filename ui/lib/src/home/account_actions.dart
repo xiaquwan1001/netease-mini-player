@@ -19,6 +19,7 @@ import '../song_actions.dart' show SongActionSource;
 import '../user_list_page.dart' show showUserList;
 import '../vip_page.dart' show showVipPage;
 import '../i18n/i18n.dart';
+import 'song_action_wiring.dart' show LikeUpdates;
 
 /// 账号/登录态动作 + 二级页导航(从 main.dart 的 _HomePageState 搬出,
 /// 2026-11 拆壳 S7, 对应审计 G7 + G9)。
@@ -149,8 +150,32 @@ class AccountActions extends ChangeNotifier {
   /// 每日推荐播的歌也走 fm_trash; 详情页的菜单来源又硬编码成 other,
   /// 所以日推歌曲在详情页里根本看不到"不感兴趣"(用户回归反馈)。
   /// 现在每次开始播放都显式记来源, 详情页菜单直接读这个字段。
-  SongActionSource get playSource => _playSource;
+  SongActionSource get playSource {
+    if (_playSource.allowsDislike &&
+        (!accountReady || _queueEpoch != accountEpoch)) {
+      return SongActionSource.other;
+    }
+    // 日期检查不依赖零点定时器及时触发；刷新信号还覆盖恢复前台和清缓存。
+    if (_playSource == SongActionSource.dailyRecommend &&
+        (_dailyDay != DailyRefresh.todayKey() ||
+            _dailyVersion != DailyRefresh.tick.value)) {
+      return SongActionSource.other;
+    }
+    return _playSource;
+  }
+
   SongActionSource _playSource = SongActionSource.other;
+  int? _queueEpoch;
+  String? _dailyDay;
+  int? _dailyVersion;
+
+  /// 同日主动移除一首只刷新列表，不撤销同批其余推荐的权限。
+  void dailySongRemoved() {
+    if (playSource == SongActionSource.dailyRecommend) {
+      _dailyVersion = DailyRefresh.tick.value + 1;
+    }
+    DailyRefresh.bump();
+  }
 
   // 手动插入的歌曲不属于日推/FM。按对象标记, 删除后由 provider 重新推荐同 ID
   // 不受影响; 换队列也要重置, 因为列表可能复用同一份 SongDto。
@@ -159,7 +184,11 @@ class AccountActions extends ChangeNotifier {
   void markManualEntry(rust.SongDto song) => _manualEntries[song] = true;
 
   SongActionSource queueSourceFor(rust.SongDto song) =>
-      _manualEntries[song] == true ? SongActionSource.other : _playSource;
+      _manualEntries[song] == true ? SongActionSource.other : playSource;
+
+  // 其他页面（如正播 FM 时打开日推）有自己的来源，不能用后台队列一概否决。
+  bool staleQueueSource(rust.SongDto song, SongActionSource source) =>
+      _playSource == source && queueSourceFor(song) != source;
 
   /// 是否处于"歌单浏览态"(顶栏返回键/返回策略用, 等价于 `libraryTitle != null`)
   bool get libraryOpen => _libraryTitle != null;
@@ -181,6 +210,30 @@ class AccountActions extends ChangeNotifier {
 
   /// 红心拉取的请求序号(同一代账号内也按「最新发起优先」丢弃旧回包)。
   int _likedSeq = 0;
+  final likeUpdates = LikeUpdates();
+
+  // 冷启动仍可显式喜欢，迟到的整表与本地写入合并。换人则必须先拿到新快照，
+  // 不能从清空后的占位集合推断出“未喜欢”。
+  bool _changingAccount = false;
+  bool _awaitingLikes = false;
+  BigInt? _expectedUid;
+  bool get accountReady => !_changingAccount;
+  bool get canToggleLike => accountReady && !_awaitingLikes;
+
+  void _clearLikes({BigInt? expectedUid}) {
+    _expectedUid = expectedUid;
+    _awaitingLikes = true;
+    if (isMounted()) clearLiked();
+  }
+
+  void _finishAccountChange(int gen) {
+    if (gen != _sessionGeneration || !_changingAccount) return;
+    _changingAccount = false;
+    if (!isMounted()) return;
+    // 包括同账号刷新或切号失败：旧菜单已经失效，重新发布当前代的宿主。
+    rebuildActionsHost();
+    notifyListeners();
+  }
 
   /// 记一次账号身份变化并通知页面重挂载(切号/登出/清凭据/登录成功的内部调用点)。
   ///
@@ -189,9 +242,8 @@ class AccountActions extends ChangeNotifier {
   /// 守卫丢弃(见 loadLiked / syncAccount / resolveLikedPlaylistId)。
   void bumpAccountEpoch() {
     _accountEpoch += 1;
-    _sessionGeneration += 1;
-    _likedPlaylistId = null;
-    notifyListeners();
+    _invalidateInFlightSession();
+    _finishAccountChange(_sessionGeneration);
   }
 
   /// 立刻作废旧会话在飞的异步回包(不触发 UI 重挂载/不 bump 日推)。
@@ -202,6 +254,8 @@ class AccountActions extends ChangeNotifier {
     _sessionGeneration += 1;
     _likedSeq += 1;
     _likedPlaylistId = null;
+    _changingAccount = true;
+    likeUpdates.invalidate(markLiked);
   }
 
   // ---------------- 浏览态写入口(全部单写于此) ----------------
@@ -261,6 +315,9 @@ class AccountActions extends ChangeNotifier {
   /// 记队列来源(原 `_playSource = ...`; 不重建界面, 与拆分前一致)。
   void _setPlaySource(SongActionSource source) {
     _playSource = source;
+    _queueEpoch = accountReady ? accountEpoch : null;
+    _dailyDay = DailyRefresh.todayKey();
+    _dailyVersion = DailyRefresh.tick.value;
     _manualEntries = Expando<bool>();
   }
 
@@ -270,26 +327,30 @@ class AccountActions extends ChangeNotifier {
   /// 入口:「我的」页的「黑胶会员」行 / 账号与会员页的「会员」分组(审查 P1-7.9)。
   Future<void> openVip() => showVipPage(contextOf(), onLogin: login);
 
+  /// 红心归属只能用会话中的正 uid，不可回退到账号簿的旧 active。
+  Future<BigInt?> readUid() async {
+    try {
+      final uid = await rust.myUid();
+      return uid > BigInt.zero ? uid : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> login() async {
-    // 桌面端: 官方网页登录的**扫码通道**(纯 Rust, 零风控) + 内嵌官方登录页
-    // (Linux WebKitGTK / Windows WebView2, 支持短信验证码与易盾交互).
-    // 本机缺 WebView 依赖时原生探测返回 false, 登录弹层里「网页登录」页签
-    // 显示降级文案并引导扫码/导入 Cookie.
+    if (!accountReady) return;
     var gen = _sessionGeneration;
+    bool isCurrent() => isMounted() && gen == _sessionGeneration;
+    // 登录弹层返回成功时 Rust 已提交，必须在打开它之前记住原账号。
+    final previousUid = infoOf()?.loggedIn == true ? await readUid() : null;
+    if (!isCurrent()) return;
     if (auth.usesLoginSheet) {
       final webViewAvailable = await auth.webViewAvailable();
-      if (!isMounted() || gen != _sessionGeneration) return;
+      if (!isCurrent()) return;
       await showLoginSheet(
         contextOf(),
         onLoggedIn: () async {
-          // 登录成功 = 一次身份落定(2026-12-21): 先同步 profile/uid, 再刷新
-          // 页面态, 最后只换代一次 + 通知日推重取。顺序反了会在 profile 未落定时
-          // 按旧 uid/匿名分区命中旧缓存(登录后日推不刷新/账号错位)。
-          _invalidateInFlightSession();
-          await syncAccount();
-          await refreshInfo();
-          bumpAccountEpoch();
-          DailyRefresh.bump();
+          if (isCurrent()) await _finishLogin(previousUid);
         },
         webLogin: auth.loginWeb,
         webLoginAvailable: webViewAvailable,
@@ -300,27 +361,59 @@ class AccountActions extends ChangeNotifier {
     }
     try {
       final cookie = await auth.loginWeb();
-      if (cookie == null || !isMounted() || gen != _sessionGeneration) return;
-      // 提交前先作废旧会话在飞回包(旧账号 auth 错不能把新登录踢下线)。
+      if (cookie == null || !isCurrent()) return;
+      // 在提交窗口就禁止旧操作，不能等 WebView 同步完成。
       _invalidateInFlightSession();
       gen = _sessionGeneration;
-      bool isCurrent() => isMounted() && gen == _sessionGeneration;
       final ok = await auth.commitCookie(cookie, isCurrent: isCurrent);
       if (!isCurrent()) return;
       if (ok) {
-        // 同上: 先落定新账号资料(记住 uid/昵称) → 刷新页面态 → 最后换代 + 日推刷新。
-        await syncAccount();
-        await refreshInfo();
-        bumpAccountEpoch();
-        DailyRefresh.bump();
+        if (!await _finishLogin(previousUid)) return;
       } else {
         await refreshInfo();
+        if (!isCurrent()) return;
       }
       if (!isMounted()) return;
       toast(ok ? tr('登录成功, 账号已记住') : tr('cookie 里没有 MUSIC_U, 登录未生效'));
     } catch (e) {
-      if (!isMounted() || gen != _sessionGeneration) return;
-      toastError(trArgs('登录失败: {0}', <Object?>[friendlyError(e)]));
+      if (isCurrent()) {
+        toastError(trArgs('登录失败: {0}', <Object?>[friendlyError(e)]));
+      }
+    } finally {
+      _finishAccountChange(gen);
+    }
+  }
+
+  /// 网页、扫码和导入凭据共用。先隔离旧快照，只有确认同一 uid 才可复用。
+  Future<bool> _finishLogin(BigInt? previousUid) async {
+    _invalidateInFlightSession();
+    final gen = _sessionGeneration;
+    bool isCurrent() => isMounted() && gen == _sessionGeneration;
+    final previous = _awaitingLikes ? null : likedOf().toSet();
+    _clearLikes();
+    try {
+      await syncAccount();
+      if (!isCurrent()) return false;
+      if (previousUid != null) {
+        final uid = await readUid();
+        if (!isCurrent()) return false;
+        if (uid == previousUid && previous != null) {
+          _awaitingLikes = false;
+          setLiked(previous);
+        } else if (uid != null && uid != previousUid) {
+          unawaited(
+            purgeDailyCache(DailySongsCache.accountKeyFor(previousUid)),
+          );
+        }
+      }
+      await refreshInfo();
+      if (!isCurrent()) return false;
+      // 新身份落定后才让推荐页、我的页换代，避免读回旧分区。
+      bumpAccountEpoch();
+      DailyRefresh.bump();
+      return true;
+    } finally {
+      _finishAccountChange(gen);
     }
   }
 
@@ -344,8 +437,10 @@ class AccountActions extends ChangeNotifier {
       // 隐私: 退出登录 + 删掉本机所有账号凭据(设备指纹保留).
       onPurgeLocal: () async {
         _invalidateInFlightSession();
+        final gen = _sessionGeneration;
         try {
           await auth.logout();
+          if (gen != _sessionGeneration) return false;
           for (final account in await rust.accounts()) {
             await rust.accountRemove(userId: account.userId);
           }
@@ -355,7 +450,9 @@ class AccountActions extends ChangeNotifier {
             await DailySongsCache.purgeAll(dataDir: dir);
             await PlaylistSearch.purge(dir);
           }
+          if (gen != _sessionGeneration) return false;
           await refreshInfo();
+          if (gen != _sessionGeneration) return false;
           // 身份落定后统一换代 + 让已打开的推荐页/历史日推重取(缓存已清, 不会读回旧数据)。
           DailyRefresh.bump();
           bumpAccountEpoch();
@@ -366,6 +463,8 @@ class AccountActions extends ChangeNotifier {
             toastError(trArgs('退出登录失败: {0}', <Object?>[friendlyError(e)]));
           }
           return false;
+        } finally {
+          _finishAccountChange(gen);
         }
       },
     );
@@ -394,7 +493,7 @@ class AccountActions extends ChangeNotifier {
         // 不能等到新红心加载成功, 也不能在同账号刷新/切号失败时清空。
         _invalidateInFlightSession();
         gen = _sessionGeneration;
-        if (isMounted()) clearLiked();
+        _clearLikes(expectedUid: account.userId);
         unawaited(purgeDailyCache(previousKey));
       }
       if (ok) {
@@ -418,6 +517,8 @@ class AccountActions extends ChangeNotifier {
       if (!isMounted() || gen != _sessionGeneration) return false;
       toastError(trArgs('切换账号失败: {0}', <Object?>[friendlyError(e)]));
       return false;
+    } finally {
+      _finishAccountChange(gen);
     }
   }
 
@@ -435,11 +536,11 @@ class AccountActions extends ChangeNotifier {
       if (credentialSync.usesLegacyBackend) {
         unawaited(credentialSync.drainPending());
       }
-      rebuildActionsHost();
+      if (accountReady) rebuildActionsHost();
       if (info.loggedIn) {
         await loadLiked();
       } else {
-        clearLiked();
+        _clearLikes();
       }
     } catch (_) {
       // init 失败保持旧状态
@@ -461,19 +562,23 @@ class AccountActions extends ChangeNotifier {
       // 校验期间已切号/登出/重新登录(会话代际变了): 这个 auth 错属于旧账号,
       // 不能把新登录的账号登出。
       if (gen != _sessionGeneration) return;
+      _invalidateInFlightSession();
+      final nextGen = _sessionGeneration;
       try {
-        // 先失效旧回包并记住自己的新代际: await logout 期间若用户又切号/登录,
-        // 续体不能覆盖新会话或弹陈旧 toast / 多 bump 一次。
-        _invalidateInFlightSession();
-        final nextGen = _sessionGeneration;
         await rust.logout();
         if (nextGen != _sessionGeneration) return;
         await WebCookieProjector.sync(capabilities: auth.capabilities);
+        if (nextGen != _sessionGeneration) return;
         await refreshInfo();
+        if (nextGen != _sessionGeneration) return;
         bumpAccountEpoch();
         DailyRefresh.bump();
         toast(tr('登录状态已失效, 请重新登录'));
-      } catch (_) {}
+      } catch (_) {
+        // 登出失败不让本轮校验锁住后续操作。
+      } finally {
+        _finishAccountChange(nextGen);
+      }
     }
   }
 
@@ -481,15 +586,19 @@ class AccountActions extends ChangeNotifier {
   Future<bool> logout({bool thenLogin = false}) async {
     // 登出动作一开始就作废旧账号在飞回包(含 resolveAccountKey 前的窗口)。
     _invalidateInFlightSession();
+    final gen = _sessionGeneration;
     try {
       // 同 switchAccount: 先抓上一个账号的缓存键, 登出后 session 里就查不到了。
       final previousKey = await DailySongsCache.resolveAccountKey();
+      if (gen != _sessionGeneration) return false;
       await auth.logout();
+      if (gen != _sessionGeneration) return false;
       // 本来就没登录时 previousKey 是匿名分区: 没别人的数据要清, 留着还省一次网络。
       if (previousKey != DailySongsCache.anonymousKey) {
         unawaited(purgeDailyCache(previousKey));
       }
       await refreshInfo();
+      if (gen != _sessionGeneration) return false;
       // 登录态落定后统一换代 + 通知日推重取: 登出后 loggedIn 通常会变 false
       // 从而重挂载, 但刷新失败时 key 不变 —— 换代兜底, 日推按新身份(匿名)重取。
       bumpAccountEpoch();
@@ -502,6 +611,8 @@ class AccountActions extends ChangeNotifier {
       if (!isMounted()) return false;
       toastError(trArgs('退出登录失败: {0}', <Object?>[friendlyError(e)]));
       return false;
+    } finally {
+      _finishAccountChange(gen);
     }
   }
 
@@ -509,13 +620,27 @@ class AccountActions extends ChangeNotifier {
   Future<void> loadLiked() async {
     final gen = _sessionGeneration;
     final seq = ++_likedSeq;
+    likeUpdates.beginRead();
     try {
       final ids = await retryNetwork(rust.likedIds);
+      if (_awaitingLikes) {
+        final uid = await readUid();
+        if (uid == null || (_expectedUid != null && uid != _expectedUid)) {
+          return;
+        }
+      }
       if (!isMounted() || gen != _sessionGeneration || seq != _likedSeq) {
         return;
       }
-      setLiked(ids.toSet());
-    } catch (_) {}
+      final snapshot = ids.toSet();
+      likeUpdates.merge(snapshot, likedOf());
+      _awaitingLikes = false;
+      setLiked(snapshot);
+    } catch (_) {
+      // 取不到时保留同账号的已知状态。
+    } finally {
+      if (seq == _likedSeq) likeUpdates.endRead();
+    }
   }
 
   // ---------------- 日推缓存(按账号分区) ----------------
