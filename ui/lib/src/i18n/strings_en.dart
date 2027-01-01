@@ -10,6 +10,7 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  'Linux 托盘宿主退出后，关闭窗口会改为最小化，不再隐藏到失效的托盘': 'If the Linux tray host exits, closing the window now minimizes it instead of hiding it in an unavailable tray.',
   '在播客广场切换分类或榜单后，迟到的旧内容或报错不再覆盖当前列表': 'After you switch categories or charts in Podcast square, late results and errors no longer replace the current list.',
   '更新公告弹窗的「知道了」按钮改为紧凑样式，减少留白并给正文留出更多空间': 'Made the Got it button in the What\'s New dialog compact, reducing empty space and giving the changelog more room.',
   '统一多处加载状态的内联指示样式，加载反馈更一致': 'Unified inline loading indicators across several screens for more consistent feedback.',
