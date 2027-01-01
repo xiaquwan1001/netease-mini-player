@@ -72,8 +72,19 @@ class PlayQueue<T> {
     return next;
   }
 
+  /// 同一队列内切歌、重排、引导续播都保留此标记。整批换源或清空才作废
+  /// 面板在上一批发起的清空确认和滑删撤销，即使新旧列表复用相同曲目。
+  Object get batchToken => _batchToken;
+  Object _batchToken = Object();
+
   /// 用一批曲目替换队列并定位到 startAt
   void setAll(List<T> items, {int startAt = 0}) {
+    _batchToken = Object();
+    updateItems(items, startAt: startAt);
+  }
+
+  /// 在原队列内批量编辑，保留来源。
+  void updateItems(List<T> items, {required int startAt}) {
     _items
       ..clear()
       ..addAll(items);
@@ -81,6 +92,7 @@ class PlayQueue<T> {
   }
 
   void clear() {
+    _batchToken = Object();
     _items.clear();
     _index = -1;
   }

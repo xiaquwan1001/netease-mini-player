@@ -2081,6 +2081,81 @@ void main() {
         );
   }
 
+  for (final clear in [true, false]) {
+    for (final change in ['打开本地文件', '打开本地文件尚未重绘', 'FM 队内切歌']) {
+      final action = clear ? '确认清空' : '撤销滑删';
+      final replace = change != 'FM 队内切歌';
+      final beforeFrame = change == '打开本地文件尚未重绘';
+      testWidgets('队列面板 · $change：${action}只对原队列生效', (tester) async {
+        final ch = makeChannel();
+        var stops = 0;
+        await _pumpHome(tester, (call) async {
+          if (call.method == 'stop') stops++;
+          return ch.handler(call);
+        });
+        addTearDown(() => _teardownHome(tester));
+        final hint = settings.queueSwipeHintDismissed;
+        settings.queueSwipeHintDismissed = true;
+        addTearDown(() => settings.queueSwipeHintDismissed = hint);
+        await PlaybackBridge.instance.playSongs(
+          [for (var i = 1; i <= 3; i++) fakeSong(id: i, name: '原歌曲$i')],
+          0,
+          source: SongActionSource.personalFm,
+        );
+        await _settle(tester);
+        playerBarActions.value!.onOpenQueue();
+        await _settle(tester, frames: 30);
+        final sheet = find.byType(PlayQueueSheet);
+        Finder row(String title) =>
+            find.descendant(of: sheet, matching: find.text(title));
+        if (clear) {
+          await tester.tap(find.byTooltip('清空队列'));
+        } else {
+          await tester.drag(row('原歌曲3'), const Offset(-500, 0));
+        }
+        await _settle(tester, frames: 50);
+        final button = clear
+            ? find.widgetWithText(TextButton, '清空')
+            : find.text('撤销');
+        expect(button.hitTestable(), findsOneWidget);
+        if (!clear) expect(row('原歌曲3'), findsNothing);
+
+        if (replace) {
+          await deliver('openLocalAudio', {
+            'path': '/synthetic/new.mp3',
+            'title': '新文件',
+          });
+        } else {
+          await deliver('skipNext');
+        }
+        if (!beforeFrame) await _settle(tester, frames: 30);
+        final plays = [1, replace ? -1 : 2];
+        expect(ch.plays, plays);
+        expect(stops, 0);
+        if (!replace || beforeFrame) {
+          await tester.tap(button);
+          await _settle(tester, frames: 30);
+        }
+        expect(button, findsNothing);
+        expect(sheet, findsOneWidget);
+        expect(ch.plays, plays, reason: '清空和撤销都不能触发额外起播');
+        expect(stops, clear && !replace ? 1 : 0);
+        if (clear && !replace) {
+          expect(find.textContaining('播放队列是空的'), findsOneWidget);
+          return;
+        }
+        final bar = playerBarData.value!;
+        expect(bar.fmActive, !replace);
+        expect(bar.queueLength, replace ? 1 : 3);
+        expect(bar.current!.id, BigInt.from(plays.last));
+        expect(bar.player.trackId, bar.current!.id);
+        expect(bar.player.playing, isTrue);
+        expect(row('原歌曲3'), replace ? findsNothing : findsOneWidget);
+        expect(row(replace ? '新文件' : '原歌曲2'), findsOneWidget);
+      });
+    }
+  }
+
   Future<void> searchShort(WidgetTester tester) async {
     await tester.tap(
       find.descendant(of: navChromeFinder, matching: find.text('搜索')),

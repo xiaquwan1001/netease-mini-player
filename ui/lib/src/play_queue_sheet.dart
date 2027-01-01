@@ -14,6 +14,7 @@ import 'layout.dart'
         kRowTitleGap,
         rowExtentFor;
 import 'platform_is.dart' show isAndroidPlatform;
+import 'popup_routes.dart' show dismissPopupRoute;
 import 'queue.dart';
 import 'sheet_header.dart';
 import 'song_actions.dart';
@@ -115,6 +116,8 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
   ];
 
   late int _index = widget.index;
+  Object? _batch;
+  VoidCallback? _dismissClear;
 
   /// 行高(itemExtent)与滚动控制器: 打开时直接定位到当前播放曲目, 顶部「定位」按钮复用。
   double? _extent;
@@ -123,6 +126,7 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
   @override
   void initState() {
     super.initState();
+    _batch = widget.queue?.batchToken;
     widget.changes?.addListener(_syncFromQueue);
   }
 
@@ -193,7 +197,14 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
     final queue = widget.queue;
     if (queue == null) return;
     final live = queue.items;
-    var same = live.length == _items.length;
+    // 外部打开文件等入口可以在面板还开着时换队。只摘旧确认框，
+    // 撤销条随下方 ScaffoldMessenger 的批次 key 一起失效。
+    final replaced = _batch != queue.batchToken;
+    final dismiss = _dismissClear;
+    if (replaced && dismiss != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => dismiss());
+    }
+    var same = !replaced && live.length == _items.length;
     if (same) {
       for (var i = 0; i < live.length; i++) {
         if (!identical(live[i], _items[i])) {
@@ -204,6 +215,7 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
     }
     if (same && queue.index == _index) return;
     setState(() {
+      _batch = queue.batchToken;
       _items
         ..clear()
         ..addAll(live);
@@ -262,11 +274,14 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
     final song = _items[i];
     // 左滑成功 = 一次选择动作: Android 上给一声轻触感(桌面没振动器, 不假装有)
     if (isAndroidPlatform) HapticFeedback.selectionClick();
+    final batch = _batch;
     _removeAt(i);
     showUndoToast(
       context,
       message: trArgs('已从队列移除《{0}》', <Object?>[song.name]),
-      onUndo: () => _restoreAt(i, song),
+      onUndo: () {
+        if (mounted && batch == widget.queue?.batchToken) _restoreAt(i, song);
+      },
     );
   }
 
@@ -293,24 +308,34 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
   /// 清空队列: 二次确认(清空会连当前播放一起停, 误触代价高)
   Future<void> _confirmClear() async {
     if (_items.isEmpty) return;
+    final batch = _batch;
+    // 对话框首帧之前也可能换队：等帧末再读取这次确认自己的路由。
+    ModalRoute<dynamic>? route;
+    _dismissClear = () => dismissPopupRoute(route);
     final ok = await showAppDialog<bool>(
       context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(tr('清空播放队列?')),
-        content: Text(trArgs('共 {0} 首, 清空后当前播放会停止。', <Object?>[_items.length])),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(tr('取消')),
+      builder: (dialogContext) {
+        route = ModalRoute.of(dialogContext);
+        return AlertDialog(
+          title: Text(tr('清空播放队列?')),
+          content: Text(
+            trArgs('共 {0} 首, 清空后当前播放会停止。', <Object?>[_items.length]),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(tr('清空')),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(tr('取消')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(tr('清空')),
+            ),
+          ],
+        );
+      },
     );
-    if (ok != true || !mounted) return;
+    _dismissClear = null;
+    if (ok != true || !mounted || batch != widget.queue?.batchToken) return;
     setState(() {
       _items.clear();
       _keys.clear();
@@ -358,6 +383,7 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
         return SizedBox(
           height: height,
           child: ScaffoldMessenger(
+            key: ObjectKey(_batch),
             child: Scaffold(
               // 面板自己的背景/圆角由 ModalBottomSheet 的 Material 画, 这里只当宿主
               backgroundColor: Colors.transparent,

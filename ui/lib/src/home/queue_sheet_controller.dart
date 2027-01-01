@@ -332,14 +332,14 @@ class QueueSheetController extends ChangeNotifier {
   /// 视图翻转会让拖拽/左滑删除/高亮行的下标全部错位(面板把行下标直接当
   /// `PlayQueue` 下标用); 重排则一律安全。
   ///
-  /// 当前播放曲目不变: `setAll` 的 `startAt` 回填它在新区列里的位置 —— 不重播
+  /// 当前播放曲目不变: `updateItems` 的 `startAt` 回填它在新区列里的位置 —— 不重播
   /// (不碰 playSong)、不停播; 引导态([guide])也不动, 下一首从新顺序继续。
   void reverse() {
     if (!isMounted()) return;
     final items = queue.items;
     if (items.length < 2) return;
     final old = queue.index;
-    queue.setAll(
+    queue.updateItems(
       items.reversed.toList(growable: false),
       startAt: items.length - 1 - old,
     );
@@ -383,7 +383,7 @@ class QueueSheetController extends ChangeNotifier {
   ///
   /// 与 [remove] 严格互逆: 当前曲目不变(删的时候已经换播了, 撤销只恢复列表),
   /// 插入点在当前项之前(或就是当前项) ⇒ 当前下标 +1。
-  /// `PlayQueue` 没有"按位置插入"的入口, 所以整批写回 + 用 [PlayQueue.setAll] 的
+  /// `PlayQueue` 没有"按位置插入"的入口, 所以整批写回 + 用 [PlayQueue.updateItems] 的
   /// `startAt` 把当前项的位置定回原来那首。队列被删空后撤销 ⇒ 它就落在唯一
   /// 位置上成为当前项(播放仍停着, 用户自己去播)。
   void restore(int index, rust.SongDto song) {
@@ -395,7 +395,7 @@ class QueueSheetController extends ChangeNotifier {
     final startAt = currentIndex < 0
         ? 0
         : (currentIndex >= at ? currentIndex + 1 : currentIndex);
-    queue.setAll(items, startAt: startAt);
+    queue.updateItems(items, startAt: startAt);
     notifyListeners();
   }
 

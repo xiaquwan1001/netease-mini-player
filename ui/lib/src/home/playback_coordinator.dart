@@ -1148,7 +1148,7 @@ class PlaybackCoordinator extends ChangeNotifier {
       _consumeResumePosition(song.id, resumeMs);
       // 在发布播放态和预取下一首之前，一次提交实际起播的下标及新增批次。
       if (cursor != null) {
-        queue.setAll(cursor.queue.items, startAt: cursor.queue.index);
+        queue.updateItems(cursor.queue.items, startAt: cursor.queue.index);
         queueChanged();
       }
       if (adopted.outputError != null) {
