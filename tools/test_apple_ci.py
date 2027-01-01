@@ -1,6 +1,7 @@
 """Apple CI 门测试。运行: python3 tools/test_apple_ci.py"""
 
 import fnmatch
+import hashlib
 import json
 import platform
 import re
@@ -8,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 try:
@@ -449,6 +451,58 @@ class AppleCiGateTest(unittest.TestCase):
         release_on = release.get("on", release.get(True))
         self.assertNotIn("pull_request", release_on)
         self.assertNotIn("branches", release_on["push"])
+
+    @unittest.skipIf(yaml is None, "需要 PyYAML 校验 workflow 语法")
+    def test_personal_ipa_is_manual_and_only_downloadable_in_forks(self):
+        raw = (WORKFLOW.parent / "ios-personal.yml").read_text()
+        data = yaml.safe_load(raw)
+        self.assertEqual(data.get("on", data.get(True)), {"workflow_dispatch": None})
+        self.assertEqual(data["permissions"], {"contents": "read"})
+        self.assertEqual(set(data["jobs"]), {"ios-device"})
+        job = data["jobs"]["ios-device"]
+        self.assertNotIn("permissions", job)
+        for forbidden in ("secrets.", "environment:", "write", "codesign ", "action-gh-release"):
+            self.assertNotIn(forbidden, raw.lower())
+        steps = job["steps"]
+        self.assertFalse(steps[0]["with"]["persist-credentials"])
+        self.assertEqual(steps[-3]["run"], "bash tools/ci-gates.sh apple-host --required ios-device")
+        upload = steps[-1]
+        self.assertEqual(raw.count("actions/upload-artifact@"), 1)
+        self.assertTrue(upload["uses"].startswith("actions/upload-artifact@"))
+        self.assertEqual(upload["if"], "github.event.repository.fork == true")
+        self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/MiniNCM-unsigned.ipa")
+
+        # Exercise the actual packaging commands without a Mac or a signing identity.
+        with tempfile.TemporaryDirectory(prefix="personal ipa ") as tmp:
+            root = Path(tmp)
+            app = root / "ui/build/ios/Release-iphoneos/Runner.app"
+            app.mkdir(parents=True)
+            (app / "Runner").write_bytes(b"device")
+            (app / "Runner").chmod(0o755)
+            (app.parent / "Runner.app.dSYM").touch()
+            output = root / "runner temp"
+            output.mkdir()
+            summary = output / "summary"
+            ipa = output / "MiniNCM-unsigned.ipa"
+
+            def package():
+                return subprocess.run(["bash", "-c", steps[-2]["run"]], cwd=root,
+                                      env={"PATH": "/usr/bin:/bin", "RUNNER_TEMP": str(output),
+                                           "GITHUB_STEP_SUMMARY": str(summary)},
+                                      capture_output=True, text=True)
+
+            for marker in (app / "embedded.mobileprovision", app / "_CodeSignature"):
+                marker.touch()
+                self.assertNotEqual(package().returncode, 0)
+                self.assertFalse(ipa.exists())
+                marker.unlink()
+            cp = package()
+            self.assertEqual(cp.returncode, 0, cp.stderr)
+            self.assertIn(hashlib.sha256(ipa.read_bytes()).hexdigest(), summary.read_text())
+            with zipfile.ZipFile(ipa) as archive:
+                files = [i for i in archive.infolist() if not i.is_dir()]
+                self.assertEqual([i.filename for i in files], ["Payload/Runner.app/Runner"])
+                self.assertTrue((files[0].external_attr >> 16) & 0o100)
 
     def test_negative_apple_release_paths_leave_three_platform_assets_publishable(self):
         root, version = self._release_gate_fixture()

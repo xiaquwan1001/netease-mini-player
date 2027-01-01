@@ -165,7 +165,9 @@ Rust core(协议/身份/缓存/播放) + Flutter UI(一份代码跑三端，并�
 | Windows x64 | `*-setup.exe` / `*-x64.zip` | 安装向导 / 解压运行 `minincm.exe` |
 | 校验 | `SHA256SUMS.txt` | `sha256sum -c SHA256SUMS.txt` |
 
-每次打 tag 由 Release 流水线统一产出上表资产(APK / tar.gz / deb / AppImage / Windows setup.exe / zip + `SHA256SUMS.txt`);确切文件名以 [`release.yml`](.github/workflows/release.yml) 的拼装规则为准,体积见各次 Release 页面。Apple 平台目前仅开发预览，不在上述发行资产中。
+每次打 tag 由 Release 流水线统一产出上表资产(APK / tar.gz / deb / AppImage / Windows setup.exe / zip + `SHA256SUMS.txt`);确切文件名以 [`release.yml`](.github/workflows/release.yml) 的拼装规则为准,体积见各次 Release 页面。
+
+**iPhone / Mac 用户**：见 [Apple 预览版下载、个人签名和续签教程](docs/apple-self-sign.md)。不需要付费开发者会员。
 
 ## 快速开始
 
@@ -211,8 +213,8 @@ Windows 运行期需要 Microsoft Edge WebView2 Runtime(Win11/多数 Win10 自�
 [Apple CI](.github/workflows/apple.yml) 在 macOS runner 上验证三目标 Rust FFI、无签名 iOS 模拟器/设备及 macOS arm64 Runner 构建、
 原生 RunnerTests 和两端两次冷启动。
 
-当前仅开发预览：不产出 IPA、签名/公证 macOS 包或其他 Apple 发行资产，也不进入 Release；
-真机 Keychain、音频输出与签名分发尚未验收。可复现的 Apple 门禁见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+[个人安装教程](docs/apple-self-sign.md)：iPhone 用户可在自己的 Fork 手动构建未签名 IPA，用 Windows 或 Mac 在本地签名，或直接用 Xcode 安装。Mac 用户可在本机从源码运行。
+主仓不提供签名、代签或 Apple 发行包。真机 Keychain、音频输出与签名分发尚未验收。可复现的 Apple 门禁见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ### 发布产物(每次打 tag 由 Release 流水线产出)
 

@@ -177,7 +177,7 @@ bash packaging/linux/build-appimage.sh   # -> dist/MiniNCM-<ver>-linux-x86_64.Ap
 Every tagged release ships via [**GitHub Releases**](https://github.com/xiaquwan1001/netease-mini-player/releases/latest):
 APK (arm64) · Linux tar.gz · `.deb` · AppImage · Windows `setup.exe` · Windows portable zip · `SHA256SUMS.txt`
 exact asset names come from [`release.yml`](.github/workflows/release.yml); sizes are listed on each release page.
-Apple platforms are currently a developer preview and are not part of these release assets.
+For the Apple developer preview, see the [personal installation guide](docs/apple-self-sign.md) (Chinese). No paid membership is required.
 
 Windows desktop **must be built on Windows** (Flutter desktop does not cross-compile), so there is no local
 script: [`.github/workflows/windows.yml`](.github/workflows/windows.yml) produces
@@ -199,8 +199,11 @@ sharing, downloads, and native window shortcuts. [Apple CI](.github/workflows/ap
 runner and verifies three-target Rust FFI, unsigned iOS simulator/device and macOS arm64 Runner builds,
 native RunnerTests and two cold launches on both platforms.
 
-This is a developer preview only: no IPA, signed/notarised macOS package or other Apple release assets are
-produced or published. Real-device Keychain, audio output, and signing/distribution checks are still pending.
+In **your own fork**, open **Actions → iOS Personal Build → Run workflow**. Download `MiniNCM-ios-unsigned`
+from the completed run, unzip it once, then sign the IPA locally with your own Apple Account using
+[AltStore Classic](https://faq.altstore.io/altstore-classic/your-altstore) on Windows or Mac. Refresh before the free seven-day profile expires.
+Alternatively, build from source with Xcode for iPhone or run `flutter build macos --debug` in `ui/` for Mac.
+Upstream releases do not ship Apple installers. Real-device Keychain, audio output, and signing/distribution checks are still pending.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the Apple gates that can be reproduced locally.
 
 Headless verification (no UI):

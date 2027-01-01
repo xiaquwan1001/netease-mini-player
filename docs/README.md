@@ -9,6 +9,7 @@
 | 路径 | 用途 |
 |---|---|
 | [../README.md](../README.md) / [../README.en.md](../README.en.md) | 项目说明（中 / 英） |
+| [apple-self-sign.md](apple-self-sign.md) | iPhone 个人构建、签名、续签与 Mac 本机运行 |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | 贡献与自测门禁 |
 | [../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | 第三方组件与许可 |
 | [images/](images/) | README 截图与分享卡片 |

@@ -32,7 +32,7 @@ bash tools/build-android.sh  # Android debug APK(按 ABI 分包: x86_64 = 模拟
 
 ## Apple 平台（开发预览）
 
-`ui/ios` 与 `ui/macos` 复用共享 Flutter UI 与 Rust 核心。当前只提供无签名开发构建与原生回归，**不产出可安装或可发布的 IPA / macOS 发行包**。
+`ui/ios` 与 `ui/macos` 复用共享 Flutter UI 与 Rust 核心。个人试用见 [Apple 安装教程](docs/apple-self-sign.md)。[iOS Personal Build](.github/workflows/ios-personal.yml) 仅手动触发，在 Fork 中才提供未签名 IPA 下载；主仓 CI 与 Release 不分发 Apple 安装包。
 
 - Linux 或 macOS：`ruby tools/check-apple-pods.rb`，在含空格和插件符号链接的临时目录运行 Pod 构建脚本，用探针代替编译器。
 - macOS + Xcode：
