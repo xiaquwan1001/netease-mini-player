@@ -9,6 +9,8 @@
 // 的艺人不发注定空的请求, 提示 + 进艺人页。
 //
 // 用例编号与 BRIEF-B 一一对应(B1~B9), B10 在 sheet_content_height_test.dart。
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/artist_nav.dart';
@@ -50,6 +52,47 @@ List<rust.Artist> _subscribed() => [
   for (var i = 2; i <= 19; i++)
     rust.Artist(id: BigInt.from(900 + i), name: '已关注$i'),
 ];
+
+/// 正文跟实际请求的 uid 走, 以便同时核对请求序列和最终可见的动态。
+ArtistFeedLoader _recordPages(List<BigInt> uids) =>
+    ({required uid, required limit, required lastTime}) async {
+      uids.add(uid);
+      return rust.FeedPageDto(
+        events: [
+          _event(9, userId: uid.toInt(), userName: '作者$uid', text: '新正文$uid'),
+        ],
+        lastTime: 0,
+        more: false,
+      );
+    };
+
+/// 打开真实面板并分别记录绑定查询(artistId)和动态请求(uid)。
+Future<({List<BigInt> resolved, List<BigInt> uids})> _openWithBinding(
+  WidgetTester tester, {
+  int userId = 10,
+  String userName = '用户B',
+  List<rust.Artist>? subscribed,
+  Future<BigInt?> Function()? lookup,
+  TransitionBuilder? builder,
+}) async {
+  final resolved = <BigInt>[];
+  final uids = <BigInt>[];
+  await _pumpAtPhone(
+    tester,
+    _feed(
+      events: [_event(1, userId: userId, userName: userName)],
+      subscribed: subscribed ?? _subscribed(),
+      builder: builder,
+      loadArtistUserId: (id) async {
+        resolved.add(id);
+        return lookup == null ? BigInt.from(9999) : await lookup();
+      },
+      loadArtistEvents: _recordPages(uids),
+    ),
+  );
+  await _openSheet(tester);
+  return (resolved: resolved, uids: uids);
+}
 
 Widget _feed({
   required List<rust.FeedEventDto> events,
@@ -338,6 +381,170 @@ void main() {
     expect(find.text('正文'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
+
+  // ABC 的 artistId=900, 绑定账号=9999。两套 id 同号不能删, 不同号也可能同人。
+  for (final uid in [900, 9999]) {
+    testWidgets('本页账号 $uid: 搜索只保留一行 ABC, 点选请求绑定账号', (tester) async {
+      final (:resolved, :uids) = await _openWithBinding(
+        tester,
+        userId: uid,
+        userName: uid == 900 ? '无关作者' : 'ABC',
+      );
+      await tester.enterText(find.byType(TextField), 'abc');
+      await tester.pumpAndSettle();
+      expect(_row('ABC'), findsOneWidget);
+      expect(_inSheet(find.text('共 1 位')), findsOneWidget);
+      expect(
+        _inSheet(find.text('暂无动态')),
+        uid == 900 ? findsOneWidget : findsNothing,
+      );
+      expect(resolved, uid == 900 ? isEmpty : [BigInt.from(900)]);
+      expect(uids, isEmpty);
+
+      await tester.tap(_row('ABC'));
+      await tester.pumpAndSettle();
+      expect(resolved, [BigInt.from(900)], reason: '不扫整张关注表, 不重复解析');
+      expect(uids, [BigInt.from(9999)]);
+      expect(find.text('新正文9999'), findsOneWidget);
+    });
+  }
+
+  testWidgets('同号又同名但绑定不同: 保留两行, 选关注行复用在途核验', (tester) async {
+    final gate = Completer<BigInt?>();
+    final (:resolved, :uids) = await _openWithBinding(
+      tester,
+      userId: 900,
+      userName: 'ABC',
+      subscribed: [_subscribed().first, ..._subscribed()],
+      lookup: () => gate.future,
+    );
+    await tester.enterText(find.byType(TextField), 'ABC');
+    await tester.pumpAndSettle();
+    expect(_row('ABC'), findsNWidgets(2));
+    expect(_inSheet(find.text('共 2 位')), findsOneWidget);
+    expect(resolved, [BigInt.from(900)]);
+    await tester.tap(_row('暂无动态'));
+    await tester.pumpAndSettle();
+    expect(uids, isEmpty);
+    gate.complete(BigInt.from(9999));
+    await tester.pumpAndSettle();
+    expect(resolved, [BigInt.from(900)]);
+    expect(uids, [BigInt.from(9999)]);
+    await _openSheet(tester);
+    expect(_row('ABC'), findsNWidgets(2));
+    expect(
+      find.descendant(
+        of: _row('暂无动态').first,
+        matching: find.byIcon(Icons.check),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('搜到相异昵称和艺名: 按绑定合并, 单搜艺名仍可选', (tester) async {
+    final (:resolved, :uids) = await _openWithBinding(
+      tester,
+      userId: 9999,
+      userName: 'AB工作室',
+    );
+    expect(resolved, isEmpty);
+    await tester.enterText(find.byType(TextField), 'ab');
+    await tester.pumpAndSettle();
+    expect(_row('AB工作室'), findsOneWidget);
+    expect(_row('ABC'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'abc');
+    await tester.pumpAndSettle();
+    await tester.tap(_row('ABC'));
+    await tester.pumpAndSettle();
+    expect(resolved, [BigInt.from(900)]);
+    expect(uids, [BigInt.from(9999)]);
+  });
+
+  testWidgets('同名核验失败不删行、不提示; 点已关注重试后用绑定 uid', (tester) async {
+    var attempts = 0;
+    final (:resolved, :uids) = await _openWithBinding(
+      tester,
+      userName: 'ABC',
+      subscribed: [_subscribed().first],
+      lookup: () async {
+        if (++attempts == 1) throw StateError('核验失败');
+        return BigInt.from(9999);
+      },
+    );
+    expect(_row('ABC'), findsNWidgets(2));
+    expect(resolved, [BigInt.from(900)]);
+    expect(uids, isEmpty);
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.tap(_row('暂无动态'));
+    await tester.pumpAndSettle();
+    expect(resolved, [BigInt.from(900), BigInt.from(900)]);
+    expect(uids, [BigInt.from(9999)]);
+  });
+
+  for (final outcome in ['有绑定', '无绑定', '失败']) {
+    testWidgets('已改选横条作者: 旧绑定查询$outcome时不请求、不跳转、不提示', (tester) async {
+      final opened = <BigInt>[];
+      ArtistNav.opener = (context, artistId, {name}) async =>
+          opened.add(artistId);
+      addTearDown(() => ArtistNav.opener = null);
+      final gate = Completer<BigInt?>();
+      final (:resolved, :uids) = await _openWithBinding(
+        tester,
+        lookup: () => gate.future,
+      );
+      expect(resolved, isEmpty);
+      await tester.tap(_row('ABC'));
+      await tester.pumpAndSettle();
+      expect(resolved, [BigInt.from(900)]);
+      await tester.tap(find.text('用户B').first);
+      await tester.pumpAndSettle();
+      expect(uids, [BigInt.from(10)]);
+      expect(find.text('新正文10'), findsOneWidget);
+
+      if (outcome == '失败') {
+        gate.completeError(StateError('旧查询失败'));
+      } else {
+        gate.complete(outcome == '有绑定' ? BigInt.from(9999) : null);
+      }
+      await tester.pumpAndSettle();
+      expect(opened, isEmpty);
+      expect(uids, [BigInt.from(10)]);
+      expect(find.text('新正文10'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+  }
+
+  for (final clear in [true, false]) {
+    final action = clear ? '重选全部' : '切走关注页';
+    testWidgets('绑定解析中$action: 旧查询不能启动动态请求', (tester) async {
+      final active = ValueNotifier(true);
+      addTearDown(active.dispose);
+      final gate = Completer<BigInt?>();
+      final (:resolved, :uids) = await _openWithBinding(
+        tester,
+        lookup: () => gate.future,
+        builder: (_, child) => ValueListenableBuilder(
+          valueListenable: active,
+          builder: (_, enabled, child) =>
+              TickerMode(enabled: enabled, child: child!),
+          child: child,
+        ),
+      );
+      await tester.tap(_row('ABC'));
+      await tester.pumpAndSettle();
+      expect(resolved, [BigInt.from(900)]);
+      if (clear) {
+        await tester.tap(find.text('全部'));
+      } else {
+        active.value = false;
+      }
+      await tester.pumpAndSettle();
+      gate.complete(BigInt.from(9999));
+      await tester.pumpAndSettle();
+      expect(uids, isEmpty);
+      expect(find.text('正文'), findsOneWidget);
+    });
+  }
 
   testWidgets('B8 键盘弹出: 面板整体抬到键盘之上, 搜索框不被压住', (tester) async {
     tester.view.physicalSize = _phone;

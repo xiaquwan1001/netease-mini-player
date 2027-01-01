@@ -113,7 +113,7 @@ int visibleAuthorCountFor({
 /// 按名字过滤(纯函数, 便于单测): 空 query = 原样返回; 首尾空白忽略, 英文忽略大小写,
 /// 中文按子串匹配(`name.toLowerCase().contains(query.trim().toLowerCase())`)。
 ///
-/// 面板的过滤全在内存里做(已加载的本页作者 + 已关注列表), 不新增请求。
+/// 名字过滤只用本地列表; 跨列表的身份核验另见 [_AllArtistsSheetState._checkOverlaps]。
 List<T> filterByQuery<T>(List<T> items, String query, String Function(T) name) {
   final q = query.trim().toLowerCase();
   if (q.isEmpty) return items;
@@ -135,6 +135,34 @@ Future<BigInt?> defaultArtistUserId(BigInt artistId) async {
   final detail = await rust.artistDetail(artistId: artistId);
   final uid = detail.userId;
   return (uid == null || uid == BigInt.zero) ? null : uid;
+}
+
+/// 一份 FeedView 内共用: 同名核验和点选合并在途请求。失败不缓存, 允许点选重试。
+class _ArtistBindings {
+  _ArtistBindings(this._load);
+
+  final Future<BigInt?> Function(BigInt) _load;
+  final _pending = <BigInt, Future<BigInt?>>{};
+  final _verified = <BigInt, BigInt?>{};
+
+  BigInt? operator [](BigInt artistId) => _verified[artistId];
+  bool hasResult(BigInt artistId) => _verified.containsKey(artistId);
+
+  Future<BigInt?> resolve(BigInt artistId) async {
+    if (hasResult(artistId)) return _verified[artistId];
+    final pending = _pending[artistId];
+    if (pending != null) return pending;
+    try {
+      final request = _load(artistId)
+          .then((uid) => uid != null && uid > BigInt.zero ? uid : null);
+      _pending[artistId] = request;
+      final uid = await request;
+      _verified[artistId] = uid;
+      return uid;
+    } finally {
+      _pending.remove(artistId);
+    }
+  }
 }
 
 /// 横向艺人分类: "全部" + 互动频率最高的若干发布者 + 末尾"进入全部"入口
@@ -310,12 +338,12 @@ class _AuthorChip extends StatelessWidget {
 /// "进入全部": 本页发布者(按互动频率) + 已关注但本页没发动态的艺人,
 /// 顶部一行搜索框按名字在内存里过滤这两份列表。
 /// 选中后把作者快照回传给 FeedView, 由它设置分类筛选(已关注的行只带 artistId,
-/// 绑定账号由 FeedView 现查, 见 [defaultArtistUserId])。
+/// 绑定账号由 [_ArtistBindings] 解析)。
 class _AllArtistsSheet extends StatefulWidget {
   const _AllArtistsSheet({
     required this.authors,
     required this.selected,
-    required this.selectedArtistId,
+    required this.bindings,
     required this.loadSubscribed,
   });
 
@@ -324,11 +352,7 @@ class _AllArtistsSheet extends StatefulWidget {
   /// 当前筛选的用户账号 id(null = 全部动态)
   final BigInt? selected;
 
-  /// 当前筛选艺人的 **artistId**(可能为 null: 从横条选的本页作者只有 userId)。
-  ///
-  /// 「已关注」区块的行只有 artistId ⇒ 勾选态必须靠它比对, 否则那一块永远不显示
-  /// 「正在看这位」(userId 与 artistId 是两套 id, 永不相等)。
-  final BigInt? selectedArtistId;
+  final _ArtistBindings bindings;
 
   final Future<List<rust.Artist>> Function() loadSubscribed;
 
@@ -340,7 +364,9 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
   List<rust.Artist>? _subscribed;
   String? _error;
 
-  /// 搜索框(内存过滤, 不发请求)
+  /// 本次面板已尝试核验的艺人, 输入关键词时不重复探测。
+  final _checked = <BigInt>{};
+
   final TextEditingController _filter = TextEditingController();
   String _query = '';
 
@@ -356,16 +382,23 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
     super.dispose();
   }
 
+  void _changeQuery(String query) {
+    setState(() => _query = query);
+    _checkOverlaps();
+  }
+
   void _clearQuery() {
     _filter.clear();
-    setState(() => _query = '');
+    _changeQuery('');
   }
 
   Future<void> _load() async {
     try {
       final list = await retryNetwork(widget.loadSubscribed);
       if (!mounted) return;
-      setState(() => _subscribed = list);
+      final seen = <BigInt>{};
+      setState(() => _subscribed = list.where((a) => seen.add(a.id)).toList());
+      _checkOverlaps();
     } catch (e) {
       if (!mounted) return;
       // 关注列表拉不到不算错: 本页发布者照样能选
@@ -373,37 +406,56 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
     }
   }
 
-  /// 已关注但本页没发过动态的艺人(按关注列表顺序)
-  List<rust.Artist> get _others {
-    final list = _subscribed ?? const <rust.Artist>[];
-    if (list.isEmpty) return const [];
-    final inFeed = {for (final a in widget.authors) a.userId};
-    final seen = <BigInt>{};
-    return [
-      for (final a in list)
-        if (!inFeed.contains(a.id) && seen.add(a.id)) a,
-    ];
+  // 关注列表不带 uid。仅核验同名候选, 或搜索后两个区块都有命中、关注结果
+  // 已很少时的候选(昵称可能与艺名不同)。限量且不阻塞展示, 名字不作合并依据。
+  void _checkOverlaps() {
+    const limit = 4;
+    if (_subscribed == null) return;
+    final authors = _filteredAuthors;
+    if (authors.isEmpty) return;
+    final matches = _matchingSubscribed;
+    final names = {for (final a in authors) a.name.trim().toLowerCase()}
+      ..remove('');
+    final candidates = _query.trim().isNotEmpty && matches.length <= limit
+        ? matches
+        : matches.where((a) => names.contains(a.name.trim().toLowerCase()));
+    for (final a in candidates.take(limit)) {
+      if (widget.bindings.hasResult(a.id) || !_checked.add(a.id)) continue;
+      _checkBinding(a.id);
+    }
+  }
+
+  Future<void> _checkBinding(BigInt artistId) async {
+    final BigInt? uid;
+    try {
+      uid = await widget.bindings.resolve(artistId);
+    } catch (_) {
+      // 未能证实绑定就保留两行, 不影响搜索, 也不代用户跳转或报错。
+      return;
+    }
+    if (mounted && uid != null) setState(() {});
   }
 
   /// 过滤后的本页作者(顺序不变)
   List<_Author> get _filteredAuthors =>
       filterByQuery(widget.authors, _query, (a) => a.name);
 
-  /// 过滤后的已关注艺人(顺序不变)
-  List<rust.Artist> get _filteredOthers =>
-      filterByQuery(_others, _query, (a) => a.name);
+  List<rust.Artist> get _matchingSubscribed => filterByQuery(
+    _subscribed ?? const <rust.Artist>[],
+    _query,
+    (a) => a.name,
+  );
 
-  /// 过滤后一个可选项都没有 ⇒ 列表里只放一行「没有匹配的艺人」。
-  ///
-  /// 只在真的输入了关键词时成立: 没输入而本页/已关注都空时, 那一行文案没有意义
-  /// (面板只剩「全部动态」一行, 属正常空态)。
-  bool get _noMatch {
-    if (_query.trim().isEmpty) return false;
-    // 关注列表还在飞时先别断言「没有匹配」: 已关注区块的行数不可知,
-    // 否则会出现「没有匹配的艺人」与加载中同时挂在一块的怪异中间态。
-    if (_subscribed == null && _error == null) return false;
-    return _filteredAuthors.isEmpty && _filteredOthers.isEmpty;
+  /// 只和搜索结果里的作者按已证实的 uid 去重。若账号昵称不同, 搜艺名仍能找到。
+  List<rust.Artist> _othersFor(List<_Author> authors) {
+    final inFeed = {for (final a in authors) a.userId};
+    return [
+      for (final a in _matchingSubscribed)
+        if (!inFeed.contains(widget.bindings[a.id])) a,
+    ];
   }
+
+  bool get _loading => _subscribed == null && _error == null;
 
   /// 面板内容高: 标题区 + 搜索字段行 + 「全部动态」行 + 本页艺人区块 + 已关注区块。
   ///
@@ -411,12 +463,16 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
   /// 「底部一大片空白」再制造一遍。
   /// 已关注列表还没回来时行数不可知 ⇒ 返回 null, 调用方传 `double.infinity`,
   /// 即「0.75 屏高与可用高取小」的旧行为(取回来之后才收身到内容高)。
-  double? _contentHeight(BuildContext context, AppMetrics metrics) {
-    if (_subscribed == null && _error == null) return null; // 取数中: 行数不可知
+  double? _contentHeight(
+    BuildContext context,
+    AppMetrics metrics, {
+    required int authors,
+    required int others,
+    required bool noMatch,
+  }) {
+    if (_loading) return null; // 取数中: 行数不可知
     final row = _artistRowExtent(context);
     final label = smallLabelLineHeightFor(context);
-    final authors = _filteredAuthors;
-    final others = _filteredOthers;
     // 固定区 + 搜索字段行 + 「全部动态」行(单行) + 它下面那条 `Divider(height: 1)`
     var height =
         _kSheetChromeHeight +
@@ -424,17 +480,12 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
         _kListBottomPadding +
         _allPostsRowExtent(context) +
         1;
-    if (authors.isNotEmpty) {
-      height += _kAuthorsLabelPadding + label + authors.length * row;
-    }
-    if (others.isNotEmpty) {
+    if (authors > 0) height += _kAuthorsLabelPadding + label + authors * row;
+    if (others > 0) {
       height +=
-          _kSectionDividerHeight +
-          _kOthersLabelPadding +
-          label +
-          others.length * row;
+          _kSectionDividerHeight + _kOthersLabelPadding + label + others * row;
     }
-    if (_noMatch) height += 2 * _kEmptyHintPadding + label;
+    if (noMatch) height += 2 * _kEmptyHintPadding + label;
     return height;
   }
 
@@ -449,7 +500,7 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
         height: metrics.rowExtent(40),
         child: TextField(
           controller: _filter,
-          onChanged: (value) => setState(() => _query = value),
+          onChanged: _changeQuery,
           textInputAction: TextInputAction.search,
           style: theme.textTheme.bodyMedium,
           decoration: InputDecoration(
@@ -492,13 +543,26 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final authors = _filteredAuthors;
-    final others = _filteredOthers;
+    final others = _othersFor(authors);
+    // 加载中不显示「没有匹配」; 计数、高度和实际渲染共用同一次去重结果。
+    final noMatch =
+        !_loading &&
+        _query.trim().isNotEmpty &&
+        authors.isEmpty &&
+        others.isEmpty;
     // 高度内容驱动(2026-12-02 自适应留白): 以前是死板的 0.75 屏高, 本页只有
     // 2~3 位艺人时底部空 ~160dp。现在 = 标题 + 行数 × 行高 + 两处区块标题;
     // 比例上限仍是 0.75 屏高 ⇒ 艺人多的面板几何与改前逐 dp 相同。
     final metrics = AppMetrics.of(context);
+    final contentHeight = _contentHeight(
+      context,
+      metrics,
+      authors: authors.length,
+      others: others.length,
+      noMatch: noMatch,
+    );
     final height = metrics.sheetHeightFor(
-      contentHeight: _contentHeight(context, metrics) ?? double.infinity,
+      contentHeight: contentHeight ?? double.infinity,
       ratio: _kPanelRatio,
       minHeight: _kMinPanelHeight,
     );
@@ -572,7 +636,7 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
                           : null,
                       onTap: () => Navigator.of(context).pop(a),
                     ),
-                  if (_noMatch)
+                  if (noMatch)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 16),
                       child: Center(
@@ -584,7 +648,7 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
                         ),
                       ),
                     ),
-                  if (_subscribed == null && _error == null)
+                  if (_loading)
                     const LoadingView(
                       size: 20,
                       padding: EdgeInsets.symmetric(vertical: 16),
@@ -613,9 +677,9 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
                           overflow: TextOverflow.ellipsis,
                         ),
                         subtitle: Text(tr('暂无动态')),
-                        // 勾选只看 **artistId**: 这一块的行只有 artistId,
-                        // 拿它跟 userId(selected) 比永远不会命中(两套 id)。
-                        trailing: widget.selectedArtistId == a.id
+                        trailing:
+                            widget.selected != null &&
+                                widget.selected == widget.bindings[a.id]
                             ? Icon(Icons.check, color: scheme.primary)
                             : null,
                         // 这一块只有 artistId(a 是 rust.Artist): userId 填 0 当「待解析」

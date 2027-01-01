@@ -141,6 +141,12 @@ class _FeedViewState extends State<FeedView> {
   /// 当前选中的艺人(按 userId 过滤), null = 全部
   BigInt? _authorFilter;
 
+  // 绑定查询先于动态请求。另记选择代次, 避免等待绑定时作废仍在显示的流的请求。
+  int _selectionEpoch = 0;
+  late final _bindings = _ArtistBindings(
+    widget.loadArtistUserId ?? defaultArtistUserId,
+  );
+
   /// 选中艺人的名字/头像快照: 该艺人可能不在当前关注流这一页里,
   /// 靠它把 chip 钉在横条上, 否则横条会把「全部」误标成选中。
   _Author? _pinnedAuthor;
@@ -311,6 +317,7 @@ class _FeedViewState extends State<FeedView> {
 
   /// 选中/取消选中某个艺人: 切换时重置游标与列表(不串号), 选中就取最新一页。
   void _selectAuthor(_Author? author) {
+    ++_selectionEpoch; // 即使重选当前作者或「全部」, 也要撤销上一次待解析的选择
     final id = author?.userId;
     if (id == _authorFilter) {
       if (id != null && author != null) {
@@ -494,14 +501,17 @@ class _FeedViewState extends State<FeedView> {
     return out;
   }
 
-  /// 已关注艺人选中后的绑定账号解析(注入优先, 默认 [defaultArtistUserId])
-  Future<BigInt?> _resolveArtistUserId(BigInt artistId) {
-    final load = widget.loadArtistUserId ?? defaultArtistUserId;
-    return load(artistId);
-  }
-
   /// 打开"全部艺人"面板: 本页发布者(按频率) + 关注但本页没发动态的艺人
   Future<void> _openAllArtists() async {
+    final selection = ++_selectionEpoch;
+    final route = ModalRoute.of(context);
+    final tickers = TickerMode.getValuesNotifier(context);
+    // 首页 IndexedStack 换 tab 不卸载 FeedView, 但会关闭对应 TickerMode。
+    bool stale() =>
+        selection != _selectionEpoch ||
+        route?.isCurrent == false ||
+        !tickers.value.enabled;
+
     final selected = await showAppSheet<_Author>(
       context,
       isScrollControlled: true,
@@ -509,29 +519,27 @@ class _FeedViewState extends State<FeedView> {
       builder: (_) => _AllArtistsSheet(
         authors: _authors,
         selected: _authorFilter,
-        // 已关注区块只带 artistId ⇒ 勾选态靠它比对(见 _AllArtistsSheet.selectedArtistId)
-        selectedArtistId: _pinnedAuthor?.artistId,
+        bindings: _bindings,
         loadSubscribed:
             widget.loadSubscribedArtists ??
             () => rust.subscribedArtists(limit: 100),
       ),
     );
-    if (selected == null || !mounted) return;
+    if (selected == null || !mounted || stale()) return;
     final artistId = selected.artistId;
     // 「已关注」区块的行只带 artistId(userId 填 0 当哨兵); 没有绑定账号的艺人不该
-    // 发一个注定为空)的动态请求, 直接提示并进艺人页(那里有作品/专辑)。
+    // 发一个注定为空的动态请求, 直接提示并进艺人页(那里有作品/专辑)。
     // 注意「全部动态」行也是 userId == 0, 两者只能靠 artistId != null 区分。
     if (artistId != null && selected.userId == BigInt.zero) {
       final BigInt? uid;
       try {
-        uid = await _resolveArtistUserId(artistId);
+        uid = await _bindings.resolve(artistId);
       } catch (e) {
-        if (!mounted) return;
+        if (!mounted || stale()) return;
         _snack(friendlyError(e));
         return;
       }
-      // 解析期间可能已被取消/已切到别的艺人: 回包后先看还挂着没
-      if (!mounted) return;
+      if (!mounted || stale()) return;
       if (uid == null) {
         showToast(context, tr('这位艺人没有绑定的动态账号'));
         await ArtistNav.open(context, artistId, name: selected.name);
@@ -827,7 +835,7 @@ class _Author {
   final String? avatarUrl;
 
   /// 已关注区块的行只带 artistId: 那份列表来自关注列表(rust.Artist), 没有绑定账号
-  /// 的 uid, 只能等选中后现查([defaultArtistUserId]); 本页作者为 null。
+  /// 的 uid, 另由 [_ArtistBindings] 解析; 本页作者为 null。
   final BigInt? artistId;
 
   /// 在本页动态流里首次出现的位置(同分时的次序 + "全部艺人"里的展示顺序)
