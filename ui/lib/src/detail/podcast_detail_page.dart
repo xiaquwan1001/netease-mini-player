@@ -24,11 +24,12 @@ import '../podcast.dart' show ProgramDetailSheet, ProgramDetailLoader;
 import '../radio_subscribers_page.dart';
 import '../rust/api_all.dart' as rust;
 import '../state_views.dart' show LoadingView;
-import '../toast.dart' show showToast, showUndoToast;
+import '../toast.dart' show showToast;
 import '../user/user_page.dart' show showUserPage;
 import '../detail_pane.dart' show openDetail;
 import 'cover_header.dart';
-import 'detail_shared.dart' show DetailSkeletonList, showResourceShareSheet;
+import 'detail_shared.dart'
+    show DetailSkeletonList, DetailSubscription, showResourceShareSheet;
 import 'playlist_detail_parts.dart' show PlaylistActionRow;
 import 'podcast_program_row.dart' show PodcastProgramRow;
 import '../i18n/i18n.dart';
@@ -97,7 +98,8 @@ class _PodcastDetailPage extends StatefulWidget {
   State<_PodcastDetailPage> createState() => _PodcastDetailPageState();
 }
 
-class _PodcastDetailPageState extends State<_PodcastDetailPage> {
+class _PodcastDetailPageState extends State<_PodcastDetailPage>
+    with DetailSubscription<_PodcastDetailPage> {
   final TextEditingController _filterController = TextEditingController();
 
   /// 筛选框焦点: 更多▾ 里的「搜索本页」请求它(筛选条已滚出视野时先滚回来)
@@ -148,17 +150,18 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
   /// 失败不影响页面(就用在列表里拿到的那份), 所以不报错。
   late rust.PodcastRadio _radio = widget.radio;
 
-  /// 收藏态: 先用列表里的(可能 null = 未知), 详情回来后以详情为准
-  bool? _subed;
-
-  /// 收藏数(头部「N 人收藏」+ 听众列表入口)
-  late int _subCount = widget.radio.subCount.toInt();
-  bool _subBusy = false;
+  // 详情可以晚于写入返回。以同一份快照的状态和人数为基准，已包含的变更不重复加减。
+  bool get _snapshotSubed => _radio.subed ?? widget.radio.subed ?? false;
+  bool get _subed => confirmedSubscription ?? _snapshotSubed;
+  int get _subCount {
+    final count = _radio.subCount.toInt();
+    if (_subed == _snapshotSubed) return count;
+    return _subed ? count + 1 : (count > 0 ? count - 1 : 0);
+  }
 
   @override
   void initState() {
     super.initState();
-    _subed = widget.radio.subed;
     unawaited(_loadFirstPage());
     _loadRadioDetail();
   }
@@ -167,51 +170,26 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
     try {
       final detail = await widget.loadRadioDetail(widget.radio.id);
       if (!mounted) return;
-      setState(() {
-        _radio = detail;
-        _subed = detail.subed ?? _subed;
-        _subCount = detail.subCount.toInt();
-      });
+      setState(() => _radio = detail);
     } catch (_) {
       // 详情拉不到不影响节目列表: 页面仍用入参那份(收藏按钮保持未知态)
     }
   }
 
-  /// 收藏/取消收藏电台(与歌单收藏同款口径: 成功后本地切换, 取消给 5 秒撤销;
-  /// 未登录先提示而不发请求)。
   Future<void> _toggleSubscribe() async {
-    if (_subBusy) return;
     if (widget.loggedIn == false) {
       _toast(tr('收藏需要先登录'));
       return;
     }
-    final target = !(_subed ?? false);
-    setState(() => _subBusy = true);
-    try {
-      requireApplied(
-        await rust.setPodcastSubscribed(radioId: _radio.id, subscribed: target),
-      );
-      if (!mounted) return;
-      setState(() {
-        _subed = target;
-        _subCount = target
-            ? _subCount + 1
-            : (_subCount > 0 ? _subCount - 1 : 0);
-      });
-      if (target) {
-        _toast(tr('已收藏播客'));
-      } else {
-        showUndoToast(
-          context,
-          message: tr('已取消收藏播客'),
-          onUndo: () => _toggleSubscribe(),
-        );
-      }
-    } catch (e) {
-      _toast(friendlyWriteError(e));
-    } finally {
-      if (mounted) setState(() => _subBusy = false);
-    }
+    await setSubscription(
+      target: !_subed,
+      write: (target) => rust.setPodcastSubscribed(
+        radioId: widget.radio.id,
+        subscribed: target,
+      ),
+      addedMessage: tr('已收藏播客'),
+      removedMessage: tr('已取消收藏播客'),
+    );
   }
 
   void _toast(String message) {
@@ -539,8 +517,8 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
     onShuffle: _songsOf(_display).isEmpty ? null : _shufflePlay,
     onToggleSubscribe: _toggleSubscribe,
     subscribeLabel: tr('收藏播客'),
-    subscribed: _subed ?? false,
-    subscribeBusy: _subBusy,
+    subscribed: _subed,
+    subscribeBusy: subscriptionBusy,
   );
 
   /// 单列 body(窄/中档): 与双列改造前**逐像素一致** —— 同一棵 sliver 树、同一顺序。

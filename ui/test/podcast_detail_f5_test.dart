@@ -26,6 +26,7 @@ BigInt _djId = BigInt.from(9001);
 /// 收藏态/次数由 fake 掌控: 初始未收藏, 收藏数 1234
 bool _subed = false;
 bool _subOffline = false;
+Completer<rust.PodcastRadio>? _pendingDetail;
 int _subCount = 1234;
 
 /// 收起 setPodcastSubscribed 的调用记录: [(radioId, subscribed)]
@@ -57,18 +58,20 @@ class _FakeRustApi implements RustLibApi {
   @override
   Future<rust.PodcastRadio> crateApiPodcastPodcastRadio({
     required BigInt radioId,
-  }) async => rust.PodcastRadio(
-    id: radioId,
-    name: '硬地电台',
-    coverUrl: null,
-    description: '独立音乐人的访谈与现场, 每周一期。',
-    djName: '主播小林',
-    djId: _djId,
-    programCount: BigInt.from(20),
-    playCount: BigInt.from(523000),
-    subed: _subed,
-    subCount: BigInt.from(_subCount),
-  );
+  }) async =>
+      _pendingDetail?.future ??
+      rust.PodcastRadio(
+        id: radioId,
+        name: '硬地电台',
+        coverUrl: null,
+        description: '独立音乐人的访谈与现场, 每周一期。',
+        djName: '主播小林',
+        djId: _djId,
+        programCount: BigInt.from(20),
+        playCount: BigInt.from(523000),
+        subed: _subed,
+        subCount: BigInt.from(_subCount),
+      );
 
   @override
   Future<bool> crateApiPodcastSetPodcastSubscribed({
@@ -231,6 +234,7 @@ void main() {
     _subCount = 1234;
     _subCalls.clear();
     _subOffline = false;
+    _pendingDetail = null;
   });
 
   testWidgets('AppBar 不再显示电台名(名称只在头部卡片里)', (tester) async {
@@ -288,6 +292,72 @@ void main() {
     expect(find.text('取消收藏'), findsOneWidget);
     expect(find.text('1235 人收藏'), findsOneWidget);
   });
+
+  for (final leave in [false, true]) {
+    testWidgets('写入契约: 播客取消收藏只能在原详情撤销，返回=$leave', (tester) async {
+      _subed = true;
+      await _pumpPage(tester, const Size(360, 800));
+      await tester.tap(find.text('取消收藏'));
+      await tester.pumpAndSettle();
+      expect(find.text('1233 人收藏'), findsOneWidget);
+      expect(find.text('已取消收藏播客'), findsOneWidget);
+      if (leave) {
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.text('硬地电台'), findsNothing);
+      }
+      await tester.tap(find.text('撤销'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final id = BigInt.from(42666);
+      expect(_subCalls, [(id, false), if (!leave) (id, true)]);
+      expect(find.text('1234 人收藏'), leave ? findsNothing : findsOneWidget);
+    });
+  }
+
+  testWidgets('写入契约: 手动重新收藏播客后点正在退场的撤销，不会再次取消', (tester) async {
+    _subed = true;
+    await _pumpPage(tester, const Size(360, 800));
+    await tester.tap(find.text('取消收藏'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('收藏播客'));
+    await tester.pump();
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    final id = BigInt.from(42666);
+    expect(_subCalls, [(id, false), (id, true)]);
+    expect(find.text('1234 人收藏'), findsOneWidget);
+  });
+
+  for (final reflectsWrite in [false, true]) {
+    testWidgets('写入契约: 后到的播客详情不反转已确认的取消，计数只扣一次，已反映=$reflectsWrite', (
+      tester,
+    ) async {
+      _pendingDetail = Completer<rust.PodcastRadio>();
+      await _pumpPage(
+        tester,
+        const Size(360, 800),
+        radio: _listRadio(subed: true),
+      );
+      await tester.tap(find.text('取消收藏'));
+      await tester.pumpAndSettle();
+      expect(find.text('已取消收藏播客'), findsOneWidget);
+      _pendingDetail!.complete(
+        _listRadio(
+          subed: !reflectsWrite,
+          subCount: BigInt.from(reflectsWrite ? 1233 : 1234),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('收藏播客'), findsOneWidget);
+      expect(find.text('1233 人收藏'), findsOneWidget);
+      await tester.tap(find.text('撤销'));
+      await tester.pumpAndSettle();
+      final id = BigInt.from(42666);
+      expect(_subCalls, [(id, false), (id, true)]);
+      expect(find.text('1234 人收藏'), findsOneWidget);
+    });
+  }
 
   testWidgets('写入契约: 播客收藏断网不改计数、不重放也不声称已重试', (tester) async {
     _subOffline = true;

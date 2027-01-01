@@ -6,8 +6,70 @@ import '../song_actions.dart' show AppActions;
 import '../net_retry.dart';
 import '../rust/api_all.dart' as rust;
 import '../sheet_header.dart';
-import '../toast.dart' show showToast;
+import '../toast.dart' show showToast, showUndoToast;
 import '../i18n/i18n.dart';
+
+/// 歌单和播客共用的收藏写入。歌单展示在途目标，播客只展示已确认的结果。
+/// 页面销毁、切号或后续写入成功后，根 Messenger 上的旧撤销不能再发请求。
+mixin DetailSubscription<T extends StatefulWidget> on State<T> {
+  bool? _pending;
+  bool? _confirmed;
+  bool Function()? _confirmedSession;
+  int _revision = 0;
+
+  bool get subscriptionBusy => _pending != null;
+  bool? get confirmedSubscription =>
+      _confirmedSession?.call() == false ? null : _confirmed;
+  bool? get optimisticSubscription => _pending ?? confirmedSubscription;
+
+  Future<void> setSubscription({
+    required bool target,
+    required Future<bool> Function(bool) write,
+    required String addedMessage,
+    required String removedMessage,
+  }) async {
+    if (subscriptionBusy) return;
+    final current = AppActions.maybeOf(context)?.isCurrentSession;
+    final route = ModalRoute.of(context);
+    bool active() => route?.isActive != false && current?.call() != false;
+    if (!active()) return;
+    setState(() => _pending = target);
+    try {
+      requireApplied(await write(target));
+      if (!mounted || !active()) return;
+      _confirmed = target;
+      _confirmedSession = current;
+      final revision = ++_revision;
+      if (target) {
+        showToast(context, addedMessage);
+      } else {
+        showUndoToast(
+          context,
+          message: removedMessage,
+          onUndo: () {
+            if (!mounted ||
+                !active() ||
+                route?.isCurrent == false ||
+                revision != _revision) {
+              return;
+            }
+            setSubscription(
+              target: true,
+              write: write,
+              addedMessage: addedMessage,
+              removedMessage: removedMessage,
+            );
+          },
+        );
+      }
+    } catch (e) {
+      if (mounted && active()) showToast(context, friendlyWriteError(e));
+    } finally {
+      // 失败或账号过期只撤下临时目标，不能把旧账号的确认写回页面。
+      if (mounted) setState(() => _pending = null);
+    }
+  }
+}
 
 enum _ShareAction { publish, copy }
 

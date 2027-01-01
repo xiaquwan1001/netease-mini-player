@@ -15,6 +15,7 @@ import 'package:minincm/src/detail_pane.dart';
 import 'package:minincm/src/layout.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/rust/frb_generated.dart' show RustLib, RustLibApi;
+import 'package:minincm/src/song_actions.dart' show AppActions, SongActionHost;
 
 import 'support/fakes.dart';
 
@@ -25,6 +26,17 @@ class _FakeRustApi implements RustLibApi {
   bool owned = false;
   final deletes = <BigInt>[];
   late Completer<bool> deletion;
+  final subscriptions = <(BigInt, bool)>[];
+  Completer<bool>? pendingSubscription;
+
+  @override
+  Future<bool> crateApiDetailSetPlaylistSubscribed({
+    required BigInt playlistId,
+    required bool subscribed,
+  }) async {
+    subscriptions.add((playlistId, subscribed));
+    return pendingSubscription?.future ?? true;
+  }
 
   @override
   Future<bool> crateApiLibraryDeletePlaylist({required BigInt playlistId}) {
@@ -161,14 +173,38 @@ Future<void> _pump(
   WidgetTester tester, {
   required Size size,
   required bool registerHost,
+  ValueNotifier<int>? session,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
-      builder: (context, child) =>
-          ContentWidthLimit(child: child ?? const SizedBox.shrink()),
+      builder: (context, child) {
+        final content = ContentWidthLimit(child: child!);
+        if (session == null) return content;
+        // 与 app_shell 一样在 Navigator 上方换宿主，旧宿主的会话随即失效。
+        return ValueListenableBuilder<int>(
+          valueListenable: session,
+          builder: (_, epoch, child) => AppActions(
+            host: SongActionHost(
+              loggedIn: true,
+              isCurrentSession: () => epoch == session.value,
+              isLiked: (_) => false,
+              toggleLike: (_) async {},
+              playNext: (_) async {},
+              addToPlaylist: (_) async {},
+              share: (_) async {},
+              comments: (_) async {},
+              openArtist: (_) async {},
+              openAlbum: (_) async {},
+              download: (_) async {},
+            ),
+            child: child!,
+          ),
+          child: content,
+        );
+      },
       home: _Host(registerHost: registerHost),
     ),
   );
@@ -186,7 +222,61 @@ void main() {
     detailPaneSlot.value = null;
     api.owned = false;
     api.deletes.clear();
+    api.subscriptions.clear();
+    api.pendingSubscription = null;
   });
+
+  final id = BigInt.from(24381616);
+  for (final switched in [false, true]) {
+    testWidgets('写入契约: 右栏取消收藏歌单后只能为原账号撤销，切号=$switched', (tester) async {
+      final session = ValueNotifier(1);
+      addTearDown(session.dispose);
+      await _pump(
+        tester,
+        size: const Size(1280, 720),
+        registerHost: true,
+        session: session,
+      );
+      await tester.tap(find.text('取消收藏'));
+      await tester.pumpAndSettle();
+      expect(api.subscriptions, [(id, false)]);
+      expect(find.text('已取消收藏歌单'), findsOneWidget);
+      if (switched) session.value++;
+      await tester.pump();
+      await tester.tap(find.text('撤销'));
+      await tester.pumpAndSettle();
+      expect(api.subscriptions, [(id, false), if (!switched) (id, true)]);
+      expect(find.text('已收藏歌单'), switched ? findsNothing : findsOneWidget);
+      expect(find.text('取消收藏'), findsOneWidget);
+      expect(find.byType(DetailPaneSurface), findsOneWidget);
+    });
+  }
+
+  for (final applied in [false, true]) {
+    testWidgets('写入契约: 切号时在途的取消收藏歌单不能留下乐观态或提示，确认=$applied', (tester) async {
+      final session = ValueNotifier(1);
+      addTearDown(session.dispose);
+      api.pendingSubscription = Completer<bool>();
+      await _pump(
+        tester,
+        size: const Size(1280, 720),
+        registerHost: true,
+        session: session,
+      );
+      await tester.tap(find.text('取消收藏'));
+      await tester.pump();
+      expect(find.text('收藏歌单'), findsOneWidget);
+      await tester.tap(find.text('收藏歌单'));
+      expect(api.subscriptions, [(id, false)], reason: '在途按钮不能反向重复提交');
+      session.value++;
+      await tester.pump();
+      api.pendingSubscription!.complete(applied);
+      await tester.pumpAndSettle();
+      expect(api.subscriptions, [(id, false)]);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text('取消收藏'), findsOneWidget);
+    });
+  }
 
   Future<void> startDelete(
     WidgetTester tester, {

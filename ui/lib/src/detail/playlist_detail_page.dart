@@ -29,9 +29,9 @@ import '../popup_routes.dart' show dismissPopupRoute;
 import '../rust/api_all.dart' as rust;
 import '../song_actions.dart' show AppActions;
 import '../state_views.dart' show LoadingView;
-import '../toast.dart' show showToast, showUndoToast;
+import '../toast.dart' show showToast;
 import '../user/user_page.dart' show showUserPage;
-import 'detail_shared.dart' show showResourceShareSheet;
+import 'detail_shared.dart' show DetailSubscription, showResourceShareSheet;
 import 'playlist_dialogs.dart'
     show confirmDeletePlaylist, confirmRemoveTrack, showEditPlaylistInfoSheet;
 import 'playlist_detail_parts.dart'
@@ -131,7 +131,8 @@ class _PlaylistDetailPage extends StatefulWidget {
   State<_PlaylistDetailPage> createState() => _PlaylistDetailPageState();
 }
 
-class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
+class _PlaylistDetailPageState extends State<_PlaylistDetailPage>
+    with DetailSubscription<_PlaylistDetailPage> {
   final ScrollController _scroll = ScrollController();
   final GlobalKey _listKey = GlobalKey();
   final TextEditingController _filterController = TextEditingController();
@@ -168,8 +169,8 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
 
   /// 当前歌单封面的取色结果(头部卡片主色调背景), null/回退时透明直通主题
   CoverPalette? _palette;
-  bool _subscribed = false;
-  bool _subBusy = false;
+  bool get _subscribed =>
+      optimisticSubscription ?? _detail?.subscribed ?? false;
 
   /// 歌单是不是自己的(创建者 uid == 当前账号 uid) —— 决定能否改名/删除/移出曲目
   bool _canEdit = false;
@@ -309,7 +310,6 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     setState(() {
       _detail = d;
       _commentCount = d.commentCount.toInt();
-      _subscribed = d.subscribed;
       _canEdit =
           widget.loggedIn &&
           !widget.special &&
@@ -601,39 +601,16 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   }
 
   Future<void> _toggleSubscribe() async {
-    if (_subBusy || _detail == null) return;
-    final target = !_subscribed;
-    final wasSubscribed = _subscribed;
-    // 乐观: 先翻本地态再发请求(按钮不等网络); 失败回滚
-    setState(() {
-      _subscribed = target;
-      _subBusy = true;
-    });
-    try {
-      requireApplied(
-        await rust.setPlaylistSubscribed(
-          playlistId: widget.playlistId,
-          subscribed: target,
-        ),
-      );
-      if (!mounted) return;
-      if (target) {
-        _toast(tr('已收藏歌单'));
-      } else {
-        // 取消收藏歌单给 5 秒撤销(公众号召力最大的一次误触)
-        showUndoToast(
-          context,
-          message: tr('已取消收藏歌单'),
-          onUndo: () => _toggleSubscribe(),
-        );
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _subscribed = wasSubscribed);
-      _toast(friendlyWriteError(e));
-    } finally {
-      if (mounted) setState(() => _subBusy = false);
-    }
+    if (_detail == null) return;
+    await setSubscription(
+      target: !_subscribed,
+      write: (target) => rust.setPlaylistSubscribed(
+        playlistId: widget.playlistId,
+        subscribed: target,
+      ),
+      addedMessage: tr('已收藏歌单'),
+      removedMessage: tr('已取消收藏歌单'),
+    );
   }
 
   /// 改名和简介是两笔独立写入。第二笔失败也要展示已生效的名称。
@@ -1068,7 +1045,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
           ? tr('收藏歌单')
           : null,
       subscribed: _subscribed,
-      subscribeBusy: _subBusy,
+      subscribeBusy: subscriptionBusy,
       // 自己的歌单才能进入"点行 = 移出"的模式(入口显式化, 不再藏在菜单第二项)
       onManage: _canEdit
           ? () => setState(() => _editingTracks = !_editingTracks)
