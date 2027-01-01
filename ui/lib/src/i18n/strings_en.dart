@@ -10,6 +10,7 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '修复 Android 播放通知测试的编译问题，发布前会检查这些用例能否编译': 'Fixed a build error in the Android playback notification tests. Pre-release checks now compile these tests.',
   '窄屏放大字号时，歌曲的版权标记不再挤掉歌名或艺人名': 'On narrow screens with large text, availability badges no longer crowd out song titles or artist names.',
   '切换账号后，专辑页不再显示上个账号的收藏状态或错误提示，也不必等旧请求结束就能收藏': 'After switching accounts, you can save an album without waiting for the previous request to finish. The previous account’s saved status and errors no longer appear.',
   '顺序播放歌单或播客时，提前翻页不再跳过曲目或节目，切换排序也不会把新顺序混入当前队列': 'During sequential playback, scrolling ahead in a playlist or podcast no longer skips tracks or episodes. Changing the sort order no longer affects the current queue.',
