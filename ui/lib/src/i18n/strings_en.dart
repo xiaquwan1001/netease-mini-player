@@ -10,6 +10,7 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '发布前会用真实的歌词评分程序检查逐字歌词来源的自动选择': 'Pre-release tests now use the actual scoring engine to check how the app chooses a source for word-by-word lyrics.',
   'Linux 下从 F11 全屏直接退出后，重新打开应用会恢复全屏前的窗口大小': 'On Linux, quitting in F11 fullscreen mode now restores the previous window size when you reopen the app.',
   '播客广场的分组标题在窄屏和大字号下保持单行，给播客列表留出更多空间': 'Section headings in Podcast square now stay on one line on narrow screens and at large text sizes, leaving more room for podcasts.',
   '切换账号或退出详情后，旧的撤销按钮不再改动歌单或播客收藏；播客详情加载较慢时，收藏状态和人数也能正确更新': 'After you switch accounts or leave the details page, an old Undo button can no longer change your saved playlists or podcasts. Podcast subscription status and counts now stay accurate even when details load slowly.',
