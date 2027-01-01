@@ -10,6 +10,10 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '修复切换评论排序或删除其他评论后，旧请求覆盖新列表或改错评论的问题': 'Fixed stale responses changing the wrong comment or replacing the list after switching sort order or deleting another comment.',
+  '发表评论或回复时收起面板不再退出详情，发送失败会保留输入，回复预览会及时更新': 'Closing the composer while posting a comment or reply no longer closes the page. Failed submissions keep your text, and reply previews refresh after posting.',
+  '动态列表、详情和歌单的评论数随发表、回复和删除同步更新，刷新时不再重复计数': 'Comment counts on posts, details and playlists update after posting, replying or deleting, without double counting on refresh.',
+  '修复楼中楼折叠后评论翻页位置不准的问题，尚未同步的评论不再显示无效的点赞和回复入口': 'Fixed comment pagination when replies are nested. Likes and replies are hidden until a new comment receives its ID.',
   '动态列表和详情同步点赞与转发次数，修复艺人主页点赞后返回不更新、刷新后历史动态赞数回退的问题': 'Feed posts and details now share like and repost counts. Likes on artist profiles update when you go back, and older posts retain their likes after a refresh.',
   '修复点赞请求未完成时从详情重复提交，以及收起转发面板后意外退出动态详情的问题': 'Fixed duplicate likes while a request is pending and an extra back navigation after closing the repost panel.',
   '关注页和艺人动态从空列表刷新出内容后可以继续加载历史，翻页不再重复请求同一页': 'The following and artist feeds now load older posts after refreshing an empty list and stop requesting the same page twice.',
