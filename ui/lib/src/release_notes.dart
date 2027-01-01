@@ -14,6 +14,9 @@ import 'i18n/i18n.dart';
 ///
 /// 发版时在表头补上新版本和对应英文, release_notes_test 会检查当前版本。
 Map<String, List<String>> get kReleaseHighlights => <String, List<String>>{
+  'v0.59.3': <String>[
+    tr('修复动态内嵌单曲卡、动态详情单曲卡、搜索联想单曲和播放队列行无法长按或右键打开歌曲操作（加入歌单等）的问题'),
+  ],
   'v0.59.1': <String>[tr('修复听歌排行、曲风详情、新歌页、音乐云盘和已购单曲的歌曲行无法长按或通过行尾菜单加入歌单等操作')],
   'v0.59.0': <String>[
     tr('补齐 iOS 与 macOS 开发预览：前台播放、登录与活动页、文件导入、图片保存与分享、下载和系统窗口/快捷键'),

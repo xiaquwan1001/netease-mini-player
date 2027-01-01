@@ -11,6 +11,7 @@
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
   '更新日志': 'Changelog',
+  '修复动态内嵌单曲卡、动态详情单曲卡、搜索联想单曲和播放队列行无法长按或右键打开歌曲操作（加入歌单等）的问题': 'Fixed song cards in feeds and feed details, search suggestions and play queue rows not opening song actions (such as adding to playlist) on long-press or right-click.',
   '修复听歌排行、曲风详情、新歌页、音乐云盘和已购单曲的歌曲行无法长按或通过行尾菜单加入歌单等操作': 'Fixed song rows in listening ranking, style detail, new releases, cloud drive and purchased songs not supporting long-press or the overflow menu (such as adding to playlist).',
   '补齐 iOS 与 macOS 开发预览：前台播放、登录与活动页、文件导入、图片保存与分享、下载和系统窗口/快捷键': 'Added an iOS and macOS developer preview with foreground playback, sign-in and activity pages, file import, image saving and sharing, downloads, and native window and keyboard shortcuts.',
   'Apple 平台接入无签名 CI 构建、原生回归测试与冷启动检查；暂不提供 iOS/macOS 安装包': 'Apple platforms now have unsigned CI builds, native regression tests and cold-start checks. No iOS or macOS installer is available yet.',
