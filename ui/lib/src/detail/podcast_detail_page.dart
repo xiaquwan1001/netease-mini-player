@@ -29,7 +29,11 @@ import '../user/user_page.dart' show showUserPage;
 import '../detail_pane.dart' show openDetail;
 import 'cover_header.dart';
 import 'detail_shared.dart'
-    show DetailSkeletonList, DetailSubscription, showResourceShareSheet;
+    show
+        DetailSkeletonList,
+        DetailSubscription,
+        detailQueueContinuation,
+        showResourceShareSheet;
 import 'playlist_detail_parts.dart' show PlaylistActionRow;
 import 'podcast_program_row.dart' show PodcastProgramRow;
 import '../i18n/i18n.dart';
@@ -326,13 +330,15 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage>
       if (p.song != null) p,
   ];
 
-  /// 队列续页闭包: 播到队尾时补齐页节目(与滚动触底共用同一个并发闸)
-  Future<List<rust.SongDto>> _loadMoreQueueSongs() async {
-    final page = await _loadMorePage();
-    return [
-      for (final p in page)
-        if (p.song != null) p.song!,
-    ];
+  LoadMoreSongs? _queueContinuation() {
+    if (_filter.trim().isNotEmpty) return null;
+    final gen = _pageGen;
+    return detailQueueContinuation(
+      loaded: () => mounted && gen == _pageGen ? _programs : null,
+      pageSize: _pageSize,
+      loadMore: _loadMorePage,
+      songsOf: _songsOf,
+    );
   }
 
   /// 搜索框本地过滤: 节目名 contains, 大小写不敏感。
@@ -400,11 +406,7 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage>
   void _playAll() {
     final songs = _songsOf(_display);
     if (songs.isEmpty) return;
-    PlaybackBridge.instance.playSongs(
-      songs,
-      0,
-      loadMore: _filter.trim().isEmpty ? _loadMoreQueueSongs : null,
-    );
+    PlaybackBridge.instance.playSongs(songs, 0, loadMore: _queueContinuation());
   }
 
   /// 随机播放: 只随机**已加载**的展示列表, 结果是同一批曲目的一个排列。
@@ -435,7 +437,7 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage>
       songs,
       songIndex < 0 ? 0 : songIndex,
       // 筛选态下队列只是子集: 续页会把未匹配的节目混进来, 所以不注册
-      loadMore: _filter.trim().isEmpty ? _loadMoreQueueSongs : null,
+      loadMore: _queueContinuation(),
     );
   }
 

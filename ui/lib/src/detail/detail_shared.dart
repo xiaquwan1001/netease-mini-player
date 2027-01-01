@@ -4,10 +4,37 @@ import '../app_sheet.dart';
 import '../copy_title.dart' show copyText;
 import '../song_actions.dart' show AppActions;
 import '../net_retry.dart';
+import '../playback_bridge.dart' show LoadMoreSongs;
 import '../rust/api_all.dart' as rust;
 import '../sheet_header.dart';
 import '../toast.dart' show showToast, showUndoToast;
 import '../i18n/i18n.dart';
+
+/// 每次起播单独记录已经入队的列表位置。滚动或定位可能已经拉回后续几页，
+/// 先消费这些行，追上页面后才共用它的翻页请求。换序、整表重置或卸载后
+/// [loaded] 返回 null，旧队列不能借用新列表的游标，等待中的结果也要丢弃。
+LoadMoreSongs detailQueueContinuation<T>({
+  required List<T>? Function() loaded,
+  required int pageSize,
+  required Future<List<T>> Function() loadMore,
+  required List<rust.SongDto> Function(List<T>) songsOf,
+}) {
+  var cursor = loaded()?.length ?? 0;
+  return () async {
+    var rows = loaded();
+    if (rows == null) return const [];
+    if (rows.length == cursor) {
+      await loadMore();
+      rows = loaded();
+    }
+    if (rows == null || rows.length <= cursor) return const [];
+    // 按实际追加的行数推进；服务端 offset 仍由页面按请求 limit 管理。
+    final end = (cursor + pageSize).clamp(cursor, rows.length);
+    final songs = songsOf(rows.sublist(cursor, end));
+    cursor = end;
+    return songs;
+  };
+}
 
 /// 歌单和播客共用的收藏写入。歌单展示在途目标，播客只展示已确认的结果。
 /// 页面销毁、切号或后续写入成功后，根 Messenger 上的旧撤销不能再发请求。

@@ -31,7 +31,8 @@ import '../song_actions.dart' show AppActions;
 import '../state_views.dart' show LoadingView;
 import '../toast.dart' show showToast;
 import '../user/user_page.dart' show showUserPage;
-import 'detail_shared.dart' show DetailSubscription, showResourceShareSheet;
+import 'detail_shared.dart'
+    show DetailSubscription, detailQueueContinuation, showResourceShareSheet;
 import 'playlist_dialogs.dart'
     show confirmDeletePlaylist, confirmRemoveTrack, showEditPlaylistInfoSheet;
 import 'playlist_detail_parts.dart'
@@ -507,9 +508,15 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage>
     }
   }
 
-  /// 队列续页闭包(分页队列): 播到队尾时由 PlaybackCoordinator 调, 只补一页。
-  /// 与滚动触底共用 [_loadMorePage] 的并发闸, 因此天然幂等。
-  Future<List<rust.SongDto>> _loadMoreForQueue() => _loadMorePage();
+  LoadMoreSongs _queueContinuation() {
+    final gen = _pageGen;
+    return detailQueueContinuation(
+      loaded: () => mounted && gen == _pageGen ? _songs : null,
+      pageSize: _pageSize,
+      loadMore: _loadMorePage,
+      songsOf: (songs) => visibleSongs(songs, _liked),
+    );
+  }
 
   // ---------- 派生数据 ----------
 
@@ -735,7 +742,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage>
       display,
       0,
       playlistId: widget.playlistId,
-      loadMore: filtering ? null : _loadMoreForQueue,
+      loadMore: filtering ? null : _queueContinuation(),
     );
     setState(() => _localTrackId = display.first.id);
   }
@@ -808,7 +815,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage>
           all,
           idx,
           playlistId: widget.playlistId,
-          loadMore: search?.complete == true ? null : _loadMoreForQueue,
+          loadMore: search?.complete == true ? null : _queueContinuation(),
         );
       }
     } else {
@@ -817,7 +824,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage>
         index,
         playlistId: widget.playlistId,
         // 筛选态下队列只是子集: 续页会把未匹配的曲目混进来, 所以不注册
-        loadMore: filtering ? null : _loadMoreForQueue,
+        loadMore: filtering ? null : _queueContinuation(),
       );
     }
     setState(() => _localTrackId = song.id);

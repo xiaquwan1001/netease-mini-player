@@ -33,6 +33,7 @@ import 'package:minincm/src/app_shell.dart'
 import 'package:minincm/src/category_bar.dart';
 import 'package:minincm/src/daily_cache.dart';
 import 'package:minincm/src/daily_refresh.dart';
+import 'package:minincm/src/detail/podcast_detail_page.dart';
 import 'package:minincm/src/home/home_page.dart';
 import 'package:minincm/src/lyric.dart' show TimedLyricView;
 import 'package:minincm/src/platform_is.dart' show debugForceAndroid;
@@ -59,6 +60,7 @@ const MethodChannel _channel = MethodChannel('ncm/player');
 class _FakeApi implements RustLibApi {
   String dataDir = '';
 
+  final programPages = <(int, bool)>[];
   final List<BigInt> heartCalls = <BigInt>[];
   final Queue<Completer<List<rust.SongDto>>> heartQueue =
       Queue<Completer<List<rust.SongDto>>>();
@@ -103,6 +105,7 @@ class _FakeApi implements RustLibApi {
   final List<BigInt> lyricCalls = <BigInt>[];
 
   void reset() {
+    programPages.clear();
     heartCalls.clear();
     heartQueue.clear();
     heartSongs = const <rust.SongDto>[];
@@ -451,6 +454,33 @@ class _FakeApi implements RustLibApi {
   @override
   Future<List<rust.Playlist>>
   crateApiRecommendDailyRecommendPlaylists() async => const <rust.Playlist>[];
+
+  @override
+  Future<List<rust.PodcastProgramDto>> crateApiPodcastPodcastProgramsOrdered({
+    required BigInt radioId,
+    required int limit,
+    required int offset,
+    required bool ascending,
+  }) async {
+    programPages.add((offset, ascending));
+    final programs = [
+      for (var i = 1; i <= 205; i++)
+        rust.PodcastProgramDto(
+          id: BigInt.from(900 + i),
+          name: '节目$i',
+          durationMs: BigInt.from(200000),
+          djName: '主播',
+          radioId: radioId,
+          radioName: '电台',
+          description: '',
+          song: i == 101 ? null : fakeSong(id: i, name: '音频$i'),
+        ),
+    ];
+    return (ascending ? programs.reversed : programs)
+        .skip(offset)
+        .take(limit)
+        .toList();
+  }
 
   @override
   Future<List<rust.PodcastRadio>> crateApiPodcastPodcastHot({
@@ -2079,6 +2109,52 @@ void main() {
           ),
           (_) {},
         );
+  }
+
+  for (final action in ['直接续播', '先滚动', '先倒序']) {
+    testWidgets('播客顺序播放到队尾，$action：不跳页、不混入新排序', (tester) async {
+      final ch = makeChannel();
+      await _pumpHome(tester, ch.handler);
+      addTearDown(() => _teardownHome(tester));
+      final radio = fakeRadio(programCount: 205);
+      unawaited(
+        showPodcastDetail(
+          tester.element(find.byType(HomePage)),
+          radio: radio,
+          loadRadioDetail: (_) async => radio,
+        ),
+      );
+      await _settle(tester, frames: 30);
+      await tester.tap(find.text(action == '先滚动' ? '节目1' : '播放全部'));
+      await _settle(tester);
+      await deliver('cycleMode');
+      await deliver('cycleMode');
+      await deliver('skipPrevious');
+      await _settle(tester);
+      expect(playerBarData.value!.mode, PlayMode.sequence);
+      expect(playerBarData.value!.queueIndex, 100);
+      expect(ch.plays, [1, 100]);
+      if (action == '先倒序') {
+        await tester.tap(find.byKey(const ValueKey('order-toggle')));
+      } else if (action == '先滚动') {
+        final scroll = tester.widget<CustomScrollView>(
+          find.byType(CustomScrollView),
+        );
+        scroll.controller!.jumpTo(scroll.controller!.position.maxScrollExtent);
+      }
+      await _settle(tester);
+      final reversed = action == '先倒序';
+      if (action == '先滚动') expect(api.programPages, [(0, false), (100, false)]);
+      await deliver('trackEnded');
+      await _settle(tester);
+      expect(ch.plays, [1, 100, if (!reversed) 102]);
+      expect(api.programPages, [(0, false), (reversed ? 0 : 100, reversed)]);
+      final bar = playerBarData.value!;
+      expect(bar.queueLength, reversed ? 100 : 199);
+      expect(bar.queueIndex, reversed ? 100 : 101);
+      expect(bar.player.trackId, BigInt.from(ch.plays.last));
+      expect(bar.current!.id, bar.player.trackId);
+    });
   }
 
   for (final clear in [true, false]) {

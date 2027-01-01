@@ -330,6 +330,64 @@ void main() {
     expect(_played.loadMore, isNotNull, reason: '分页队列要注册续页闭包');
   });
 
+  testWidgets('点行后提前滚动两页，队列仍逐页续播，不跳过第 101 首或重复请求', (tester) async {
+    await _pumpPage(tester);
+    await tester.tap(find.byType(SongRow).first);
+    await tester.pump();
+    expect(_played.playlistId, _playlistId);
+    expect(_played.songs!.last.id, BigInt.from(600));
+    final next = _played.loadMore!;
+    await _scrollToBottom(tester);
+    await _scrollToBottom(tester);
+    expect(_pages.calls.map((c) => c.offset), [0, 100, 200]);
+
+    final second = await next();
+    expect(second, hasLength(100));
+    expect(second.first.id, BigInt.from(601));
+    expect(second.last.id, BigInt.from(700));
+    final third = await next();
+    expect(third, hasLength(50));
+    expect(third.first.id, BigInt.from(701));
+    expect(await next(), isEmpty);
+    expect(_pages.calls, hasLength(3));
+  });
+
+  testWidgets('播放全部后切倒序：旧队列不能取倒序页，新点播可正常接续', (tester) async {
+    await _pumpPage(tester);
+    await tester.tap(find.text('播放全部'));
+    await tester.pump();
+    final old = _played.loadMore!;
+    await tester.tap(find.byKey(const ValueKey('order-toggle')));
+    await tester.pumpAndSettle();
+    expect(await old(), isEmpty);
+    expect(_pages.calls.map((c) => c.offset), [0, 0]);
+
+    await tester.tap(find.byType(SongRow).first);
+    await tester.pump();
+    expect(_played.songs!.last.id, BigInt.from(651));
+    final more = await _played.loadMore!();
+    expect(more.first.id, BigInt.from(650));
+    expect(_pages.calls.last.descending, isTrue);
+    expect(_pages.calls.map((c) => c.offset), [0, 0, 100]);
+  });
+
+  testWidgets('队尾和滚动同时要第二页：共用请求，换序时迟到的页作废', (tester) async {
+    final gate = _pages.secondPageGate = Completer<void>();
+    await _pumpPage(tester);
+    await tester.tap(find.byType(SongRow).first);
+    await tester.pump();
+    await _scrollToBottom(tester);
+    final pending = _played.loadMore!();
+    await _scrollToTop(tester);
+    await tester.tap(find.byKey(const ValueKey('order-toggle')));
+    await _pumpFrames(tester);
+    gate.complete();
+    expect(await pending, isEmpty);
+    await _pumpFrames(tester);
+    expect(_builtRowNames(tester).first, _songName(_totalSongs));
+    expect(_pages.calls.map((c) => c.offset), [0, 100, 0]);
+  });
+
   testWidgets('1407 首自动搜到最后一首，不滚动翻页，按原序起播', (tester) async {
     _pages.totalOverride = 1407;
     await _pumpPage(tester);
