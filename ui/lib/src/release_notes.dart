@@ -14,6 +14,7 @@ import 'i18n/i18n.dart';
 ///
 /// 发版时在表头补上新版本和对应英文, release_notes_test 会检查当前版本。
 Map<String, List<String>> get kReleaseHighlights => <String, List<String>>{
+  'v0.65.5': <String>[tr('播客榜的节目行现在也支持行尾菜单、长按和右键歌曲操作，菜单会针对节目中的歌曲而不是整个节目')],
   'v0.65.4': <String>[tr('Linux 托盘宿主退出后，关闭窗口会改为最小化，不再隐藏到失效的托盘')],
   'v0.65.3': <String>[tr('在播客广场切换分类或榜单后，迟到的旧内容或报错不再覆盖当前列表')],
   'v0.65.2': <String>[tr('更新公告弹窗的「知道了」按钮改为紧凑样式，减少留白并给正文留出更多空间')],
