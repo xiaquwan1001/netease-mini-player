@@ -10,6 +10,7 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '在播客广场切换分类或榜单后，迟到的旧内容或报错不再覆盖当前列表': 'After you switch categories or charts in Podcast square, late results and errors no longer replace the current list.',
   '更新公告弹窗的「知道了」按钮改为紧凑样式，减少留白并给正文留出更多空间': 'Made the Got it button in the What\'s New dialog compact, reducing empty space and giving the changelog more room.',
   '统一多处加载状态的内联指示样式，加载反馈更一致': 'Unified inline loading indicators across several screens for more consistent feedback.',
   '关注艺人或用户时连点不再重复提交，收藏和「不感兴趣」未生效时会提示': 'Repeated taps no longer send duplicate follow requests for artists or users. Failed saves and Not interested actions now show a message.',
