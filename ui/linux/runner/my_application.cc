@@ -224,22 +224,11 @@ gboolean should_start_fullscreen(GtkWindow* window) {
   return is_mobile_display(window);
 }
 
-/// F11 / 「切换全屏」动作: 桌面端顺手可用, 移动端可用来退出全屏(交给系统手势也行)。
-void toggle_fullscreen_cb(GSimpleAction* /*action*/, GVariant* /*param*/,
-                          gpointer user_data) {
-  MyApplication* self = MY_APPLICATION(user_data);
-  if (self->window == nullptr) return;
-  // GTK3 没有 gtk_window_is_fullscreen(): 用一个属性标记自己跟踪(phosh/GNOME 的
-  // 系统手势也可能改状态, 那种情况第一次 F11 会先"再全屏一次", 无害)
-  gboolean fullscreen = GPOINTER_TO_INT(
-      g_object_get_data(G_OBJECT(self->window), "minincm-fullscreen"));
-  if (fullscreen) {
-    gtk_window_unfullscreen(self->window);
-  } else {
-    gtk_window_fullscreen(self->window);
-  }
-  g_object_set_data(G_OBJECT(self->window), "minincm-fullscreen",
-                    GINT_TO_POINTER(!fullscreen));
+// 以窗口管理器确认的状态为准, 同时覆盖 F11 和桌面环境的全屏操作。
+gboolean is_fullscreen(GtkWindow* window) {
+  GdkWindow* native = gtk_widget_get_window(GTK_WIDGET(window));
+  return native != nullptr &&
+         (gdk_window_get_state(native) & GDK_WINDOW_STATE_FULLSCREEN) != 0;
 }
 
 /// 上次启动时记下的窗口几何(读不到/非法时就是默认值)。
@@ -311,7 +300,8 @@ void store_window_state(const SavedWindowState& state) {
 /// 把当前几何落盘。最大化时**不存**当前几何(存下来的是占满屏幕的尺寸, 下次当成
 /// 普通窗口还原就变成整屏), 沿用上次的普通尺寸 + maximized 标记。
 void save_window_state(MyApplication* self) {
-  if (self->window == nullptr) return;
+  // 全屏是临时状态。去抖与退出两条路径都不能用整屏尺寸覆盖普通窗口。
+  if (self->window == nullptr || is_fullscreen(self->window)) return;
   SavedWindowState state;
   state.maximized = gtk_window_is_maximized(self->window);
   if (state.maximized) {
@@ -328,6 +318,20 @@ void save_window_state(MyApplication* self) {
     }
   }
   store_window_state(state);
+}
+
+/// F11 / 「切换全屏」动作。
+void toggle_fullscreen_cb(GSimpleAction* /*action*/, GVariant* /*param*/,
+                          gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (self->window == nullptr) return;
+  if (is_fullscreen(self->window)) {
+    gtk_window_unfullscreen(self->window);
+  } else {
+    // 刚缩放就按 F11 时, 普通尺寸可能还在等去抖落盘。
+    save_window_state(self);
+    gtk_window_fullscreen(self->window);
+  }
 }
 
 gboolean window_state_save_timeout_cb(gpointer user_data) {

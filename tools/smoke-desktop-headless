@@ -16,7 +16,7 @@
 #
 #   ⑦ 关闭按钮行为(lane/tray-close), 三个子用例(都用自带的 WM_DELETE_WINDOW 小工具
 #      发**真实**关闭请求, 因为 xdotool windowclose 是 XDestroyWindow, 绕过 delete-event):
-#      a. 默认配置 ⇒ 收到关闭请求即退出(与旧版一致);
+#      a. 默认配置 ⇒ 收到关闭请求即退出; F11 全屏不应覆盖刚调好的普通窗口尺寸;
 #      b. closeBehavior=tray 且**没有**托盘宿主 ⇒ 进程仍在 + 降级为"最小化到任务栏"(日志留痕);
 #      c. closeBehavior=tray 且**有**宿主(脚本自带最小假 StatusNotifierWatcher)⇒ 主窗口
 #         unmap(隐藏), 进程仍在; SecondaryActivate 恢复后移除宿主再关闭, 必须降级而非隐藏。
@@ -561,6 +561,19 @@ if [ -z "$WID" ]; then
   exit 0
 fi
 echo "CLOSE_WINDOW=1"
+# 只有这里有 WM 和真实退出请求: 裸 X 的 geom-ci 无法验证全屏。
+# 缩放后不等 2s 去抖就按 F11, 全屏停留到去抖触发, 再走默认关闭路径。
+if [ "$CASE" = quit ] && command -v xprop >/dev/null 2>&1; then
+  xdotool windowsize --sync "$WID" 900 600
+  sleep 0.3
+  if [ "$(xdotool getwindowgeometry --shell "$WID" | awk -F= '/^WIDTH=/{w=$2} /^HEIGHT=/{print w"x"$2}')" = 900x600 ] &&
+      xdotool windowfocus --sync "$WID" && xdotool key F11; then
+    sleep 4
+    if xprop -id "$WID" _NET_WM_STATE | grep -qw _NET_WM_STATE_FULLSCREEN; then
+      echo "FULLSCREEN=1"
+    fi
+  fi
+fi
 "$HELPER" "$WID"
 echo "SEND_RC=$?"
 sleep 3
@@ -619,6 +632,18 @@ CLOSEPHASE
       ok "关闭行为(默认=直接退出): 收到关闭请求后进程退出"
     else
       bad "关闭行为(默认=直接退出): 收到关闭请求后进程仍存活(应该退出)"
+    fi
+
+    if ! command -v xprop >/dev/null 2>&1; then
+      skip "F11 尺寸记忆: 缺 xprop"
+    elif ! grep -q '^FULLSCREEN=1$' <<<"$OUTQ"; then
+      bad "F11 尺寸记忆: 未确认从 900x600 进入全屏"
+    elif grep -qx 'width=900' "$TMP/close-quit/config/minincm/window.ini" &&
+        grep -qx 'height=600' "$TMP/close-quit/config/minincm/window.ini" &&
+        grep -qx 'maximized=false' "$TMP/close-quit/config/minincm/window.ini"; then
+      ok "F11 全屏停留后退出: 仍记住全屏前的 900x600 普通窗口"
+    else
+      bad "F11 全屏停留后退出: 丢失全屏前的 900x600 普通窗口"
     fi
 
     # ② settings.json 里 closeBehavior=tray ⇒ 隐藏主窗口; 无托盘宿主时降级为最小化
