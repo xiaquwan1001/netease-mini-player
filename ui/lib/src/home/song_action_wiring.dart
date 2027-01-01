@@ -5,8 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../album_preview.dart';
 import '../app_sheet.dart';
 import '../app_settings.dart';
-import '../artist_lookup.dart'
-    show pickArtistName, resolveArtistIdByName, splitArtistLine;
+import '../artist_lookup.dart';
 import '../artist_page.dart';
 import '../comment_thread.dart' show commentSourceKindLabel;
 import '../cover_art.dart' show CoverArt, kImageUserAgent;
@@ -539,16 +538,16 @@ class SongActionWiring {
       name = tr('艺人');
       id = song.artistId;
     } else {
-      final first = names.first;
-      var pickedName = first;
+      var pickedName = names.first;
       if (names.length > 1) {
         final picked = await pickArtistName(context, names);
         if (picked == null || !context.mounted) return;
         pickedName = picked;
       }
       name = pickedName;
-      if (name == first && song.artistId > BigInt.zero) {
-        id = song.artistId;
+      final knownId = songArtistIdForName(song, name);
+      if (knownId != BigInt.zero) {
+        id = knownId;
       } else {
         final resolve = resolveArtistId;
         var resolvedId = BigInt.zero;

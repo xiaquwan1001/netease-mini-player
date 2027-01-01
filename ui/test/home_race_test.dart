@@ -17,11 +17,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:minincm/src/album_preview.dart';
 import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/app_shell.dart'
     show
         actionsHost,
         NcmRouteObserver,
+        openPopups,
         playerBarActions,
         playerBarData,
         PlayerBarHost,
@@ -71,6 +73,8 @@ class _FakeApi implements RustLibApi {
   final Queue<Completer<rust.SongDto?>> detailQueue =
       Queue<Completer<rust.SongDto?>>();
 
+  List<rust.Artist> exactArtists = const [];
+  final artistCalls = <BigInt>[];
   Completer<List<rust.SuggestItem>>? suggestGate;
   List<rust.SuggestItem> suggestions = const <rust.SuggestItem>[];
   List<rust.Playlist> playlists = const [];
@@ -107,6 +111,8 @@ class _FakeApi implements RustLibApi {
     fmSongs = const <rust.SongDto>[];
     detailCalls.clear();
     detailQueue.clear();
+    exactArtists = const [];
+    artistCalls.clear();
     suggestGate = null;
     suggestions = const <rust.SuggestItem>[];
     playlists = const [];
@@ -354,12 +360,32 @@ class _FakeApi implements RustLibApi {
   @override
   Future<rust.SearchExact> crateApiSearchSearchExact({
     required String keywords,
-  }) async => const rust.SearchExact(
-    orders: <String>[],
-    artists: <rust.Artist>[],
-    playlists: <rust.Playlist>[],
-    podcasts: <rust.PodcastRadio>[],
+  }) async => rust.SearchExact(
+    orders: const [],
+    artists: exactArtists,
+    playlists: const [],
+    podcasts: const [],
   );
+
+  @override
+  Future<rust.ArtistDetailDto> crateApiArtistArtistDetail({
+    required BigInt artistId,
+  }) async {
+    artistCalls.add(artistId);
+    return rust.ArtistDetailDto(
+      id: artistId,
+      name: '艺人$artistId',
+      alias: const [],
+      briefDesc: '主页简介$artistId',
+      albumCount: BigInt.zero,
+      musicCount: BigInt.one,
+      fansCount: BigInt.zero,
+      followed: false,
+      eventCount: BigInt.zero,
+      songs: [fakeSong()],
+      albums: const [],
+    );
+  }
 
   @override
   Future<List<String>> crateApiSearchSearchSuggestKeywords({
@@ -1003,6 +1029,57 @@ void main() {
     expect(find.textContaining('暂无版权, 无法播放'), findsOneWidget);
     expect(ch.plays, [77]);
     expect(playerBarData.value!.queueLength, 1);
+  });
+
+  testWidgets('宽屏专辑署名与歌曲菜单选第二位艺人进入同一主页，返回只退一层', (tester) async {
+    final ch = makeChannel();
+    await _pumpHome(tester, ch.handler);
+    addTearDown(() => _teardownHome(tester));
+    tester.view.physicalSize = const Size(1280, 800);
+    await _settle(tester);
+    final target = BigInt.from(72);
+    api.exactArtists = [rust.Artist(id: target, name: '艺人72')];
+    unawaited(
+      showAlbumPreview(
+        tester.element(find.byType(HomePage)),
+        albumId: BigInt.one,
+        loadAlbum: (id) async => rust.AlbumDetailDto(
+          id: id,
+          name: '合唱专辑',
+          artist: '艺人72',
+          description: '',
+          songs: [fakeSong(artist: '艺人31 / 艺人72', artistId: 31)],
+        ),
+      ),
+    );
+    await _settle(tester, frames: 30);
+    // 换树不会触发 didPop，只断言当前宿主仍活跃的弹层。
+    Iterable<Route<dynamic>> livePopups() =>
+        openPopups.where((route) => route.isActive);
+    for (final viaMenu in [true, false]) {
+      if (viaMenu) {
+        await tester.tap(find.byType(SongOverflowButton));
+        await _settle(tester, frames: 30);
+        await tester.ensureVisible(find.text('艺人信息'));
+        await tester.tap(find.text('艺人信息'));
+        await _settle(tester, frames: 30);
+        expect(find.text('选择艺人'), findsOneWidget);
+        expect(livePopups(), hasLength(1));
+        await tester.tap(find.widgetWithText(SimpleDialogOption, '艺人72'));
+      } else {
+        await tester.tap(find.text('艺人72'));
+      }
+      await _settle(tester, frames: 30);
+      expect(api.artistCalls, viaMenu ? [target] : [target, target]);
+      expect(find.text('主页简介72'), findsOneWidget);
+      expect(pageDepth.value, 3);
+      await tester.pageBack();
+      await _settle(tester, frames: 30);
+      expect(pageDepth.value, 2);
+      expect(livePopups(), isEmpty);
+      expect(find.text('艺人72').hitTestable(), findsOneWidget);
+      expect(ch.plays, isEmpty);
+    }
   });
 
   for (final gesture in ['长按', '右键', '行尾菜单']) {

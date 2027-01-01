@@ -336,6 +336,24 @@ void main() {
       expect(opened, ['A:4242']);
     });
 
+    testWidgets('第一位艺人缺名: 不能把第一位的 ID 给下一位', (tester) async {
+      await pumpHost(tester);
+      unawaited(
+        showSongActionsSheet(
+          ctx,
+          fakeSong(artistId: BigInt.from(4242), artist: ' / B'),
+          wiring().buildHost(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('艺人信息'));
+      await tester.tap(find.text('艺人信息'));
+      await tester.pumpAndSettle();
+      expect(find.text('选择艺人'), findsNothing);
+      expect(resolved, ['B']);
+      expect(opened, ['B:777']);
+    });
+
     testWidgets('名字缺失但 artistId 已知: 按 id 打开, 展示名回落「艺人」', (tester) async {
       await pumpHost(tester);
       unawaited(

@@ -175,11 +175,8 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
     var id = BigInt.zero;
     if (names.length == 1) {
       for (final s in album.songs) {
-        if (s.artistId > BigInt.zero &&
-            (s.artist == name || s.artist.contains(name))) {
-          id = s.artistId;
-          break;
-        }
+        id = songArtistIdForName(s, name);
+        if (id != BigInt.zero) break;
       }
     }
     if (id == BigInt.zero) {

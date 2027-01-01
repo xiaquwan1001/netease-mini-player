@@ -23,6 +23,14 @@ List<String> splitArtistLine(String line) => line
     .where((s) => s.isNotEmpty)
     .toList();
 
+/// SongDto 只带第一位艺人的 ID。按原始署名比对，不能用去掉空项后的
+/// [splitArtistLine] 首项，否则第一位缺名时会把 ID 误给下一位。
+BigInt songArtistIdForName(rust.SongDto song, String name) {
+  if (song.artistId <= BigInt.zero || name.isEmpty) return BigInt.zero;
+  final first = song.artist.split(_kArtistSeparator).first.trim();
+  return first == name ? song.artistId : BigInt.zero;
+}
+
 /// 多艺人时弹窗选一位; 返回 null = 用户取消。
 Future<String?> pickArtistName(BuildContext context, List<String> names) {
   if (names.isEmpty) return Future<String?>.value();

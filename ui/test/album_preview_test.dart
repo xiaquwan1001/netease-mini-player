@@ -582,6 +582,41 @@ void main() {
     expect(openedName, '周杰伦');
   });
 
+  testWidgets('专辑署名跳过名字包含和空首位，复用后续曲目同名首位的 ID', (tester) async {
+    final resolved = <String>[];
+    final opened = <BigInt>[];
+    await tester.pumpWidget(
+      host(
+        () => showAlbumPreview(
+          tester.element(find.text('open')),
+          albumId: BigInt.one,
+          loadAlbum: (id) async => rust.AlbumDetailDto(
+            id: id,
+            name: '合唱专辑',
+            artist: '小雨',
+            description: '',
+            songs: [
+              fakeSong(artist: '小雨点', artistId: 11),
+              fakeSong(id: 2, artist: ' / 小雨', artistId: 22),
+              fakeSong(id: 3, artist: '小雨 / 小雨点', artistId: 33),
+            ],
+          ),
+          resolveArtistId: (name) async {
+            resolved.add(name);
+            return BigInt.zero;
+          },
+          onOpenArtist: (id, _) => opened.add(id),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('小雨'));
+    await tester.pumpAndSettle();
+    expect(opened, [BigInt.from(33)]);
+    expect(resolved, isEmpty);
+  });
+
   testWidgets('多艺人: 弹窗选择后进对应艺人主页', (tester) async {
     BigInt? openedId;
     String? openedName;
