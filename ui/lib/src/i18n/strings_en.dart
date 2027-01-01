@@ -10,6 +10,10 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '动态列表和详情同步点赞与转发次数，修复艺人主页点赞后返回不更新、刷新后历史动态赞数回退的问题': 'Feed posts and details now share like and repost counts. Likes on artist profiles update when you go back, and older posts retain their likes after a refresh.',
+  '修复点赞请求未完成时从详情重复提交，以及收起转发面板后意外退出动态详情的问题': 'Fixed duplicate likes while a request is pending and an extra back navigation after closing the repost panel.',
+  '关注页和艺人动态从空列表刷新出内容后可以继续加载历史，翻页不再重复请求同一页': 'The following and artist feeds now load older posts after refreshing an empty list and stop requesting the same page twice.',
+  '切换艺人或离开关注页再返回后，旧请求不再改变筛选或弹出过期错误': 'After you switch artists or leave and return to the feed, outdated requests no longer change the filter or show stale errors.',
   '修复切号过程中播放条仍显示旧账号红心，以及「添加账号」登录换人后旧收藏未清空的问题': 'Fixed the player bar showing the old account heart during account switching, and old likes remaining after signing in a different account via Add Account.',
   '修复提交新建歌单后切号仍继续加歌、旧日推队列在切号或跨天后仍显示「不感兴趣」的问题': 'Fixed adding to a newly created playlist after switching accounts, and stale Daily Picks queues still offering Not Interested after switching accounts or crossing midnight.',
   '修复同账号旧红心读取覆盖新写入、连续收藏取消失败时回滚状态错误，以及新建歌单输入框生命周期报错': 'Fixed stale like reads overwriting newer writes, wrong rollback state after consecutive like/unlike failures, and the new-playlist input lifecycle error.',
