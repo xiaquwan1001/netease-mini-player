@@ -10,6 +10,12 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '修复通知栏和切歌时红心写到错误曲目，以及启动时提前点击红心丢失的问题': 'Fixed notification and track-change likes being written to the wrong song, and early likes being lost during startup.',
+  '切换账号后，旧账号的收藏、播放条、通知红心和日推缓存不再串到新账号': 'After switching accounts, likes, the player bar, notification hearts and Daily Picks cache from the old account no longer leak into the new account.',
+  '修复本地文件与云端歌曲混合播放时无法续播、返回上一首重置队列，以及恢复播放现场后选中错误歌曲的问题': 'Fixed mixed local and cloud queues failing to continue, going back resetting the queue, and restoring playback selecting the wrong song.',
+  '本地文件不再请求云端取链或歌词；私人 FM 和心动模式跳过不可播曲目后可以继续下一批': 'Local files no longer request cloud stream URLs or lyrics. Personal FM and Heartbeat mode now continue to the next batch after skipping unplayable tracks.',
+  '动态「全部艺人」按绑定账号去重，晚到的旧选择不再覆盖当前艺人': 'All Artists in Feed now deduplicates by bound account, and late responses from earlier selections no longer overwrite the current artist.',
+  '历史日推不再显示只适用于今天的「不感兴趣」操作': 'Past Daily Picks no longer show the Not Interested action that only applies to today.',
   '更新日志': 'Changelog',
   '听歌排行支持右键打开歌曲菜单，搜索联想不再弹出过期的菜单或遮住新结果': 'Right-click a song in listening charts to open its menu. Outdated suggestions and menus no longer cover new search results.',
   '日推和私人 FM 的「不感兴趣」按歌曲来源生效，手动插队的歌曲不受影响': 'Not interested now uses the correct Daily Picks or Personal FM action and excludes manually queued songs.',
