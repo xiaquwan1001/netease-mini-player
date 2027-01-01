@@ -216,6 +216,30 @@ class _FakeApi implements RustLibApi {
   }
 
   @override
+  Future<rust.CloudPage> crateApiCloudUserCloud({
+    required int limit,
+    required int offset,
+  }) async => rust.CloudPage(
+    songs: [
+      for (final id in [1, 2])
+        rust.CloudSong(
+          id: BigInt.from(id), // 云盘条目 ID 只用于删除，不是播放 ID。
+          songId: BigInt.from(100 + id),
+          name: '云盘单曲$id',
+          artist: '歌手',
+          album: '专辑',
+          size: BigInt.one,
+          bitrate: BigInt.zero,
+          addTime: BigInt.zero,
+        ),
+    ],
+    count: BigInt.two,
+    size: BigInt.two,
+    maxSize: BigInt.from(10),
+    more: false,
+  );
+
+  @override
   Future<List<rust.Playlist>> crateApiLibraryMyPlaylists() async => playlists;
 
   @override
@@ -980,6 +1004,58 @@ void main() {
     expect(ch.plays, [77]);
     expect(playerBarData.value!.queueLength, 1);
   });
+
+  for (final gesture in ['长按', '右键', '行尾菜单']) {
+    testWidgets('云盘行 · $gesture：下一首播放用所选歌曲 ID，不打断当前曲', (tester) async {
+      final ch = makeChannel();
+      await _pumpHome(tester, ch.handler);
+      addTearDown(() => _teardownHome(tester));
+      await tester.tap(
+        find.descendant(of: navChromeFinder, matching: find.text('我的')),
+      );
+      await _settle(tester, frames: 30);
+      final cloud = find.text('音乐云盘');
+      await tester.ensureVisible(cloud);
+      await _settle(tester);
+      await tester.tap(cloud);
+      await _settle(tester, frames: 30);
+      await tester.tap(find.text('云盘单曲1'));
+      await _settle(tester);
+      expect(ch.plays, [101]);
+
+      final target = find.text('云盘单曲2');
+      switch (gesture) {
+        case '长按':
+          await tester.longPress(target);
+        case '右键':
+          final mouse = await tester.startGesture(
+            tester.getCenter(target),
+            buttons: kSecondaryButton,
+            kind: PointerDeviceKind.mouse,
+          );
+          await tester.pump();
+          await mouse.up();
+        case '行尾菜单':
+          await tester.tap(
+            find.descendant(
+              of: find.widgetWithText(ListTile, '云盘单曲2'),
+              matching: find.byTooltip('更多操作'),
+            ),
+          );
+      }
+      await _settle(tester, frames: 30);
+      expect(find.text('下一首播放'), findsOneWidget);
+      expect(playerBarData.value!.queueLength, 1);
+      await tester.tap(find.text('下一首播放'));
+      await _settle(tester, frames: 30);
+      expect(find.text('下一首播放'), findsNothing);
+      expect(ch.plays, [101]);
+      expect(playerBarData.value!.queueLength, 2);
+      playerBarActions.value!.onNext();
+      await _settle(tester);
+      expect(ch.plays, [101, 102]);
+    });
+  }
 
   testWidgets('队列菜单的下一首播放立即重排面板, 同 ID 的不同版本不重复入队', (tester) async {
     final ch = makeChannel();
