@@ -54,6 +54,7 @@ class HomeWiring {
     required this.onPrevious,
     required this.onEnded,
     required this.onToggleLike,
+    this.onNotificationLike,
     required this.onCycleMode,
     required this.onTogglePlay,
     required this.onOpenLocalAudio,
@@ -79,8 +80,11 @@ class HomeWiring {
   /// 系统「打开方式」交来的本地音频(文件管理器/其它 App 的 ACTION_VIEW)。
   final Future<void> Function(LocalAudioOpenIntent intent) onOpenLocalAudio;
 
-  /// 通知栏自定义按钮: 喜欢 / 播放顺序。原生只发意图, 状态与副作用在 Dart。
+  /// Linux 托盘沿用播放条的当前歌曲入口。
   final Future<void> Function() onToggleLike;
+
+  /// Android 通知点击需要核对原生目标，不回落到托盘入口。
+  final Future<void> Function(NotificationLike)? onNotificationLike;
   final Future<void> Function() onCycleMode;
 
   /// "..." 菜单的动作宿主(登录态变化时页面会重新 buildHost 后写槽位)。
@@ -107,6 +111,8 @@ class HomeWiring {
   static HomeWiring? get _latest => _alive.isEmpty ? null : _alive.last;
 
   bool _attached = false;
+
+  bool get ownsSlots => _attached && identical(_latest, this);
 
   /// [buildActionsHost] 的结果: 恢复(交还)时复用同一份, 不重新构造宿主。
   SongActionHost? _host;
@@ -142,7 +148,7 @@ class HomeWiring {
       onEnded: onEnded,
     );
     Playback.setActionHandlers(
-      onToggleLike: onToggleLike,
+      onToggleLike: onNotificationLike,
       onCycleMode: onCycleMode,
     );
     // 外部「打开方式」交来音频: 与通知按钮同一套静态槽位(只发意图, 播放/队列在 Dart)

@@ -36,6 +36,8 @@ import 'package:minincm/src/platform_is.dart' show debugForceAndroid;
 import 'package:minincm/src/play_queue_sheet.dart';
 import 'package:minincm/src/playback.dart';
 import 'package:minincm/src/playback_bridge.dart';
+import 'package:minincm/src/playback_state.dart';
+import 'package:minincm/src/queue.dart';
 import 'package:minincm/src/recommend_view.dart' show RecommendView;
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/rust/frb_generated.dart';
@@ -70,12 +72,18 @@ class _FakeApi implements RustLibApi {
   List<rust.SuggestItem> suggestions = const <rust.SuggestItem>[];
   List<rust.Playlist> playlists = const [];
   BigInt uid = BigInt.one;
+  BigInt get notificationUid => uid;
+  set notificationUid(BigInt value) => uid = value;
   List<int> initialLikes = const [];
   final likedReads = <BigInt>[];
   final likeWrites = <(BigInt, BigInt, bool)>[];
   final dislikes = <(BigInt, BigInt)>[];
   Completer<void>? likeGate;
   Completer<void>? dislikeGate;
+  Completer<Uint64List>? notificationLikes;
+  Completer<void>? notificationSync;
+  Completer<void>? notificationUrlGate;
+  bool notificationUrlRequested = false;
   final liked = <BigInt>[];
   final List<BigInt> lyricCalls = <BigInt>[];
 
@@ -99,6 +107,10 @@ class _FakeApi implements RustLibApi {
     likeGate = null;
     dislikeGate = null;
     liked.clear();
+    notificationLikes = null;
+    notificationSync = null;
+    notificationUrlGate = null;
+    notificationUrlRequested = false;
     lyricCalls.clear();
   }
 
@@ -116,12 +128,15 @@ class _FakeApi implements RustLibApi {
   );
 
   @override
-  Future<rust.AccountDto> crateApiAccountAccountSyncActive() async =>
-      rust.AccountDto(userId: uid, nickname: '测试账号', active: true, vip: false);
+  Future<rust.AccountDto> crateApiAccountAccountSyncActive() async {
+    if (notificationSync != null) await notificationSync!.future;
+    return rust.AccountDto(userId: uid, nickname: '测试账号', active: true, vip: false);
+  }
 
   @override
   Future<Uint64List> crateApiLibraryLikedIds() async {
     likedReads.add(uid);
+    if (notificationLikes != null) return notificationLikes!.future;
     return Uint64List.fromList(uid == BigInt.one ? initialLikes : const []);
   }
 
@@ -150,7 +165,7 @@ class _FakeApi implements RustLibApi {
     required BigInt songId,
   }) async {
     dislikes.add((uid, songId));
-    await dislikeGate!.future;
+    if (dislikeGate != null) await dislikeGate!.future;
     return true;
   }
 
@@ -201,11 +216,17 @@ class _FakeApi implements RustLibApi {
     String? singer,
     String? albumName,
     BigInt? interval,
-  }) async => rust.StreamUrl(
-    url: 'http://m801.music.126.net/track.mp3',
-    quality: level,
-    isTrial: false,
-  );
+  }) async {
+    if (trackId == BigInt.one && notificationUrlGate != null) {
+      notificationUrlRequested = true;
+      await notificationUrlGate!.future;
+    }
+    return rust.StreamUrl(
+      url: 'https://example.invalid/fake.mp3',
+      quality: level,
+      isTrial: false,
+    );
+  }
 
   @override
   String crateApiPlaybackPlaybackUserAgent() => 'MiniNCM-Test-UA';
@@ -526,6 +547,207 @@ void main() {
 
     return (handler: handler, plays: plays);
   }
+
+  var clickId = 0;
+  Map<String, int> likeTarget(int track, {int uid = 1}) => {
+    'trackId': track,
+    'accountId': uid,
+    'clickId': ++clickId,
+    'atMs': DateTime.now().millisecondsSinceEpoch,
+  };
+
+  Future<void> notifyLike([Object? target]) async {
+    final data = const StandardMethodCodec().encodeMethodCall(
+      MethodCall('toggleLike', target),
+    );
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(_channel.name, data, (_) {});
+  }
+
+  testWidgets('通知红心: 搜索切歌取链时不能写到新歌，放行后不重放', (tester) async {
+    final ch = makeChannel();
+    await _pumpHome(tester, ch.handler);
+    addTearDown(() => _teardownHome(tester));
+    await PlaybackBridge.instance.playSongs([fakeSong(id: 77)], 0);
+    await _settle(tester);
+    final gate = api.notificationUrlGate = Completer<void>();
+    await tester.tap(
+      find.descendant(of: navChromeFinder, matching: find.text('搜索')),
+    );
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField).first, 'short');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await _settle(tester, frames: 20);
+    await tester.tap(find.text('short-0'));
+    await _settle(tester);
+    expect(ch.plays, [77]);
+    expect(api.notificationUrlRequested, isTrue);
+    await notifyLike();
+    await notifyLike(likeTarget(77));
+    final wrongTarget = likeTarget(1);
+    await notifyLike(wrongTarget);
+    await _settle(tester);
+    final duringFetch = api.likeWrites.toList();
+    gate.complete();
+    await _settle(tester);
+    expect(ch.plays, [77, 1]);
+    expect(duringFetch, isEmpty);
+    await notifyLike(wrongTarget);
+    await _settle(tester);
+    expect(api.likeWrites, isEmpty);
+    await notifyLike(likeTarget(1));
+    await _settle(tester);
+    expect(api.likeWrites, [(BigInt.one, BigInt.one, true)]);
+  });
+
+  Future<void> restoreNotificationSong(
+    WidgetTester tester,
+    _Handler handler,
+  ) async {
+    final song = fakeSong(id: 77);
+    await tester.runAsync(
+      () => PlaybackStateStore(dir).save(
+        SavedPlayback(
+          songs: [song],
+          index: 0,
+          positionMs: 200,
+          mode: PlayMode.repeatAll,
+          libraryTitle: '正在播放',
+        ),
+      ),
+    );
+    playerBarData.value = null;
+    await _pumpHome(tester, handler);
+    addTearDown(() => _teardownHome(tester));
+    for (
+      var i = 0;
+      i < 30 && playerBarData.value?.current?.id != song.id;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await _settle(tester);
+    }
+    expect(playerBarData.value?.current?.id, song.id);
+  }
+
+  for (final early in [false, true]) {
+    testWidgets('通知红心: ${early ? '首次握手' : '现场恢复后'}点击只写一次恢复曲目，不起播', (
+      tester,
+    ) async {
+      final ch = makeChannel();
+      var sent = false;
+      await restoreNotificationSong(tester, (call) async {
+        if (early && !sent && call.method == 'actionHandlersReady') {
+          sent = true;
+          await notifyLike();
+        }
+        return ch.handler(call);
+      });
+      if (!early) {
+        sent = true;
+        await notifyLike();
+      }
+      await _settle(tester, frames: 50);
+      expect(sent, isTrue);
+      expect(api.likeWrites, [(BigInt.one, BigInt.from(77), true)]);
+      expect(playerBarData.value!.liked, isTrue);
+      expect(ch.plays, isEmpty);
+    });
+  }
+
+  testWidgets('通知红心: 启动点击等红心加载，已有红心只取消一次', (tester) async {
+    final ch = makeChannel();
+    final gate = api.notificationLikes = Completer<Uint64List>();
+    final click = likeTarget(77);
+    var sent = false;
+    await restoreNotificationSong(tester, (call) async {
+      if (!sent && call.method == 'actionHandlersReady') {
+        sent = true;
+        await notifyLike(click);
+        await notifyLike(click); // 同一点击被再次投递，也只能消费一次
+      }
+      return ch.handler(call);
+    });
+    expect(sent, isTrue);
+    expect(api.likeWrites, isEmpty);
+    gate.complete(Uint64List.fromList([77]));
+    await _settle(tester);
+    expect(api.likeWrites, [(BigInt.one, BigInt.from(77), false)]);
+    expect(playerBarData.value!.liked, isFalse);
+    expect(ch.plays, isEmpty);
+  });
+
+  testWidgets('通知红心: 等身份同步时换人，不能把旧红心列表交给新账号', (tester) async {
+    final gate = api.notificationSync = Completer<void>();
+    await restoreNotificationSong(tester, makeChannel().handler);
+    await notifyLike();
+    await _settle(tester);
+    expect(api.likeWrites, isEmpty);
+    api.notificationUid = BigInt.two;
+    gate.complete();
+    await _settle(tester);
+    await notifyLike(likeTarget(77, uid: 2));
+    await _settle(tester);
+    expect(api.likeWrites, isEmpty);
+  });
+
+  testWidgets('通知红心: 加载失败不能把状态未知当成未喜欢', (tester) async {
+    final gate = api.notificationLikes = Completer<Uint64List>();
+    await restoreNotificationSong(tester, makeChannel().handler);
+    await notifyLike(likeTarget(77));
+    gate.completeError(StateError('liked ids unavailable'));
+    await _settle(tester);
+    expect(api.likeWrites, isEmpty);
+  });
+
+  testWidgets('通知红心: 等待期间切走又切回，旧动作作废，新动作仍有效', (tester) async {
+    final ch = makeChannel();
+    final gate = api.notificationLikes = Completer<Uint64List>();
+    await restoreNotificationSong(tester, ch.handler);
+    await notifyLike(likeTarget(77));
+    for (final id in [1, 77]) {
+      await PlaybackBridge.instance.playSongs([fakeSong(id: id)], 0);
+      await _settle(tester);
+    }
+    gate.complete(Uint64List(0));
+    await _settle(tester);
+    expect(ch.plays, [1, 77]);
+    expect(api.likeWrites, isEmpty);
+    await notifyLike(likeTarget(77));
+    await _settle(tester);
+    expect(api.likeWrites, [(BigInt.one, BigInt.from(77), true)]);
+  });
+
+  testWidgets('通知红心: 旧曲、跨账号或身份尚未同步均不写，匹配的点击正常写入', (tester) async {
+    final ch = makeChannel();
+    final states = <Map>[];
+    await restoreNotificationSong(tester, (call) async {
+      if (call.method == 'setActionState') states.add(call.arguments as Map);
+      return ch.handler(call);
+    });
+    await _settle(tester);
+    expect(states.last['trackId'], 77);
+    expect(states.last['accountId'], 1);
+    await notifyLike(likeTarget(1));
+    await notifyLike(likeTarget(77, uid: 2));
+    await _settle(tester);
+    expect(api.likeWrites, isEmpty);
+    // Rust 已切号而 UI 代际还未更新，或暂时没有可验证的 uid。
+    for (final uid in [BigInt.two, BigInt.zero]) {
+      api.notificationUid = uid;
+      await notifyLike(likeTarget(77));
+      await _settle(tester);
+      expect(api.likeWrites, isEmpty);
+    }
+    api.notificationUid = BigInt.one;
+    await notifyLike(likeTarget(77));
+    await _settle(tester);
+    expect(api.likeWrites, [(BigInt.one, BigInt.from(77), true)]);
+    expect(states.last['liked'], isTrue);
+    expect(ch.plays, isEmpty);
+  });
 
   testWidgets('心动模式旧回包晚到: 不改队列也不抢播用户在取数期间点的歌', (tester) async {
     final ch = makeChannel();

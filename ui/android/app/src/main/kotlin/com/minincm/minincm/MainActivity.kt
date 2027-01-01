@@ -56,7 +56,7 @@ class MainActivity : FlutterActivity() {
      * 通知按钮在没有同进程消费者时(上划清任务后)会用 Intent 把 App 拉起来并带上动作,
      * 动作先在这里接住, 等 Dart 侧回调注册好(_registerNativeHandler 会调 actionHandlersReady)再执行。
      */
-    private var pendingPlaybackAction: Pair<String, Long>? = null
+    private var pendingPlaybackAction: NotificationAction? = null
 
     /** Dart 侧的通知回调是否已注册(握手方法 = ncm/player#actionHandlersReady) */
     private var dartActionReady = false
@@ -86,9 +86,6 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_PICK_AUDIO = 4201
         private const val REQUEST_SAVE_IMAGE = 4202
 
-        /** 拉起 App 到 Dart 回调就绪之间的最大容忍时间; 超过就丢弃(过期的「下一首」执行起来很突兀) */
-        private const val PLAYBACK_ACTION_TTL_MS = 60_000L
-
         /** 打开音频的排队容忍时间比通知按钮宽: 大文件落盘(拷到 cache)本身就要几十秒 */
         private const val LOCAL_AUDIO_TTL_MS = 5 * 60_000L
 
@@ -107,16 +104,10 @@ class MainActivity : FlutterActivity() {
             }
         }
         // 通知栏自定义按钮(喜欢/播放顺序): 同样只转发, 状态与副作用都在 Dart
-        PlaybackService.actionListener = { cmd ->
+        PlaybackService.actionListener = { action ->
             runOnUiThread {
-                val method = when (cmd) {
-                    PlaybackService.CMD_LIKE -> "toggleLike"
-                    PlaybackService.CMD_MODE -> "cycleMode"
-                    // 通知栏「下一首」: 与耳机键/锁屏的 skipNext 走同一条 Dart 队列
-                    PlaybackService.CMD_NEXT -> "skipNext"
-                    else -> null
-                }
-                if (method != null) channel.invokeMethod(method, null)
+                pendingPlaybackAction = action
+                deliverPendingPlaybackAction()
             }
         }
         // 通知按钮状态回读(P-02): 服务被系统回收重建 / 控制器重连时请求 Dart 重推红心/模式,
@@ -529,23 +520,8 @@ class MainActivity : FlutterActivity() {
         // 并顺手请原生把红心/模式重推一次(此时才有真正的状态可推)。
         if (method == "actionHandlersReady") {
             dartActionReady = true
-            // 同一次点击可能**既**塞进了拉起用的 Intent, **又**排在服务的兜底队列里(launchForAction
-            // 两条路都会留痕)。两个都执行 = 「下一首」跳两首, 所以只取一条:
-            // Intent 里带的那条时间戳最新, 优先用它; 用了它就作废队列里那条。
-            val hadIntentAction = pendingPlaybackAction != null
             deliverPendingPlaybackAction()
-            // 「打开方式」交来的音频同样等这条握手: 此刻 Dart 的回调才真的挂上
             deliverPendingLocalAudio()
-            if (hadIntentAction) {
-                PlaybackService.discardPendingFallback()
-            } else {
-                // 上划清任务时点过通知按钮、但拉起被 Android 14 BAL 拦掉的情形: 用户从通知本体回到 App,
-                // 此时 Dart 已就绪, 把排在服务里的那条意图补执行(Toast 里承诺过的动作真的会发生)。
-                PlaybackService.consumePendingFallbackAction()?.let { action ->
-                    android.util.Log.i(TAG, "补执行排队的通知按钮意图 " + action)
-                    dispatchPlaybackAction(action, 0L)
-                }
-            }
             PlaybackService.instance?.requestActionStateSync()
             result.success(null)
             return
@@ -595,7 +571,10 @@ class MainActivity : FlutterActivity() {
         if (method == "setActionState") {
             val liked = args?.get("liked") as? Boolean ?: false
             val icon = args?.get("modeIcon") as? String ?: "sequence"
-            PlaybackService.instance?.setActionState(liked, icon)
+            val trackId = (args?.get("trackId") as? Number)?.toLong()
+            val accountId = (args?.get("accountId") as? Number)?.toLong()
+            val target = if (trackId != null && accountId != null) LikeTarget(trackId, accountId) else null
+            PlaybackService.instance?.setActionState(liked, icon, target)
             result.success(null)
             return
         }
@@ -875,24 +854,17 @@ class MainActivity : FlutterActivity() {
     private fun capturePlaybackAction(intent: Intent?) {
         val action = intent?.getStringExtra(PlaybackService.EXTRA_PLAYBACK_ACTION) ?: return
         intent.removeExtra(PlaybackService.EXTRA_PLAYBACK_ACTION)
-        pendingPlaybackAction = action to System.currentTimeMillis()
+        if (action != PlaybackService.CMD_LIKE) pendingPlaybackAction = NotificationAction(action)
     }
 
-    /**
-     * 把排队中的通知按钮动作交给 Dart(与 PlaybackService.actionListener 的映射保持一致)。
-     * Dart 未就绪就继续等(下一次握手/onNewIntent 还会再调), 过期的直接丢弃并记日志。
-     */
+    /** 直连、拉起和 BAL 兜底只消费一次。红心必须来自服务的点击快照。 */
     private fun deliverPendingPlaybackAction() {
-        val pending = pendingPlaybackAction ?: return
         if (!dartActionReady) return
+        val fallback = PlaybackService.consumePendingFallbackAction()
+        val pending = pendingPlaybackAction ?: fallback ?: return
         pendingPlaybackAction = null
-        val (action, at) = pending
-        val ageMs = System.currentTimeMillis() - at
-        if (ageMs > PLAYBACK_ACTION_TTL_MS) {
-            android.util.Log.w(TAG, "丢弃过期的通知按钮意图 " + action + " (" + ageMs + "ms)")
-            return
-        }
-        dispatchPlaybackAction(action, ageMs)
+        if (!pending.isFresh()) return
+        dispatchPlaybackAction(pending)
     }
 
     /**
@@ -1002,7 +974,12 @@ class MainActivity : FlutterActivity() {
     }
 
     /** 动作名 -> Dart 方法名的唯一映射(与 PlaybackService.actionListener 的口径保持一致) */
-    private fun dispatchPlaybackAction(action: String, ageMs: Long) {
+    private fun dispatchPlaybackAction(pending: NotificationAction) {
+        val action = pending.command
+        if (action == PlaybackService.CMD_LIKE) {
+            val target = pending.target ?: return
+            if (PlaybackService.instance?.currentLikeTarget() != target) return
+        }
         val method = when (action) {
             PlaybackService.CMD_LIKE -> "toggleLike"
             PlaybackService.CMD_MODE -> "cycleMode"
@@ -1014,8 +991,7 @@ class MainActivity : FlutterActivity() {
             android.util.Log.w(TAG, "未知的通知按钮意图: " + action)
             return
         }
-        android.util.Log.i(TAG, "执行通知按钮意图 " + action + " -> Dart " + method + " (排队 " + ageMs + "ms)")
-        playerChannel?.invokeMethod(method, null)
+        playerChannel?.invokeMethod(method, pending.arguments())
     }
 
     override fun onDestroy() {

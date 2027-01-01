@@ -169,6 +169,10 @@ class _HomePageState extends State<HomePage> {
   /// "我喜欢的音乐"里的曲目 id: 红心状态的唯一真相
   Set<BigInt> _liked = <BigInt>{};
 
+  // 握手只代表通道可用。通知意图可以先到，但不能早于恢复现场和身份校验执行。
+  final _notificationReady = Completer<void>();
+  Future<BigInt?>? _notificationOwner;
+
   /// 底部导航: 0 搜索 / 1 推荐 / 2 关注 / 3 我的 / 4 设置
   ///
   /// 启动落在「推荐」(2026-11 用户要求): 以前默认停在「搜索」, 而
@@ -258,8 +262,22 @@ class _HomePageState extends State<HomePage> {
       },
       likedOf: () => _liked,
       markLiked: _markLiked,
-      setLiked: _replaceLiked,
-      clearLiked: () => _replaceLiked(<BigInt>{}),
+      setLiked: (ids) {
+        if (!mounted) return;
+        setState(() => _liked = ids);
+        if (_playback.isAndroid) {
+          _notificationOwner = _resolveNotificationOwner();
+          unawaited(_syncActionState());
+        }
+        _refreshActionsHost();
+      },
+      clearLiked: () {
+        if (!mounted) return;
+        _liked = <BigInt>{};
+        _notificationOwner = null;
+        unawaited(_syncActionState());
+        _refreshActionsHost();
+      },
       rebuildActionsHost: _refreshActionsHost,
       setSearchBusy: (busy) => _search.setBusy(busy),
       currentTrackIdOf: () => _current?.id,
@@ -402,6 +420,7 @@ class _HomePageState extends State<HomePage> {
       onPrevious: _previous,
       onEnded: _coordinator.onNativeTrackEnded,
       onToggleLike: _songActions.toggleCurrentLike,
+      onNotificationLike: _onNotificationLike,
       // 系统「打开方式」交来的本地音频(文件管理器 ACTION_VIEW): 直接起播这个文件
       onOpenLocalAudio: _coordinator.playLocalAudio,
       // Linux 托盘「播放/暂停」= 播放条上那个按钮(同一个控制器入口, 不新造旋钮)
@@ -532,7 +551,7 @@ class _HomePageState extends State<HomePage> {
       search: _search,
     );
     _playbackStructKey = _playbackStructKeyOf(_coordinator.player);
-    _startup.bootstrap();
+    unawaited(_startup.bootstrap().whenComplete(_notificationReady.complete));
     _coordinator.startPolling();
   }
 
@@ -657,6 +676,7 @@ class _HomePageState extends State<HomePage> {
     final key = _playbackStructKeyOf(player);
     if (key != _playbackStructKey) {
       _playbackStructKey = key;
+      unawaited(_syncActionState());
       setState(() {});
       return;
     }
@@ -728,6 +748,7 @@ class _HomePageState extends State<HomePage> {
   void _onPlaybackRestored() {
     if (!mounted) return;
     _account.applyPlaybackRestored();
+    unawaited(_syncActionState());
   }
 
   // ---------------- 搜索(状态机在 SearchController, 见 src/home/search_controller.dart) ----------------
@@ -966,14 +987,6 @@ class _HomePageState extends State<HomePage> {
     publishActionsHost(context, _songActions.buildHost());
   }
 
-  /// 切号清空和整批重取也要同步播放条、菜单与通知, 不能等下一次换曲。
-  void _replaceLiked(Set<BigInt> ids) {
-    if (!mounted) return;
-    setState(() => _liked = ids);
-    _refreshActionsHost();
-    if (_current != null) unawaited(_syncActionState());
-  }
-
   /// 动作闭包改红心集合(原动作方法里的 setState; 见 SongActionWiring.markLiked)
   void _markLiked(BigInt trackId, bool liked) {
     if (!mounted) return;
@@ -1100,10 +1113,74 @@ class _HomePageState extends State<HomePage> {
     setState(() => _coverPalette = palette);
   }
 
+  // myUid 只读本地会话。未同步或查询失败不能拿未知身份做写操作。
+  Future<BigInt?> _readUid() async {
+    try {
+      final uid = await rust.myUid();
+      return uid > BigInt.zero ? uid : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // 收到红心列表时就记录所属账号，不能等启动完成再用那时的账号认领。
+  // 冷启动时 profile 可能还没同步，只有这种情况才在同步后补读。
+  Future<BigInt?> _resolveNotificationOwner() async {
+    final uid = await _readUid();
+    await _notificationReady.future;
+    if (!mounted) return null;
+    return uid ?? _readUid();
+  }
+
+  Future<void> _onNotificationLike(NotificationLike intent) async {
+    final generation = _coordinator.playGeneration;
+    final epoch = _account.accountEpoch;
+    final initialOwner = _notificationOwner;
+    final selected = _current?.id;
+    final playing = _coordinator.player?.trackId;
+    // 队列已指向 B、播放器仍是 A 时直接拒绝，不等 B 起播后补写。
+    if (selected != null && selected != playing) return;
+    final target = intent.trackId ?? playing;
+    if (playing != null && target != playing) return;
+    if (selected == null && _notificationReady.isCompleted) return;
+
+    await _notificationReady.future;
+    if (!mounted || !_wiring.ownsSlots) return;
+    final owner = _notificationOwner;
+    if (initialOwner != null && initialOwner != owner) return;
+    final uid = await owner;
+    if (uid == null || (intent.accountId != null && intent.accountId != uid)) {
+      return;
+    }
+    // 切号提交和 accountEpoch 换代之间还有一段窗口，实际 uid 也要复核。
+    if (await _readUid() != uid || !mounted || !_wiring.ownsSlots) return;
+    final id = _current?.id;
+    if (intent.expired ||
+        owner != _notificationOwner ||
+        epoch != _account.accountEpoch ||
+        _info?.loggedIn != true ||
+        generation != _coordinator.playGeneration ||
+        _coordinator.userStopped ||
+        id == null ||
+        id <= BigInt.zero ||
+        id != _coordinator.player?.trackId ||
+        (target != null && target != id)) {
+      return;
+    }
+    await _songActions.toggleCurrentLike();
+  }
+
   /// 把当前红心/模式状态回传给原生, 刷新通知自定义按钮图标
   Future<void> _syncActionState() async {
+    if (!_playback.isAndroid) return;
+    final owner = _notificationOwner;
+    final uid = await owner;
+    if (!mounted || !_wiring.ownsSlots || owner != _notificationOwner) return;
+    final id = _coordinator.player?.trackId;
     await _playback.setActionState(
-      liked: _isLiked(_current?.id),
+      trackId: id,
+      accountId: uid,
+      liked: _isLiked(id),
       // 引导态优先(fm > heart): 通知栏图标要说清"现在在哪个引导态",
       // 因为此时按播放顺序按钮 = 退出引导
       modeIcon: notificationModeIcon(

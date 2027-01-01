@@ -166,6 +166,47 @@ Future<String> resolveFirstFrameSettingsDir(
   return await (desktopDefault ?? rust.dataDirDefault)();
 }
 
+typedef _NativeAction = ({String method, NotificationLike? like});
+typedef _ActionState = ({
+  bool liked,
+  String modeIcon,
+  BigInt? trackId,
+  BigInt? accountId,
+});
+
+/// 通知红心按点击时的曲目、账号和时间核对。无参旧通道只能用首页的
+/// 播放快照与队列互证；带参数但无法解析时，绝不能降级为无参动作。
+class NotificationLike {
+  NotificationLike._(this.trackId, this.accountId, this._atMs, [this._clickId]);
+
+  final BigInt? trackId;
+  final BigInt? accountId;
+  final int _atMs;
+  final int? _clickId;
+
+  bool get expired {
+    final age = DateTime.now().millisecondsSinceEpoch - _atMs;
+    return age < 0 || age > const Duration(minutes: 1).inMilliseconds;
+  }
+
+  static NotificationLike? _parse(Object? arguments) => switch (arguments) {
+    null => NotificationLike._(
+      null,
+      null,
+      DateTime.now().millisecondsSinceEpoch,
+    ),
+    {
+      'trackId': final int track,
+      'accountId': final int account,
+      'atMs': final int at,
+      'clickId': final int clickId,
+    }
+        when track > 0 && account > 0 && clickId > 0 =>
+      NotificationLike._(BigInt.from(track), BigInt.from(account), at, clickId),
+    _ => null,
+  };
+}
+
 /// 播放门面: Android 走 Media3(Kotlin), 其它平台走 Rust core.
 /// 规则: 平台差异只允许出现在这一层, UI 不感知.
 class Playback {
@@ -191,14 +232,14 @@ class Playback {
   /// 1) 幂等: 值没变就不重复跨通道(轮询里的定时重推靠这里短路成一次内存比较);
   /// 2) 自愈: 原生服务被系统回收重建后, 通知图标会回到默认值, 原生会请求重推,
   ///    这里能立刻用"最近已知状态"补一次, 不必等用户切歌。
-  static bool? _sentLiked;
-  static String? _sentModeIcon;
+  static _ActionState? _sentActionState;
+  static int _lastLikeClickId = 0;
 
   /// 测试用: 清掉幂等/自愈缓存(生产路径由原生 syncActionState 请求来清)
   @visibleForTesting
   static void debugResetActionStateCache() {
-    _sentLiked = null;
-    _sentModeIcon = null;
+    _sentActionState = null;
+    _lastLikeClickId = 0;
     _pendingNativeActions.clear();
     _pendingOpenLocalAudio = null;
   }
@@ -207,7 +248,7 @@ class Playback {
   // 两条注册入口共用一个 handler, 后注册的不会把先注册的覆盖掉.
   static void Function()? _onNext;
   static void Function()? _onPrevious;
-  static void Function()? _onToggleLike;
+  static void Function(NotificationLike)? _onToggleLike;
   static void Function()? _onCycleMode;
   static void Function()? _onEnded;
 
@@ -226,7 +267,7 @@ class Playback {
 
   /// 通知栏自定义按钮(喜欢/播放顺序)的回调: 原生只发意图, 状态与副作用全在 Dart.
   static void setActionHandlers({
-    void Function()? onToggleLike,
+    void Function(NotificationLike)? onToggleLike,
     void Function()? onCycleMode,
   }) {
     _onToggleLike = onToggleLike;
@@ -252,14 +293,18 @@ class Playback {
   static LocalAudioOpenIntent? _pendingOpenLocalAudio;
 
   /// 原生动作名 → Dart 回调. 未注册的回调返回 null(动作进排队区, 注册后补执行).
-  static void Function()? _handlerOf(String method) => switch (method) {
-    'skipNext' => _onNext,
-    'skipPrevious' => _onPrevious,
-    'toggleLike' => _onToggleLike,
-    'cycleMode' => _onCycleMode,
-    'trackEnded' => _onEnded,
-    _ => null,
-  };
+  static void Function()? _handlerOf(_NativeAction action) =>
+      switch (action.method) {
+        'skipNext' => _onNext,
+        'skipPrevious' => _onPrevious,
+        'toggleLike' when _onToggleLike != null => () {
+          final like = action.like!;
+          if (!like.expired) _onToggleLike!(like);
+        },
+        'cycleMode' => _onCycleMode,
+        'trackEnded' => _onEnded,
+        _ => null,
+      };
 
   /// 能识别的原生动作名(其余名字不排队, 只打日志: 多半是两端口径漂了)
   static const Set<String> _nativeActions = <String>{
@@ -271,8 +316,8 @@ class Playback {
   };
 
   /// 回调还没注册时到达的原生动作(握手比 [setActionHandlers] 先到的那几微秒).
-  /// 以前这里 `_onToggleLike?.call()` 会静默丢掉点击, 现在按到达顺序排队, 注册后补执行。
-  static final List<String> _pendingNativeActions = <String>[];
+  /// 保留动作实参，不能在取出时用最新曲目重新解释一次点击。
+  static final List<_NativeAction> _pendingNativeActions = [];
 
   static const int _maxPendingNativeActions = 8;
 
@@ -286,14 +331,26 @@ class Playback {
         _dispatchOpenLocalAudio(call.arguments);
         return null;
       }
-      final handler = _handlerOf(call.method);
+      NotificationLike? like;
+      if (call.method == 'toggleLike') {
+        like = NotificationLike._parse(call.arguments);
+        if (like == null || like.expired) return null;
+        // 与 Android 同进程的单调点击序号。入队即消费，拒绝重放，
+        // 包括此前因目标不符而被首页丢弃的动作。
+        if (like._clickId case final clickId?) {
+          if (clickId <= _lastLikeClickId) return null;
+          _lastLikeClickId = clickId;
+        }
+      }
+      final action = (method: call.method, like: like);
+      final handler = _handlerOf(action);
       if (handler != null) {
         handler();
       } else if (_nativeActions.contains(call.method)) {
         if (_pendingNativeActions.length >= _maxPendingNativeActions) {
           _pendingNativeActions.removeAt(0);
         }
-        _pendingNativeActions.add(call.method);
+        _pendingNativeActions.add(action);
         debugPrint('[NCM-PLAYER] 原生动作 ${call.method} 到达时回调未注册, 排队');
       } else {
         debugPrint('[NCM-PLAYER] 未知的原生动作: ${call.method}');
@@ -410,14 +467,17 @@ class Playback {
   /// 原生请求重推通知按钮状态(服务/会话重建、控制器重连): 用最近已知状态立刻补一次,
   /// 并清掉幂等缓存, 让下一轮轮询把**当前真实状态**再推一遍(失败重试也走同一条路径)。
   static void _resyncActionState() {
-    final liked = _sentLiked;
-    final icon = _sentModeIcon;
-    _sentLiked = null;
-    _sentModeIcon = null;
-    debugPrint('[NCM-PLAYER] 原生请求重推通知按钮状态(liked=$liked icon=$icon)');
-    if (liked != null && icon != null) {
-      unawaited(Playback().setActionState(liked: liked, modeIcon: icon));
-    }
+    final state = _sentActionState;
+    _sentActionState = null;
+    if (state == null) return;
+    unawaited(
+      Playback().setActionState(
+        liked: state.liked,
+        modeIcon: state.modeIcon,
+        trackId: state.trackId,
+        accountId: state.accountId,
+      ),
+    );
   }
 
   /// Dart → 原生: 通知自定义按钮的状态(红心实/空 + 模式图标), 原生据此重设按钮并刷新通知.
@@ -428,16 +488,25 @@ class Playback {
   Future<void> setActionState({
     required bool liked,
     required String modeIcon,
+    BigInt? trackId,
+    BigInt? accountId,
   }) async {
     if (!isAndroid) return;
-    if (_sentLiked == liked && _sentModeIcon == modeIcon) return;
+    final state = (
+      liked: liked,
+      modeIcon: modeIcon,
+      trackId: trackId,
+      accountId: accountId,
+    );
+    if (_sentActionState == state) return;
     try {
       await _channel.invokeMethod('setActionState', {
         'liked': liked,
         'modeIcon': modeIcon,
+        if (trackId != null) 'trackId': trackId.toInt(),
+        if (accountId != null) 'accountId': accountId.toInt(),
       });
-      _sentLiked = liked;
-      _sentModeIcon = modeIcon;
+      _sentActionState = state;
     } on PlatformException catch (e) {
       // 通知还没建好/服务未起: 不记为已推送 ⇒ 下一轮轮询重试(自愈), 同时留下可观测痕迹
       debugPrint(

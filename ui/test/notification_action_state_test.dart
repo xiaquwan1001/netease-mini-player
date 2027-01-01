@@ -11,7 +11,7 @@ import 'package:minincm/src/platform_is.dart' show debugForceAndroid;
 /// - **自愈**: 原生 `syncActionState` 请求到达时, 用最近已知状态立刻重推一次;
 /// - **可观测可重试**: 推送失败不记为已推送, 下一次同值也会重推(以前是静默吞掉)。
 ///
-/// 注: Kotlin 侧(按钮槽位/兜底拉起/静态状态)本仓无 JVM 测试, 只能靠构建 + 模拟器验证。
+/// Kotlin 点击目标匹配及有效期另见 NotificationActionTest；系统拉起时序需真机验证。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -23,9 +23,9 @@ void main() {
   var failNextPush = false;
 
   /// 模拟原生 → Dart: 直接投递一条 MethodChannel 方法调用
-  Future<void> deliverNative(String method) async {
+  Future<void> deliverNative(String method, [Object? arguments]) async {
     final data = const StandardMethodCodec().encodeMethodCall(
-      MethodCall(method),
+      MethodCall(method, arguments),
     );
     await messenger.handlePlatformMessage(channel.name, data, (_) {});
     await pumpEventQueue();
@@ -133,6 +133,57 @@ void main() {
       onPrevious: () => seen.add('prev'),
     );
     expect(seen, ['next', 'prev']);
+  });
+
+  test('握手前的红心保留原始目标，失效或损坏的参数不得回落到当前曲目', () async {
+    final target = {
+      'trackId': 77,
+      'accountId': 19,
+      'clickId': 1,
+      'atMs': DateTime.now().millisecondsSinceEpoch,
+    };
+    final seen = <NotificationLike>[];
+    await deliverNative('toggleLike', target);
+    Playback.setActionHandlers(onToggleLike: seen.add);
+    Playback.setActionHandlers(onToggleLike: seen.add);
+    expect(seen.single.trackId, BigInt.from(77));
+    expect(seen.single.accountId, BigInt.from(19));
+    await deliverNative('toggleLike', target); // 原样重放
+    target['clickId'] = 2;
+    for (final bad in [
+      {'trackId': 77},
+      {...target, 'trackId': -1},
+      {...target, 'accountId': 0},
+      {...target, 'atMs': target['atMs']! - 61000},
+      {...target, 'atMs': target['atMs']! + 61000},
+    ]) {
+      await deliverNative('toggleLike', bad);
+    }
+    expect(seen, hasLength(1));
+    await deliverNative('toggleLike', target); // 同曲的另一次点击
+    expect(seen, hasLength(2));
+  });
+
+  test('图标相同时换歌、换账号也更新目标，重连保留最后一份目标', () async {
+    Future<void> send(int track, int uid) => Playback().setActionState(
+      liked: true,
+      modeIcon: 'repeat',
+      trackId: BigInt.from(track),
+      accountId: BigInt.from(uid),
+    );
+    await send(1, 19);
+    await send(77, 19);
+    await send(77, 20);
+    await send(77, 20);
+    expect(statePushes(), hasLength(3));
+    calls.clear();
+    await deliverNative('syncActionState');
+    expect(statePushes().single.arguments, {
+      'liked': true,
+      'modeIcon': 'repeat',
+      'trackId': 77,
+      'accountId': 20,
+    });
   });
 
   test('未知原生动作只记日志, 不排队也不执行', () async {

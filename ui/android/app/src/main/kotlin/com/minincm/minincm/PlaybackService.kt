@@ -244,15 +244,20 @@ class PlaybackService : MediaSessionService() {
             when (customCommand.customAction) {
                 CMD_PREV -> requestSkip(false)
                 CMD_NEXT -> requestSkip(true)
-                // 喜欢/播放顺序: 只把点击转发给 Dart, 不碰 ExoPlayer
-                // (无同进程消费者时 requestAction 会拉起 App 兜底, 不再是无声失败)
-                else -> requestAction(customCommand.customAction)
+                CMD_LIKE -> currentLikeTarget()?.let { requestAction(NotificationAction(CMD_LIKE, it)) }
+                CMD_MODE -> requestAction(NotificationAction(CMD_MODE))
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
     }
 
-    fun setActionState(liked: Boolean, icon: String) {
+    private var likeTarget: LikeTarget? = null
+
+    internal fun currentLikeTarget(): LikeTarget? =
+        likeTarget?.takeIf { it.matches(exoPlayer?.currentMediaItem?.mediaId) }
+
+    internal fun setActionState(liked: Boolean, icon: String, target: LikeTarget?) {
+        likeTarget = target
         likedState = liked
         modeIcon = icon
         applyCustomLayout()
@@ -1205,40 +1210,10 @@ class PlaybackService : MediaSessionService() {
         @Volatile
         var actionStateSyncListener: (() -> Unit)? = null
 
-        /** 兜底意图的有效期: 超过就不补执行(过期的一首"下一首"执行起来很突兵) */
-        const val PENDING_ACTION_TTL_MS = 60_000L
+        /** 同进程只消费一次；红心不从外部可构造、可重放的 Activity Intent 读取。 */
+        private val pendingFallback = java.util.concurrent.atomic.AtomicReference<NotificationAction?>()
 
-        /** 无消费者时点下、但拉起被 BAL 拦掉的意图(等 App 回来补执行) */
-        @Volatile
-        private var pendingFallback: Pair<String, Long>? = null
-
-        /**
-         * 取走排队中的兜底意图(过期作废)。MainActivity 在 Dart 回调就绪(`actionHandlersReady`)时调用。
-         * 返回 null = 没有要补执行的动作。
-         */
-        /**
-         * 作废排队中的兜底意图(不执行)。
-         *
-         * 用在同一击已经通过拉起用的 Intent(EXTRA_PLAYBACK_ACTION)送达时: 两条路都留过痕,
-         * 都执行会让「下一首」跳两首(见 MainActivity 的 actionHandlersReady 处理)。
-         */
-        fun discardPendingFallback() {
-            if (pendingFallback != null) {
-                Log.i(TAG, "兜底意图已由 Intent 送达, 作废队列里那条")
-            }
-            pendingFallback = null
-        }
-
-        fun consumePendingFallbackAction(): String? {
-            val pending = pendingFallback ?: return null
-            pendingFallback = null
-            val ageMs = System.currentTimeMillis() - pending.second
-            if (ageMs > PENDING_ACTION_TTL_MS) {
-                Log.w(TAG, "丢弃过期的兜底意图 " + pending.first + " (" + ageMs + "ms)")
-                return null
-            }
-            return pending.first
-        }
+        internal fun consumePendingFallbackAction(): NotificationAction? = pendingFallback.getAndSet(null)
 
         fun requestSkip(next: Boolean) {
             val listener = skipListener
@@ -1249,11 +1224,11 @@ class PlaybackService : MediaSessionService() {
             // 上划清任务后 MainActivity 已销毁(skipListener 被置空), 而"正在播放"时服务不 stopSelf:
             // 通知/耳机键还在, 回调却没有消费者 —— 以前这里静默失败(用户点了没反应)。
             // 现在改为把 App 拉起来并把意图带过去: 任何时刻点按钮都有可见结果(P-01)。
-            launchForAction(if (next) CMD_NEXT else CMD_PREV)
+            launchForAction(NotificationAction(if (next) CMD_NEXT else CMD_PREV))
         }
 
         /** 通知栏喜欢/播放顺序的出口: 有消费者就直连, 没有就拉起 App 兜底 */
-        fun requestAction(action: String) {
+        private fun requestAction(action: NotificationAction) {
             val listener = actionListener
             if (listener != null) {
                 listener.invoke(action)
@@ -1263,7 +1238,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         /**
-         * 兜底出口(没有同进程消费者时): 把动作塞进 Intent 拉起 MainActivity, 同时给一次可见反馈。
+         * 兜底出口(没有同进程消费者时): 暂存点击快照，拉起 MainActivity 并给一次可见反馈。
          *
          * 为什么不用"缓存意图等 listener 恢复再重放"(审计备选 a): 用户点按钮的那一刻 Activity
          * 可能永远不回来, 缓存的意图要到下次打开 App 才生效, 期间仍然是"看着能点、实际哑掉"。
@@ -1276,7 +1251,8 @@ class PlaybackService : MediaSessionService() {
          * 拉起成功(旧系统/允许后台启动的 ROM)时动作会在 Dart 就绪后执行, 失败时用户至少看到
          * "请打开 App 操作" —— 不再是无声失败(P-01 的目标: 任何时刻点按钮都有可见结果)。
          */
-        private fun launchForAction(action: String) {
+        private fun launchForAction(pending: NotificationAction) {
+            val action = pending.command
             val svc = instance
             if (svc == null) {
                 Log.w(TAG, "通知按钮意图 " + action + " 无人消费且服务已销毁")
@@ -1286,12 +1262,13 @@ class PlaybackService : MediaSessionService() {
             // 拉起可能被 BAL 拦掉(见上), 所以同时把意图排进静态队列: 用户随后从通知本体回到 App 时,
             // MainActivity 在 Dart 回调就绪后 consumePendingFallbackAction() 补执行(审计备选 a 的重放语义,
             // 但不会"等到下次想起来才生效": 点下去就有 Toast + 立即可用的恢复路径)。
-            pendingFallback = action to System.currentTimeMillis()
+            pendingFallback.set(pending)
             showBackgroundToast(svc, action)
             try {
                 val intent = Intent(svc.applicationContext, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    putExtra(EXTRA_PLAYBACK_ACTION, action)
+                    // 红心只用进程内的一份快照，Intent 只唤醒，不复制写操作。
+                    if (action != CMD_LIKE) putExtra(EXTRA_PLAYBACK_ACTION, action)
                 }
                 svc.applicationContext.startActivity(intent)
                 // startActivity 不抛异常不代表真的起来了: Android 14 会异步判 BAL 并 abort
@@ -1349,7 +1326,7 @@ class PlaybackService : MediaSessionService() {
         const val CMD_NEXT = "ncm.NEXT"
 
         @Volatile
-        var actionListener: ((String) -> Unit)? = null
+        internal var actionListener: ((NotificationAction) -> Unit)? = null
     }
 }
 

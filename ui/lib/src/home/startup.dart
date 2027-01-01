@@ -44,7 +44,7 @@ Future<rust.InitInfo> initCoreForStartup({
 
 /// 首页的**启动/外壳编排**(拆 `home_page.dart` §7.7 第二刀)。
 ///
-/// 搬的是什么(逐行等价搬运, 不改 await 顺序/不改"先 Keystore 再 Core"的时序/
+/// 搬的是什么(不改"先 Keystore 再 Core"的时序/
 /// 不改帧后弹窗的时机):
 /// - [bootstrap](原 `_bootstrap`): 冷启动恢复 —— dataDir → Keystore restore →
 ///   `rust.init` → 设置加载 → 更新检查/播放参数/缓存上限 → 播放现场恢复 →
@@ -149,7 +149,7 @@ class HomeStartup {
       setInfo(info);
       publishActionsHost(contextOf(), buildActionsHost());
       // 状态记忆: 恢复上次退出时的队列与曲目(只恢复现场, 不自动出声)
-      unawaited(coordinator.restoreFromDisk(info.dataDir));
+      final restored = coordinator.restoreFromDisk(info.dataDir);
       // 本地历史和热词都依赖 init() 建立的 Core, 必须等初始化完成再拉
       unawaited(search.loadHistory());
       unawaited(search.loadLanding());
@@ -160,12 +160,15 @@ class HomeStartup {
         unawaited(offerDesktopIntegration(info.dataDir));
         unawaited(bindDesktopShell(observer));
       }
-      // 已登录就把账号记进账号簿(老版本登录过的账号也能被记住)
+      // 仍并行启动，不阻塞首页渲染。通知红心要等这三项均已落定，
+      // 且确实收到过 setLiked，不能把加载中的空集合当成“尚未喜欢”。
+      final startup = <Future<void>>[restored];
       if (info.loggedIn) {
-        unawaited(account.syncAccount());
-        unawaited(account.loadLiked());
+        startup.add(account.syncAccount());
+        startup.add(account.loadLiked());
         unawaited(account.resolveLikedPlaylistId());
       }
+      await Future.wait(startup);
     } on DataDirUnavailable {
       setError(tr('无法访问应用数据目录，请检查存储空间和权限后重试'));
     } catch (e) {
