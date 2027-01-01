@@ -48,7 +48,7 @@ import '../i18n/i18n.dart';
 /// - **需要 BuildContext 的东西**一律不进来: 面板/对话框/路由跳转都经 [contextOf]
 ///   在调用瞬间取, 本类不持有 BuildContext。
 ///
-/// 本类自己不持状态, 所以不是 `ChangeNotifier`: 登录态变化时由页面重新
+/// 除在飞请求与 MV 缓存外不持有页面状态: 登录态变化时由页面重新
 /// [buildHost](原 `actionsHost.value = _buildActionsHost()` 的时机不变)。
 class SongActionWiring {
   SongActionWiring({
@@ -65,6 +65,8 @@ class SongActionWiring {
     required this.markManualEntry,
     required this.syncActionState,
     required this.openPlaylist,
+    this.sessionGeneration,
+    this.now = DateTime.now,
     this.resolveArtistId,
     this.onOpenArtist,
   });
@@ -80,6 +82,14 @@ class SongActionWiring {
 
   /// 是否已登录(原 `_info?.loggedIn == true`)。
   final bool Function() loggedIn;
+
+  /// 切号一开始就失效旧操作, 不等依赖 profile 落定的页面换代。
+  final int Function()? sessionGeneration;
+  final DateTime Function() now;
+
+  // 普通红心和特殊歌单共用同一条写入序列; 不同歌曲、不同动作互不作废。
+  final _likeWrites = <BigInt, Object>{};
+  final _dailyWrites = <BigInt, Object>{};
 
   /// 该歌曲当前是否已喜欢(红心集合的唯一真相在页面)。
   final bool Function(BigInt? trackId) isLiked;
@@ -192,6 +202,11 @@ class SongActionWiring {
     return SongActionCounts(comments: comments, shares: shares);
   }
 
+  bool Function() _sessionGuard() {
+    final gen = sessionGeneration?.call();
+    return () => isMounted() && gen == sessionGeneration?.call();
+  }
+
   /// 任意曲目的红心切换(列表/播放条共用; 先乐观更新, 失败回滚)
   Future<void> toggleLikeFor(rust.SongDto song) async {
     if (isLocalAudioTrackId(song.id)) return;
@@ -199,22 +214,41 @@ class SongActionWiring {
       toast(tr('收藏需要先登录'));
       return;
     }
+    await _writeLike(song, addToFavorites: false);
+  }
+
+  Future<void> _writeLike(
+    rust.SongDto song, {
+    required bool addToFavorites,
+  }) async {
     final id = song.id;
+    final sameSession = _sessionGuard();
+    final request = _likeWrites[id] = Object();
+    bool isCurrent() => sameSession() && identical(_likeWrites[id], request);
     final wasLiked = isLiked(id);
-    markLiked(id, !wasLiked);
+    if (!addToFavorites) markLiked(id, !wasLiked);
     try {
-      await rust.setLiked(trackId: id, liked: !wasLiked);
-      // 通知栏红心按钮同步(当前曲目才影响通知图标, syncActionState 里已取当前曲目)
+      await rust.setLiked(trackId: id, liked: addToFavorites || !wasLiked);
+      if (!isCurrent()) return;
+      if (addToFavorites) markLiked(id, true);
       if (id == currentSong()?.id) unawaited(syncActionState());
+      if (addToFavorites) {
+        toast(tr('已加入我喜欢的音乐'));
+        return;
+      }
       // 取消喜欢只给一条 3 秒提示, 不给「撤销」按钮:
       // 红心本身一点就回来(再点一次), 而带 action 的撤销条会在底部常驻更久、
       // 压住播放条和内容(用户反馈"不会自动回落, 遮挡内容")。
       if (wasLiked) toast(trArgs('已取消喜欢《{0}》', <Object?>[song.name]));
-    } catch (e) {
-      if (!isMounted()) return;
-      markLiked(id, wasLiked);
-      if (id == currentSong()?.id) unawaited(syncActionState());
+    } catch (_) {
+      if (!isCurrent()) return;
+      if (!addToFavorites) {
+        markLiked(id, wasLiked);
+        if (id == currentSong()?.id) unawaited(syncActionState());
+      }
       rethrow;
+    } finally {
+      if (identical(_likeWrites[id], request)) _likeWrites.remove(id);
     }
   }
 
@@ -224,10 +258,12 @@ class SongActionWiring {
     if (song == null) return;
     // 本地音频(哨兵 id)在云端没有对应曲目: 红心对它没有意义, 别拿 -1 去调接口
     if (isLocalAudioTrackId(song.id)) return;
+    final sameSession = _sessionGuard();
     try {
       await toggleLikeFor(song);
     } catch (e) {
-      if (isMounted()) toast(trArgs('收藏失败: {0}', <Object?>[friendlyError(e)]));
+      if (!sameSession()) return;
+      toast(trArgs('收藏失败: {0}', <Object?>[friendlyError(e)]));
     }
   }
 
@@ -269,8 +305,15 @@ class SongActionWiring {
       toast(tr('收藏到歌单需要先登录'));
       return;
     }
-    final lists = await retryNetwork(rust.myPlaylists);
-    if (!isMounted()) return;
+    final isCurrent = _sessionGuard();
+    final List<rust.Playlist> lists;
+    try {
+      lists = await retryNetwork(rust.myPlaylists);
+    } catch (_) {
+      if (!isCurrent()) return;
+      rethrow;
+    }
+    if (!isCurrent()) return;
     final context = contextOf();
     if (!context.mounted) return;
     // 返回 PlaylistDto(选已有歌单) 或 'create'(新建歌单)
@@ -330,22 +373,18 @@ class SongActionWiring {
         ),
       ),
     );
-    if (picked == null) return;
+    if (picked == null || !isCurrent()) return;
     if (picked is String) {
       await _createPlaylistAndAdd(song);
       return;
     }
     final pl = picked as rust.Playlist;
     if (pl.special) {
-      await rust.setLiked(trackId: song.id, liked: true);
-      if (!isMounted()) return;
-      markLiked(song.id, true);
-      if (song.id == currentSong()?.id) unawaited(syncActionState());
-      toast(tr('已加入我喜欢的音乐'));
+      await _writeLike(song, addToFavorites: true);
       return;
     }
     final ok = await rust.addToPlaylist(playlistId: pl.id, trackId: song.id);
-    if (!isMounted()) return;
+    if (!isCurrent()) return;
     toast(ok ? trArgs('已收藏到《{0}》', <Object?>[pl.name]) : tr('收藏未生效, 请稍后重试'));
   }
 
@@ -574,25 +613,49 @@ class SongActionWiring {
       toast(tr('不感兴趣需要先登录'));
       return;
     }
-    try {
-      if (source == SongActionSource.personalFm) {
+    final sameSession = _sessionGuard();
+    if (source == SongActionSource.personalFm) {
+      try {
         await rust.trashFmSong(songId: song.id);
-        if (!isMounted()) return;
+        if (!sameSession()) return;
         toast(trArgs('已从私人FM里去掉《{0}》', <Object?>[song.name]));
-      } else {
-        await rust.dislikeRecommendSong(songId: song.id);
-        // 服务端只排掉"以后"的推荐, 今天那份本地索引里还有它 ⇒ 服务端成功、
-        // 界面却不动。把当天缓存里的这一条也删掉(按落定后的当前账号分区);
-        // 无论本地是否删到都发刷新信号, 让列表按最新状态重取(2026-12-21:
-        // 缓存缺失/分区错位时以前 removed=false 不刷新, 界面不消行)。
-        await DailySongsCache.removeSongFromToday(song.id);
-        DailyRefresh.bump();
-        if (!isMounted()) return;
-        toast(trArgs('已减少《{0}》这类推荐', <Object?>[song.name]));
+      } catch (e) {
+        if (!sameSession()) return;
+        toast(trArgs('操作失败: {0}', <Object?>[friendlyError(e)]));
       }
+      return;
+    }
+
+    final id = song.id;
+    final day = now();
+    final request = _dailyWrites[id] = Object();
+    bool isCurrent() =>
+        sameSession() &&
+        identical(_dailyWrites[id], request) &&
+        DailyRefresh.todayKey(now()) == DailyRefresh.todayKey(day);
+    try {
+      final key = await DailySongsCache.resolveAccountKey();
+      if (!isCurrent()) return;
+      await rust.dislikeRecommendSong(songId: id);
+      // profile 也可能在同一会话里从未落定变为实际 uid; 只核对, 不改目标分区。
+      if (!isCurrent() || await DailySongsCache.resolveAccountKey() != key) {
+        return;
+      }
+      await DailySongsCache.removeSongFromToday(
+        id,
+        accountKey: key,
+        day: day,
+        isCurrent: isCurrent,
+      );
+      // 即使缓存缺失也要刷新, 但等文件 IO 期间换人/跨天就不再通知。
+      if (!isCurrent()) return;
+      DailyRefresh.bump();
+      toast(trArgs('已减少《{0}》这类推荐', <Object?>[song.name]));
     } catch (e) {
-      if (!isMounted()) return;
+      if (!isCurrent()) return;
       toast(trArgs('操作失败: {0}', <Object?>[friendlyError(e)]));
+    } finally {
+      if (identical(_dailyWrites[id], request)) _dailyWrites.remove(id);
     }
   }
 }

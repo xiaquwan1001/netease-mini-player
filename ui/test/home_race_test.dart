@@ -29,6 +29,8 @@ import 'package:minincm/src/app_shell.dart'
         pageDepth,
         playerBarSlot;
 import 'package:minincm/src/category_bar.dart';
+import 'package:minincm/src/daily_cache.dart';
+import 'package:minincm/src/daily_refresh.dart';
 import 'package:minincm/src/home/home_page.dart';
 import 'package:minincm/src/platform_is.dart' show debugForceAndroid;
 import 'package:minincm/src/play_queue_sheet.dart';
@@ -67,6 +69,13 @@ class _FakeApi implements RustLibApi {
   Completer<List<rust.SuggestItem>>? suggestGate;
   List<rust.SuggestItem> suggestions = const <rust.SuggestItem>[];
   List<rust.Playlist> playlists = const [];
+  BigInt uid = BigInt.one;
+  List<int> initialLikes = const [];
+  final likedReads = <BigInt>[];
+  final likeWrites = <(BigInt, BigInt, bool)>[];
+  final dislikes = <(BigInt, BigInt)>[];
+  Completer<void>? likeGate;
+  Completer<void>? dislikeGate;
   final liked = <BigInt>[];
   final List<BigInt> lyricCalls = <BigInt>[];
 
@@ -82,6 +91,13 @@ class _FakeApi implements RustLibApi {
     suggestGate = null;
     suggestions = const <rust.SuggestItem>[];
     playlists = const [];
+    uid = BigInt.one;
+    initialLikes = const [];
+    likedReads.clear();
+    likeWrites.clear();
+    dislikes.clear();
+    likeGate = null;
+    dislikeGate = null;
     liked.clear();
     lyricCalls.clear();
   }
@@ -101,23 +117,42 @@ class _FakeApi implements RustLibApi {
 
   @override
   Future<rust.AccountDto> crateApiAccountAccountSyncActive() async =>
+      rust.AccountDto(userId: uid, nickname: '测试账号', active: true, vip: false);
+
+  @override
+  Future<Uint64List> crateApiLibraryLikedIds() async {
+    likedReads.add(uid);
+    return Uint64List.fromList(uid == BigInt.one ? initialLikes : const []);
+  }
+
+  @override
+  Future<BigInt> crateApiSocialMyUid() async => uid;
+
+  @override
+  Future<List<rust.AccountDto>> crateApiAccountAccounts() async => [
+    for (final id in [BigInt.one, BigInt.two])
       rust.AccountDto(
-        userId: BigInt.one,
-        nickname: '测试账号',
-        active: true,
+        userId: id,
+        nickname: '账号$id',
+        active: uid == id,
         vip: false,
-      );
+      ),
+  ];
 
   @override
-  Future<Uint64List> crateApiLibraryLikedIds() async =>
-      Uint64List.fromList(const <int>[]);
+  Future<bool> crateApiAccountAccountSwitch({required BigInt userId}) async {
+    uid = userId;
+    return true;
+  }
 
   @override
-  Future<BigInt> crateApiSocialMyUid() async => BigInt.one;
-
-  @override
-  Future<List<rust.AccountDto>> crateApiAccountAccounts() async =>
-      const <rust.AccountDto>[];
+  Future<bool> crateApiLibraryDislikeRecommendSong({
+    required BigInt songId,
+  }) async {
+    dislikes.add((uid, songId));
+    await dislikeGate!.future;
+    return true;
+  }
 
   @override
   Future<List<rust.Playlist>> crateApiLibraryMyPlaylists() async => playlists;
@@ -127,6 +162,8 @@ class _FakeApi implements RustLibApi {
     required BigInt trackId,
     required bool liked,
   }) async {
+    likeWrites.add((uid, trackId, liked));
+    if (likeGate != null) await likeGate!.future;
     if (liked) this.liked.add(trackId);
     return true;
   }
@@ -830,7 +867,12 @@ void main() {
     expect(ch.plays, isEmpty);
   });
 
-  testWidgets('从收藏到歌单加入我喜欢: 当前曲红心同步播放条和系统通知', (tester) async {
+  final accountSong = fakeSong(id: 27);
+
+  Future<List<bool>> playAccountSong(
+    WidgetTester tester, {
+    SongActionSource source = SongActionSource.other,
+  }) async {
     final ch = makeChannel();
     final states = <bool>[];
     await _pumpHome(tester, (call) async {
@@ -840,17 +882,160 @@ void main() {
       return ch.handler(call);
     });
     addTearDown(() => _teardownHome(tester));
-    final song = fakeSong(id: 27);
-    await PlaybackBridge.instance.playSongs([song], 0);
+    await PlaybackBridge.instance.playSongs([accountSong], 0, source: source);
     await _settle(tester);
+    expect(ch.plays, [27]);
+    return states;
+  }
+
+  Future<void> switchToB(WidgetTester tester) async {
+    await tester.tap(
+      find.descendant(of: navChromeFinder, matching: find.text('设置')),
+    );
+    await _settle(tester, frames: 30);
+    await tester.tap(find.text('账号与同步'));
+    await _settle(tester, frames: 30);
+    await tester.tap(find.text('账号2').last);
+    await _settle(tester, frames: 30);
+    expect(api.uid, BigInt.two);
+    expect(api.likedReads.last, BigInt.two);
+    expect(actionsHost.value!.isLiked(accountSong.id), isFalse);
+    expect(playerBarData.value!.liked, isFalse);
+  }
+
+  Future<void> chooseFavorites(WidgetTester tester) async {
     api.playlists = [fakePlaylist(special: true)];
-    unawaited(actionsHost.value!.addToPlaylist(song));
+    unawaited(actionsHost.value!.addToPlaylist(accountSong));
     await _settle(tester, frames: 30);
     await tester.tap(find.text('我喜欢的音乐').last);
     await _settle(tester, frames: 30);
-    expect(api.liked, [song.id]);
-    expect(playerBarData.value!.liked, isTrue);
-    expect(states.last, isTrue);
+    expect(api.likeWrites, [(BigInt.one, accountSong.id, true)]);
+  }
+
+  for (final switched in [false, true]) {
+    testWidgets('加入我喜欢成功只同步发起账号的宿主、播放条和通知: 切号=$switched', (tester) async {
+      final gate = api.likeGate = Completer<void>();
+      final states = await playAccountSong(tester);
+      await chooseFavorites(tester);
+      if (switched) await switchToB(tester);
+      gate.complete();
+      await _settle(tester, frames: 30);
+      expect(api.liked, [accountSong.id]);
+      expect(actionsHost.value!.isLiked(accountSong.id), !switched);
+      expect(playerBarData.value!.liked, !switched);
+      expect(states.last, !switched);
+      if (switched) {
+        expect(states, isNot(contains(true)));
+        expect(find.text('已加入我喜欢的音乐'), findsNothing);
+      }
+    });
+
+    testWidgets('通知取消喜欢失败只在原账号回滚并提示: 切号=$switched', (tester) async {
+      api.initialLikes = [27];
+      final gate = api.likeGate = Completer<void>();
+      final states = await playAccountSong(tester);
+      expect(playerBarData.value!.liked, isTrue);
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+            _channel.name,
+            const StandardMethodCodec().encodeMethodCall(
+              const MethodCall('toggleLike'),
+            ),
+            (_) {},
+          );
+      await _settle(tester);
+      expect(api.likeWrites, [(BigInt.one, accountSong.id, false)]);
+      expect(playerBarData.value!.liked, isFalse);
+      if (switched) await switchToB(tester);
+      final before = states.length;
+      gate.completeError(StateError('取消失败'));
+      await _settle(tester, frames: 30);
+      expect(playerBarData.value!.liked, !switched);
+      expect(actionsHost.value!.isLiked(accountSong.id), !switched);
+      expect(states.last, !switched);
+      if (switched) expect(states, hasLength(before));
+      expect(
+        find.textContaining('收藏失败:'),
+        switched ? findsNothing : findsOneWidget,
+      );
+    });
+
+    testWidgets('队列日推不感兴趣只改发起账号的当天缓存和刷新信号: 切号=$switched', (tester) async {
+      final gate = api.dislikeGate = Completer<void>();
+      await playAccountSong(tester, source: SongActionSource.dailyRecommend);
+      final hint = settings.queueSwipeHintDismissed;
+      settings.queueSwipeHintDismissed = true;
+      addTearDown(() => settings.queueSwipeHintDismissed = hint);
+      playerBarActions.value!.onOpenQueue();
+      await _settle(tester, frames: 30);
+      await tester.longPress(
+        find
+            .descendant(
+              of: find.byType(PlayQueueSheet),
+              matching: find.text(accountSong.name),
+            )
+            .first,
+      );
+      await _settle(tester, frames: 30);
+      await tester.ensureVisible(find.text('不感兴趣'));
+      await _settle(tester);
+      await tester.tap(find.text('不感兴趣'));
+      await _settle(tester, frames: 30);
+      expect(api.dislikes, [(BigInt.one, accountSong.id)]);
+      if (find.byType(PlayQueueSheet).evaluate().isNotEmpty) {
+        await tester.binding.handlePopRoute();
+        await _settle(tester, frames: 30);
+      }
+      if (switched) await switchToB(tester);
+      final cache = DailySongsCache(
+        dataDir: dir,
+        accountKey: DailySongsCache.accountKeyFor(api.uid),
+      );
+      final ids = [for (var i = 27; i <= 36; i++) i];
+      Future<List<int>> cached() async => [
+        for (final day in await cache.days())
+          for (final song in day.songs) song.id.toInt(),
+      ];
+      await tester.runAsync(
+        () => cache.loadSongs(
+          keepDays: 7,
+          force: true,
+          fetchSongs: () async => [for (final id in ids) fakeSong(id: id)],
+        ),
+      );
+      expect(await tester.runAsync(cached), ids);
+      final before = DailyRefresh.tick.value;
+      gate.complete();
+      // 文件读写在真实事件循环, 不能只泵虚拟帧。
+      for (var i = 0; i < 30 && DailyRefresh.tick.value == before; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
+      await _settle(tester);
+      expect(await tester.runAsync(cached), switched ? ids : ids.skip(1));
+      expect(DailyRefresh.tick.value - before, switched ? 0 : 1);
+      if (switched) expect(find.textContaining('已减少《'), findsNothing);
+    });
+  }
+
+  testWidgets('同账号较早的加入我喜欢成功不能覆盖同曲后续取消', (tester) async {
+    final gate = api.likeGate = Completer<void>();
+    final states = await playAccountSong(tester);
+    await chooseFavorites(tester);
+    api.likeGate = null;
+    await actionsHost.value!.toggleLike(accountSong);
+    await actionsHost.value!.toggleLike(accountSong);
+    await _settle(tester);
+    expect(api.likeWrites.last, (BigInt.one, accountSong.id, false));
+    expect(states.last, isFalse);
+    gate.complete();
+    await _settle(tester, frames: 30);
+    expect(actionsHost.value!.isLiked(accountSong.id), isFalse);
+    expect(playerBarData.value!.liked, isFalse);
+    expect(states.last, isFalse);
+    expect(find.text('已加入我喜欢的音乐'), findsNothing);
   });
 
   testWidgets('联想面板切走后，右键详情晚到不能在新页弹出歌曲菜单', (tester) async {

@@ -7,6 +7,7 @@
 // 3) 不感兴趣仅在本地缓存删到时才 bump: 缓存缺失/分区错位时界面不消行。
 //
 // 这里用可控 RustLib 替身 + 临时 dataDir 走真实 AccountActions / DailySongsCache。
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -41,6 +42,7 @@ class _FakeApi implements RustLibApi {
   int fetchCalls = 0;
   final List<BigInt> fetchUids = <BigInt>[];
   final List<BigInt> dislikeCalls = <BigInt>[];
+  Completer<void>? dislikeGate;
   final List<BigInt> fmTrashCalls = <BigInt>[];
   final List<BigInt> switchCalls = <BigInt>[];
   List<rust.AccountDto> accounts = const <rust.AccountDto>[];
@@ -55,6 +57,7 @@ class _FakeApi implements RustLibApi {
     fetchCalls = 0;
     fetchUids.clear();
     dislikeCalls.clear();
+    dislikeGate = null;
     fmTrashCalls.clear();
     switchCalls.clear();
     accounts = const <rust.AccountDto>[];
@@ -153,6 +156,7 @@ class _FakeApi implements RustLibApi {
     required BigInt songId,
   }) async {
     dislikeCalls.add(songId);
+    if (dislikeGate != null) await dislikeGate!.future;
     return true;
   }
 }
@@ -374,19 +378,14 @@ void main() {
     expect(key, isNot('uid-1'), reason: '不能落回可能过期的旧 active 账号分区');
   });
 
-  test('缓存缺失时点不感兴趣: 仍刷新当天列表', () async {
-    h = _Harness(dir.path);
-    api.currentUid = BigInt.one;
-    api.loggedIn = true;
-    h.info = h.infoValue(loggedIn: true);
-
-    // _active 有缓存实例, 但今天的文件不存在 ⇒ removeSongFromToday 返回 false
-    DailySongsCache(dataDir: dir.path, accountKey: 'uid-1');
-    final wiring = SongActionWiring(
+  SongActionHost songHost({DateTime Function() now = DateTime.now}) {
+    return SongActionWiring(
       contextOf: () => throw StateError('不该用 BuildContext'),
       toast: h.toasts.add,
       isMounted: () => true,
       loggedIn: () => true,
+      sessionGeneration: () => h.actions.sessionGeneration,
+      now: now,
       isLiked: (_) => false,
       markLiked: (_, _) {},
       queueChanged: () {},
@@ -396,9 +395,90 @@ void main() {
       markManualEntry: (_) {},
       syncActionState: () async {},
       openPlaylist: (_) async {},
-    );
+    ).buildHost();
+  }
+
+  for (final crossDay in [false, true]) {
+    test('日推不感兴趣晚到: ${crossDay ? "跨天" : "分区变化"}不改缓存也不刷新', () async {
+      h = _Harness(dir.path);
+      api.currentUid = BigInt.one;
+      api.loggedIn = true;
+      var now = DateTime(2026, 12, 31, 23, 59);
+      final cache = DailySongsCache(dataDir: dir.path, accountKey: 'uid-1');
+      Future<void> seed() async {
+        await cache.loadSongs(
+          now: () => now,
+          fetchSongs: () async => [fakeSong(id: 777)],
+          keepDays: 7,
+        );
+      }
+
+      await seed();
+      final gate = api.dislikeGate = Completer<void>();
+      final host = songHost(now: () => now);
+      final pending = host.dislike!(
+        fakeSong(id: 777),
+        SongActionSource.dailyRecommend,
+      );
+      await pumpEventQueue();
+      expect(api.dislikeCalls, [BigInt.from(777)]);
+      if (crossDay) {
+        now = now.add(const Duration(minutes: 2));
+        await seed();
+      } else {
+        // profile 重新落定, 即使页面没有换代也不能沿用旧分区。
+        api.currentUid = BigInt.two;
+      }
+      final before = DailyRefresh.tick.value;
+      gate.complete();
+      await pending;
+      expect(DailyRefresh.tick.value, before);
+      expect(h.toasts, isEmpty);
+      expect((await cache.days()).map((day) => day.date), [
+        if (crossDay) '2027-01-01',
+        '2026-12-31',
+      ]);
+    });
+  }
+
+  test('日推同曲只处理最后一次请求, 不影响另一首歌在飞的操作', () async {
+    h = _Harness(dir.path);
+    api.currentUid = BigInt.one;
+    api.loggedIn = true;
+    final cache = DailySongsCache(dataDir: dir.path, accountKey: 'uid-1');
+    final songs = [
+      for (final id in [27, 28, 29]) fakeSong(id: id),
+    ];
+    await cache.loadSongs(fetchSongs: () async => songs, keepDays: 7);
+    final host = songHost();
+    Future<void> dislike(int index) =>
+        host.dislike!(songs[index], SongActionSource.dailyRecommend);
+    final before = DailyRefresh.tick.value;
+    final gate = api.dislikeGate = Completer<void>();
+    final old = dislike(0);
+    final other = dislike(1);
+    await pumpEventQueue();
+    expect(api.dislikeCalls, [songs[0].id, songs[1].id]);
+    api.dislikeGate = null;
+    await dislike(0);
+    expect(DailyRefresh.tick.value, before + 1);
+    gate.complete();
+    await Future.wait([old, other]);
+    expect(DailyRefresh.tick.value, before + 2);
+    expect(h.toasts, hasLength(2));
+    expect((await cache.days()).single.songs.single.id, songs[2].id);
+  });
+
+  test('缓存缺失时点不感兴趣: 仍刷新当天列表', () async {
+    h = _Harness(dir.path);
+    api.currentUid = BigInt.one;
+    api.loggedIn = true;
+    h.info = h.infoValue(loggedIn: true);
+
+    // _active 有缓存实例, 但今天的文件不存在 ⇒ removeSongFromToday 返回 false
+    DailySongsCache(dataDir: dir.path, accountKey: 'uid-1');
     final tickBefore = DailyRefresh.tick.value;
-    final host = wiring.buildHost();
+    final host = songHost();
     expect(host.dislike, isNotNull);
 
     await host.dislike!(fakeSong(id: 777), SongActionSource.dailyRecommend);

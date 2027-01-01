@@ -105,7 +105,7 @@ class AccountActions extends ChangeNotifier {
   /// 页面侧整批替换红心集合(原 `setState(() => _liked = ids.toSet())`)。
   final void Function(Set<BigInt> ids) setLiked;
 
-  /// 页面侧清空红心集合(原未登录时**不** setState 的裸赋值 `_liked = {}`)。
+  /// 账号已变更时立即清空红心并同步读者, 不等待新账号的加载结果。
   final void Function() clearLiked;
 
   /// 页面侧重建"..."菜单宿主(原 `actionsHost.value = _songActions.buildHost()`)。
@@ -176,6 +176,7 @@ class AccountActions extends ChangeNotifier {
   /// 会话异步守卫代际: 账号提交成功那一刻立刻 +1, 用来作废旧账号在飞的
   /// syncAccount/refreshInfo/loadLiked/歌单回包; 与 UI 重挂载的 [accountEpoch]
   /// 分开(UI 换代按「身份落定后才重挂载」放到最后, 但异步守卫必须立刻失效旧回包)。
+  int get sessionGeneration => _sessionGeneration;
   int _sessionGeneration = 0;
 
   /// 红心拉取的请求序号(同一代账号内也按「最新发起优先」丢弃旧回包)。
@@ -378,27 +379,33 @@ class AccountActions extends ChangeNotifier {
     final name = account.nickname.isEmpty
         ? account.userId.toString()
         : account.nickname;
+    var gen = _sessionGeneration;
     try {
-      final gen = _sessionGeneration;
       if (auth.capabilities.isApple) await auth.requireLoginStorage();
       // 切号前先记下**上一个账号**的缓存键: accountSwitch 之后就变成新账号了。
       final previousKey = await DailySongsCache.resolveAccountKey();
       if (gen != _sessionGeneration) return false;
       final ok = await rust.accountSwitch(userId: account.userId);
-      // 切号后把 Rust 当前会话投影到 WebView(年度报告等活动页立即用新账号).
-      if (ok) await WebCookieProjector.sync(capabilities: auth.capabilities);
-      // 切到同一个账号(重复点同一行)什么都不用做: 不用清缓存, 也不用重挂载页面。
+      if (gen != _sessionGeneration) return false;
       final changed =
-          previousKey != DailySongsCache.accountKeyFor(account.userId);
-      if (ok) {
-        // 先让 profile/uid 落定, 再刷新页面态; 最后才换代 + 通知日推重取。
-        await syncAccount();
-        await refreshInfo();
-      } else {
-        await refreshInfo();
-      }
-      if (ok && changed) {
+          ok && previousKey != DailySongsCache.accountKeyFor(account.userId);
+      if (changed) {
+        // Rust 已换人: 清快照并作废切号请求期间才发出的旧账号操作。
+        // 不能等到新红心加载成功, 也不能在同账号刷新/切号失败时清空。
+        _invalidateInFlightSession();
+        gen = _sessionGeneration;
+        if (isMounted()) clearLiked();
         unawaited(purgeDailyCache(previousKey));
+      }
+      if (ok) {
+        await WebCookieProjector.sync(capabilities: auth.capabilities);
+        if (gen != _sessionGeneration) return false;
+        await syncAccount();
+        if (gen != _sessionGeneration) return false;
+      }
+      await refreshInfo();
+      if (gen != _sessionGeneration) return false;
+      if (changed) {
         // 推荐页/我的页的 key 只看登录态/会员(两个账号都登录时它不变), 旧数据会
         // 留在树上: 换一代身份让这些页面重挂载, 按**新账号**重取。
         bumpAccountEpoch();
@@ -408,7 +415,7 @@ class AccountActions extends ChangeNotifier {
       toast(ok ? trArgs('已切换到 {0}', <Object?>[name]) : tr('这个账号没存过凭据, 请重新登录'));
       return ok;
     } catch (e) {
-      if (!isMounted()) return false;
+      if (!isMounted() || gen != _sessionGeneration) return false;
       toastError(trArgs('切换账号失败: {0}', <Object?>[friendlyError(e)]));
       return false;
     }

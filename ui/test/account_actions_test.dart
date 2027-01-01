@@ -277,6 +277,33 @@ void main() {
   });
 
   group('切号 → 重取红心', () {
+    for (final changed in [false, true]) {
+      test('红心加载失败只保留同账号快照: 切换身份=$changed', () async {
+        h.info = infoOf(dir.path);
+        h.liked = {BigInt.from(71)};
+        api.likedError = rust.FfiError(
+          kind: 'internal',
+          retryable: false,
+          detail: '加载失败',
+        );
+        final target = changed ? BigInt.two : BigInt.one;
+        final ok = await h.actions.switchAccount(
+          rust.AccountDto(
+            userId: target,
+            nickname: '目标',
+            active: !changed,
+            vip: false,
+          ),
+        );
+        await pumpEventQueue();
+        expect(ok, isTrue);
+        expect(api.currentUid, target);
+        expect(api.likedCalls, 1);
+        expect(h.actions.accountEpoch, changed ? 1 : 0);
+        expect(h.liked, changed ? isEmpty : equals({BigInt.from(71)}));
+      });
+    }
+
     test('切到另一个账号: 切号 + 刷新登录态 + 重取红心 + 清上一个账号的日推缓存', () async {
       // 上一个账号(uid-1)的日推缓存痕迹
       final stale = Directory('${dir.path}/cache/daily-playlists/uid-1');

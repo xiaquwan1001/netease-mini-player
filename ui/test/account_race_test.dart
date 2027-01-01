@@ -249,6 +249,7 @@ void main() {
   group('loadLiked 按账号代际丢弃旧回包', () {
     test('A 发起 → 切到 B → B 先回 → A 晚到不覆盖 B 的红心', () async {
       h.info = h.infoValue();
+      h.liked = {BigInt.from(71)};
       final cA = Completer<Uint64List>();
       final cB = Completer<Uint64List>();
       api.likedQueue.addAll([cA, cB]);
@@ -270,6 +271,7 @@ void main() {
       await pumpEventQueue();
       expect(api.likedCalls, 2, reason: '刷新登录态后按新账号重取红心');
       expect(h.actions.accountEpoch, 0, reason: '身份落定(refreshInfo)完成前不换代');
+      expect(h.liked, isEmpty, reason: 'B 已登录, 等待 B 的红心时不能还显示 A 的快照');
 
       // B 先回
       cB.complete(_uids([22]));

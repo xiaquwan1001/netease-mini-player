@@ -294,16 +294,20 @@ class DailySongsCache {
   /// "点了没反应"; 过了零点它又成了"旧歌", 再点就会拿到 `code=432` 失败
   /// (2026-12-01 用户反馈)。
   ///
-  /// 返回值 = 真的从今天的缓存里删掉了一条(没有接线/没缓存/本来就没这首 ⇒ false,
-  /// 调用方据此决定要不要发刷新信号)。
-  static Future<bool> removeSongFromToday(BigInt songId) async {
+  /// 固定在操作发起时的账号和日期, 不能在回包时重新选择当前分区。
+  /// 未接线/没缓存/本来就没这首 ⇒ false; 同账号当天仍应刷新列表。
+  static Future<bool> removeSongFromToday(
+    BigInt songId, {
+    required String accountKey,
+    required DateTime day,
+    required bool Function() isCurrent,
+  }) async {
     final cache = _active;
-    if (cache == null) return false;
-    final key = await resolveAccountKey();
-    final target = key == cache.accountKey
+    if (cache == null || !isCurrent()) return false;
+    final target = accountKey == cache.accountKey
         ? cache
-        : DailySongsCache(dataDir: cache.dataDir, accountKey: key);
-    return target.removeSong(songId);
+        : DailySongsCache(dataDir: cache.dataDir, accountKey: accountKey);
+    return target.removeSong(songId, now: () => day, isCurrent: isCurrent);
   }
 
   /// 从**今天**的日期文件里删掉一条曲目。
@@ -311,18 +315,26 @@ class DailySongsCache {
   /// 这是「按 id 单调合并」([_growById]) 的**唯一例外**, 而且是显式的: 合并只增
   /// 不减是为了不让上游的短响应把索引截短, 而这里是用户主动删掉一首歌 ——
   /// 两件事不能混为一谈, 所以这里直接在锁内重读/过滤/写回, 不走 [_commit]。
-  Future<bool> removeSong(BigInt songId, {DateTime Function()? now}) {
+  Future<bool> removeSong(
+    BigInt songId, {
+    DateTime Function()? now,
+    bool Function()? isCurrent,
+  }) {
     final clock = now ?? DateTime.now;
     final file = _fileFor(clock());
     return _withLock(file.path, () async {
       final current = await _readDay(file);
-      if (current == null) return false;
+      if (current == null || isCurrent?.call() == false) return false;
       final left = current.songs
           .where((song) => song.id != songId)
           .toList(growable: false);
       if (left.length == current.songs.length) return false;
-      await _write(file, songs: left, fetchedAt: current.fetchedAt);
-      return true;
+      return _write(
+        file,
+        songs: left,
+        fetchedAt: current.fetchedAt,
+        isCurrent: isCurrent,
+      );
     });
   }
 
@@ -764,10 +776,11 @@ class DailySongsCache {
   }
 
   /// 原子写: 先写 .tmp 再 rename, 避免进程被杀留下半截 JSON 被当成有效缓存。
-  Future<void> _write(
+  Future<bool> _write(
     File file, {
     required List<rust.SongDto> songs,
     required DateTime? fetchedAt,
+    bool Function()? isCurrent,
   }) async {
     final tmp = File('${file.path}.tmp');
     try {
@@ -780,10 +793,17 @@ class DailySongsCache {
         }),
         flush: true,
       );
+      // 等锁、读文件或写临时文件期间也可能切号/跨天, 提交前再核一次。
+      if (isCurrent?.call() == false) {
+        await _deleteQuietly(tmp);
+        return false;
+      }
       await tmp.rename(file.path);
+      return true;
     } catch (_) {
       // 落盘失败(磁盘满/只读)不该让推荐页报错: 本次结果照常返回给 UI。
       await _deleteQuietly(tmp);
+      return false;
     }
   }
 

@@ -258,14 +258,8 @@ class _HomePageState extends State<HomePage> {
       },
       likedOf: () => _liked,
       markLiked: _markLiked,
-      setLiked: (ids) {
-        setState(() => _liked = ids);
-        _refreshActionsHost();
-      },
-      clearLiked: () {
-        _liked = <BigInt>{};
-        _refreshActionsHost();
-      },
+      setLiked: _replaceLiked,
+      clearLiked: () => _replaceLiked(<BigInt>{}),
       rebuildActionsHost: _refreshActionsHost,
       setSearchBusy: (busy) => _search.setBusy(busy),
       currentTrackIdOf: () => _current?.id,
@@ -319,6 +313,7 @@ class _HomePageState extends State<HomePage> {
       toast: _toast,
       isMounted: () => mounted,
       loggedIn: () => _info?.loggedIn == true,
+      sessionGeneration: () => _account.sessionGeneration,
       isLiked: _isLiked,
       markLiked: _markLiked,
       queueChanged: () => _queueUI.queueChanged(),
@@ -969,6 +964,14 @@ class _HomePageState extends State<HomePage> {
   /// 在别处点红心/启动补拉后跟着刷新(2026-12-14 回归修复)。
   void _refreshActionsHost() {
     publishActionsHost(context, _songActions.buildHost());
+  }
+
+  /// 切号清空和整批重取也要同步播放条、菜单与通知, 不能等下一次换曲。
+  void _replaceLiked(Set<BigInt> ids) {
+    if (!mounted) return;
+    setState(() => _liked = ids);
+    _refreshActionsHost();
+    if (_current != null) unawaited(_syncActionState());
   }
 
   /// 动作闭包改红心集合(原动作方法里的 setState; 见 SongActionWiring.markLiked)
