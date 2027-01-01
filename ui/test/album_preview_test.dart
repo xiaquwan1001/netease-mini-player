@@ -83,7 +83,34 @@ void main() {
     expect(playedIndex, 1);
   });
 
-  testWidgets('专辑预览: AppBar 收藏图标切换收藏/取消', (tester) async {
+  testWidgets('写入契约: 专辑收藏 false 不静默，重试成功才翻转', (tester) async {
+    final calls = <(BigInt, bool)>[];
+    await tester.pumpWidget(
+      host(
+        () => showAlbumPreview(
+          tester.element(find.text('open')),
+          albumId: BigInt.from(9),
+          loadAlbum: (_) async => album(),
+          setSubscribed: (id, target) async {
+            calls.add((id, target));
+            return calls.length > 1;
+          },
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('收藏专辑'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('操作未生效'), findsOneWidget);
+    await tester.tap(find.text('收藏专辑'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('操作未生效'), findsNothing);
+    expect(find.text('取消收藏'), findsOneWidget);
+    expect(calls, [(BigInt.from(9), true), (BigInt.from(9), true)]);
+  });
+
+  testWidgets('专辑预览: 主行动区切换收藏/取消', (tester) async {
     final calls = <String>[];
     await tester.pumpWidget(
       host(() {

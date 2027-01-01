@@ -22,6 +22,16 @@ const Key _infoColumn = Key('playlist-detail-info-column');
 const Key _songsColumn = Key('playlist-detail-songs-column');
 
 class _FakeRustApi implements RustLibApi {
+  bool owned = false;
+  final deletes = <BigInt>[];
+  late Completer<bool> deletion;
+
+  @override
+  Future<bool> crateApiLibraryDeletePlaylist({required BigInt playlistId}) {
+    deletes.add(playlistId);
+    return deletion.future;
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('内嵌形态测试未覆盖 ${invocation.memberName}');
@@ -38,7 +48,7 @@ class _FakeRustApi implements RustLibApi {
     coverUrl: null,
     description: '每日更新的华语流行精选。',
     creatorName: '云音乐编辑部',
-    creatorId: BigInt.from(999999999),
+    creatorId: BigInt.from(owned ? 1822714196 : 999999999),
     trackCount: BigInt.from(12),
     playCount: BigInt.from(128000),
     subscribed: true,
@@ -169,10 +179,67 @@ Future<void> _pump(
 }
 
 void main() {
-  setUpAll(() => RustLib.initMock(api: _FakeRustApi()));
+  final api = _FakeRustApi();
+  setUpAll(() => RustLib.initMock(api: api));
 
   setUp(() {
     detailPaneSlot.value = null;
+    api.owned = false;
+    api.deletes.clear();
+  });
+
+  Future<void> startDelete(
+    WidgetTester tester, {
+    required bool embedded,
+  }) async {
+    api.owned = true;
+    api.deletion = Completer<bool>();
+    await _pump(tester, size: const Size(1280, 720), registerHost: embedded);
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除歌单'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(api.deletes, [BigInt.from(24381616)]);
+  }
+
+  testWidgets('写入契约: 删除内嵌歌单只关闭右栏，保留根页面', (tester) async {
+    await startDelete(tester, embedded: true);
+    api.deletion.complete(true);
+    await tester.pumpAndSettle();
+    expect(detailPaneOpen, isFalse);
+    expect(find.byType(_Host), findsOneWidget);
+    expect(find.byType(DetailPaneSurface), findsNothing);
+  });
+
+  testWidgets('写入契约: 歌单删除 false 不退出、不报成功', (tester) async {
+    await startDelete(tester, embedded: false);
+    api.deletion.complete(false);
+    await tester.pumpAndSettle();
+    expect(find.text('华语热歌1'), findsOneWidget);
+    expect(find.text('歌单已删除'), findsNothing);
+    expect(find.textContaining('操作未生效'), findsOneWidget);
+  });
+
+  testWidgets('写入契约: 删除回包只移除原详情，不弹掉后来打开的页面', (tester) async {
+    await startDelete(tester, embedded: false);
+    final nav = Navigator.of(tester.element(find.byTooltip('更多')));
+    unawaited(
+      nav.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('另一个页面')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    api.deletion.complete(true);
+    await tester.pumpAndSettle();
+    expect(find.text('另一个页面'), findsOneWidget);
+    nav.pop();
+    await tester.pumpAndSettle();
+    expect(find.byType(_Host), findsOneWidget);
+    expect(nav.canPop(), isFalse);
   });
 
   testWidgets('1280x720 右栏形态: 无 AppBar / 无返回箭头, 内容与滚动照旧', (tester) async {

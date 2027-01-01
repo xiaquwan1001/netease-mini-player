@@ -6,7 +6,7 @@ import 'format.dart' show formatDurationMs;
 import 'layout.dart'
     show capRowTrailing, kPageRowPadding, kPreviewRowPadding, rowHeightBox;
 import 'local_audio.dart' show isLocalAudioTrackId;
-import 'net_retry.dart' show friendlyError;
+import 'net_retry.dart' show friendlyWriteError;
 import 'now_playing.dart';
 import 'toast.dart' show showToastWith;
 import 'rust/api_all.dart' as rust;
@@ -540,7 +540,7 @@ class SongRow extends StatelessWidget {
         if (messenger != null && messenger.mounted) {
           showToastWith(
             messenger,
-            trArgs('收藏失败: {0}', <Object?>[friendlyError(e)]),
+            trArgs('收藏失败: {0}', <Object?>[friendlyWriteError(e)]),
             isError: true,
           );
         }

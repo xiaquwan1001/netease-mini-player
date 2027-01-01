@@ -85,11 +85,11 @@ abstract class _CommentSheetState<T extends _CommentSheet> extends State<T> {
       // 手动收起后退场期间仍 mounted，不能再退掉下层页面。
       if (mounted) dismissPopupRoute(route);
     } catch (e) {
-      // 失败: 保留已输入文本, 原地给 friendlyError, 按钮恢复可点(= 重试)
+      // 失败: 保留已输入文本, 原地给 friendlyWriteError, 按钮恢复可点(= 重试)
       if (!mounted || route?.isActive != true) return;
       setState(() {
         _sending = false;
-        _error = friendlyError(e);
+        _error = friendlyWriteError(e);
       });
     }
   }

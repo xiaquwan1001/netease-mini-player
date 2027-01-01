@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../album_preview.dart';
 import '../app_sheet.dart';
@@ -14,12 +13,14 @@ import '../cover_art.dart' show CoverArt, kImageUserAgent;
 import '../daily_cache.dart' show DailySongsCache;
 import '../daily_refresh.dart' show DailyRefresh;
 import '../detail/comments_sheet.dart' show showCommentsSheet;
+import '../detail/detail_shared.dart' show showResourceShareSheet;
 import '../format.dart' show formatCountMagnitude;
 import '../layout.dart' show AppMetrics;
 import '../local_audio.dart' show isLocalAudioTrackId;
 import '../lru.dart' show LruMap;
 import '../mv_page.dart' show showMvPage;
-import '../net_retry.dart' show friendlyError, retryNetwork;
+import '../net_retry.dart'
+    show friendlyError, friendlyWriteError, requireApplied, retryNetwork;
 import '../playback.dart' show preferHttpsStreamUrl;
 import '../file_platform.dart' show FileActionException;
 import '../platform.dart' show PlatformBridge;
@@ -28,6 +29,7 @@ import '../rust/api_all.dart' as rust;
 import '../sheet_header.dart' show SheetHeader;
 import '../similar_sheet.dart' show showSimilarSongs;
 import '../song_actions.dart';
+import '../song_share.dart' show songShareUrl;
 import '../song_wiki.dart' show showSongWiki;
 import '../i18n/i18n.dart';
 
@@ -149,7 +151,18 @@ class SongActionWiring {
       addToPlaylist: (song) async {
         if (sameSession()) await _showAddToPlaylist(song);
       },
-      share: _showShareSong,
+      isCurrentSession: sameSession,
+      share: (song) async {
+        if (!sameSession() || isLocalAudioTrackId(song.id)) return;
+        await showResourceShareSheet(
+          contextOf(),
+          kind: 'song',
+          resourceId: song.id,
+          message: song.name,
+          link: songShareUrl(song.id),
+          isCurrentSession: sameSession,
+        );
+      },
       comments: _showSongComments,
       openArtist: _openSongArtist,
       openAlbum: _openSongAlbum,
@@ -267,8 +280,7 @@ class SongActionWiring {
     final seq = ++writes.latest;
     if (!addToFavorites) _markAndSync(id, target);
     try {
-      final ok = await rust.setLiked(trackId: id, liked: target);
-      if (!ok) throw StateError(tr('收藏未生效, 请稍后重试'));
+      requireApplied(await rust.setLiked(trackId: id, liked: target));
       if (!sameSession()) return;
       // 较早的成功仍是后续失败时的回滚基准，但绝不能盖过更新的成功。
       if (seq > writes.confirmedSeq) {
@@ -314,7 +326,7 @@ class SongActionWiring {
       await toggleLikeFor(song);
     } catch (e) {
       if (!sameSession()) return;
-      toast(trArgs('收藏失败: {0}', <Object?>[friendlyError(e)]));
+      toast(trArgs('收藏失败: {0}', <Object?>[friendlyWriteError(e)]));
     }
   }
 
@@ -434,9 +446,7 @@ class SongActionWiring {
       await _writeLike(song, addToFavorites: true);
       return;
     }
-    final ok = await rust.addToPlaylist(playlistId: pl.id, trackId: song.id);
-    if (!isCurrent()) return;
-    toast(ok ? trArgs('已收藏到《{0}》', <Object?>[pl.name]) : tr('收藏未生效, 请稍后重试'));
+    await _addTrack(song, pl.id, pl.name, isCurrent);
   }
 
   /// 新建歌单并把当前歌曲放进去
@@ -449,60 +459,44 @@ class SongActionWiring {
       builder: (_) => const _CreatePlaylistDialog(),
     );
     if (name == null || name.isEmpty || !isCurrent()) return;
+    final BigInt id;
     try {
-      final id = await rust.createPlaylist(name: name, privacy: 0);
-      if (!isCurrent()) return;
-      final ok = await rust.addToPlaylist(playlistId: id, trackId: song.id);
-      if (!isCurrent()) return;
-      toast(ok ? trArgs('已新建《{0}》并收藏', <Object?>[name]) : tr('歌单已建, 收藏未生效'));
+      id = await rust.createPlaylist(name: name, privacy: 0);
     } catch (e) {
       if (!isCurrent()) return;
-      toast(trArgs('新建歌单失败: {0}', <Object?>[friendlyError(e)]));
+      toast(trArgs('新建歌单失败: {0}', <Object?>[friendlyWriteError(e)]));
+      return;
     }
+    if (isCurrent()) await _addTrack(song, id, name, isCurrent, created: true);
   }
 
-  Future<void> _showShareSong(rust.SongDto song) async {
-    final context = contextOf();
-    final link = 'https://music.163.com/#/song?id=${song.id}';
-    await showAppSheet<void>(
-      context,
-      // 迁移前没写 isScrollControlled(= false); 三行小列表, 保持旧口径
-      isScrollControlled: false,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SheetHeader(title: tr('分享')),
-            ListTile(
-              leading: const Icon(Icons.share_outlined),
-              title: Text(tr('分享到动态')),
-              onTap: () async {
-                Navigator.pop(sheetContext);
-                try {
-                  final ok = await rust.shareResource(
-                    kind: 'song',
-                    resourceId: song.id,
-                    msg: song.name,
-                  );
-                  toast(ok ? tr('已分享到动态') : tr('分享未生效'));
-                } catch (e) {
-                  toast(friendlyError(e));
-                }
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.link),
-              title: Text(tr('复制链接')),
-              onTap: () async {
-                Navigator.pop(sheetContext);
-                await Clipboard.setData(ClipboardData(text: link));
-                toast(tr('链接已复制'));
-              },
-            ),
-          ],
-        ),
-      ),
-    );
+  /// 创建与加歌分别确认。加歌失败不等于创建失败，不能引导用户重复建单。
+  Future<void> _addTrack(
+    rust.SongDto song,
+    BigInt id,
+    String name,
+    bool Function() isCurrent, {
+    bool created = false,
+  }) async {
+    final bool ok;
+    try {
+      ok = await rust.addToPlaylist(playlistId: id, trackId: song.id);
+    } catch (e) {
+      if (!isCurrent()) return;
+      final reason = friendlyWriteError(e);
+      toast(
+        created
+            ? trArgs('歌单已建, 收藏失败: {0}', <Object?>[reason])
+            : trArgs('收藏失败: {0}', <Object?>[reason]),
+      );
+      return;
+    }
+    if (!isCurrent()) return;
+    if (created) {
+      toast(ok ? trArgs('已新建《{0}》并收藏', <Object?>[name]) : tr('歌单已建, 收藏未生效'));
+    } else {
+      toast(ok ? trArgs('已收藏到《{0}》', <Object?>[name]) : tr('收藏未生效, 请稍后重试'));
+    }
   }
 
   /// 「查看评论」的公共入口(歌曲"..."菜单 + 详情页封面面的评论按钮共用)。
@@ -649,12 +643,12 @@ class SongActionWiring {
     final sameSession = _sessionGuard();
     if (source == SongActionSource.personalFm) {
       try {
-        await rust.trashFmSong(songId: song.id);
+        requireApplied(await rust.trashFmSong(songId: song.id));
         if (!sameSession()) return;
         toast(trArgs('已从私人FM里去掉《{0}》', <Object?>[song.name]));
       } catch (e) {
         if (!sameSession()) return;
-        toast(trArgs('操作失败: {0}', <Object?>[friendlyError(e)]));
+        toast(trArgs('操作失败: {0}', <Object?>[friendlyWriteError(e)]));
       }
       return;
     }
@@ -670,7 +664,7 @@ class SongActionWiring {
     try {
       final key = await DailySongsCache.resolveAccountKey();
       if (!isCurrent() || dailyVersion != DailyRefresh.tick.value) return;
-      await rust.dislikeRecommendSong(songId: id);
+      requireApplied(await rust.dislikeRecommendSong(songId: id));
       // profile 也可能在同一会话里从未落定变为实际 uid; 只核对, 不改目标分区。
       if (!isCurrent() || await DailySongsCache.resolveAccountKey() != key) {
         return;
@@ -687,7 +681,7 @@ class SongActionWiring {
       toast(trArgs('已减少《{0}》这类推荐', <Object?>[song.name]));
     } catch (e) {
       if (!isCurrent()) return;
-      toast(trArgs('操作失败: {0}', <Object?>[friendlyError(e)]));
+      toast(trArgs('操作失败: {0}', <Object?>[friendlyWriteError(e)]));
     } finally {
       if (identical(_dailyWrites[id], request)) _dailyWrites.remove(id);
     }

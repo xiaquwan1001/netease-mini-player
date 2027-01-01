@@ -80,6 +80,7 @@ class _UserListViewState extends State<UserListView> {
 
   /// 关注状态的本地覆盖(点过按钮的才有)
   final Map<BigInt, bool> _followOverrides = {};
+  final _following = <BigInt>{};
 
   UserListLoader get _rawLoader => _fans
       ? (widget.loadFolloweds ??
@@ -97,14 +98,12 @@ class _UserListViewState extends State<UserListView> {
   PagedLoader<rust.UserItem> get _loader {
     final raw = _rawLoader;
     final uid = widget.uid;
-    var consumed = 0;
     return (cursor) async {
       final page = await retryNetwork(() => raw(uid, _pageSize, cursor));
-      consumed = cursor + page.length;
       return PagedPage(
         page,
         hasMore: page.length >= _pageSize,
-        nextCursor: consumed,
+        nextCursor: cursor + page.length,
       );
     };
   }
@@ -112,20 +111,22 @@ class _UserListViewState extends State<UserListView> {
   bool _followed(rust.UserItem u) => _followOverrides[u.id] ?? u.followed;
 
   Future<void> _toggleFollow(rust.UserItem u) async {
+    if (!_following.add(u.id)) return;
     final target = !_followed(u);
     setState(() => _followOverrides[u.id] = target);
     try {
-      await _setFollow(u.id, target);
+      requireApplied(await _setFollow(u.id, target));
     } catch (e) {
       if (!mounted) return;
       setState(() => _followOverrides[u.id] = !target);
-      _snack(trArgs('操作失败: {0}', <Object?>[friendlyError(e)]));
+      showToast(
+        context,
+        trArgs('操作失败: {0}', <Object?>[friendlyWriteError(e)]),
+        isError: true,
+      );
+    } finally {
+      _following.remove(u.id);
     }
-  }
-
-  void _snack(String message) {
-    if (!mounted) return;
-    showToast(context, message);
   }
 
   @override
@@ -182,6 +183,7 @@ class _UserListViewState extends State<UserListView> {
               trailing: capRowTrailing(
                 box.maxWidth,
                 OutlinedButton(
+                  // 在飞时仍消费手势；禁用按钮会让点击穿透给整行的主页跳转。
                   onPressed: () => _toggleFollow(u),
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 12),

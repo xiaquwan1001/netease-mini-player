@@ -43,8 +43,8 @@ class _FakeRustApi implements RustLibApi {
   Future<rust.PlaylistDetail> crateApiDetailPlaylistDetail({
     required BigInt playlistId,
   }) async => rust.PlaylistDetail(
-    id: BigInt.from(24381616),
-    name: '华语流行精选',
+    id: playlistId,
+    name: playlistName,
     coverUrl: null,
     description: '每日更新的华语流行精选。',
     creatorName: '云音乐编辑部',
@@ -83,8 +83,32 @@ class _FakeRustApi implements RustLibApi {
     );
   }
 
+  final edits = <(BigInt, String)>[];
+  bool renameOk = true;
+  String playlistName = '华语流行精选';
+
+  @override
+  Future<bool> crateApiLibraryRenamePlaylist({
+    required BigInt playlistId,
+    required String name,
+  }) async {
+    edits.add((playlistId, name));
+    if (renameOk) playlistName = name;
+    return renameOk;
+  }
+
+  @override
+  Future<bool> crateApiLibraryUpdatePlaylistDesc({
+    required BigInt playlistId,
+    required String desc,
+  }) async {
+    edits.add((playlistId, desc));
+    return false;
+  }
+
   /// 收藏歌单(A11 起收藏在主行动区)
   List<bool> subCalls = <bool>[];
+  bool subOffline = false;
 
   @override
   Future<bool> crateApiDetailSetPlaylistSubscribed({
@@ -92,6 +116,7 @@ class _FakeRustApi implements RustLibApi {
     required bool subscribed,
   }) async {
     subCalls.add(subscribed);
+    if (subOffline) throw Exception('[network] timeout');
     return true;
   }
 
@@ -249,8 +274,12 @@ void main() {
   setUp(() {
     _creatorId = BigInt.from(999999999);
     api.subCalls = <bool>[];
+    api.subOffline = false;
     api.removedCalls = <BigInt>[];
     api.commentWrites.clear();
+    api.edits.clear();
+    api.playlistName = '华语流行精选';
+    api.renameOk = true;
     PlaybackBridge.instance.resetDebugOverride();
   });
 
@@ -578,6 +607,42 @@ void main() {
     }, reason: '多重集不变: 随机是同一批曲目的排列, 不增不减');
     // 口径提示: "仅已加载"要讲清楚, 否则会被当成整个歌单都打乱了
     expect(find.text('仅随机已加载的 20 首'), findsOneWidget);
+  });
+
+  for (final renamed in [false, true]) {
+    testWidgets('写入契约: 编辑歌单拒绝时停止后续写入并刷新已成功的部分，改名=$renamed', (tester) async {
+      api.renameOk = renamed;
+      _creatorId = BigInt.from(1822714196);
+      await _pumpPage(tester, const Size(400, 900));
+      await _openMore(tester);
+      await tester.tap(find.text('编辑歌单信息'));
+      await tester.pumpAndSettle();
+      final fields = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(fields.first, '  新歌单名  ');
+      await tester.enterText(fields.last, '新简介');
+      await tester.tap(find.text('保存'));
+      await _pumpFrames(tester);
+      expect(tester.takeException(), isNull);
+      final id = BigInt.from(24381616);
+      expect(api.edits, [(id, '新歌单名'), if (renamed) (id, '新简介')]);
+      expect(find.text('已保存'), findsNothing);
+      expect(find.textContaining('操作未生效'), findsOneWidget);
+      expect(find.text(renamed ? '新歌单名' : '华语流行精选'), findsWidgets);
+    });
+  }
+
+  testWidgets('写入契约: 取消收藏歌单断网只回滚，不重放也不声称已重试', (tester) async {
+    api.subOffline = true;
+    await _pumpPage(tester, const Size(360, 800));
+    await tester.tap(find.text('取消收藏'));
+    await _pumpFrames(tester);
+    expect(api.subCalls, [false]);
+    expect(find.text('取消收藏'), findsOneWidget);
+    expect(find.textContaining('网络不稳定'), findsOneWidget);
+    expect(find.textContaining('自动重试'), findsNothing);
   });
 
   testWidgets('收藏在主行动区(调 FFI 并按结果切换文案)', (tester) async {

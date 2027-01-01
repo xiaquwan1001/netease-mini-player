@@ -362,6 +362,10 @@ class OffsetPager<T extends Object> {
 
   final List<T> _items = <T>[];
   bool _hasMore = false;
+  int _revision = 0;
+
+  /// 新取页、清空或就地移除都会使旧 offset 失效。页外信息和错误提示也按此判定。
+  int get revision => _revision;
 
   /// 已加载条目(只读视图; 改动请走 [fetch] / [removeWhere] / [clear])。
   List<T> get items => List<T>.unmodifiable(_items);
@@ -371,8 +375,10 @@ class OffsetPager<T extends Object> {
 
   /// 拉一页并返回累计条目。[reset] 为真时清空重来(刷新/重试), 否则追加(加载更多)。
   Future<List<T>> fetch({required bool reset}) async {
+    final request = ++_revision;
     final offset = reset ? 0 : _items.length;
     final page = await load(pageSize, offset);
+    if (request != _revision) return items;
     if (reset) {
       _items
         ..clear()
@@ -389,10 +395,13 @@ class OffsetPager<T extends Object> {
   bool removeWhere(bool Function(T item) test) {
     final before = _items.length;
     _items.removeWhere(test);
-    return _items.length != before;
+    if (_items.length == before) return false;
+    _revision++;
+    return true;
   }
 
   void clear() {
+    _revision++;
     _items.clear();
     _hasMore = false;
   }

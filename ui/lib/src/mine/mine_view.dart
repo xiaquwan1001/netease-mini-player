@@ -8,7 +8,7 @@ import '../adaptive_text.dart';
 import '../app_settings.dart';
 import '../app_sheet.dart';
 import '../async_view.dart';
-import '../cloud_page.dart' show showCloudPage;
+import '../cloud_page.dart' show cloudSongAsSong, showCloudPage;
 import '../cover_row.dart';
 import '../digital_album_page.dart';
 import '../layout.dart';
@@ -299,22 +299,8 @@ class _MineViewState extends State<MineView> {
           subtitle: tr('已上传的歌曲 · 播放 / 删除'),
           onTap: () => showCloudPage(
             context,
-            onPlay: (song) => PlaybackBridge.instance.playSongs([
-              rust.SongDto(
-                id: song.songId,
-                name: song.name,
-                artist: song.artist,
-                artistId: BigInt.zero,
-                album: song.album,
-                albumId: BigInt.zero,
-                coverUrl: song.coverUrl,
-                durationMs: BigInt.zero,
-                fee: 0,
-                vip: false,
-                paid: false,
-                playable: true,
-              ),
-            ], 0),
+            onPlay: (song) =>
+                PlaybackBridge.instance.playSongs([cloudSongAsSong(song)], 0),
           ),
         ),
       if (widget.loggedIn)

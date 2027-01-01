@@ -188,32 +188,27 @@ class _PodcastDetailPageState extends State<_PodcastDetailPage> {
     final target = !(_subed ?? false);
     setState(() => _subBusy = true);
     try {
-      final ok = await rust.setPodcastSubscribed(
-        radioId: _radio.id,
-        subscribed: target,
+      requireApplied(
+        await rust.setPodcastSubscribed(radioId: _radio.id, subscribed: target),
       );
       if (!mounted) return;
-      if (ok) {
-        setState(() {
-          _subed = target;
-          _subCount = target
-              ? _subCount + 1
-              : (_subCount > 0 ? _subCount - 1 : 0);
-        });
-        if (target) {
-          _toast(tr('已收藏播客'));
-        } else {
-          showUndoToast(
-            context,
-            message: tr('已取消收藏播客'),
-            onUndo: () => _toggleSubscribe(),
-          );
-        }
+      setState(() {
+        _subed = target;
+        _subCount = target
+            ? _subCount + 1
+            : (_subCount > 0 ? _subCount - 1 : 0);
+      });
+      if (target) {
+        _toast(tr('已收藏播客'));
       } else {
-        _toast(tr('操作未生效, 请稍后重试'));
+        showUndoToast(
+          context,
+          message: tr('已取消收藏播客'),
+          onUndo: () => _toggleSubscribe(),
+        );
       }
     } catch (e) {
-      _toast(friendlyError(e));
+      _toast(friendlyWriteError(e));
     } finally {
       if (mounted) setState(() => _subBusy = false);
     }

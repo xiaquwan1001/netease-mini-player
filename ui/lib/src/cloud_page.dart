@@ -11,6 +11,7 @@ import 'file_pick.dart' show pickAudioFile;
 import 'layout.dart';
 import 'net_retry.dart';
 import 'paged_list_view.dart' show OffsetPager;
+import 'popup_routes.dart' show dismissPopupRoute;
 import 'rust/api_all.dart' as rust;
 import 'song_actions.dart';
 import 'toast.dart' show showToast;
@@ -23,7 +24,7 @@ import 'i18n/i18n.dart';
 /// - [deleteSongs]: 删除(入参是**云盘条目 id**, 即 [rust.CloudSong.id]), 生产走 `rust.cloudDelete`;
 /// - [onPlay]: 点行播放, 由入口(mine_view)注入现有播放器; 不注入则行不可点。
 ///
-/// 上传(NOS 分片)本轮不做, 空态文案直接指路官方 App。
+/// 上传可注入选文件和发布动作，成功后从头刷新。
 
 /// 云盘一页的条数(上游 limit).
 const int kCloudPageSize = 100;
@@ -65,7 +66,7 @@ typedef CloudUploader = Future<rust.CloudUploadResult> Function(String path);
 /// 云盘条目 → 歌曲菜单/播放用的 [rust.SongDto] 视图.
 ///
 /// 云盘条目没有时长/VIP 等字段, 只填歌曲操作与播放真正用到的身份/展示字段.
-rust.SongDto _cloudSongAsSong(rust.CloudSong song) => rust.SongDto(
+rust.SongDto cloudSongAsSong(rust.CloudSong song) => rust.SongDto(
   id: song.songId,
   name: song.name,
   artist: song.artist,
@@ -138,6 +139,7 @@ class _CloudPageState extends State<CloudPage> {
   );
   late Future<List<rust.CloudSong>> _future;
   bool _loadingMore = false;
+  bool _refreshing = false;
   bool _deleting = false;
   bool _uploading = false;
 
@@ -160,44 +162,50 @@ class _CloudPageState extends State<CloudPage> {
     _future = _pager.fetch(reset: true);
   }
 
-  /// 取一页并与 [OffsetPager] 对接: 顺带记下容量信息(上游把 count/size/maxSize
-  /// 放在每一页的返回值里)。
+  /// 容量信息与列表使用同一版 offset，过期页不能改动任一项。
   Future<({List<rust.CloudSong> items, bool hasMore})> _loadPage(
     int limit,
     int offset,
   ) async {
+    final request = _pager.revision;
     final page = await _loader(limit, offset);
-    _total = page.count.toInt();
-    _used = page.size.toInt();
-    _capacity = page.maxSize.toInt();
+    if (request == _pager.revision) {
+      _total = page.count.toInt();
+      _used = page.size.toInt();
+      _capacity = page.maxSize.toInt();
+    }
     return (items: page.songs, hasMore: page.more && page.songs.isNotEmpty);
   }
 
   Future<void> _refresh() async {
     final next = _pager.fetch(reset: true);
-    // 用块体: 箭头体把 Future 当 setState 回调返回值, Flutter 会断言失败
+    final request = _pager.revision;
     setState(() {
+      _loadingMore = false;
+      _refreshing = true;
       _future = next;
     });
-    // RefreshIndicator 要等取数结束才收起转圈
+    // 错误由 AsyncView 呈现，刷新控件仍要正常结束。
     await next.catchError((_) => <rust.CloudSong>[]);
+    if (mounted && request == _pager.revision) {
+      setState(() => _refreshing = false);
+    }
   }
 
   Future<void> _loadMore() async {
-    if (_loadingMore || !_pager.hasMore) return;
-    setState(() {
-      _loadingMore = true;
-    });
+    if (_refreshing || _loadingMore || !_pager.hasMore) return;
+    setState(() => _loadingMore = true);
+    final next = _pager.fetch(reset: false);
+    final request = _pager.revision;
     try {
-      final next = _pager.fetch(reset: false);
       await next;
-      if (mounted) {
+      if (mounted && request == _pager.revision) {
         setState(() {
           _future = next;
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && request == _pager.revision) {
         showToast(
           context,
           trArgs('加载更多失败: {0}', <Object?>[friendlyError(e)]),
@@ -205,47 +213,34 @@ class _CloudPageState extends State<CloudPage> {
         );
       }
     } finally {
-      if (mounted) {
-        setState(() {
-          _loadingMore = false;
-        });
+      if (mounted && request == _pager.revision) {
+        setState(() => _loadingMore = false);
       }
     }
   }
 
-  /// 上传: 选文件 → 调 Rust 五步流程(查重/取 token/上传/转码/发布)。
-  /// Rust 是阻塞式一次调用(最长约 1 分钟), 所以这里用不可取消的进度对话框。
+  /// 从打开选择器开始防重，进度框只覆盖实际上传阶段。
   Future<void> _upload() async {
     if (_uploading) return;
-    final String? path;
-    try {
-      path = await (widget.pickFile ?? pickAudioFile)();
-    } catch (e) {
-      if (mounted) {
-        showToast(
-          context,
-          trArgs('选择文件失败: {0}', <Object?>[friendlyError(e)]),
-          isError: true,
-        );
-      }
-      return;
-    }
-    if (path == null || !mounted) return;
-    final upload = _uploader;
+    final current = AppActions.maybeOf(context)?.isCurrentSession;
     setState(() => _uploading = true);
-    final navigator = Navigator.of(context, rootNavigator: true);
-    var dialogShown = true;
-    unawaited(
-      showAppDialog<void>(
-        context,
-        barrierDismissible: false,
-        builder: (_) => const _UploadingDialog(),
-      ).then((_) => dialogShown = false),
-    );
     try {
-      final result = await upload(path);
-      if (dialogShown) navigator.pop();
-      if (!mounted) return;
+      final String? path;
+      try {
+        path = await (widget.pickFile ?? pickAudioFile)();
+      } catch (e) {
+        if (mounted && current?.call() != false) {
+          showToast(
+            context,
+            trArgs('选择文件失败: {0}', <Object?>[friendlyError(e)]),
+            isError: true,
+          );
+        }
+        return;
+      }
+      if (path == null || !mounted || current?.call() == false) return;
+      final result = await _uploadWithProgress(path);
+      if (!mounted || current?.call() == false) return;
       showToast(
         context,
         result.instant
@@ -254,11 +249,10 @@ class _CloudPageState extends State<CloudPage> {
       );
       await _refresh();
     } catch (e) {
-      if (dialogShown) navigator.pop();
-      if (mounted) {
+      if (mounted && current?.call() != false) {
         showToast(
           context,
-          trArgs('上传失败: {0}', <Object?>[friendlyError(e)]),
+          trArgs('上传失败: {0}', <Object?>[friendlyWriteError(e)]),
           isError: true,
         );
       }
@@ -267,8 +261,30 @@ class _CloudPageState extends State<CloudPage> {
     }
   }
 
+  Future<rust.CloudUploadResult> _uploadWithProgress(String path) async {
+    Route<dynamic>? progress;
+    unawaited(
+      showAppDialog<void>(
+        context,
+        barrierDismissible: false,
+        builder: (dialogContext) {
+          progress = ModalRoute.of(dialogContext);
+          return const _UploadingDialog();
+        },
+      ),
+    );
+    try {
+      return await _uploader(path);
+    } finally {
+      // 秒传或同步失败时 builder 可能还没执行。已关闭就不再碰导航栈。
+      if (progress == null) await WidgetsBinding.instance.endOfFrame;
+      dismissPopupRoute(progress);
+    }
+  }
+
   Future<void> _delete(rust.CloudSong song) async {
     if (_deleting) return;
+    final current = AppActions.maybeOf(context)?.isCurrentSession;
     final ok = await showAppDialog<bool>(
       context,
       builder: (ctx) => AlertDialog(
@@ -286,27 +302,32 @@ class _CloudPageState extends State<CloudPage> {
         ],
       ),
     );
-    if (ok != true || !mounted) return;
+    if (ok != true || !mounted || current?.call() == false) return;
     setState(() {
       _deleting = true;
     });
     try {
       final done = await _deleter(Uint64List.fromList(<int>[song.id.toInt()]));
-      if (!mounted) return;
+      if (!mounted || current?.call() == false) return;
       if (!done) {
         showToast(context, tr('删除失败，请稍后重试'), isError: true);
         return;
       }
+      if (!_pager.removeWhere((s) => s.id == song.id)) return;
       setState(() {
-        _pager.removeWhere((s) => s.id == song.id);
+        _loadingMore = false;
+        _refreshing = false;
+        if (_total > 0) _total--;
+        _used = (_used - song.size.toInt()).clamp(0, _used);
         _future = Future<List<rust.CloudSong>>.value(_pager.items);
       });
       showToast(context, tr('已从云盘删除'));
+      if (_pager.length == 0 && _pager.hasMore) await _refresh();
     } catch (e) {
-      if (mounted) {
+      if (mounted && current?.call() != false) {
         showToast(
           context,
-          trArgs('删除失败: {0}', <Object?>[friendlyError(e)]),
+          trArgs('删除失败: {0}', <Object?>[friendlyWriteError(e)]),
           isError: true,
         );
       }
@@ -369,7 +390,7 @@ class _CloudPageState extends State<CloudPage> {
           return _footer(context, songs, bodySmall);
         }
         final song = songs[index - 1];
-        final menuSong = _cloudSongAsSong(song);
+        final menuSong = cloudSongAsSong(song);
         final menuAction = songMenuAction(context, menuSong);
         // 行高统一 56 × 系统字号(列表行审计 C 级 · 纵向 pitch)
         return LayoutBuilder(
@@ -438,7 +459,7 @@ class _CloudPageState extends State<CloudPage> {
         padding: const EdgeInsets.symmetric(vertical: kSectionHeaderGap),
         child: Center(
           child: TextButton(
-            onPressed: _loadingMore ? null : _loadMore,
+            onPressed: _loadingMore || _refreshing ? null : _loadMore,
             child: Text(_loadingMore ? tr('加载中…') : tr('加载更多')),
           ),
         ),

@@ -11,23 +11,27 @@ Future<({String name, String desc})?> showEditPlaylistInfoSheet(
   BuildContext context, {
   required String name,
   required String description,
-}) async {
-  final nameCtrl = TextEditingController(text: name);
-  final descCtrl = TextEditingController(text: description);
-  final save = await showAppDialog<bool>(
+}) {
+  // 输入框自己持有 controller，pop 返回时退场动画还未结束。
+  var newName = name;
+  var newDesc = description;
+  return showAppDialog<({String name, String desc})>(
     context,
     builder: (dialogContext) => AlertDialog(
       title: Text(tr('编辑歌单信息')),
+      scrollable: true,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          TextField(
-            controller: nameCtrl,
+          TextFormField(
+            initialValue: name,
+            onChanged: (value) => newName = value,
             maxLength: 40,
             decoration: InputDecoration(labelText: tr('名称')),
           ),
-          TextField(
-            controller: descCtrl,
+          TextFormField(
+            initialValue: description,
+            onChanged: (value) => newDesc = value,
             maxLines: 4,
             minLines: 2,
             maxLength: 300,
@@ -37,22 +41,19 @@ Future<({String name, String desc})?> showEditPlaylistInfoSheet(
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(dialogContext, false),
+          onPressed: () => Navigator.pop(dialogContext),
           child: Text(tr('取消')),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(dialogContext, true),
+          onPressed: () => Navigator.pop(dialogContext, (
+            name: newName.trim(),
+            desc: newDesc,
+          )),
           child: Text(tr('保存')),
         ),
       ],
     ),
   );
-  final newName = nameCtrl.text.trim();
-  final newDesc = descCtrl.text;
-  nameCtrl.dispose();
-  descCtrl.dispose();
-  if (save != true) return null;
-  return (name: newName, desc: newDesc);
 }
 
 /// 删除歌单确认(不可恢复, 文案带歌单名)

@@ -42,7 +42,7 @@ class _FakeRustApi implements RustLibApi {
     required bool liked,
   }) async {
     setLikedCalls += 1;
-    return true;
+    return false;
   }
 
   @override
@@ -261,6 +261,20 @@ void main() {
   setUp(() {
     _api.setLikedCalls = 0;
     detailPaneSlot.value = null;
+  });
+
+  testWidgets('写入契约: 独立歌单页无宿主，false 要撤销乐观红心', (tester) async {
+    await _pump(
+      tester,
+      size: const Size(360, 800),
+      withPaneHost: false,
+      likedIds: const {},
+    );
+    await tester.tap(find.byTooltip('喜欢').first);
+    await tester.pumpAndSettle();
+    expect(_api.setLikedCalls, 1);
+    expect(_firstRowLiked(tester), isFalse);
+    expect(find.textContaining('操作未生效'), findsOneWidget);
   });
 
   testWidgets('D05: 详情页红心走动作宿主(不是自己再写一次 setLiked)', (tester) async {

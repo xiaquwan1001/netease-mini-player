@@ -142,8 +142,9 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
 
   late TabController _tabController = TabController(length: 0, vsync: this);
 
-  /// 关注状态(接口不回传初始值, 本地乐观维护)
+  /// 关注状态(接口不回传初始值，写入确认后在本页维护)
   bool? _followed;
+  bool _followBusy = false;
   final ScrollController _scroll = ScrollController();
   bool _collapsed = false;
 
@@ -329,30 +330,28 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
   }
 
   Future<void> _toggleFollow() async {
-    if (_detail == null) return;
+    if (_detail == null || _followBusy) return;
     final next = !(_followed ?? false);
+    setState(() => _followBusy = true);
     try {
-      final ok = await (widget.toggleFollow != null
-          ? widget.toggleFollow!(widget.artistId, next)
-          : retryNetwork(
-              () => rust.artistSubToggle(artistId: widget.artistId, sub: next),
-            ));
+      // 关注写入不能沿用详情读取的自动重试，也不能用绑定账号 uid 代替 artistId。
+      requireApplied(
+        await (widget.toggleFollow?.call(widget.artistId, next) ??
+            rust.artistSubToggle(artistId: widget.artistId, sub: next)),
+      );
       if (!mounted) return;
-      if (ok) {
-        setState(() => _followed = next);
-        // 取消关注只给 3 秒提示: 关注按钮就在旁边, 再点一次即可恢复
-        // (用户反馈撤销条常驻遮挡内容)
-        if (!next) {
-          final name = widget.name ?? _detail?.name ?? '';
-          showToast(
-            context,
-            trArgs('已取消关注{0}', <Object?>[name.isEmpty ? '' : ' $name']),
-          );
-        }
+      _followed = next;
+      if (!next) {
+        final name = widget.name ?? _detail?.name ?? '';
+        showToast(
+          context,
+          trArgs('已取消关注{0}', <Object?>[name.isEmpty ? '' : ' $name']),
+        );
       }
     } catch (e) {
-      if (!mounted) return;
-      showToast(context, friendlyError(e));
+      if (mounted) showToast(context, friendlyWriteError(e), isError: true);
+    } finally {
+      if (mounted) setState(() => _followBusy = false);
     }
   }
 
@@ -473,9 +472,9 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
       subtitle: detail.alias.isEmpty ? null : detail.alias.join(' / '),
       avatarUrl: detail.avatarUrl,
       footer: chips.isEmpty ? null : ProfileStatRow(chips: chips),
-      // 关注状态为乐观更新(接口成功才翻转)
+      // 接口确认后才翻转。
       trailing: FilledButton.tonal(
-        onPressed: _toggleFollow,
+        onPressed: _followBusy ? null : _toggleFollow,
         style: FilledButton.styleFrom(
           visualDensity: VisualDensity.compact,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,

@@ -63,6 +63,7 @@ class SongActionHost {
     required this.playNext,
     required this.addToPlaylist,
     required this.share,
+    this.isCurrentSession,
     required this.comments,
     required this.openArtist,
     required this.openAlbum,
@@ -89,6 +90,9 @@ class SongActionHost {
 
   /// 收藏到歌单
   final Future<void> Function(rust.SongDto song) addToPlaylist;
+
+  /// 供独立路由在异步回包或二次确认前核对打开时的账号。
+  final bool Function()? isCurrentSession;
 
   /// 分享
   final Future<void> Function(rust.SongDto song) share;
@@ -370,15 +374,20 @@ List<Widget> _menu(
   // 点击统一流程: 先关面板, 再执行回调; 失败时用 ScaffoldMessenger 提示
   // 先取 messenger 再关面板: 面板 pop 后 context 可能已失效
   final messenger = ScaffoldMessenger.maybeOf(context);
-  Future<void> run(Future<void> Function() action) async {
+  Future<void> run(
+    Future<void> Function() action, {
+    String Function(Object) describe = friendlyError,
+  }) async {
     Navigator.pop(context);
     try {
       await action();
     } catch (e) {
-      if (messenger != null) {
+      if (messenger != null &&
+          messenger.mounted &&
+          host.isCurrentSession?.call() != false) {
         showToastWith(
           messenger,
-          trArgs('操作失败: {0}', <Object?>[friendlyError(e)]),
+          trArgs('操作失败: {0}', <Object?>[describe(e)]),
           isError: true,
         );
       }
@@ -411,7 +420,8 @@ List<Widget> _menu(
           // 喜欢人数(与原版对齐): 未登录/接口不可用时为 null, 行照常可点
           trailing: _countLabel(context, counts?.liked),
           // 未登录也显示, 由 host 回调方提示登录
-          onTap: () => run(() => host.toggleLike(song)),
+          onTap: () =>
+              run(() => host.toggleLike(song), describe: friendlyWriteError),
         ),
         ListTile(
           leading: const Icon(Icons.playlist_add),

@@ -39,6 +39,22 @@ bool isRetryableError(Object? e) {
   return isNetworkError(e);
 }
 
+/// 布尔写入只有 true 才算成功；false 与异常走同一条回滚路径，不做自动重试。
+void requireApplied(bool applied) {
+  if (!applied) throw const _WriteNotApplied();
+}
+
+class _WriteNotApplied implements Exception {
+  const _WriteNotApplied();
+
+  @override
+  String toString() => tr('操作未生效, 请稍后重试');
+}
+
+/// 写请求可能已送达，不能谎称已重试，或引导用户直接重复提交。
+String friendlyWriteError(Object e) =>
+    isNetworkError(e) ? tr('网络不稳定，请先确认操作是否已生效') : friendlyError(e);
+
 /// 给"读类"操作(搜索/取链/歌单/红心列表)套一层退避重试。
 /// 写类操作(收藏)默认不重试, 避免重复副作用。
 Future<T> retryNetwork<T>(

@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show Uint64List;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:minincm/src/app_sheet.dart';
 import 'package:minincm/src/cloud_page.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 
@@ -168,6 +171,55 @@ void main() {
     expect(find.text('已从云盘删除'), findsOneWidget);
   });
 
+  testWidgets('写入契约: 删除当前唯一一行但还有下一页，从新边界补齐', (tester) async {
+    final offsets = <int>[];
+    await _pump(
+      tester,
+      loadPage: (_, offset) async {
+        offsets.add(offset);
+        return offsets.length == 1
+            ? _page([_song(11)], count: 2, more: true)
+            : _page([_song(12, name: '下一首')]);
+      },
+      deleteSongs: (_) async => true,
+    );
+    await tester.tap(find.byIcon(Icons.delete_outline));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(offsets, [0, 0]);
+    expect(find.text('下一首'), findsOneWidget);
+  });
+
+  testWidgets('写入契约: 云盘删歌更新容量和首数，丢弃按旧 offset 发出的续页', (tester) async {
+    final offsets = <int>[];
+    final more = Completer<rust.CloudPage>();
+    await _pump(
+      tester,
+      loadPage: (_, offset) async {
+        offsets.add(offset);
+        if (offset == 2) return more.future;
+        if (offset == 1) return _page([_song(13, name: '下一首')], count: 2);
+        return _page([_song(11), _song(12)], more: true, count: 3);
+      },
+      deleteSongs: (_) async => true,
+    );
+    await tester.tap(find.text('加载更多'));
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.delete_outline).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    more.complete(_page([_song(99, name: '旧页')], count: 99));
+    await tester.pumpAndSettle();
+    expect(find.text('旧页'), findsNothing);
+    expect(find.textContaining('2 首 · 已用 2.9 MB'), findsOneWidget);
+    await tester.tap(find.text('加载更多'));
+    await tester.pumpAndSettle();
+    expect(offsets, [0, 2, 1]);
+    expect(find.text('下一首'), findsOneWidget);
+  });
+
   testWidgets('删除: 取消时不调用回调', (tester) async {
     var called = 0;
     await _pump(
@@ -224,6 +276,78 @@ void main() {
   });
 
   group('上传', () {
+    testWidgets('写入契约: 云盘打开系统选择器期间连点不重复选取、上传', (tester) async {
+      var picks = 0;
+      var uploads = 0;
+      final pick = Completer<String?>();
+      await _pump(
+        tester,
+        loadPage: (_, _) async => _page([_song(1)]),
+        pickFile: () {
+          picks++;
+          return pick.future;
+        },
+        upload: (_) async {
+          uploads++;
+          return rust.CloudUploadResult(
+            songId: BigInt.one,
+            name: '上传',
+            instant: false,
+          );
+        },
+      );
+      await tester.tap(find.byTooltip('上传音频到云盘'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('上传音频到云盘'));
+      pick.complete('/tmp/music.mp3');
+      await tester.pumpAndSettle();
+      expect(picks, 1);
+      expect(uploads, 1);
+    });
+
+    for (final fail in [false, true]) {
+      testWidgets('写入契约: 云盘上传完成只关闭自己的进度框，失败=$fail', (tester) async {
+        final gate = Completer<rust.CloudUploadResult>();
+        var loads = 0;
+        await _pump(
+          tester,
+          loadPage: (_, _) async => _page([_song(++loads)]),
+          pickFile: () async => '/tmp/music.mp3',
+          upload: (_) => gate.future,
+        );
+        await tester.tap(find.byTooltip('上传音频到云盘'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        final dialog = tester.element(find.byType(AlertDialog));
+        unawaited(
+          showAppDialog<void>(
+            dialog,
+            builder: (_) => const AlertDialog(title: Text('另一层')),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 400));
+        if (fail) {
+          gate.completeError(StateError('失败'));
+        } else {
+          gate.complete(
+            rust.CloudUploadResult(
+              songId: BigInt.two,
+              name: '新歌',
+              instant: true,
+            ),
+          );
+        }
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.text('另一层'), findsOneWidget);
+        expect(
+          find.byType(CircularProgressIndicator, skipOffstage: false),
+          findsNothing,
+        );
+        expect(loads, fail ? 1 : 2);
+      });
+    }
+
     testWidgets('选文件 → 上传 → 刷新列表并提示', (tester) async {
       var loads = 0;
       String? pickedPath;

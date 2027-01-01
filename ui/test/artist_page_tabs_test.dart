@@ -7,6 +7,7 @@ import 'package:minincm/src/artist_sections.dart';
 import 'package:minincm/src/cover_art.dart' show CircleCover;
 import 'package:minincm/src/profile_scaffold.dart' show ProfileStatRow;
 import 'package:minincm/src/rust/api_all.dart' as rust;
+import 'package:minincm/src/rust/frb_generated.dart' show RustLib, RustLibApi;
 import 'package:minincm/src/song_tile.dart' show SongRow;
 
 import 'support/fakes.dart';
@@ -149,6 +150,26 @@ Future<void> revealTabs(WidgetTester tester) async {
     scrollable: find.byType(Scrollable).first,
   );
   await tester.pumpAndSettle();
+}
+
+class _FollowApi implements RustLibApi {
+  final calls = <(BigInt, bool)>[];
+
+  @override
+  Future<bool> crateApiArtistArtistSubToggle({
+    required BigInt artistId,
+    required bool sub,
+  }) async {
+    calls.add((artistId, sub));
+    throw const rust.FfiError(
+      kind: 'network',
+      retryable: true,
+      detail: 'offline',
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
 void main() {
@@ -474,7 +495,42 @@ void main() {
     expect(find.text('暂无歌曲'), findsOneWidget);
   });
 
-  testWidgets('关注按钮: 点击后乐观翻转为已关注', (tester) async {
+  testWidgets('写入契约: 艺人关注走艺人 ID，网络失败不能自动重放', (tester) async {
+    final api = _FollowApi();
+    RustLib.initMock(api: api);
+    await pump(tester, detailData: detail(userId: 321));
+    await tester.tap(find.text('关注'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(milliseconds: 1100));
+    await tester.pumpAndSettle();
+    expect(api.calls, [(BigInt.from(6452), true)]);
+    expect(find.text('已关注'), findsNothing);
+    expect(find.textContaining('自动重试'), findsNothing);
+    expect(find.textContaining('网络不稳定'), findsOneWidget);
+  });
+
+  testWidgets('写入契约: 艺人关注未完成时连点只提交一次，false 不翻转并提示', (tester) async {
+    final gate = Completer<bool>();
+    var calls = 0;
+    await pump(
+      tester,
+      toggleFollow: (_, _) {
+        calls++;
+        return gate.future;
+      },
+    );
+    await tester.tap(find.text('关注'));
+    await tester.pump();
+    await tester.tap(find.text('关注'));
+    gate.complete(false);
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(find.text('关注'), findsOneWidget);
+    expect(find.textContaining('操作未生效'), findsOneWidget);
+  });
+
+  testWidgets('关注按钮: 点击成功后翻转为已关注', (tester) async {
     var calls = <bool>[];
     await pump(
       tester,

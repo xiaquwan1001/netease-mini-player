@@ -41,7 +41,7 @@ ModalBottomSheetRoute<T> buildAppSheetRoute<T>({
   );
 }
 
-/// 关掉**这一条**浮层路由: 不碰压在它上面的, 也不碰下面的。
+/// 关掉**这一条**路由（浮层或被其它页面盖住的详情）: 不碰上层和下层。
 ///
 /// - [Route.isCurrent] 为真 ⇒ `pop()`(走正常收起动画);
 /// - 否则(上面还压着别的浮层) ⇒ `removeRoute()`, 只摘自己。

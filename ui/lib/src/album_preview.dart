@@ -130,18 +130,19 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
   }
 
   Future<void> _toggleSubscribe() async {
+    if (_subBusy) return;
     final target = !_subscribed;
     setState(() {
       _subBusy = true;
       _subError = null;
     });
     try {
-      final ok = await widget.setSubscribed(widget.albumId, target);
+      requireApplied(await widget.setSubscribed(widget.albumId, target));
       if (!mounted) return;
-      setState(() => _subscribed = ok ? target : _subscribed);
+      setState(() => _subscribed = target);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _subError = friendlyError(e));
+      setState(() => _subError = friendlyWriteError(e));
     } finally {
       if (mounted) setState(() => _subBusy = false);
     }

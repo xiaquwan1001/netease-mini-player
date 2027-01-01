@@ -49,11 +49,6 @@ String commentSourceKindLabel(String kind) => switch (kind) {
   _ => tr('动态'),
 };
 
-class _CommentNotApplied implements Exception {
-  @override
-  String toString() => tr('操作未生效, 请稍后重试');
-}
-
 class CommentThread extends StatefulWidget {
   const CommentThread({
     super.key,
@@ -578,8 +573,7 @@ class CommentThreadState extends State<CommentThread> {
   /// 四种写操作统一判定返回值。只有发表、回复、删除改变评论数。
   Future<void> _commit(Future<bool> write, {int delta = 0}) async {
     final track = delta == 0 ? null : widget.trackCountChange;
-    final ok = await (track?.call(write, delta) ?? write);
-    if (!ok) throw _CommentNotApplied();
+    requireApplied(await (track?.call(write, delta) ?? write));
     if (delta == 0 || !mounted || widget.threadId != null) return;
     final count = _confirmedCount ?? _stats?.commentCount;
     if (count == null) return;
@@ -617,7 +611,7 @@ class CommentThreadState extends State<CommentThread> {
           likedCount: before.likedCount,
         );
       });
-      _snack(trArgs('点赞失败: {0}', <Object?>[friendlyError(e)]));
+      _snack(trArgs('点赞失败: {0}', <Object?>[friendlyWriteError(e)]));
     } finally {
       _liking.remove(id);
     }
@@ -723,7 +717,7 @@ class CommentThreadState extends State<CommentThread> {
       _snack(tr('已删除'));
     } catch (e) {
       if (gen == _listGen) {
-        _snack(trArgs('删除失败: {0}', <Object?>[friendlyError(e)]));
+        _snack(trArgs('删除失败: {0}', <Object?>[friendlyWriteError(e)]));
       }
     } finally {
       _deleting.remove(id);
@@ -799,7 +793,7 @@ class CommentThreadState extends State<CommentThread> {
           if (_total > BigInt.zero) _total -= BigInt.one;
         });
       }
-      rethrow; // 面板据此显示 friendlyError 并保留已输入文本
+      rethrow; // 面板据此显示 friendlyWriteError 并保留已输入文本
     }
     if (!mounted || mode != _modeGen) return;
     // 乐观项是「我 / 刚刚 / 无头像」: 发表成功后静默重取一页, 用服务端的真实

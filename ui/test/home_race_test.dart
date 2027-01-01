@@ -43,9 +43,11 @@ import 'package:minincm/src/recommend_view.dart' show RecommendView;
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/rust/frb_generated.dart';
 import 'package:minincm/src/song_actions.dart';
+import 'package:minincm/src/song_share.dart' show songShareUrl;
 import 'package:minincm/src/update_checker.dart'
     show UpdateCheckHost, UpdateInfo;
 
+import 'support/clipboard.dart';
 import 'support/fakes.dart';
 import 'support/nav_chrome.dart';
 
@@ -79,6 +81,10 @@ class _FakeApi implements RustLibApi {
   final likedReads = <BigInt>[];
   final likeWrites = <(BigInt, BigInt, bool)>[];
   final dislikes = <(BigInt, BigInt)>[];
+  final trashed = <BigInt>[];
+  bool dislikeOk = true;
+  final shares = <(BigInt, String, BigInt, String)>[];
+  Completer<bool>? shareGate;
   final created = <(BigInt, String, int)>[];
   final added = <(BigInt, BigInt, BigInt)>[];
   Completer<BigInt>? createGate;
@@ -109,6 +115,10 @@ class _FakeApi implements RustLibApi {
     likedReads.clear();
     likeWrites.clear();
     dislikes.clear();
+    trashed.clear();
+    dislikeOk = true;
+    shares.clear();
+    shareGate = null;
     created.clear();
     added.clear();
     createGate = null;
@@ -186,7 +196,23 @@ class _FakeApi implements RustLibApi {
   }) async {
     dislikes.add((uid, songId));
     if (dislikeGate != null) await dislikeGate!.future;
-    return true;
+    return dislikeOk;
+  }
+
+  @override
+  Future<bool> crateApiRecommendTrashFmSong({required BigInt songId}) async {
+    trashed.add(songId);
+    return dislikeOk;
+  }
+
+  @override
+  Future<bool> crateApiDetailShareResource({
+    required String kind,
+    required BigInt resourceId,
+    required String msg,
+  }) async {
+    shares.add((uid, kind, resourceId, msg));
+    return shareGate?.future ?? Future.value(true);
   }
 
   @override
@@ -1330,26 +1356,15 @@ void main() {
     }
   }
 
-  Future<void> openCreateDialog(WidgetTester tester) async {
+  Future<void> openSongShare(WidgetTester tester) async {
     playerBarActions.value!.onMenu!();
     await _settle(tester, frames: 30);
-    await tester.tap(find.text('收藏到歌单').last);
+    await tester.tap(find.text('分享').last);
     await _settle(tester, frames: 30);
-    await tester.tap(find.text('新建歌单').last);
-    await _settle(tester, frames: 30);
-    await tester.enterText(
-      find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.byType(TextField),
-      ),
-      '  账号一的新歌单  ',
-    );
+    expect(find.text('分享到动态'), findsOneWidget);
   }
 
-  testWidgets('添加账号登录在输入歌单名期间完成，点创建不发第一笔写入', (tester) async {
-    api.initialLikes = [27];
-    final states = await playAccountSong(tester);
-    expectHeart(states, true);
+  Future<Completer<String>> startAddAccount(WidgetTester tester) async {
     final login = Completer<String>();
     const channel = MethodChannel('ncm/auth');
     final messenger =
@@ -1364,6 +1379,161 @@ void main() {
     await _settle(tester);
     await tester.tap(find.text('添加账号'));
     await _settle(tester);
+    return login;
+  }
+
+  testWidgets('写入契约: 点分享到动态只发布所选歌曲一次', (tester) async {
+    await playAccountSong(tester);
+    await openSongShare(tester);
+    await tester.tap(find.text('分享到动态'));
+    await _settle(tester, frames: 30);
+    expect(api.shares, [
+      (BigInt.one, 'song', accountSong.id, accountSong.name),
+    ]);
+    expect(find.text('已分享到动态'), findsOneWidget);
+  });
+
+  testWidgets('写入契约: 分享面板打开期间添加账号登录完成，点发布不写入新账号', (tester) async {
+    await playAccountSong(tester);
+    final login = await startAddAccount(tester);
+    await openSongShare(tester);
+    login.complete('synthetic');
+    await _settle(tester, frames: 30);
+    expect(api.likedReads, [BigInt.one, BigInt.two]);
+    await tester.tap(find.text('分享到动态'));
+    await _settle(tester, frames: 30);
+    expect(api.shares, isEmpty);
+    expect(find.text('已分享到动态'), findsNothing);
+  });
+
+  testWidgets('写入契约: 歌曲菜单和分享卡复制同一链接，不发布动态', (tester) async {
+    await playAccountSong(tester);
+    final clipboard = trackClipboard(tester);
+    await openSongShare(tester);
+    await tester.tap(find.text('复制链接'));
+    await _settle(tester, frames: 30);
+    expect(clipboard, [songShareUrl(accountSong.id)]);
+    expect(api.shares, isEmpty);
+    expect(find.text('链接已复制'), findsOneWidget);
+  });
+
+  testWidgets('写入契约: 切号后旧菜单不再打开歌曲分享', (tester) async {
+    await playAccountSong(tester);
+    final oldHost = actionsHost.value!;
+    await switchToB(tester);
+    unawaited(oldHost.share(accountSong));
+    await _settle(tester, frames: 30);
+    expect(find.text('分享到动态'), findsNothing);
+    expect(api.shares, isEmpty);
+  });
+
+  for (final switched in [false, true]) {
+    testWidgets('写入契约: 分享动态只写一次，未生效不报成功，切号后不提示=$switched', (tester) async {
+      await playAccountSong(tester);
+      final share = api.shareGate = Completer<bool>();
+      await openSongShare(tester);
+      await tester.tap(find.text('分享到动态'));
+      await _settle(tester, frames: 30);
+      expect(api.shares, [
+        (BigInt.one, 'song', accountSong.id, accountSong.name),
+      ]);
+      if (switched) await switchToB(tester);
+      share.complete(false);
+      await _settle(tester, frames: 20);
+      expect(find.text('已分享到动态'), findsNothing);
+      expect(
+        find.textContaining('分享未生效'),
+        switched ? findsNothing : findsOneWidget,
+      );
+      expect(api.shares, hasLength(1));
+    });
+  }
+
+  for (final source in [
+    SongActionSource.dailyRecommend,
+    SongActionSource.personalFm,
+  ]) {
+    testWidgets('写入契约: $source 不感兴趣 false 不报成功、不刷新日推', (tester) async {
+      api.dislikeOk = false;
+      await playAccountSong(tester, source: source);
+      final tick = DailyRefresh.tick.value;
+      playerBarActions.value!.onMenu!();
+      await _settle(tester, frames: 30);
+      await tester.ensureVisible(find.text('不感兴趣'));
+      await _settle(tester);
+      await tester.tap(find.text('不感兴趣'));
+      await _settle(tester, frames: 30);
+      final daily = source == SongActionSource.dailyRecommend;
+      expect(api.dislikes, [if (daily) (BigInt.one, accountSong.id)]);
+      expect(api.trashed, [if (!daily) accountSong.id]);
+      expect(DailyRefresh.tick.value, tick);
+      expect(find.textContaining('操作未生效'), findsOneWidget);
+    });
+  }
+
+  Future<void> openAddToPlaylist(WidgetTester tester) async {
+    playerBarActions.value!.onMenu!();
+    await _settle(tester, frames: 30);
+    await tester.tap(find.text('收藏到歌单').last);
+    await _settle(tester, frames: 30);
+  }
+
+  for (final switched in [false, true]) {
+    testWidgets('写入契约: 加入已有歌单失败不重试，只在发起账号提示，切号=$switched', (tester) async {
+      await playAccountSong(tester);
+      final list = fakePlaylist(id: 761, name: '账号一的歌单');
+      api.playlists = [list];
+      final add = api.addGate = Completer<bool>();
+      await openAddToPlaylist(tester);
+      await tester.tap(find.text(list.name));
+      await _settle(tester, frames: 30);
+      expect(api.added, [(BigInt.one, list.id, accountSong.id)]);
+      if (switched) await switchToB(tester);
+      add.completeError(Exception('[network] timeout'));
+      await _settle(tester, frames: 30);
+      expect(api.added, hasLength(1));
+      expect(
+        find.textContaining('网络不稳定'),
+        switched ? findsNothing : findsOneWidget,
+      );
+      expect(find.textContaining('自动重试'), findsNothing);
+      expect(find.textContaining('已收藏到'), findsNothing);
+    });
+  }
+
+  Future<void> openCreateDialog(WidgetTester tester) async {
+    await openAddToPlaylist(tester);
+    await tester.tap(find.text('新建歌单').last);
+    await _settle(tester, frames: 30);
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      '  账号一的新歌单  ',
+    );
+  }
+
+  testWidgets('写入契约: 新建歌单已成功，加歌异常不能提示创建失败', (tester) async {
+    await playAccountSong(tester);
+    final add = api.addGate = Completer<bool>();
+    await openCreateDialog(tester);
+    await tester.tap(find.text('创建').last);
+    await _settle(tester, frames: 35);
+    expect(api.created, [(BigInt.one, '账号一的新歌单', 0)]);
+    expect(api.added, [(BigInt.one, BigInt.from(760), accountSong.id)]);
+    add.completeError(Exception('[network] timeout'));
+    await _settle(tester, frames: 30);
+    expect(find.textContaining('新建歌单失败'), findsNothing);
+    expect(find.textContaining('歌单已建'), findsOneWidget);
+    expect(find.textContaining('网络不稳定'), findsOneWidget);
+  });
+
+  testWidgets('添加账号登录在输入歌单名期间完成，点创建不发第一笔写入', (tester) async {
+    api.initialLikes = [27];
+    final states = await playAccountSong(tester);
+    expectHeart(states, true);
+    final login = await startAddAccount(tester);
     await openCreateDialog(tester);
     final likes = api.notificationLikes = Completer<Uint64List>();
     login.complete('synthetic');

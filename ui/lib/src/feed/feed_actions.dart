@@ -133,11 +133,9 @@ class FeedActions extends ChangeNotifier {
     _update(event, liked: liked, likes: likes);
     String? failure;
     try {
-      if (!await _like(threadId: event.threadId, liked: liked)) {
-        failure = tr('操作未生效, 请稍后重试');
-      }
+      requireApplied(await _like(threadId: event.threadId, liked: liked));
     } catch (e) {
-      failure = trArgs('点赞失败: {0}', <Object?>[friendlyError(e)]);
+      failure = trArgs('点赞失败: {0}', <Object?>[friendlyWriteError(e)]);
     } finally {
       _pending.remove(event.id);
     }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
@@ -23,6 +25,41 @@ Future<void> pumpFrames(WidgetTester tester, {int frames = 6}) async {
 }
 
 void main() {
+  testWidgets('写入契约: 粉丝关注 false 回滚，同一用户跨页签防重，其他行仍能提交', (tester) async {
+    final pending = Completer<bool>();
+    final calls = <(BigInt, bool)>[];
+    await tester.pumpWidget(
+      host(
+        UserListView(
+          uid: BigInt.from(88),
+          startOnFans: true,
+          loadFollows: (_, _, _) async => [user(1, '甲'), user(2, '乙')],
+          loadFolloweds: (_, _, _) async => [user(1, '甲')],
+          setFollow: (id, target) async {
+            calls.add((id, target));
+            return id == BigInt.one ? pending.future : true;
+          },
+        ),
+      ),
+    );
+    await pumpFrames(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, '关注'));
+    await pumpFrames(tester);
+    expect(find.text('已关注'), findsOneWidget);
+    await tester.tap(find.text('关注'));
+    await pumpFrames(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, '已关注'));
+    await tester.tap(find.widgetWithText(OutlinedButton, '关注').last);
+    pending.complete(false);
+    await pumpFrames(tester);
+    expect(calls, [(BigInt.one, true), (BigInt.two, true)]);
+    expect(find.widgetWithText(OutlinedButton, '已关注'), findsOneWidget);
+    expect(find.textContaining('操作未生效'), findsOneWidget);
+    await tester.tap(find.text('粉丝'));
+    await pumpFrames(tester);
+    expect(find.widgetWithText(OutlinedButton, '关注'), findsOneWidget);
+  });
+
   testWidgets('关注列表可切到粉丝, 关注按钮回调', (tester) async {
     final calls = <String>[];
     await tester.pumpWidget(

@@ -462,7 +462,6 @@ const Map<String, String> kEnStrings = <String, String>{
   '分享卡片重排: 歌名/艺人名很长时改成多行展示(不再截成省略号), 封面放大成主体、二维码收小': 'Share card rework: long song/artist names now wrap to multiple lines (no more ellipsis), the cover is enlarged as the main element, and the QR code is smaller',
   '分享失败: {0}': 'Share failed: {0}',
   '分享所选歌词': 'Share selected lyrics',
-  '分享未生效': 'Share did not take effect',
   '分享未生效, 请稍后重试': 'Share did not take effect; try again later',
   '分享歌曲': 'Share song',
   '分享评论': 'Share comment',
@@ -1016,6 +1015,7 @@ const Map<String, String> kEnStrings = <String, String>{
   '歌单内搜索后点歌': 'Search within a playlist, then tap a song',
   '歌单名称': 'Playlist name',
   '歌单已删除': 'Playlist deleted',
+  '歌单已建, 收藏失败: {0}': 'Playlist created, but the song could not be added: {0}',
   '歌单已建, 收藏未生效': 'Playlist created, but the save didn\'t take effect',
   '歌单广场': 'Playlist square',
   '歌单详情暂无数据': 'No playlist data',
@@ -1226,6 +1226,7 @@ const Map<String, String> kEnStrings = <String, String>{
   '网易云优先': 'NetEase Cloud Music first',
   '网易云用户': 'NetEase Cloud Music user',
   '网易云音乐': 'NetEase Cloud Music',
+  '网络不稳定，请先确认操作是否已生效': 'Network unstable. Check whether the change took effect before trying again.',
   '网络不稳定, 已自动重试仍失败, 请稍后重试':
       'Network unstable; automatic retry still failed, please try again later',
   '网络不通': 'Network unreachable',

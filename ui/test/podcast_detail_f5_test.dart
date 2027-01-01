@@ -25,6 +25,7 @@ BigInt _djId = BigInt.from(9001);
 
 /// 收藏态/次数由 fake 掌控: 初始未收藏, 收藏数 1234
 bool _subed = false;
+bool _subOffline = false;
 int _subCount = 1234;
 
 /// 收起 setPodcastSubscribed 的调用记录: [(radioId, subscribed)]
@@ -75,6 +76,7 @@ class _FakeRustApi implements RustLibApi {
     required bool subscribed,
   }) async {
     _subCalls.add((radioId, subscribed));
+    if (_subOffline) throw Exception('[network] timeout');
     _subed = subscribed;
     return true;
   }
@@ -228,6 +230,7 @@ void main() {
     _subed = false;
     _subCount = 1234;
     _subCalls.clear();
+    _subOffline = false;
   });
 
   testWidgets('AppBar 不再显示电台名(名称只在头部卡片里)', (tester) async {
@@ -284,6 +287,18 @@ void main() {
     expect(_subCalls, <(BigInt, bool)>[(BigInt.from(42666), true)]);
     expect(find.text('取消收藏'), findsOneWidget);
     expect(find.text('1235 人收藏'), findsOneWidget);
+  });
+
+  testWidgets('写入契约: 播客收藏断网不改计数、不重放也不声称已重试', (tester) async {
+    _subOffline = true;
+    await _pumpPage(tester, const Size(360, 800));
+    await tester.tap(find.text('收藏播客'));
+    await tester.pumpAndSettle();
+    expect(_subCalls, [(BigInt.from(42666), true)]);
+    expect(find.text('收藏播客'), findsOneWidget);
+    expect(find.text('1234 人收藏'), findsOneWidget);
+    expect(find.textContaining('网络不稳定'), findsOneWidget);
+    expect(find.textContaining('自动重试'), findsNothing);
   });
 
   testWidgets('未登录: 点收藏只提示, 不发请求也不改状态', (tester) async {

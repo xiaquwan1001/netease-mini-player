@@ -5,12 +5,19 @@ import 'i18n/i18n.dart';
 import 'toast.dart' show showToastWith;
 
 /// 只复制资源原名, 不从可能截断/滚动的标题或分享文案反取。
-Future<void> copyTitle(BuildContext context, String title) async {
-  if (title.trim().isEmpty) return;
+Future<void> copyTitle(BuildContext context, String title) =>
+    copyText(context, title, success: tr('名称已复制'));
+
+Future<void> copyText(
+  BuildContext context,
+  String text, {
+  required String success,
+}) async {
+  if (text.trim().isEmpty) return;
   // 歌曲操作面板会立即关闭, 等剪贴板返回时不能再用面板的 context。
   final messenger = ScaffoldMessenger.maybeOf(context);
   try {
-    await Clipboard.setData(ClipboardData(text: title));
+    await Clipboard.setData(ClipboardData(text: text));
   } catch (_) {
     if (messenger != null && messenger.mounted) {
       showToastWith(messenger, tr('复制失败，请重试'), isError: true);
@@ -18,7 +25,7 @@ Future<void> copyTitle(BuildContext context, String title) async {
     return;
   }
   if (messenger != null && messenger.mounted) {
-    showToastWith(messenger, tr('名称已复制'));
+    showToastWith(messenger, success);
   }
 }
 

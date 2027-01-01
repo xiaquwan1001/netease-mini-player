@@ -10,7 +10,7 @@ import '../async_view.dart';
 import '../comment_thread.dart';
 import '../copy_title.dart';
 import '../cover_palette.dart';
-import '../detail_pane.dart' show openDetail;
+import '../detail_pane.dart' show closeDetailPane, detailPaneSlot, openDetail;
 import '../error_views.dart' show InlineError;
 import '../library_view.dart';
 import '../layout.dart'
@@ -25,6 +25,7 @@ import '../layout.dart'
 import '../list_order.dart' show ListOrder;
 import '../net_retry.dart';
 import '../playback_bridge.dart';
+import '../popup_routes.dart' show dismissPopupRoute;
 import '../rust/api_all.dart' as rust;
 import '../song_actions.dart' show AppActions;
 import '../state_views.dart' show LoadingView;
@@ -172,6 +173,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
 
   /// 歌单是不是自己的(创建者 uid == 当前账号 uid) —— 决定能否改名/删除/移出曲目
   bool _canEdit = false;
+  bool _editingInfo = false;
 
   /// "移出曲目"模式: 开着的时候点曲目行 = 从歌单移除
   bool _editingTracks = false;
@@ -572,14 +574,14 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
         await host.toggleLike(song);
       } else {
         // 没有动作宿主(单测/独立路由): 直接请求, 提示文案与宿主路径一致
-        await rust.setLiked(trackId: song.id, liked: !wasLiked);
+        requireApplied(await rust.setLiked(trackId: song.id, liked: !wasLiked));
         widget.onLikeChanged?.call(song.id, !wasLiked);
         if (wasLiked) _toast(trArgs('已取消喜欢《{0}》', <Object?>[song.name]));
       }
     } catch (e) {
       if (!mounted) return;
       if (host == null) setState(() => _applyLiked(song.id, wasLiked));
-      _toast(trArgs('收藏失败: {0}', <Object?>[friendlyError(e)]));
+      _toast(trArgs('收藏失败: {0}', <Object?>[friendlyWriteError(e)]));
     }
     _pendingLikes.remove(song.id);
     if (!mounted) return;
@@ -608,16 +610,13 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
       _subBusy = true;
     });
     try {
-      final ok = await rust.setPlaylistSubscribed(
-        playlistId: widget.playlistId,
-        subscribed: target,
+      requireApplied(
+        await rust.setPlaylistSubscribed(
+          playlistId: widget.playlistId,
+          subscribed: target,
+        ),
       );
       if (!mounted) return;
-      if (!ok) {
-        setState(() => _subscribed = wasSubscribed);
-        _toast(tr('操作未生效, 请稍后重试'));
-        return;
-      }
       if (target) {
         _toast(tr('已收藏歌单'));
       } else {
@@ -631,50 +630,83 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _subscribed = wasSubscribed);
-      _toast(friendlyError(e));
+      _toast(friendlyWriteError(e));
     } finally {
       if (mounted) setState(() => _subBusy = false);
     }
   }
 
-  /// 编辑歌单信息(名称/简介). 自己的歌单才有入口.
+  /// 改名和简介是两笔独立写入。第二笔失败也要展示已生效的名称。
   Future<void> _showEditSheet() async {
     final d = _detail;
-    if (d == null) return;
+    if (d == null || _editingInfo) return;
+    final current = AppActions.maybeOf(context)?.isCurrentSession;
     final edited = await showEditPlaylistInfoSheet(
       context,
       name: d.name,
       description: d.description,
     );
-    if (edited == null || !mounted) return;
+    if (edited == null || !mounted || current?.call() == false) return;
+    final rename = edited.name.isNotEmpty && edited.name != d.name;
+    final describe = edited.desc != d.description;
+    if (!rename && !describe) return;
+    setState(() => _editingInfo = true);
+    var changed = false;
     try {
-      if (edited.name.isNotEmpty && edited.name != d.name) {
-        await rust.renamePlaylist(playlistId: d.id, name: edited.name);
+      if (rename) {
+        requireApplied(
+          await rust.renamePlaylist(playlistId: d.id, name: edited.name),
+        );
+        changed = true;
+        if (!mounted || current?.call() == false) return;
       }
-      if (edited.desc != d.description) {
-        await rust.updatePlaylistDesc(playlistId: d.id, desc: edited.desc);
+      if (describe) {
+        requireApplied(
+          await rust.updatePlaylistDesc(playlistId: d.id, desc: edited.desc),
+        );
+        changed = true;
       }
-      _toast(tr('已保存'));
-      await _refreshDetailSilently();
+      if (current?.call() != false) _toast(tr('已保存'));
     } catch (e) {
-      _toast(trArgs('保存失败: {0}', <Object?>[friendlyError(e)]));
+      if (current?.call() != false) {
+        _toast(trArgs('保存失败: {0}', <Object?>[friendlyWriteError(e)]));
+      }
+    } finally {
+      if (changed && mounted && current?.call() != false) {
+        await _refreshDetailSilently();
+      }
+      if (mounted) setState(() => _editingInfo = false);
     }
   }
 
-  /// 删除歌单(自己创建的). 成功后直接退出详情页.
+  /// 右栏不是一条路由。删除回包只能关闭发起操作的详情，不能 pop 栈顶。
   Future<void> _confirmDelete() async {
+    if (_editingInfo) return;
+    final current = AppActions.maybeOf(context)?.isCurrentSession;
+    final pane = widget.embedded ? detailPaneSlot.value : null;
+    final route = widget.embedded ? null : ModalRoute.of(context);
     final ok = await confirmDeletePlaylist(
       context,
       _detail?.name ?? widget.name,
     );
-    if (!ok || !mounted) return;
+    if (!ok || !mounted || current?.call() == false) return;
+    setState(() => _editingInfo = true);
     try {
-      await rust.deletePlaylist(playlistId: widget.playlistId);
-      if (!mounted) return;
+      requireApplied(await rust.deletePlaylist(playlistId: widget.playlistId));
+      if (!mounted || current?.call() == false) return;
+      if (widget.embedded) {
+        if (!identical(pane, detailPaneSlot.value)) return;
+        closeDetailPane();
+      } else if (!dismissPopupRoute(route)) {
+        return;
+      }
       _toast(tr('歌单已删除'));
-      Navigator.of(context).pop(true);
     } catch (e) {
-      _toast(trArgs('删除失败: {0}', <Object?>[friendlyError(e)]));
+      if (current?.call() != false) {
+        _toast(trArgs('删除失败: {0}', <Object?>[friendlyWriteError(e)]));
+      }
+    } finally {
+      if (mounted) setState(() => _editingInfo = false);
     }
   }
 
@@ -689,19 +721,17 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     final gen = _pageGen;
     setState(() => _removing.add(song.id));
     try {
-      final removed = await rust.removeFromPlaylist(
-        playlistId: widget.playlistId,
-        trackId: song.id,
+      requireApplied(
+        await rust.removeFromPlaylist(
+          playlistId: widget.playlistId,
+          trackId: song.id,
+        ),
       );
       if (!mounted) return;
-      if (!removed) {
-        _toast(tr('操作未生效, 请稍后重试'));
-        return;
-      }
       _toast(trArgs('已移出《{0}》', <Object?>[song.name]));
       await _loadFirstPage(silent: gen == _pageGen);
     } catch (e) {
-      _toast(trArgs('移出失败: {0}', <Object?>[friendlyError(e)]));
+      _toast(trArgs('移出失败: {0}', <Object?>[friendlyWriteError(e)]));
     } finally {
       if (mounted) setState(() => _removing.remove(song.id));
     }
@@ -1014,7 +1044,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
             PopupMenuItem(value: 'copy', child: Text(tr('复制歌单名'))),
           PopupMenuItem(value: 'share', child: Text(tr('分享'))),
           // 自己的歌单才能改名/删除; 破坏性项排最后(移出曲目在主行动区, 不在这里)
-          if (_canEdit) ...[
+          if (_canEdit && !_editingInfo) ...[
             PopupMenuItem(value: 'edit', child: Text(tr('编辑歌单信息'))),
             PopupMenuItem(value: 'delete', child: Text(tr('删除歌单'))),
           ],
