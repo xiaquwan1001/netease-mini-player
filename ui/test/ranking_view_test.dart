@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/layout.dart';
 import 'package:minincm/src/ranking_view.dart';
+import 'package:minincm/src/song_actions.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 
 import 'support/fakes.dart';
@@ -192,6 +193,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('重试后的歌'), findsOneWidget);
     expect(attempts, 4);
+  });
+
+  testWidgets('排行行支持行尾 ... 与长按打开歌曲操作面板', (tester) async {
+    final host = SongActionHost(
+      loggedIn: true,
+      isLiked: (_) => false,
+      toggleLike: (_) async {},
+      playNext: (_) async {},
+      addToPlaylist: (_) async {},
+      share: (_) async {},
+      comments: (_) async {},
+      openArtist: (_) async {},
+      openAlbum: (_) async {},
+      download: (_) async {},
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AppActions(
+            host: host,
+            child: PlayRankingView(load: (_) async => [entry(1, '常听单曲', 120)]),
+          ),
+        ),
+      ),
+    );
+    await pumpFrames(tester);
+    expect(find.byType(SongOverflowButton), findsOneWidget);
+    await tester.tap(find.byType(SongOverflowButton));
+    await tester.pumpAndSettle();
+    expect(find.text('收藏到歌单'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('常听单曲'));
+    await tester.pumpAndSettle();
+    expect(find.text('收藏到歌单'), findsOneWidget);
   });
 
   testWidgets('300dp + 1.25 字号: 有数据不溢出', (tester) async {

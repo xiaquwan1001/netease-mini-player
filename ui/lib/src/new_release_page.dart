@@ -8,6 +8,8 @@ import 'format.dart' show formatDurationShort, formatFanCount;
 import 'net_retry.dart';
 import 'paged_list_view.dart';
 import 'playback_bridge.dart';
+import 'song_actions.dart' show SongActionSource;
+import 'song_tile.dart' show SongRow, SongRowSubtitle;
 import 'rust/api_all.dart' as rust;
 import 'i18n/i18n.dart';
 import 'auto_hide_tabs.dart';
@@ -183,34 +185,27 @@ class _NewSongsTabState extends State<_NewSongsTab> {
           await retryNetwork(() => widget.load(_area)),
           hasMore: false,
         ),
-        itemBuilder: (context, s, i, songs) => LayoutBuilder(
-          builder: (context, box) => ListTile(
-            dense: true,
-            // 整页铺满列表(PagedListView padding 0) + 行首封面:
-            // 左 12 与地区 chips 的 12 共线(列表行审计 C 级)
-            contentPadding: kPageRowPadding,
-            leading: CoverArt(url: s.coverUrl, size: 44, radius: 4),
-            title: AdaptiveText(s.name),
-            subtitle: Text(
-              s.artist,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            // 行尾(时长/发行日期)位数与字号都可变, 封顶 45%
-            // (列表行审计 B10)。
-            trailing: capRowTrailing(
-              box.maxWidth,
-              Text(
-                formatDurationShort(s.durationMs),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.labelSmall,
-              ),
-            ),
-            onTap: s.playable
-                ? () => PlaybackBridge.instance.playSongs(songs, i)
-                : null,
+        itemBuilder: (context, s, i, songs) => SongRow(
+          song: s,
+          // 整页铺满列表(PagedListView padding 0) + 行首封面:
+          // 左 12 与地区 chips 的 12 共线(列表行审计 C 级)
+          padding: kPageRowPadding,
+          coverSize: 44,
+          subtitle: SongRowSubtitle.artist,
+          showDuration: false,
+          showLike: false,
+          capTrailing: true,
+          menuSource: SongActionSource.other,
+          tapOnlyWhenPlayable: true,
+          // 行尾(时长/发行日期)位数与字号都可变, 封顶 45%
+          // (列表行审计 B10)。
+          trailingExtra: Text(
+            formatDurationShort(s.durationMs),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelSmall,
           ),
+          onTap: () => PlaybackBridge.instance.playSongs(songs, i),
         ),
       ),
     );

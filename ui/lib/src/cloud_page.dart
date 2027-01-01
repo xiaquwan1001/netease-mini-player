@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show Uint64List;
 
 import 'adaptive_text.dart';
@@ -10,8 +11,10 @@ import 'cover_art.dart';
 import 'file_pick.dart' show pickAudioFile;
 import 'layout.dart';
 import 'net_retry.dart';
+import 'platform_is.dart' show isAndroidPlatform;
 import 'paged_list_view.dart' show OffsetPager;
 import 'rust/api_all.dart' as rust;
+import 'song_actions.dart';
 import 'toast.dart' show showToast;
 import 'i18n/i18n.dart';
 
@@ -60,6 +63,24 @@ typedef CloudDeleter = Future<bool> Function(Uint64List ids);
 
 /// 上传本地文件: 入参是本地绝对路径, 返回新歌 id/歌名(生产走 rust.cloudUpload)。
 typedef CloudUploader = Future<rust.CloudUploadResult> Function(String path);
+
+/// 云盘条目 → 歌曲菜单/播放用的 [rust.SongDto] 视图.
+///
+/// 云盘条目没有时长/VIP 等字段, 只填歌曲操作与播放真正用到的身份/展示字段.
+rust.SongDto _cloudSongAsSong(rust.CloudSong song) => rust.SongDto(
+  id: song.songId,
+  name: song.name,
+  artist: song.artist,
+  artistId: BigInt.zero,
+  album: song.album,
+  albumId: BigInt.zero,
+  coverUrl: song.coverUrl,
+  durationMs: BigInt.zero,
+  fee: 0,
+  vip: false,
+  paid: false,
+  playable: true,
+);
 
 /// 打开音乐云盘页(入口只需一行).
 Future<void> showCloudPage(
@@ -350,24 +371,62 @@ class _CloudPageState extends State<CloudPage> {
           return _footer(context, songs, bodySmall);
         }
         final song = songs[index - 1];
+        final actionsHost = AppActions.maybeOf(context);
+        final menuSong = _cloudSongAsSong(song);
+        final VoidCallback? menuAction = actionsHost == null
+            ? null
+            : () => showSongActionsSheet(
+                context,
+                menuSong,
+                actionsHost,
+                source: SongActionSource.other,
+              );
         // 行高统一 56 × 系统字号(列表行审计 C 级 · 纵向 pitch)
-        return rowHeightBox(
-          context,
-          ListTile(
-            contentPadding: kCardRowPadding,
-            leading: CoverArt(url: song.coverUrl, size: 48, radius: 6),
-            title: AdaptiveText(song.name),
-            subtitle: Text(
-              cloudSubtitle(song),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+        return LayoutBuilder(
+          builder: (context, box) => rowHeightBox(
+            context,
+            GestureDetector(
+              onSecondaryTap: menuAction,
+              child: ListTile(
+                contentPadding: kCardRowPadding,
+                leading: CoverArt(url: song.coverUrl, size: 48, radius: 6),
+                title: AdaptiveText(song.name),
+                subtitle: Text(
+                  cloudSubtitle(song),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: capRowTrailing(
+                  box.maxWidth,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: tr('删除'),
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: _deleting ? null : () => _delete(song),
+                      ),
+                      if (actionsHost != null)
+                        SongOverflowButton(
+                          song: menuSong,
+                          host: actionsHost,
+                          size: 20,
+                          source: SongActionSource.other,
+                        ),
+                    ],
+                  ),
+                ),
+                onTap: widget.onPlay == null
+                    ? null
+                    : () => widget.onPlay!(song),
+                onLongPress: menuAction == null
+                    ? null
+                    : () {
+                        if (isAndroidPlatform) HapticFeedback.selectionClick();
+                        menuAction();
+                      },
+              ),
             ),
-            trailing: IconButton(
-              tooltip: tr('删除'),
-              icon: const Icon(Icons.delete_outline),
-              onPressed: _deleting ? null : () => _delete(song),
-            ),
-            onTap: widget.onPlay == null ? null : () => widget.onPlay!(song),
           ),
         );
       },

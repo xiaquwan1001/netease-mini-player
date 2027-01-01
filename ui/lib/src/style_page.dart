@@ -7,6 +7,8 @@ import 'net_retry.dart';
 import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
 import 'section_header.dart';
+import 'song_actions.dart' show SongActionSource;
+import 'song_tile.dart' show SongRow;
 import 'toast.dart' show showToast;
 import 'i18n/i18n.dart';
 
@@ -276,34 +278,22 @@ class _SongList extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               for (final s in songs)
-                ListTile(
-                  dense: true,
-                  visualDensity: VisualDensity.compact,
+                // 与其它卡片预览行同源: 长按/行尾 ... 打开统一歌曲操作面板
+                SongRow.cardPreview(
+                  song: s,
                   // 卡片内行: 卡片外已有 kPagePadding(12), 行内只再缩 4 = 16
                   // (列表行审计 C 级, 此前是 Material 默认 16/16 ⇒ 叠成 28)
-                  contentPadding: kCardRowPadding,
-                  leading: CoverArt(url: s.coverUrl, size: 40, radius: 4),
-                  title: Text(
-                    s.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text(
-                    s.artist,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  onTap: s.playable
-                      ? () {
-                          final index = playable.indexWhere(
-                            (x) => x.id == s.id,
-                          );
-                          PlaybackBridge.instance.playSongs(
-                            playable,
-                            index < 0 ? 0 : index,
-                          );
-                        }
-                      : null,
+                  padding: kCardRowPadding,
+                  menuSource: SongActionSource.other,
+                  tapOnlyWhenPlayable: true,
+                  showLike: false,
+                  onTap: () {
+                    final index = playable.indexWhere((x) => x.id == s.id);
+                    PlaybackBridge.instance.playSongs(
+                      playable,
+                      index < 0 ? 0 : index,
+                    );
+                  },
                 ),
             ],
           ),

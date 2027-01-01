@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 
 import 'adaptive_text.dart';
 import 'async_view.dart';
@@ -9,8 +10,10 @@ import 'now_playing.dart';
 import 'net_retry.dart';
 import 'paged_list_view.dart';
 import 'playback_bridge.dart';
+import 'platform_is.dart' show isAndroidPlatform;
 import 'rust/api_all.dart' as rust;
 import 'state_views.dart';
+import 'song_actions.dart';
 import 'i18n/i18n.dart';
 
 /// 听歌排行(需登录): 总量排行 + 当周排行.
@@ -289,6 +292,18 @@ class _RankRow extends StatelessWidget {
     final scheme = theme.colorScheme;
     // 前三名给主色, 其余用 outline, 一眼看出名次梯度
     final rankColor = rank <= 3 ? scheme.primary : scheme.outline;
+    // 排行行此前是手写 ListTile, 只接了 onTap, 漏了歌曲行统一的「长按/右键 +
+    // 行尾 ... → 歌曲操作面板(加入歌单/下一首播放/…」; 与 SongRow 同源走
+    // AppActions 宿主下的 SongOverflowButton / showSongActionsSheet。
+    final actionsHost = AppActions.maybeOf(context);
+    final VoidCallback? menuAction = actionsHost == null
+        ? null
+        : () => showSongActionsSheet(
+            context,
+            entry.song,
+            actionsHost,
+            source: SongActionSource.other,
+          );
     return LayoutBuilder(
       builder: (context, box) => rowHeightBox(
         context,
@@ -337,24 +352,45 @@ class _RankRow extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          trailing: entry.playCount > BigInt.zero
+          trailing: (entry.playCount > BigInt.zero || actionsHost != null)
               ? capRowTrailing(
                   box.maxWidth,
-                  Text(
-                    trArgs('{0} 次', <Object?>[entry.playCount]),
-                    // 播放次数位数可变('1234567 次' ≈ 70dp, 1.625 字号下更宽)也算
-                    // 行尾: 不封顶会把歌名挤扁(列表行审计 B8)。
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: scheme.outline,
-                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (entry.playCount > BigInt.zero)
+                        Flexible(
+                          child: Text(
+                            trArgs('{0} 次', <Object?>[entry.playCount]),
+                            // 播放次数位数可变('1234567 次' ≈ 70dp, 1.625 字号下更宽)也算
+                            // 行尾: 不封顶会把歌名挤扁(列表行审计 B8)。
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.outline,
+                            ),
+                          ),
+                        ),
+                      if (actionsHost != null)
+                        SongOverflowButton(
+                          song: entry.song,
+                          host: actionsHost,
+                          size: 20,
+                          source: SongActionSource.other,
+                        ),
+                    ],
                   ),
                 )
-              // 0/缺计数不占位: 上游给不出次数时只留名次与歌名,
+              // 0/缺计数且无菜单宿主时不占位: 上游给不出次数时只留名次与歌名,
               // 不在页面上摆一排误导人的「0 次」。
               : null,
           onTap: onTap,
+          onLongPress: menuAction == null
+              ? null
+              : () {
+                  if (isAndroidPlatform) HapticFeedback.selectionClick();
+                  menuAction();
+                },
         ),
       ),
     );
