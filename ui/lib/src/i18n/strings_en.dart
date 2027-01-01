@@ -10,6 +10,10 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '关注艺人或用户时连点不再重复提交，收藏和「不感兴趣」未生效时会提示': 'Repeated taps no longer send duplicate follow requests for artists or users. Failed saves and Not interested actions now show a message.',
+  '歌曲菜单和分享卡使用同一链接，切换账号后旧分享面板不会向新账号发布动态': 'Song menus and share cards now use the same link. An open share sheet can no longer post to another account after you switch.',
+  '歌单改名或新建后，后续操作失败不再把已完成的步骤报成失败；删除歌单只关闭原详情': 'Playlist edits and creation now show which steps succeeded if a later step fails. Deleting a playlist closes only its own details.',
+  '修复云盘重复选择文件、上传结束误关其他页面，以及删除后容量和列表不同步的问题': 'Cloud uploads no longer open duplicate file pickers or close other pages. Storage usage and the song list stay in sync after deletion.',
   '修复切换评论排序或删除其他评论后，旧请求覆盖新列表或改错评论的问题': 'Fixed stale responses changing the wrong comment or replacing the list after switching sort order or deleting another comment.',
   '发表评论或回复时收起面板不再退出详情，发送失败会保留输入，回复预览会及时更新': 'Closing the composer while posting a comment or reply no longer closes the page. Failed submissions keep your text, and reply previews refresh after posting.',
   '动态列表、详情和歌单的评论数随发表、回复和删除同步更新，刷新时不再重复计数': 'Comment counts on posts, details and playlists update after posting, replying or deleting, without double counting on refresh.',
