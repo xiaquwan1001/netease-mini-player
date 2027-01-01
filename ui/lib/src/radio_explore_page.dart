@@ -10,7 +10,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'adaptive_text.dart';
+import 'async_view.dart';
 import 'cover_art.dart';
+import 'error_views.dart';
 import 'net_retry.dart';
 import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
@@ -57,13 +59,11 @@ class _RadioExplorePageState extends State<RadioExplorePage> {
 
   /// 当前选中分类: null = 精选(各分类推荐聚合)
   rust.RadioCategory? _selected;
-  List<rust.PodcastRadio>? _recommend;
-  String? _recommendError;
-
-  /// 当前榜单页签(热门/新晋/付费/主播)
   String _topKind = 'hot';
-  rust.RadioToplistDto? _toplist;
-  String? _toplistError;
+
+  // 两块独立换代。重选同一个胶囊也要重新加载，不能只比较分类 ID / 榜单名。
+  late Key _recommendKey;
+  late Key _toplistKey;
 
   LoadRadioHome get _loadHome =>
       widget.loadHome ?? () => retryNetwork(() => rust.radioExploreHome());
@@ -84,9 +84,10 @@ class _RadioExplorePageState extends State<RadioExplorePage> {
       if (!mounted) return;
       setState(() {
         _home = home;
+        _recommendKey = UniqueKey();
+        _toplistKey = UniqueKey();
         _loading = false;
       });
-      _loadToplist(_topKind);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -96,44 +97,18 @@ class _RadioExplorePageState extends State<RadioExplorePage> {
     }
   }
 
-  /// 选中/切回精选时拉推荐电台
-  Future<void> _selectCategory(rust.RadioCategory? cat) async {
+  void _selectCategory(rust.RadioCategory? cat) {
     setState(() {
       _selected = cat;
-      _recommend = null;
-      _recommendError = null;
+      _recommendKey = UniqueKey();
     });
-    if (cat == null) return; // 精选用 home.picks, 不再请求
-    final loader =
-        widget.loadRecommend ??
-        (BigInt id) => retryNetwork(() => rust.radioRecommend(cateId: id));
-    try {
-      final list = await loader(cat.id);
-      if (!mounted) return;
-      setState(() => _recommend = list);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _recommendError = friendlyError(e));
-    }
   }
 
-  Future<void> _loadToplist(String kind) async {
+  void _selectToplist(String kind) {
     setState(() {
       _topKind = kind;
-      _toplist = null;
-      _toplistError = null;
+      _toplistKey = UniqueKey();
     });
-    final loader =
-        widget.loadToplist ??
-        (String k) => retryNetwork(() => rust.radioToplist(kind: k));
-    try {
-      final t = await loader(kind);
-      if (!mounted || kind != _topKind) return;
-      setState(() => _toplist = t);
-    } catch (e) {
-      if (!mounted || kind != _topKind) return;
-      setState(() => _toplistError = friendlyError(e));
-    }
   }
 
   void _openRadio(rust.PodcastRadio radio) {
@@ -176,34 +151,37 @@ class _RadioExplorePageState extends State<RadioExplorePage> {
     }
     final home = _home;
     final categories = home?.categories ?? const <rust.RadioCategory>[];
+    final selected = _selected;
     return RefreshIndicator(
       onRefresh: _load,
-      child: ListView(
-        padding: EdgeInsets.fromLTRB(
-          12,
-          8,
-          12,
-          24 + MediaQuery.viewPaddingOf(context).bottom,
-        ),
-        children: [
-          _CategoryChips(
-            categories: categories,
-            selectedId: _selected?.id,
-            onSelected: _selectCategory,
-          ),
-          const SizedBox(height: 12),
-          if (_selected == null)
-            ..._buildPicks(context, home)
-          else
-            ..._buildRecommend(context),
-          const SizedBox(height: 16),
-          _ToplistTabs(
-            kind: _topKind,
-            onKindChanged: _loadToplist,
-            toplist: _toplist,
-            error: _toplistError,
-            onRetry: () => _loadToplist(_topKind),
-            onOpenRadio: (ctx, radio) => _openRadio(radio),
+      child: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: kPageInsets.copyWith(bottom: listBottomPadding(context)),
+            sliver: SliverMainAxisGroup(
+              slivers: [
+                SliverToBoxAdapter(
+                  child: _CategoryChips(
+                    categories: categories,
+                    selectedId: selected?.id,
+                    onSelected: _selectCategory,
+                  ),
+                ),
+                const SliverToBoxAdapter(child: SizedBox(height: 12)),
+                if (selected == null)
+                  SliverList.list(children: _buildPicks(context, home))
+                else
+                  _buildRecommend(context, selected),
+                const SliverToBoxAdapter(child: SizedBox(height: 16)),
+                _ToplistTabs(
+                  kind: _topKind,
+                  onKindChanged: _selectToplist,
+                  requestKey: _toplistKey,
+                  load: widget.loadToplist,
+                  onOpenRadio: (ctx, radio) => _openRadio(radio),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -242,58 +220,64 @@ class _RadioExplorePageState extends State<RadioExplorePage> {
     ];
   }
 
-  List<Widget> _buildRecommend(BuildContext context) {
-    if (_recommendError != null) {
-      return [
+  Widget _buildRecommend(BuildContext context, rust.RadioCategory category) {
+    final load = widget.loadRecommend;
+    return _radioList<List<rust.PodcastRadio>>(
+      requestKey: _recommendKey,
+      load: () =>
+          load?.call(category.id) ?? rust.radioRecommend(cateId: category.id),
+      emptyText: tr('该分类暂无推荐播客'),
+      emptyIcon: Icons.radio,
+      rows: (list) => [
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: 24),
-          child: Column(
-            children: [
-              Text(
-                trArgs('加载失败: {0}', <Object?>[_recommendError]),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 8),
-              FilledButton(
-                onPressed: () => _selectCategory(_selected),
-                child: Text(tr('重试')),
-              ),
-            ],
+          padding: const EdgeInsets.only(top: 4, bottom: 4),
+          child: Text(
+            trArgs('「{0}」推荐播客', <Object?>[category.name]),
+            style: Theme.of(context).textTheme.titleSmall,
           ),
         ),
-      ];
-    }
-    final list = _recommend;
-    if (list == null) {
-      return const [LoadingView(padding: EdgeInsets.all(24))];
-    }
-    if (list.isEmpty) {
-      return [
-        SizedBox(height: 32),
-        EmptyView(
-          padding: EdgeInsets.zero,
-          icon: Icons.radio,
-          title: tr('该分类暂无推荐播客'),
-        ),
-        SizedBox(height: 32),
-      ];
-    }
-    return [
-      Padding(
-        padding: const EdgeInsets.only(top: 4, bottom: 4),
-        child: Text(
-          trArgs('「{0}」推荐播客', <Object?>[_selected!.name]),
-          style: Theme.of(context).textTheme.titleSmall,
-        ),
-      ),
-      for (final r in list)
-        _RadioRow(
-          radio: r,
-          trailing: r.playCount > BigInt.zero ? _fmtCount(r.playCount) : '',
-          onTap: () => _openRadio(r),
-        ),
-    ];
+        for (final r in list)
+          _RadioRow(
+            radio: r,
+            trailing: r.playCount > BigInt.zero ? _fmtCount(r.playCount) : '',
+            onTap: () => _openRadio(r),
+          ),
+      ],
+    );
   }
+}
+
+/// 分类和榜单各自持有 AsyncView，切换时旧结果失效，滚出屏幕后不重取。
+/// 四态都返回 sliver，长列表仍由同一个滚动视口按需构建行。
+Widget _radioList<T extends Object>({
+  required Key requestKey,
+  required Future<T?> Function() load,
+  required String emptyText,
+  IconData? emptyIcon,
+  required List<Widget> Function(T data) rows,
+}) {
+  return AsyncView<T?>(
+    key: requestKey,
+    load: load,
+    emptyText: emptyText,
+    loadingBuilder: (_) => const SliverToBoxAdapter(
+      child: LoadingView(padding: EdgeInsets.all(24)),
+    ),
+    errorBuilder: (_, error, retry) => SliverToBoxAdapter(
+      child: FullError(
+        message: trArgs('加载失败: {0}', <Object?>[friendlyError(error)]),
+        onRetry: retry,
+      ),
+    ),
+    emptyBuilder: (_) => SliverToBoxAdapter(
+      child: EmptyView(
+        padding: EdgeInsets.symmetric(vertical: emptyIcon == null ? 24 : 32),
+        icon: emptyIcon,
+        title: emptyText,
+      ),
+    ),
+    builder: (_, data, _) => SliverList.list(children: rows(data!)),
+  );
 }
 
 // ---------------- 分类胶囊 ----------------
@@ -380,17 +364,15 @@ class _ToplistTabs extends StatelessWidget {
   const _ToplistTabs({
     required this.kind,
     required this.onKindChanged,
-    required this.toplist,
-    required this.error,
-    required this.onRetry,
+    required this.requestKey,
+    required this.load,
     required this.onOpenRadio,
   });
 
   final String kind;
   final void Function(String kind) onKindChanged;
-  final rust.RadioToplistDto? toplist;
-  final String? error;
-  final VoidCallback onRetry;
+  final Key requestKey;
+  final LoadRadioToplist? load;
   final OnOpenRadio onOpenRadio;
 
   static List<(String, String)> get _kinds => <(String, String)>[
@@ -403,46 +385,44 @@ class _ToplistTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(tr('播客榜单'), style: Theme.of(context).textTheme.titleSmall),
-        const SizedBox(height: 4),
-        SizedBox(
-          height: chipStripHeightFor(context),
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            children: [
-              for (final (k, label) in _kinds)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(label),
-                    selected: kind == k,
-                    onSelected: (_) => onKindChanged(k),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        if (error != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Column(
-              children: [
-                Text(
-                  trArgs('加载失败: {0}', <Object?>[error]),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 8),
-                FilledButton(onPressed: onRetry, child: Text(tr('重试'))),
-              ],
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverList.list(
+          children: [
+            Text(tr('播客榜单'), style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 4),
+            SizedBox(
+              height: chipStripHeightFor(context),
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  for (final (k, label) in _kinds)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(label),
+                        selected: kind == k,
+                        onSelected: (_) => onKindChanged(k),
+                      ),
+                    ),
+                ],
+              ),
             ),
-          )
-        else if (toplist == null)
-          const LoadingView(padding: EdgeInsets.all(16))
-        else
-          ..._buildEntries(context, toplist!),
+          ],
+        ),
+        _radioList<rust.RadioToplistDto>(
+          requestKey: requestKey,
+          load: () async {
+            final t = await (load?.call(kind) ?? rust.radioToplist(kind: kind));
+            if (t == null ||
+                (t.radios.isEmpty && t.djs.isEmpty && t.programs.isEmpty)) {
+              return null;
+            }
+            return t;
+          },
+          emptyText: tr('该榜单暂无数据'),
+          rows: (t) => _buildEntries(context, t),
+        ),
       ],
     );
   }
@@ -471,13 +451,6 @@ class _ToplistTabs extends StatelessWidget {
   }
 
   List<Widget> _buildEntries(BuildContext context, rust.RadioToplistDto t) {
-    if (t.radios.isEmpty && t.djs.isEmpty && t.programs.isEmpty) {
-      return [
-        SizedBox(height: 24),
-        EmptyView(padding: EdgeInsets.zero, title: tr('该榜单暂无数据')),
-        SizedBox(height: 24),
-      ];
-    }
     return [
       // 节目榜: 排名 + 节目名 + 电台名 + 主播 + 时长, 点行直接播放
       for (final pr in t.programs)

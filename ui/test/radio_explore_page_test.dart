@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/playback_bridge.dart';
@@ -185,6 +187,120 @@ void main() {
     await tester.pumpAndSettle();
     expect(recommendCalls, 1);
     expect(find.text('精选电台0'), findsOneWidget);
+  });
+
+  testWidgets('分类重试只拉当前分类，旧分类迟到不替换可点的播客', (tester) async {
+    final old = Completer<List<rust.PodcastRadio>>();
+    final requests = <BigInt>[];
+    final opened = <BigInt>[];
+    final kinds = <String>[];
+    await _pump(
+      tester,
+      home: () async => _home(picks: 0),
+      recommend: (id) async {
+        requests.add(id);
+        if (id == BigInt.from(2001)) return old.future;
+        if (requests.length == 2) throw Exception('[internal] unavailable');
+        return [_radio(42, '当前播客')];
+      },
+      toplist: (kind) async {
+        kinds.add(kind);
+        return _top(kind);
+      },
+      onOpenRadio: (_, radio) => opened.add(radio.id),
+    );
+    await tester.tap(find.text('分类0'));
+    await tester.pump();
+    await tester.tap(find.text('分类1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(find.text('当前播客'), findsOneWidget);
+    old.complete([_radio(17, '旧播客')]);
+    await tester.pumpAndSettle();
+    expect(find.text('旧播客'), findsNothing);
+    expect(find.text('「分类1」推荐播客'), findsOneWidget);
+    expect(opened, isEmpty);
+    await tester.tap(find.text('当前播客'));
+    expect(opened, [BigInt.from(42)]);
+    expect(requests, [2001, 2002, 2002].map(BigInt.from));
+    expect(kinds, ['hot']);
+  });
+
+  testWidgets('榜单切走再切回，旧请求的失败不能盖掉同榜新结果', (tester) async {
+    final old = Completer<rust.RadioToplistDto?>();
+    final kinds = <String>[];
+    await _pump(
+      tester,
+      home: () async => _home(picks: 0),
+      toplist: (kind) async {
+        kinds.add(kind);
+        if (kinds.length == 2) return old.future;
+        return _top(kind);
+      },
+    );
+    await tester.tap(find.text('主播'));
+    await tester.pump();
+    await tester.tap(find.text('新晋'));
+    await tester.pumpAndSettle();
+    expect(find.text('该榜单暂无数据'), findsOneWidget);
+    await tester.tap(find.text('主播'));
+    await tester.pumpAndSettle();
+    expect(find.text('薛之谦'), findsOneWidget);
+    old.completeError(Exception('[internal] unavailable'));
+    await tester.pumpAndSettle();
+    expect(find.text('重试'), findsNothing);
+    expect(find.text('薛之谦'), findsOneWidget);
+    expect(kinds, ['hot', 'popular', 'new', 'popular']);
+  });
+
+  testWidgets('长分类列表滚到底再返回不重拉，下拉刷新各重取一次', (tester) async {
+    final requests = <BigInt>[];
+    final kinds = <String>[];
+    await _pump(
+      tester,
+      home: () async => _home(picks: 0),
+      recommend: (id) async {
+        requests.add(id);
+        return List.generate(
+          40,
+          (i) => _radio(i + 1, '播客${requests.length}-$i'),
+        );
+      },
+      toplist: (kind) async {
+        kinds.add(kind);
+        return _top(kind);
+      },
+    );
+    await tester.tap(find.text('分类0'));
+    await tester.pumpAndSettle();
+    expect(find.text('播客1-0'), findsOneWidget);
+    expect(find.text('播客1-39'), findsNothing);
+    final scroll = find.byType(CustomScrollView);
+    await tester.dragUntilVisible(
+      find.text('榜单电台0'),
+      scroll,
+      const Offset(0, -400),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('榜单电台0').hitTestable(), findsOneWidget);
+    await tester.dragUntilVisible(
+      find.text('精选'),
+      scroll,
+      const Offset(0, 400),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('播客1-0'), findsOneWidget);
+    expect(kinds, ['hot']);
+    expect(requests, [BigInt.from(2001)]);
+    // dragUntilVisible 对齐首个胶囊后，顶部还可能有一段页面留白没滚出来。
+    await tester.drag(scroll, const Offset(0, 80));
+    await tester.pumpAndSettle();
+    await tester.drag(scroll, const Offset(0, 400));
+    await tester.pumpAndSettle();
+    expect(kinds, ['hot', 'hot']);
+    expect(requests, [BigInt.from(2001), BigInt.from(2001)]);
+    expect(find.text('播客2-0'), findsOneWidget);
   });
 
   testWidgets('推荐空态 + 榜单切换到主播榜', (tester) async {
