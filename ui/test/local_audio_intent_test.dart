@@ -270,6 +270,16 @@ void main() {
       },
     );
 
+    test('本地哨兵展开歌词不调用任何云端歌词接口', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+
+      await h.lyric.load(localAudioTrackId);
+
+      expect(api.songUrlCalls, isEmpty);
+      expect(api.rememberPlayCalls, isEmpty);
+    });
+
     test('原生报错(读不到文件)时只提示, 不上播放器', () async {
       final h = _Harness();
       addTearDown(h.dispose);

@@ -352,6 +352,17 @@ class PlaybackCoordinator extends ChangeNotifier {
     return s.positionMs + BigInt.from(800) >= s.durationMs;
   }
 
+  /// 当前播放项是本地文件且队列没有其它曲目时，播完就停；混合队列仍按
+  /// 队列顺序续播云端曲目。打开本地文件时会先把队列换成单项，但用户随后
+  /// 从搜索「下一首播放」插入云端曲目后，不能再把本地哨兵当成整条队列。
+  bool _isOnlyLocalTrackPlaying() =>
+      isLocalAudioTrackId(_player?.trackId) && queue.items.length <= 1;
+
+  /// 连续不可播曲目的保护上限只用于正向引导续播。普通队列仍按自身
+  /// 队列边界停止，不套用这个数字；引导批次可以动态追加，不能用当前长度
+  /// 作为停止条件。
+  static const int _maxGuideSkipAttempts = 32;
+
   // ---------------- 续播 ----------------
 
   /// 用户主动停止后不再自动续播(原 `_userStopped`)
@@ -443,8 +454,9 @@ class PlaybackCoordinator extends ChangeNotifier {
     _advancing = true;
     final endGen = _playGen;
     try {
-      // 本地音频播完就停: 队列里只有这一个文件, 自动续播只会把同一首无限重播
-      if (isLocalAudioTrackId(_player?.trackId)) {
+      // 本地音频只有自己一项时播完就停；混合队列中它只是一个普通队列项，
+      // 仍须把结束交给 PlayMode 处理，才能从本地文件续到用户插入的云端歌曲。
+      if (_isOnlyLocalTrackPlaying()) {
         userStopped = true;
         if (!_disposed) notifyListeners();
         return;
@@ -696,7 +708,7 @@ class PlaybackCoordinator extends ChangeNotifier {
     // 本地音频(哨兵 id): 云端取链对它没有意义 —— 上一首/下一首/手动重播都回到同一个文件
     if (isLocalAudioTrackId(song.id)) {
       final local = _localAudio;
-      if (local != null) await playLocalAudio(local);
+      if (local != null) await playLocalAudio(local, keepQueue: true);
       return;
     }
     // 先抢代际: 后发起的这次一进来就让先前那次作废(它的取链结果晚到也不许落地)
@@ -720,6 +732,15 @@ class PlaybackCoordinator extends ChangeNotifier {
 
       var target = song;
       while (true) {
+        // 本地哨兵只能交给文件播放器，绝不能落入 _resolveAndPlay 的云端
+        // songUrl/retryNetwork 分支。它可能是混合队列中被跳过曲目的下一项。
+        if (isLocalAudioTrackId(target.id)) {
+          final local = _localAudio;
+          if (local != null) {
+            await playLocalAudio(local, keepQueue: true);
+          }
+          return;
+        }
         if (!allowVip && _skipVip(target)) {
           skippedVip += 1;
         } else {
@@ -742,17 +763,26 @@ class PlaybackCoordinator extends ChangeNotifier {
         // 跳过只发生在非主动点选的曲目上; 一旦绕到下一首就回到"自动续播"口径
         allowVip = false;
         attempts += 1;
-        if (attempts >= queue.items.length) {
+        final guide = guideOf();
+        if (guide == QueueGuide.none && attempts >= queue.items.length) {
           if (!_disposed) notifyListeners();
           reportSkipped();
           return;
         }
-        final next = backward
-            // 反向: 与页面「上一首」同一口径(引导态顺序后退, 到段首就停)
-            ? (guideOf() == QueueGuide.none
-                  ? queue.previous()
-                  : queue.previousSequential())
-            : queue.next();
+        // 只有正向引导跳过才使用固定上限；反向只在当前批次内回退，
+        // 普通队列则仍由 queue.previous/next 的队列边界结束。
+        if (guide != QueueGuide.none &&
+            !backward &&
+            attempts >= _maxGuideSkipAttempts) {
+          if (!_disposed) notifyListeners();
+          reportSkipped();
+          return;
+        }
+        final next = guide != QueueGuide.none
+            ? (backward ? queue.previousSequential() : await guideNext())
+            : (backward ? queue.previous() : queue.next());
+        // guideNext 跨真实 await; 过期回包不能再把坏曲跳转落到新引导态。
+        if (_superseded(gen) || guideOf() != guide) return;
         // 跳过不可播曲目时下标也动了: 面板高亮要跟上, 否则「正在播放」指在别的行
         queueChanged();
         if (next == null) return;
@@ -775,7 +805,10 @@ class PlaybackCoordinator extends ChangeNotifier {
   /// 取直链 / 歌词 / 听歌历史 / 喜欢 / 响度缓存 / 现场记忆全部跳过(trackId 是
   /// 哨兵 [localAudioTrackId])。队列换成这一个文件 —— 播放条的标题读
   /// `queue.current`, 不换队列就会显示上一首的歌名。
-  Future<void> playLocalAudio(LocalAudioOpenIntent intent) async {
+  Future<void> playLocalAudio(
+    LocalAudioOpenIntent intent, {
+    bool keepQueue = false,
+  }) async {
     if (_inBackground) return;
     final error = intent.error;
     if (error != null) {
@@ -784,13 +817,30 @@ class PlaybackCoordinator extends ChangeNotifier {
     }
     if (_disposed) return;
     _localAudio = intent;
-    // 抢代际: 正在取链的那一次必须作废, 否则它晚到会把播放器改成别的曲目
+    // 外部 ACTION_VIEW 是一次新的播放列表，必须清掉旧队列；队内跳转到已
+    // 入队的本地项则保留混合队列，不能把用户插入的云端项抹掉。
+    final replaceWithLocal = !keepQueue;
+    if (replaceWithLocal) {
+      // 抢代际: 正在取链的那一次必须作废, 否则它晚到会把播放器改成别的曲目
+      final gen = _beginPlay();
+      _restoredFromDisk = false;
+      // 本地音频不是分页列表: 上一份队列的续页闭包到此失效
+      replaceQueue([_localSongDto(intent)], startAt: 0);
+      onPlaybackStarted(null, SongActionSource.other);
+      queueChanged();
+      return _playLocalAudioPlayback(intent, gen);
+    }
+    if (!isLocalAudioTrackId(queue.current?.id)) return;
+    // 队内跳转也要抢代际，但不重置队列/来源/引导态。
     final gen = _beginPlay();
     _restoredFromDisk = false;
-    // 本地音频不是分页列表: 上一份队列的续页闭包到此失效
-    replaceQueue([_localSongDto(intent)], startAt: 0);
-    onPlaybackStarted(null, SongActionSource.other);
-    queueChanged();
+    return _playLocalAudioPlayback(intent, gen);
+  }
+
+  Future<void> _playLocalAudioPlayback(
+    LocalAudioOpenIntent intent,
+    int gen,
+  ) async {
     try {
       final state = await playback.play(
         trackId: localAudioTrackId,
@@ -871,7 +921,9 @@ class PlaybackCoordinator extends ChangeNotifier {
     final next = guideOf() == QueueGuide.none
         ? queue.peekNext()
         : queue.peekSequential();
-    if (next == null || !next.playable) return;
+    if (next == null || !next.playable || isLocalAudioTrackId(next.id)) {
+      return;
+    }
     final id = next.id.toInt();
     if (_prefetchedUrls.containsKey(id)) return;
     final level = AppSettings.instance.audioLevel;

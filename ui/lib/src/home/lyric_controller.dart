@@ -6,6 +6,7 @@ import '../app_settings.dart';
 import '../lru.dart';
 import '../lyric.dart';
 import '../lyric_source.dart';
+import '../local_audio.dart' show isLocalAudioTrackId;
 import '../net_retry.dart' show friendlyError;
 import '../playback.dart';
 import '../rust/api_all.dart' as rust;
@@ -186,6 +187,9 @@ class LyricController extends ChangeNotifier {
   }
 
   Future<void> load(BigInt trackId) async {
+    // -1 只是本地文件的播放器哨兵, 不能落入任何云端歌词 loader；展开歌词
+    // 或错误重试都会再次经过这里，因此守卫必须放在唯一取数入口。
+    if (isLocalAudioTrackId(trackId)) return;
     if (_lyricTrackId == trackId) return;
     _lyricTrackId = trackId;
     debugLoadCount += 1;

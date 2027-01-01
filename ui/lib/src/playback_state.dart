@@ -89,6 +89,9 @@ String encodePlayback(SavedPlayback state) => jsonEncode({
   'positionMs': state.positionMs,
   'mode': state.mode.name,
   'libraryTitle': state.libraryTitle,
+  // 现场列表可能含本地音频 -1，它在读取时会被过滤；保存当前曲目 ID
+  // 才能在过滤/去重后仍把进度对回真正的云端曲目，而不是沿用旧下标。
+  'currentTrackId': state.current.id.toString(),
   'songs': [
     for (final song in state.songs.take(SavedPlayback.maxSongs))
       songToJson(song),
@@ -114,9 +117,22 @@ SavedPlayback? decodePlayback(String text) {
   }
   if (songs.isEmpty) return null;
   final rawIndex = root['index'];
-  final index = rawIndex is num
-      ? rawIndex.toInt().clamp(0, songs.length - 1)
+  final requestedIndex = rawIndex is num
+      ? rawIndex.toInt().clamp(0, rawSongs.length - 1)
       : 0;
+  final rawCurrentId = _asText(root['currentTrackId']);
+  // 兼容没有 currentTrackId 的旧文件: 先从未过滤的原始列表按旧下标取
+  // 曲目 ID，再在过滤/去重后的列表中重算下标。
+  final legacyCurrentId = rawSongs[requestedIndex] is Map
+      ? _asText((rawSongs[requestedIndex] as Map)['id'])
+      : '';
+  final currentId = rawCurrentId.isNotEmpty ? rawCurrentId : legacyCurrentId;
+  final indexById = currentId.isEmpty
+      ? -1
+      : songs.indexWhere((song) => song.id.toString() == currentId);
+  final index = indexById >= 0
+      ? indexById
+      : (rawIndex is num ? rawIndex.toInt().clamp(0, songs.length - 1) : 0);
   final rawPosition = root['positionMs'];
   final positionMs = rawPosition is num
       ? rawPosition.toInt().clamp(0, 1 << 40)

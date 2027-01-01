@@ -24,6 +24,7 @@ import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/cover_art.dart' show debugImageHttpClient;
 import 'package:minincm/src/home/lyric_controller.dart';
 import 'package:minincm/src/home/playback_coordinator.dart';
+import 'package:minincm/src/local_audio.dart';
 import 'package:minincm/src/playback.dart';
 import 'package:minincm/src/playback_state.dart';
 import 'package:minincm/src/queue.dart';
@@ -344,6 +345,7 @@ class _Harness {
   /// 引导态(心动模式/私人FM)与它的"下一首"结果序列。
   QueueGuide guide = QueueGuide.none;
   final List<rust.SongDto?> guideResults = <rust.SongDto?>[];
+  int guideCalls = 0;
 
   int paletteCalls = 0;
   int actionCalls = 0;
@@ -376,8 +378,10 @@ class _Harness {
     onPlaybackStarted: (playlistId, source) => startedCalls += 1,
     onRestored: () => restoredCalls += 1,
     guideOf: () => guide,
-    guideNext: () async =>
-        guideResults.isEmpty ? null : guideResults.removeAt(0),
+    guideNext: () async {
+      guideCalls += 1;
+      return guideResults.isEmpty ? null : guideResults.removeAt(0);
+    },
     queueChanged: () => queueChangedCalls += 1,
     syncCoverPalette: () async => paletteCalls += 1,
     syncActionState: () async => actionCalls += 1,
@@ -728,6 +732,114 @@ void main() {
 
       expect(h.playback.plays.single.trackId, BigInt.from(42));
       expect(h.playback.plays.single.title, '心动推荐');
+    });
+
+    test('单本地音频播完仍停住, 不因普通队列续播逻辑循环自身', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      await h.coordinator.playLocalAudio(
+        const LocalAudioOpenIntent(path: '/tmp/local.mp3', title: '本地'),
+      );
+      h.playback.current = _view(
+        trackId: localAudioTrackId,
+        playing: true,
+        positionMs: 100,
+        durationMs: 1000,
+      );
+      await h.coordinator.poll();
+      h.playback.current = _view(
+        trackId: localAudioTrackId,
+        playing: false,
+        positionMs: 1000,
+        durationMs: 1000,
+      );
+      await h.coordinator.poll();
+      await pumpEventQueue();
+
+      expect(h.playback.plays.map((p) => p.trackId), [localAudioTrackId]);
+      expect(h.coordinator.userStopped, isTrue);
+      expect(h.queue.items, hasLength(1));
+    });
+
+    test('混合队列: 本地自然播完续到云端, 队内跳回本地不重置队列', () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      await h.coordinator.playLocalAudio(
+        const LocalAudioOpenIntent(path: '/tmp/local.mp3', title: '本地'),
+      );
+      final cloud = fakeSong(id: 2, name: '云端');
+      h.queue.insertNext(cloud);
+      h.queue.mode = PlayMode.sequence;
+      h.playback.current = _view(
+        trackId: localAudioTrackId,
+        playing: true,
+        positionMs: 100,
+        durationMs: 1000,
+      );
+      await h.coordinator.poll();
+      h.playback.current = _view(
+        trackId: localAudioTrackId,
+        playing: false,
+        positionMs: 1000,
+        durationMs: 1000,
+      );
+      await h.coordinator.poll();
+      await pumpEventQueue();
+
+      expect(h.playback.plays.map((p) => p.trackId), [
+        localAudioTrackId,
+        cloud.id,
+      ]);
+      expect(h.queue.items.map((s) => s.id), [localAudioTrackId, cloud.id]);
+      expect(api.songUrlCalls, [cloud.id]);
+      expect(api.lyricCalls, isNot(contains(localAudioTrackId)));
+
+      final previous = h.queue.previous();
+      expect(previous!.id, localAudioTrackId);
+      await h.coordinator.playSong(previous, backward: true);
+      await pumpEventQueue();
+      expect(h.playback.plays.map((p) => p.trackId), [
+        localAudioTrackId,
+        cloud.id,
+        localAudioTrackId,
+      ]);
+      expect(h.queue.items.map((s) => s.id), [localAudioTrackId, cloud.id]);
+      expect(api.songUrlCalls, [cloud.id], reason: '本地哨兵不进取链');
+    });
+
+    test('引导态正向跳过 VIP 后走续播回调, 不回绕旧队列', () async {
+      final h = _Harness(
+        songs: [fakeSong(id: 71), fakeSong(id: 72, vip: true)],
+        startAt: 1,
+      );
+      addTearDown(h.dispose);
+      h.guide = QueueGuide.fm;
+      h.guideResults.add(fakeSong(id: 73));
+      settings.skipVipSongs = true;
+
+      await h.coordinator.playSong(h.queue.current!);
+      await pumpEventQueue();
+
+      expect(h.playback.plays.map((p) => p.trackId), [BigInt.from(73)]);
+      expect(h.queue.current!.id, BigInt.from(72));
+      expect(api.songUrlCalls, [BigInt.from(73)]);
+    });
+
+    test('引导态反向跳过 VIP 只回退当前批次, 不取下一批', () async {
+      final h = _Harness(
+        songs: [fakeSong(id: 70), fakeSong(id: 71, vip: true)],
+        startAt: 1,
+      );
+      addTearDown(h.dispose);
+      h.guide = QueueGuide.fm;
+      settings.skipVipSongs = true;
+
+      await h.coordinator.playSong(h.queue.current!, backward: true);
+      await pumpEventQueue();
+
+      expect(h.playback.plays.map((p) => p.trackId), [BigInt.from(70)]);
+      expect(h.queue.current!.id, BigInt.from(70));
+      expect(h.guideCalls, 0, reason: '上一首不能为跳过坏曲重新拉 provider 批次');
     });
 
     test('引导态续不到新歌: 停在当前这首并通知队列重排', () async {

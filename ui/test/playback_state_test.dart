@@ -78,6 +78,25 @@ void main() {
       expect(song.playable, isTrue);
     });
 
+    test('混合队列保存按当前曲目 ID 对齐, 过滤本地哨兵后仍恢复云端 31', () {
+      final json = jsonEncode({
+        'version': 1,
+        'index': 2,
+        'positionMs': 1234,
+        'mode': 'repeatAll',
+        'currentTrackId': '31',
+        'songs': [
+          songToJson(_song(-1)),
+          songToJson(_song(31)),
+          songToJson(_song(32)),
+        ],
+      });
+      final back = decodePlayback(json)!;
+      expect(back.songs.map((s) => s.id.toInt()), [31, 32]);
+      expect(back.index, 0);
+      expect(back.current.id, BigInt.from(31));
+    });
+
     test('落盘/读取/清除: play_state.json 往返', () async {
       final dir = await Directory.systemTemp.createTemp('ncm-play-state');
       addTearDown(() => deleteTempDirQuietly(dir));
