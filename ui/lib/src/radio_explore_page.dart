@@ -16,6 +16,7 @@ import 'error_views.dart';
 import 'net_retry.dart';
 import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
+import 'song_actions.dart';
 import 'state_views.dart';
 import 'format.dart' show formatDurationMs;
 import 'layout.dart';
@@ -427,6 +428,46 @@ class _ToplistTabs extends StatelessWidget {
     );
   }
 
+  /// 节目榜单曲旁路: 播放点击仍打开节目/播放链, 长按、右键和行尾按钮则
+  /// 共用歌曲菜单, 且三处都把同一个 `program.song` 传下去。
+  Widget _programRow(BuildContext context, rust.RadioRankedProgramDto ranked) {
+    final program = ranked.program;
+    final song = program.song;
+    final menuAction = song == null
+        ? null
+        : songMenuAction(context, song, source: SongActionSource.radio);
+    return songMenuTile(
+      onMenu: menuAction,
+      builder: (onLongPress) => ListTile(
+        // token-ok: 父容器(外层 ListView)已做 kPagePadding(12) 水平内缩,
+        // 行内再加就是三重叠加; 0 让封面/序号与页面标题线严格共线
+        // (列表行审计 C 级: 这 5 处不是缺陷, 是「父容器已内缩」的正确写法)
+        contentPadding: EdgeInsets.zero,
+        leading: _rankBadge(ranked.rank, program.coverUrl ?? ''),
+        title: AdaptiveText(program.name),
+        subtitle: Text(
+          [
+            if (program.radioName.isNotEmpty) program.radioName,
+            if (program.djName.isNotEmpty) program.djName,
+            formatDurationMs(program.durationMs),
+          ].join(' · '),
+          overflow: TextOverflow.ellipsis,
+          maxLines: 1,
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(song != null ? Icons.play_arrow : Icons.chevron_right),
+            if (menuAction != null)
+              SongOverflowButton(song: song!, source: SongActionSource.radio),
+          ],
+        ),
+        onTap: () => _openProgram(context, program),
+        onLongPress: onLongPress,
+      ),
+    );
+  }
+
   /// 节目榜点行: 有音频且播放能力可用时直接播放(走 PlaybackBridge 单入口);
   /// 无音频本体回落打开所属电台详情(只读榜单接口部分节目不带 song).
   void _openProgram(BuildContext context, rust.PodcastProgramDto p) {
@@ -452,29 +493,10 @@ class _ToplistTabs extends StatelessWidget {
 
   List<Widget> _buildEntries(BuildContext context, rust.RadioToplistDto t) {
     return [
-      // 节目榜: 排名 + 节目名 + 电台名 + 主播 + 时长, 点行直接播放
-      for (final pr in t.programs)
-        ListTile(
-          // token-ok: 父容器(外层 ListView)已做 kPagePadding(12) 水平内缩,
-          // 行内再加就是三重叠加; 0 让封面/序号与页面标题线严格共线
-          // (列表行审计 C 级: 这 5 处不是缺陷, 是「父容器已内缩」的正确写法)
-          contentPadding: EdgeInsets.zero,
-          leading: _rankBadge(pr.rank, pr.program.coverUrl ?? ''),
-          title: AdaptiveText(pr.program.name),
-          subtitle: Text(
-            [
-              if (pr.program.radioName.isNotEmpty) pr.program.radioName,
-              if (pr.program.djName.isNotEmpty) pr.program.djName,
-              formatDurationMs(pr.program.durationMs),
-            ].join(' · '),
-            overflow: TextOverflow.ellipsis,
-            maxLines: 1,
-          ),
-          trailing: Icon(
-            pr.program.song != null ? Icons.play_arrow : Icons.chevron_right,
-          ),
-          onTap: () => _openProgram(context, pr.program),
-        ),
+      // 节目榜也可能带有可播放的 SongDto。它不是普通播客资源行: 这里的动作对象
+      // 必须是 program.song, 不能把 program.id 传给歌曲菜单；没有 song 的节目
+      // 保持原来的「打开所属播客」旁路。
+      for (final pr in t.programs) _programRow(context, pr),
       for (final r in t.radios)
         ListTile(
           // token-ok: 父容器(外层 ListView)已做 kPagePadding(12) 水平内缩,

@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/playback_bridge.dart';
 import 'package:minincm/src/radio_explore_page.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
+import 'package:minincm/src/song_actions.dart';
 
 import 'support/playback_spy.dart';
 
@@ -398,6 +400,64 @@ void main() {
     expect(opened?.id, BigInt.from(526564706));
   });
 
+  testWidgets('节目榜有歌曲时, 行尾与长按菜单都针对 program.song 且不重复起播', (tester) async {
+    final menuSongs = <rust.SongDto>[];
+    var playCalls = 0;
+    installPlaybackSpy((songs, index) => playCalls++);
+    addTearDown(PlaybackBridge.instance.resetDebugOverride);
+    final actionHost = SongActionHost(
+      loggedIn: true,
+      isLiked: (_) => false,
+      toggleLike: (_) async {},
+      playNext: (song) async => menuSongs.add(song),
+      addToPlaylist: (_) async {},
+      share: (_) async {},
+      comments: (_) async {},
+      openArtist: (_) async {},
+      openAlbum: (_) async {},
+      download: (_) async {},
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppActions(
+          host: actionHost,
+          child: RadioExplorePage(
+            loadHome: () async => _home(),
+            loadToplist: (kind) async => _top(kind),
+            onOpenRadio: (_, _) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('节目'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    expect(find.text('下一首播放'), findsOneWidget);
+    await tester.tap(find.text('下一首播放'));
+    await tester.pumpAndSettle();
+
+    expect(menuSongs, hasLength(1));
+    expect(menuSongs.single.id, BigInt.from(777001));
+    expect(playCalls, 0, reason: '菜单动作不能误触节目行的直接播放');
+
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('深夜电台第 100 期'));
+    await tester.pumpAndSettle();
+    expect(find.text('下一首播放'), findsOneWidget);
+    await tester.tap(find.text('下一首播放'));
+    await tester.pumpAndSettle();
+    expect(menuSongs, hasLength(2));
+    expect(menuSongs.last.id, BigInt.from(777001));
+
+    await tester.tap(find.text('深夜电台第 100 期'), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    expect(find.text('下一首播放'), findsOneWidget);
+    expect(find.text('无音频的节目'), findsOneWidget);
+  });
   testWidgets('窄屏 300dp + 1.25 字号不溢出', (tester) async {
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = const Size(300, 700);
