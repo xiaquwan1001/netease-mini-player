@@ -7,6 +7,7 @@ import '../async_view.dart';
 import '../cover_row.dart';
 import '../detail_page.dart';
 import '../error_views.dart';
+import '../feed/feed_actions.dart';
 import '../feed/feed_merge.dart' show mergeFeedEvents;
 import '../feed_detail_page.dart'
     show feedKindLabels, feedRelativeTime, showFeedDetail;
@@ -395,13 +396,19 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
   static Future<List<rust.FeedEventDto>> _defaultEvents(BigInt uid) async =>
       rust.userEvents(uid: uid, limit: 30, lastTime: -1);
 
-  /// 动态 tab: 与「我的」页「我的动态」区块同一份列表(见 [UserEventsList]),
-  /// 自带下拉刷新 —— 动态是唯一会「新内容随时出现」的 tab。
+  /// 动态 tab: 支持下拉/滚轮刷新，保留已加载的历史。
   Widget _eventsTab(BuildContext context) {
     final bottom = 24 + MediaQuery.viewPaddingOf(context).bottom;
-    return _RefreshableEvents(
+    return UserEventsList(
+      key: ValueKey(widget.userId),
       load: () => _loadEvents(widget.userId),
-      padding: EdgeInsets.fromLTRB(kPagePadding, 8, kPagePadding, bottom),
+      refreshPadding: EdgeInsets.fromLTRB(
+        kPagePadding,
+        8,
+        kPagePadding,
+        bottom,
+      ),
+      emptyText: tr('TA 还没有发布动态'),
       onOpenUrl: widget.onOpenUrl,
     );
   }
@@ -673,68 +680,7 @@ class _LikedPreview extends StatelessWidget {
   }
 }
 
-class _RefreshableEvents extends StatefulWidget {
-  const _RefreshableEvents({
-    required this.load,
-    required this.padding,
-    this.onOpenUrl,
-  });
-
-  final Future<List<rust.FeedEventDto>> Function() load;
-  final EdgeInsetsGeometry padding;
-  final Future<void> Function(String url)? onOpenUrl;
-
-  @override
-  State<_RefreshableEvents> createState() => _RefreshableEventsState();
-}
-
-class _RefreshableEventsState extends State<_RefreshableEvents> {
-  int _generation = 0;
-
-  /// 刷新前已经拿到的完整列表(跨"换 key 重挂载"保留在 State 里)。
-  ///
-  /// 下拉刷新原来只是 `setState(_generation += 1)` 让 [UserEventsList] 重挂载、
-  /// 用新页**整体替换** —— 而"最新页"(lastTime=-1)常常只回 1 条, 于是列表从
-  /// 3 条掉到 1 条(用户 2026-11-18: "歌手个人空间展示三条, 下拉刷新只有一条")。
-  /// 现在每次取数都按 id 并进这份快照: 新内容进得来, 已展示的不消失。
-  List<rust.FeedEventDto> _kept = <rust.FeedEventDto>[];
-
-  Future<List<rust.FeedEventDto>> _loadMerged() async {
-    final latest = await widget.load();
-    final merged = mergeFeedEvents(latest, _kept);
-    _kept = merged;
-    return merged;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return WheelRefreshable(
-      onRefresh: () async => setState(() => _generation += 1),
-      child: RefreshIndicator(
-        onRefresh: () async => setState(() => _generation += 1),
-        // AlwaysScrollable: 只有一两张卡(或空态)时也要能下拉
-        child: ListView(
-          physics: AlwaysScrollableScrollPhysics(),
-          padding: widget.padding,
-          children: [
-            UserEventsList(
-              key: ValueKey('user-events-$_generation'),
-              load: _loadMerged,
-              onOpenUrl: widget.onOpenUrl,
-              emptyText: tr('TA 还没有发布动态'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 用户动态列表(用户主页「动态」tab 与「我的」页「我的动态」区块**共用**)。
-///
-/// 只渲染"卡片 + 四态"(走 [AsyncView]), 不自带滚动容器:
-/// · tab 里外层是 [_RefreshableEvents](下拉刷新);
-/// · 「我的」页嵌在整页 ListView 里, 由整页的下拉刷新代际换 key 重拉。
+/// 用户动态摘要列表。刷新与详情共用同一份历史，不因下拉刷新丢失本地互动。
 class UserEventsList extends StatefulWidget {
   const UserEventsList({
     super.key,
@@ -742,9 +688,10 @@ class UserEventsList extends StatefulWidget {
     this.onOpenUrl,
     this.emptyText,
     this.maxItems,
+    this.refreshPadding,
   });
 
-  /// 取数(不含重试, 重试由 [AsyncView] 套 retryNetwork)
+  /// 单次取数，不含重试。
   final Future<List<rust.FeedEventDto>> Function() load;
 
   final Future<void> Function(String url)? onOpenUrl;
@@ -752,39 +699,66 @@ class UserEventsList extends StatefulWidget {
   /// 空态文案; null = 用内置的「还没有发布动态」。值存中文原文, 展示处过 [tr]。
   final String? emptyText;
 
-  /// 只展示前 N 条(「我的」页只放 3 条预览, 查看全部进用户主页)
+  /// 只展示前 N 条。
   final int? maxItems;
+
+  /// 传入时自带可刷新列表，否则只渲染内容。
+  final EdgeInsetsGeometry? refreshPadding;
 
   @override
   State<UserEventsList> createState() => _UserEventsListState();
 }
 
 class _UserEventsListState extends State<UserEventsList> {
-  /// 详情页点赞回写后的本地覆盖(按事件 id): 返回列表时卡片赞数/状态跟着更新。
-  ///
-  /// 下拉刷新会换 ValueKey 重挂载本列表(覆盖自然清空), 与重新取数的快照一致。
-  final Map<BigInt, rust.FeedEventDto> _likedOverride =
-      <BigInt, rust.FeedEventDto>{};
+  final _actions = FeedActions();
+  List<rust.FeedEventDto> _kept = const [];
+  late Future<List<rust.FeedEventDto>> _future = _load();
+  bool _loading = false;
 
-  void _applyLike(
-    rust.FeedEventDto base,
-    BigInt eventId,
-    bool liked,
-    BigInt likedCount,
-  ) {
-    setState(() {
-      _likedOverride[eventId] = _copyEventWithLike(
-        _likedOverride[eventId] ?? base,
-        liked: liked,
-        likedCount: likedCount,
-      );
-    });
+  Future<List<rust.FeedEventDto>> _load() async {
+    _loading = true;
+    final revision = _actions.beginRefresh();
+    try {
+      final latest = await retryNetwork(widget.load);
+      if (!mounted) return const [];
+      if (_kept.isNotEmpty) _actions.acceptRefresh(latest, revision);
+      // 最新页可能只有一条，不能整体替换历史。
+      return _kept = mergeFeedEvents(latest, _kept);
+    } finally {
+      _loading = false;
+    }
+  }
+
+  Future<void> _refresh() async {
+    if (_loading) return;
+    try {
+      final items = await _load();
+      if (!mounted) return;
+      setState(() {
+        _future = Future.value(items);
+      });
+    } catch (e) {
+      if (!mounted) return;
+      showToast(context, trArgs('刷新失败: {0}', <Object?>[friendlyError(e)]));
+    }
+  }
+
+  @override
+  void dispose() {
+    _actions.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return AsyncView<List<rust.FeedEventDto>>(
-      load: widget.load,
+    final content = AsyncView<List<rust.FeedEventDto>>(
+      future: _future,
+      onRetry: () {
+        if (_loading) return;
+        setState(() {
+          _future = _load();
+        });
+      },
       emptyText: widget.emptyText ?? tr('还没有发布动态'),
       keepAlive: true,
       builder: (context, events, reload) {
@@ -792,70 +766,57 @@ class _UserEventsListState extends State<UserEventsList> {
         final shown = limit == null || events.length <= limit
             ? events
             : events.sublist(0, limit);
-        final effective = [for (final e in shown) _likedOverride[e.id] ?? e];
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < effective.length; i++) ...[
-              if (i > 0) const SizedBox(height: 8),
-              _EventSummaryCard(
-                event: effective[i],
-                onOpenUrl: widget.onOpenUrl,
-                onLikeChanged: (id, liked, likedCount) =>
-                    _applyLike(effective[i], id, liked, likedCount),
-              ),
+        return ListenableBuilder(
+          listenable: _actions,
+          builder: (context, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < shown.length; i++) ...[
+                if (i > 0) const SizedBox(height: 8),
+                _EventSummaryCard(
+                  event: shown[i],
+                  onOpenUrl: widget.onOpenUrl,
+                  actions: _actions,
+                ),
+              ],
             ],
-          ],
+          ),
         );
       },
+    );
+    final padding = widget.refreshPadding;
+    if (padding == null) return content;
+    return WheelRefreshable(
+      onRefresh: _refresh,
+      child: RefreshIndicator(
+        onRefresh: _refresh,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: padding,
+          children: [content],
+        ),
+      ),
     );
   }
 }
 
-/// 复制一条动态并替换点赞状态(详情页点赞回传后回写列表卡片, 与关注流同构)。
-rust.FeedEventDto _copyEventWithLike(
-  rust.FeedEventDto e, {
-  required bool liked,
-  required BigInt likedCount,
-}) => rust.FeedEventDto(
-  id: e.id,
-  threadId: e.threadId,
-  userId: e.userId,
-  kind: e.kind,
-  userName: e.userName,
-  avatarUrl: e.avatarUrl,
-  text: e.text,
-  song: e.song,
-  coverUrl: e.coverUrl,
-  images: e.images,
-  videoUrl: e.videoUrl,
-  title: e.title,
-  timeMs: e.timeMs,
-  liked: liked,
-  likedCount: likedCount,
-  shareCount: e.shareCount,
-  commentCount: e.commentCount,
-);
-
 /// 一条动态的列表摘要(卡片): 类型 + 时间 / 正文或标题 / 互动计数.
 ///
 /// 关注流里的完整卡片(feed_view 的 _FeedCard)带配图/视频/点赞按钮, 体量大且是
-/// 私有实现; 用户主页/「我的」页只要"看得见有什么动态 + 点进详情", 所以这里用一份
+/// 私有实现; 用户主页只要"看得见有什么动态 + 点进详情", 所以这里用一份
 /// 摘要版, 点击统一进 [showFeedDetail]。
 class _EventSummaryCard extends StatelessWidget {
   const _EventSummaryCard({
     required this.event,
     this.onOpenUrl,
-    this.onLikeChanged,
+    required this.actions,
   });
 
   final rust.FeedEventDto event;
   final Future<void> Function(String url)? onOpenUrl;
 
-  /// 详情页点赞/取消后回写列表(与关注流 _FeedCard 的 onLikeChanged 同构)
-  final void Function(BigInt eventId, bool liked, BigInt likedCount)?
-  onLikeChanged;
+  final FeedActions actions;
 
   static const Map<String, IconData> _kindIcons = {
     'song': Icons.music_note,
@@ -873,20 +834,18 @@ class _EventSummaryCard extends StatelessWidget {
     return event.song?.name ?? '';
   }
 
-  String get _counts => [
-    if (event.likedCount > BigInt.zero)
-      trArgs('赞 {0}', <Object?>[event.likedCount]),
+  String _counts(FeedStats stats) => [
+    if (stats.likes > BigInt.zero) trArgs('赞 {0}', <Object?>[stats.likes]),
     if (event.commentCount > BigInt.zero)
       trArgs('评论 {0}', <Object?>[event.commentCount]),
-    if (event.shareCount > BigInt.zero)
-      trArgs('转发 {0}', <Object?>[event.shareCount]),
+    if (stats.shares > BigInt.zero) trArgs('转发 {0}', <Object?>[stats.shares]),
   ].join(' · ');
 
   Future<void> _openDetail(BuildContext context) => showFeedDetail(
     context,
     event: event,
     onOpenUrl: onOpenUrl ?? PlatformBridge.openUrl,
-    onLikeChanged: onLikeChanged,
+    actions: actions,
   );
 
   @override
@@ -894,7 +853,7 @@ class _EventSummaryCard extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final body = _body;
-    final counts = _counts;
+    final counts = _counts(actions.stats(event));
     return Card(
       margin: kCardMargin,
       clipBehavior: Clip.antiAlias,

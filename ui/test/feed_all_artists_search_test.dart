@@ -631,8 +631,7 @@ void main() {
     });
   }
 
-  for (final clear in [true, false]) {
-    final action = clear ? '重选全部' : '切走关注页';
+  for (final action in ['重选全部', '切走关注页', '切走再回到关注页']) {
     testWidgets('绑定解析中$action: 旧查询不能启动动态请求', (tester) async {
       final active = ValueNotifier(true);
       addTearDown(active.dispose);
@@ -650,10 +649,14 @@ void main() {
       await tester.tap(_row('ABC'));
       await tester.pumpAndSettle();
       expect(resolved, [BigInt.from(900)]);
-      if (clear) {
+      if (action == '重选全部') {
         await tester.tap(find.text('全部'));
       } else {
         active.value = false;
+        if (action == '切走再回到关注页') {
+          await tester.pumpAndSettle();
+          active.value = true;
+        }
       }
       await tester.pumpAndSettle();
       gate.complete(BigInt.from(9999));

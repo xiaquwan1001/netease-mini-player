@@ -3,15 +3,14 @@ import 'package:flutter/rendering.dart';
 
 import 'comment_thread.dart';
 import 'cover_art.dart';
+import 'feed/feed_actions.dart';
 import 'feed_media.dart';
 import 'feed_share.dart';
 import 'format.dart' show relativeTime;
-import 'net_retry.dart';
 import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
 import 'song_actions.dart';
 import 'song_tile.dart' show SongTitleWithBadges;
-import 'toast.dart' show showToast;
 import 'user_nav.dart';
 import 'i18n/i18n.dart';
 
@@ -23,6 +22,7 @@ Future<void> showFeedDetail(
   BuildContext context, {
   required rust.FeedEventDto event,
   required Future<void> Function(String url) onOpenUrl,
+  FeedActions? actions,
   void Function(BigInt eventId, bool liked, BigInt likedCount)? onLikeChanged,
 
   /// true = 打开后直接滚到评论区(列表页点"评论"数字进来)。
@@ -35,6 +35,7 @@ Future<void> showFeedDetail(
       builder: (_) => _FeedDetailPage(
         event: event,
         onOpenUrl: onOpenUrl,
+        actions: actions,
         onLikeChanged: onLikeChanged,
         focusComments: focusComments,
       ),
@@ -62,12 +63,14 @@ class _FeedDetailPage extends StatefulWidget {
   const _FeedDetailPage({
     required this.event,
     required this.onOpenUrl,
+    this.actions,
     this.onLikeChanged,
     this.focusComments = false,
   });
 
   final rust.FeedEventDto event;
   final Future<void> Function(String url) onOpenUrl;
+  final FeedActions? actions;
   final void Function(BigInt eventId, bool liked, BigInt likedCount)?
   onLikeChanged;
 
@@ -79,9 +82,13 @@ class _FeedDetailPage extends StatefulWidget {
 }
 
 class _FeedDetailPageState extends State<_FeedDetailPage> {
-  late bool _liked = widget.event.liked;
-  late BigInt _likedCount = widget.event.likedCount;
-  bool _likeBusy = false;
+  late final _actions = widget.actions ?? FeedActions();
+
+  @override
+  void dispose() {
+    if (widget.actions == null) _actions.dispose();
+    super.dispose();
+  }
 
   /// 评论区句柄: 「评论」按钮经它触发聚焦输入框(见 CommentThread.focusComposer)
   final GlobalKey<CommentThreadState> _commentThreadKey =
@@ -119,49 +126,6 @@ class _FeedDetailPageState extends State<_FeedDetailPage> {
         .offset
         .clamp(position.minScrollExtent, position.maxScrollExtent);
     position.jumpTo(target);
-  }
-
-  Future<void> _toggleLike() async {
-    final threadId = widget.event.threadId;
-    if (threadId.isEmpty) {
-      _snack(tr('这条动态不支持点赞'));
-      return;
-    }
-    if (_likeBusy) return;
-    _likeBusy = true;
-    final target = !_liked;
-    final before = _likedCount;
-    setState(() {
-      _liked = target;
-      _likedCount = target
-          ? _likedCount + BigInt.one
-          : _likedCount - BigInt.one;
-      if (_likedCount < BigInt.zero) _likedCount = BigInt.zero;
-    });
-    try {
-      await rust.likeEvent(threadId: threadId, liked: target);
-      widget.onLikeChanged?.call(widget.event.id, target, _likedCount);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _liked = !target;
-        _likedCount = before;
-      });
-      _snack(trArgs('点赞失败: {0}', <Object?>[friendlyError(e)]));
-    } finally {
-      _likeBusy = false;
-    }
-  }
-
-  /// 转发: 独立转发面板(原动态预览 + 转发语可空 + 水印/保存图片/复制链接/转发)。
-  /// 原先只是个 AlertDialog, 转发界面本身缺失。
-  Future<void> _forward() {
-    return showFeedForwardSheet(context, event: widget.event);
-  }
-
-  void _snack(String message) {
-    if (!mounted) return;
-    showToast(context, message);
   }
 
   @override
@@ -286,46 +250,66 @@ class _FeedDetailPageState extends State<_FeedDetailPage> {
             ],
             const SizedBox(height: 8),
             const Divider(),
-            Row(
-              children: [
-                TextButton.icon(
-                  onPressed: _toggleLike,
-                  icon: Icon(
-                    _liked ? Icons.favorite : Icons.favorite_border,
-                    size: 18,
-                    color: _liked ? scheme.primary : null,
-                  ),
-                  label: Text(
-                    '${_likedCount > BigInt.zero ? _likedCount : ''}',
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: hasThread
-                      ? () => _commentThreadKey.currentState?.focusComposer()
-                      : null,
-                  icon: const Icon(Icons.mode_comment_outlined, size: 18),
-                  label: Text(
-                    event.commentCount > BigInt.zero
-                        ? '${event.commentCount}'
-                        : tr('评论'),
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: _forward,
-                  icon: const Icon(Icons.autorenew, size: 18),
-                  label: Text(
-                    '${event.shareCount > BigInt.zero ? event.shareCount : ''}',
-                  ),
-                ),
-                const Spacer(),
-                // 统一分享面板(需求 7/8): 复制链接/系统分享/保存图片都在面板里,
-                // 左侧「转发」按钮是显式转发入口, 不再只有长按或菜单。
-                IconButton(
-                  tooltip: tr('分享'),
-                  onPressed: () => showFeedShareSheet(context, event: event),
-                  icon: const Icon(Icons.share_outlined, size: 18),
-                ),
-              ],
+            ListenableBuilder(
+              listenable: _actions,
+              builder: (context, _) {
+                final stats = _actions.stats(event);
+                final forward = _actions.forwardFor(event);
+                return Row(
+                  children: [
+                    TextButton.icon(
+                      onPressed: () => _actions.toggleLike(
+                        context,
+                        event,
+                        onLikeChanged: widget.onLikeChanged,
+                      ),
+                      icon: Icon(
+                        stats.liked ? Icons.favorite : Icons.favorite_border,
+                        size: 18,
+                        color: stats.liked ? scheme.primary : null,
+                      ),
+                      label: Text(
+                        '${stats.likes > BigInt.zero ? stats.likes : ''}',
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: hasThread
+                          ? () =>
+                                _commentThreadKey.currentState?.focusComposer()
+                          : null,
+                      icon: const Icon(Icons.mode_comment_outlined, size: 18),
+                      label: Text(
+                        event.commentCount > BigInt.zero
+                            ? '${event.commentCount}'
+                            : tr('评论'),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => showFeedForwardSheet(
+                        context,
+                        event: event,
+                        forwardEvent: forward,
+                      ),
+                      icon: const Icon(Icons.autorenew, size: 18),
+                      label: Text(
+                        '${stats.shares > BigInt.zero ? stats.shares : ''}',
+                      ),
+                    ),
+                    const Spacer(),
+                    // 统一分享面板(需求 7/8): 复制链接/系统分享/保存图片都在面板里,
+                    // 左侧「转发」按钮是显式转发入口, 不再只有长按或菜单。
+                    IconButton(
+                      tooltip: tr('分享'),
+                      onPressed: () => showFeedShareSheet(
+                        context,
+                        event: event,
+                        forwardEvent: forward,
+                      ),
+                      icon: const Icon(Icons.share_outlined, size: 18),
+                    ),
+                  ],
+                );
+              },
             ),
             const Divider(),
             if (hasThread)

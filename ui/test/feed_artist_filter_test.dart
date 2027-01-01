@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/feed/feed_view_body.dart';
@@ -378,6 +380,84 @@ void main() {
     await tapChip(tester, '艺人乙');
     expect(find.text('ta 最近没有动态'), findsOneWidget);
     expect(find.text('重试'), findsNothing);
+  });
+
+  testWidgets('艺人流空态刷新首次拿到内容: 使用新页的 more 和游标续查', (tester) async {
+    final cursors = <int>[];
+    await tester.pumpWidget(
+      host(
+        feedWith(
+          loadFeed: () async => [event(1)],
+          loadArtistEvents:
+              ({required uid, required limit, required lastTime}) async {
+                cursors.add(lastTime);
+                return switch (cursors.length) {
+                  1 => page(const [], lastTime: 0),
+                  2 => page([event(2)], lastTime: 789, more: true),
+                  _ => page([event(3)], lastTime: 0),
+                };
+              },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tapChip(tester, '艺人甲');
+    expect(find.text('ta 最近没有动态'), findsOneWidget);
+    await tester.fling(find.byType(ListView).last, const Offset(0, 400), 1200);
+    await tester.pumpAndSettle();
+    expect(find.text('动态 2'), findsOneWidget);
+    expect(cursors, [-1, -1, 789]);
+    expect(find.text('动态 3'), findsOneWidget);
+  });
+
+  testWidgets('艺人流刷新中改选全部: 迟到的失败不提示', (tester) async {
+    final gate = Completer<rust.FeedPageDto>();
+    var calls = 0;
+    await tester.pumpWidget(
+      host(
+        feedWith(
+          loadFeed: () async => [event(1)],
+          loadArtistEvents:
+              ({required uid, required limit, required lastTime}) async =>
+                  ++calls == 1 ? page([event(2)], lastTime: 0) : gate.future,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tapChip(tester, '艺人甲');
+    await tester.fling(find.byType(ListView).last, const Offset(0, 400), 1200);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(calls, 2);
+    await tapChip(tester, '全部');
+    gate.completeError(StateError('旧艺人失败'));
+    await tester.pumpAndSettle();
+    expect(find.text('动态 1'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('艺人流游标不前进: 即便带回新帖也不反复请求同一页', (tester) async {
+    final cursors = <int>[];
+    await tester.pumpWidget(
+      host(
+        feedWith(
+          loadFeed: () async => [event(1)],
+          loadArtistEvents:
+              ({required uid, required limit, required lastTime}) async {
+                cursors.add(lastTime);
+                return page(
+                  [event(lastTime == -1 ? 2 : 3)],
+                  lastTime: 789,
+                  more: true,
+                );
+              },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tapChip(tester, '艺人甲');
+    expect(find.text('动态 3'), findsOneWidget);
+    expect(cursors, [-1, 789]);
   });
 
   // ── A1..A4: 判据只认服务端 more ─────────────────────────────────────────

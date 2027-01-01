@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -270,6 +272,39 @@ void main() {
     expect(find.text('第一条动态'), findsOneWidget, reason: '已展示的条目不能被刷新清掉');
     expect(find.text('第三条动态'), findsOneWidget);
     expect(find.text('刷新回来的新动态'), findsOneWidget);
+  });
+
+  testWidgets('用户动态滚轮刷新: 冷却结束仍在途不重发, 失败提示并保留原帖', (tester) async {
+    final gate = Completer<List<rust.FeedEventDto>>();
+    var calls = 0;
+    await tester.pumpWidget(
+      host(
+        UserPage(
+          userId: BigInt.from(42),
+          loadProfile: (uid) async => rust.ProfileDetail(
+            userId: uid,
+            nickname: '某人',
+            signature: '',
+            vip: false,
+            follows: BigInt.one,
+            followeds: BigInt.one,
+            level: BigInt.one,
+          ),
+          loadPlaylists: (_) async => const [],
+          loadEvents: (_) async => ++calls == 1 ? [ev(1)] : gate.future,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await wheel(tester, -120);
+    expect(calls, 2);
+    await tester.pump(const Duration(milliseconds: 1600));
+    await wheel(tester, -120);
+    expect(calls, 2);
+    gate.completeError(StateError('未能更新'));
+    await tester.pumpAndSettle();
+    expect(find.text('动态 1'), findsOneWidget);
+    expect(find.textContaining('刷新失败'), findsOneWidget);
   });
 
   testWidgets('艺人空间动态: 刷新只回 1 条也不清掉已有条目', (tester) async {

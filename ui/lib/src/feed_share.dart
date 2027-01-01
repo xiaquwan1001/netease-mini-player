@@ -3,15 +3,19 @@ import 'package:flutter/services.dart';
 
 import 'app_sheet.dart';
 import 'cover_art.dart';
+import 'feed/feed_actions.dart' show FeedForwardHook;
 import 'feed_detail_page.dart' show feedRelativeTime;
 import 'file_platform.dart';
 import 'net_retry.dart';
+import 'popup_routes.dart' show dismissPopupRoute;
 import 'rust/api_all.dart' as rust;
 import 'share_qr.dart';
 import 'sheet_header.dart';
 import 'song_share.dart' show SongShare, capturePng;
 import 'toast.dart' show SheetToastController, SheetToastHost, showToastWith;
 import 'i18n/i18n.dart';
+
+export 'feed/feed_actions.dart' show FeedForwardHook;
 
 /// 动态 / 评论的分享卡片与分享面板.
 ///
@@ -21,13 +25,6 @@ import 'i18n/i18n.dart';
 /// - 分享与保存走 SongShare，系统分享不可用时仅在用户确认后复制图片;
 /// - 「添加应用水印」开关默认关: 打开后卡片右下角画一行「轻音 MiniNCM」,
 ///   因为它在截图边界内, 导出的 PNG 里自然带上, 不需要二次合成。
-
-/// 转发动态的 FFI 形态(默认 `rust.forwardEvent`; 列表/详情页传入注入版以便测试)
-typedef FeedForwardHook = Future<bool> Function({
-  required BigInt eventId,
-  required BigInt userId,
-  required String msg,
-});
 
 /// 动态卡片二维码内容(官方网页, 任何扫码器都能打开)
 String feedShareUrl(BigInt eventId) =>
@@ -716,7 +713,7 @@ class _FeedForwardSheetState extends State<FeedForwardSheet> {
       _error = null;
     });
     final messenger = ScaffoldMessenger.maybeOf(context);
-    final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
     try {
       final forward = widget.forwardEvent ?? rust.forwardEvent;
       // 转发语允许为空(纯转发)
@@ -725,13 +722,13 @@ class _FeedForwardSheetState extends State<FeedForwardSheet> {
         userId: widget.event.userId,
         msg: _controller.text.trim(),
       );
-      if (!mounted) return;
-      navigator.pop();
-      if (messenger != null) {
+      // 手动收起后退场动画期间仍 mounted，不能再 pop 到下一层。
+      if (!mounted || !dismissPopupRoute(route)) return;
+      if (messenger != null && messenger.mounted) {
         showToastWith(messenger, ok ? tr('已转发') : tr('转发未生效'));
       }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || route?.isCurrent != true) return;
       setState(() => _error = trArgs('转发失败: {0}', <Object?>[describeError(e)]));
       if (messenger != null) {
         showToastWith(

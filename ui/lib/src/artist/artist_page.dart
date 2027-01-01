@@ -24,6 +24,7 @@ import '../state_views.dart';
 import 'artist_sections.dart'
     show ArtistRecommendedSongsSection, SimilarArtistsRow;
 import '../expandable_text.dart';
+import '../feed/feed_actions.dart';
 import '../feed/feed_merge.dart' show mergeFeedEvents;
 import '../wheel_refresh.dart';
 import '../i18n/i18n.dart';
@@ -137,6 +138,7 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
 
   /// 动态 tab 数据可用性: 探测第一页, 非空才显示 tab。
   List<rust.FeedEventDto>? _dynamics;
+  final _feedActions = FeedActions();
 
   late TabController _tabController = TabController(length: 0, vsync: this);
 
@@ -158,6 +160,7 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
     _tabController.dispose();
+    _feedActions.dispose();
     super.dispose();
   }
 
@@ -243,11 +246,13 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
   Future<void> _refreshDynamics() async {
     final uid = _detail?.userId;
     if (uid == null || uid == BigInt.zero) return;
+    final revision = _feedActions.beginRefresh();
     try {
       final latest = await (widget.loadDynamics != null
           ? widget.loadDynamics!(uid)
           : rust.userEvents(uid: uid, limit: 10, lastTime: -1));
       if (!mounted) return;
+      _feedActions.acceptRefresh(latest, revision);
       setState(
         () => _dynamics = mergeFeedEvents(latest, _dynamics ?? const []),
       );
@@ -423,10 +428,14 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
           loader: _mvsLoader,
         );
       case _TabKind.dynamics:
-        return _DynamicsTab(
-          events: _dynamics ?? const [],
-          onOpenUrl: _openUrl,
-          onRefresh: _refreshDynamics,
+        return ListenableBuilder(
+          listenable: _feedActions,
+          builder: (context, _) => _DynamicsTab(
+            actions: _feedActions,
+            events: _dynamics ?? const [],
+            onOpenUrl: _openUrl,
+            onRefresh: _refreshDynamics,
+          ),
         );
     }
   }
@@ -532,11 +541,13 @@ enum _TabKind {
 /// 点一行进动态详情页(正文/配图/视频/评论全部复用 feed_detail_page)。
 class _DynamicsTab extends StatelessWidget {
   const _DynamicsTab({
+    required this.actions,
     required this.events,
     required this.onOpenUrl,
     required this.onRefresh,
   });
 
+  final FeedActions actions;
   final List<rust.FeedEventDto> events;
   final Future<void> Function(String url) onOpenUrl;
 
@@ -567,13 +578,18 @@ class _DynamicsTab extends StatelessWidget {
           itemCount: events.length,
           itemBuilder: (context, i) {
             final e = events[i];
+            final stats = actions.stats(e);
             final body = e.title.trim().isNotEmpty
                 ? e.title.trim()
                 : e.text.trim();
             return InkWell(
               borderRadius: BorderRadius.circular(8),
-              onTap: () =>
-                  showFeedDetail(context, event: e, onOpenUrl: onOpenUrl),
+              onTap: () => showFeedDetail(
+                context,
+                event: e,
+                onOpenUrl: onOpenUrl,
+                actions: actions,
+              ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Column(
@@ -612,8 +628,8 @@ class _DynamicsTab extends StatelessWidget {
                         feedKindLabels[e.kind] ?? tr('动态'),
                         if (e.commentCount > BigInt.zero)
                           trArgs('{0} 评论', <Object?>[e.commentCount]),
-                        if (e.likedCount > BigInt.zero)
-                          trArgs('{0} 赞', <Object?>[e.likedCount]),
+                        if (stats.likes > BigInt.zero)
+                          trArgs('{0} 赞', <Object?>[stats.likes]),
                       ].where((s) => s.isNotEmpty).join(' · '),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

@@ -4,6 +4,8 @@
 // true ⇒「关注」tab 复用同一个 State, 不重新取数, 仍是上一个账号的动态。
 // 这里用 HomeTabBuilder + 可换代 AccountActions 走一遍真实 key 路径:
 // 换代后 FeedView 必须重挂载并重新触发 loadFeed。
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/auth.dart';
@@ -24,6 +26,18 @@ class _FeedApi implements RustLibApi {
   static final _FeedApi instance = _FeedApi._();
 
   Future<List<rust.FeedEventDto>> Function()? fetch;
+  Future<rust.FeedPageDto> Function(int cursor)? page;
+  final likeCalls = <(String, bool)>[];
+  Completer<bool>? pending;
+
+  @override
+  Future<bool> crateApiSocialLikeEvent({
+    required String threadId,
+    required bool liked,
+  }) {
+    likeCalls.add((threadId, liked));
+    return pending!.future;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -34,6 +48,7 @@ class _FeedApi implements RustLibApi {
     required int limit,
     required int lastTime,
   }) async {
+    if (page != null) return page!(lastTime);
     final events = await fetch!();
     return rust.FeedPageDto(events: events, lastTime: -1, more: false);
   }
@@ -125,6 +140,35 @@ void main() {
   final api = _FeedApi.instance;
   RustLib.initMock(api: api);
 
+  testWidgets('关注流空态刷新: 首次有内容后用新游标加载更早, 不重用空页游标', (tester) async {
+    final cursors = <int>[];
+    api.page = (cursor) async {
+      cursors.add(cursor);
+      if (cursors.length == 1) {
+        return const rust.FeedPageDto(events: [], lastTime: 0, more: false);
+      }
+      return rust.FeedPageDto(events: [_event('A')], lastTime: 789, more: true);
+    };
+    addTearDown(() => api.page = null);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FeedView(
+            loggedIn: true,
+            onLogin: () {},
+            onOpenUrl: (_) async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('还没有动态'), findsOneWidget);
+    await tester.fling(find.byType(ListView).last, const Offset(0, 400), 1200);
+    await tester.pumpAndSettle();
+    expect(find.text('动态 A'), findsOneWidget);
+    expect(cursors, [-1, -1, 789]);
+  });
+
   testWidgets('两个 loggedIn=true 账号切换: FeedView key 带 accountEpoch, 重建并重新取数', (
     tester,
   ) async {
@@ -205,11 +249,28 @@ void main() {
       reason: 'key 必须含 loggedIn + accountEpoch',
     );
 
+    // A 提交点赞，在途切到 B。两人的关注流包含同一动态，B 不继承 A 的状态。
+    final gate = api.pending = Completer<bool>();
+    addTearDown(() {
+      api.pending = null;
+      api.likeCalls.clear();
+    });
+    await tester.tap(find.byIcon(Icons.favorite_border));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.favorite), findsOneWidget);
+    expect(api.likeCalls, [('A_EV_2_1_10', true)]);
+
     // 切到账号 B: 两个账号都登录(loggedIn=true 不变), 只有 accountEpoch 递增
     label = 'B';
     account.bumpAccountEpoch();
     await tester.pumpAndSettle();
 
+    expect(find.byIcon(Icons.favorite_border), findsOneWidget);
+    gate.completeError(StateError('账号 A 的请求失败'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.byIcon(Icons.favorite_border), findsOneWidget);
+    expect(api.likeCalls, hasLength(1));
     expect(loads, 2, reason: '换代后 FeedView 必须重挂载并重新取数');
     expect(find.text('动态 B'), findsOneWidget);
     expect(find.text('动态 A'), findsNothing, reason: '上一账号的关注动态不得残留');

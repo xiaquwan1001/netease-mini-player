@@ -1,14 +1,17 @@
 // 接线回归 W1(A1 + B1, 2026-12-15):
 //
-// A1: 用户主页/我的页的动态摘要卡打开详情点赞后, 回来的卡片赞数必须更新
-//     (showFeedDetail 的 onLikeChanged 要接上, 与关注流 _FeedCard 同构)。
+// A1: 从用户/艺人主页、关注列表打开详情点赞后，卡片赞数与详情同步。
 // B1: 用户主页打开歌单详情要走 PlaybackBridge 宿主(首页绑定的
 //     AccountActions.openPlaylist), 由宿主带上当前队列来源 currentPlaylistId ——
 //     否则歌单详情页的「定位正在播放」在用户主页入口永远不出现。
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:minincm/src/artist_page.dart';
 import 'package:minincm/src/auth.dart';
 import 'package:minincm/src/detail_pane.dart';
+import 'package:minincm/src/feed_view.dart';
 import 'package:minincm/src/home/account_actions.dart';
 import 'package:minincm/src/playback_bridge.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
@@ -32,29 +35,31 @@ rust.ProfileDetail _profile() => rust.ProfileDetail(
   level: BigInt.from(5),
 );
 
-rust.FeedEventDto _event({int likedCount = 17}) => rust.FeedEventDto(
-  id: BigInt.from(1234),
-  threadId: 'A_EV_1234',
-  userId: _profileUid,
-  kind: 'text',
-  userName: '小红',
-  avatarUrl: null,
-  text: '一条用于 W1 回归的动态正文',
-  song: null,
-  coverUrl: null,
-  images: const <String>[],
-  videoUrl: null,
-  title: '',
-  timeMs: BigInt.from(1700000000000),
-  liked: false,
-  likedCount: BigInt.from(likedCount),
-  shareCount: BigInt.zero,
-  commentCount: BigInt.from(3),
-);
+rust.FeedEventDto _event({int likedCount = 17, int id = 1234, String? text}) =>
+    rust.FeedEventDto(
+      id: BigInt.from(id),
+      threadId: 'A_EV_$id',
+      userId: _profileUid,
+      kind: 'text',
+      userName: '小红',
+      avatarUrl: null,
+      text: text ?? '一条用于 W1 回归的动态正文',
+      song: null,
+      coverUrl: null,
+      images: const <String>[],
+      videoUrl: null,
+      title: '',
+      timeMs: BigInt.from(1700000000000),
+      liked: false,
+      likedCount: BigInt.from(likedCount),
+      shareCount: BigInt.zero,
+      commentCount: BigInt.from(3),
+    );
 
 /// Rust 侧最小替身: 动态详情(点赞/评论首屏) + 歌单详情(详情/曲目分页)。
 class _FakeApi implements RustLibApi {
   final List<Map<String, Object>> likeCalls = <Map<String, Object>>[];
+  Completer<bool>? likeGate;
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -72,7 +77,7 @@ class _FakeApi implements RustLibApi {
     required bool liked,
   }) async {
     likeCalls.add(<String, Object>{'threadId': threadId, 'liked': liked});
-    return true;
+    return likeGate?.future ?? true;
   }
 
   @override
@@ -207,6 +212,7 @@ void main() {
 
   setUp(() {
     api.likeCalls.clear();
+    api.likeGate = null;
     PlaybackBridge.instance.resetDebugOverride();
     detailPaneSlot.value = null;
   });
@@ -250,6 +256,212 @@ void main() {
     expect(find.textContaining('赞 18'), findsOneWidget);
     expect(find.textContaining('赞 17'), findsNothing);
   });
+
+  testWidgets('艺人主页动态: 详情点赞返回更新计数, 重进可取消且只写同一条', (tester) async {
+    final requests = <BigInt>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ArtistDetailPage(
+          artistId: BigInt.from(92),
+          loadArtist: (id) async => rust.ArtistDetailDto(
+            id: id,
+            userId: _profileUid,
+            name: '小红',
+            alias: const [],
+            briefDesc: '',
+            albumCount: BigInt.zero,
+            musicCount: BigInt.zero,
+            fansCount: BigInt.zero,
+            followed: false,
+            eventCount: BigInt.one,
+            songs: const [],
+            albums: const [],
+          ),
+          loadSimilar: (_) async => const [],
+          loadSongsPage: (_, _) async =>
+              const rust.ArtistSongPageDto(songs: [], hasMore: false),
+          loadMvsPage: (_, _) async =>
+              const rust.ArtistMvPageDto(mvs: [], hasMore: false),
+          loadDynamics: (uid) async {
+            requests.add(uid);
+            return List.unmodifiable([_event(text: '艺人正文')]);
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('动态').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('17 赞'), findsOneWidget);
+    for (final target in [true, false]) {
+      await tester.tap(find.text('艺人正文'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byIcon(target ? Icons.favorite_border : Icons.favorite),
+      );
+      await tester.pumpAndSettle();
+      expect(api.likeCalls.last, {'threadId': 'A_EV_1234', 'liked': target});
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.textContaining(target ? '18 赞' : '17 赞'), findsOneWidget);
+    }
+    expect(api.likeCalls, hasLength(2));
+    expect(requests, [_profileUid]);
+  });
+
+  testWidgets('用户动态: 只刷出新帖时保留历史点赞, 再刷到原帖接受服务端新计数', (tester) async {
+    var loads = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: UserPage(
+          userId: _profileUid,
+          loadProfile: (_) async => _profile(),
+          loadPlaylists: (_) async => const [],
+          loadEvents: (_) async => switch (++loads) {
+            1 => [_event(text: '旧帖')],
+            2 => [_event(id: 888, text: '新帖', likedCount: 1)],
+            _ => [_event(text: '旧帖', likedCount: 24)],
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('旧帖'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.favorite_border));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('赞 18'), findsOneWidget);
+    for (final count in [18, 24]) {
+      await tester.fling(
+        find.byType(ListView).first,
+        const Offset(0, 400),
+        1200,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('新帖'), findsOneWidget);
+      expect(find.text('旧帖'), findsOneWidget);
+      expect(find.textContaining('赞 $count'), findsOneWidget);
+    }
+    expect(api.likeCalls, hasLength(1));
+  });
+
+  Future<void> pumpFeed(WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FeedView(
+            loggedIn: true,
+            onLogin: () {},
+            onOpenUrl: (_) async {},
+            loadFeed: () async => [_event(text: '关注流正文')],
+            loadArtistEvents:
+                ({required uid, required lastTime, required limit}) async =>
+                    rust.FeedPageDto(
+                      events: [_event(text: '艺人流正文')],
+                      lastTime: 0,
+                      more: false,
+                    ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('关注列表的点赞还在途: 详情不能重复写, 失败两处一起回滚', (tester) async {
+    final gate = api.likeGate = Completer<bool>();
+    await pumpFeed(tester);
+    await tester.tap(find.byIcon(Icons.favorite_border));
+    await tester.pump();
+    await tester.tap(find.text('关注流正文'));
+    await tester.pumpAndSettle();
+    expect(find.text('18'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.favorite));
+    await tester.pump();
+    expect(api.likeCalls, hasLength(1));
+    gate.completeError(StateError('拒绝'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.favorite_border), findsOneWidget);
+    expect(find.text('17'), findsOneWidget);
+    expect(find.textContaining('点赞失败'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('17'), findsOneWidget);
+  });
+
+  testWidgets('艺人流详情点赞后立即返回: 只改赞数, 不拿艺人流整条覆盖关注流', (tester) async {
+    final gate = api.likeGate = Completer<bool>();
+    await pumpFeed(tester);
+    await tester.tap(find.text('小红').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('艺人流正文'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.favorite_border));
+    await tester.pump();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    gate.complete(true);
+    await tester.pumpAndSettle();
+    expect(find.text('18'), findsOneWidget);
+    await tester.tap(find.text('全部'));
+    await tester.pumpAndSettle();
+    expect(find.text('关注流正文'), findsOneWidget);
+    expect(find.text('艺人流正文'), findsNothing);
+    expect(find.text('18'), findsOneWidget);
+    expect(find.byIcon(Icons.favorite), findsOneWidget);
+    expect(api.likeCalls, hasLength(1));
+  });
+
+  for (final duringWrite in [true, false]) {
+    testWidgets('刷新回包晚于详情打开: ${duringWrite ? "不能盖掉刚完成的写" : "详情跟随最新赞数"}', (
+      tester,
+    ) async {
+      final refresh = Completer<List<rust.FeedEventDto>>();
+      var loads = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: FeedView(
+              loggedIn: true,
+              onLogin: () {},
+              onOpenUrl: (_) async {},
+              loadFeed: () async =>
+                  ++loads == 1 ? [_event(text: '旧正文')] : refresh.future,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final gate = api.likeGate = Completer<bool>();
+      if (duringWrite) {
+        await tester.tap(find.byIcon(Icons.favorite_border));
+        await tester.pump();
+      }
+      await tester.fling(
+        find.byType(ListView).last,
+        const Offset(0, 400),
+        1200,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(loads, 2);
+      await tester.tap(find.text('旧正文'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      gate.complete(true);
+      await tester.pump();
+      refresh.complete([_event(text: '新正文', likedCount: 24)]);
+      await tester.pumpAndSettle();
+      expect(find.text(duringWrite ? '18' : '24'), findsOneWidget);
+      expect(api.likeCalls, hasLength(duringWrite ? 1 : 0));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('新正文'), findsOneWidget);
+      expect(find.text(duringWrite ? '18' : '24'), findsOneWidget);
+    });
+  }
 
   testWidgets('B1: 用户主页打开当前队列歌单详情, 显示「定位正在播放」', (tester) async {
     await _pumpUserPageWithHost(

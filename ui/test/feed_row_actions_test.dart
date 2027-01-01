@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -39,11 +41,14 @@ class _Hooks {
   final likeCalls = <Map<String, Object>>[];
   final forwardCalls = <Map<String, Object>>[];
   Object? likeError;
+  bool likeResult = true;
+  Completer<bool>? forwarding;
+  Completer<bool>? liking;
 
   Future<bool> like({required String threadId, required bool liked}) async {
     likeCalls.add({'threadId': threadId, 'liked': liked});
     if (likeError != null) throw likeError!;
-    return true;
+    return liking?.future ?? likeResult;
   }
 
   Future<bool> forward({
@@ -52,7 +57,7 @@ class _Hooks {
     required String msg,
   }) async {
     forwardCalls.add({'eventId': eventId, 'userId': userId, 'msg': msg});
-    return true;
+    return forwarding?.future ?? true;
   }
 }
 
@@ -117,6 +122,25 @@ void main() {
     expect(find.text('5'), findsOneWidget);
     expect(find.textContaining('点赞失败'), findsOneWidget);
   });
+
+  for (final detail in [false, true]) {
+    testWidgets('${detail ? "详情" : "列表"}点赞返回 false: 保持原状并提示', (tester) async {
+      final hooks = _Hooks()..likeResult = false;
+      await _pumpFeed(tester, events: [event(likedCount: 5)], hooks: hooks);
+      if (detail) {
+        await tester.tap(find.text('正文'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byIcon(Icons.favorite_border));
+      await tester.pumpAndSettle();
+      expect(hooks.likeCalls, [
+        {'threadId': 'A_EV_2_1_10', 'liked': true},
+      ]);
+      expect(find.byIcon(Icons.favorite_border), findsOneWidget);
+      expect(find.text('5'), findsOneWidget);
+      expect(find.textContaining('未生效'), findsOneWidget);
+    });
+  }
 
   testWidgets('列表行点赞: 无 threadId 的动态只提示不调 FFI', (tester) async {
     final hooks = _Hooks();
@@ -227,7 +251,91 @@ void main() {
     expect(hooks.forwardCalls.single['userId'], BigInt.from(10));
     expect(hooks.forwardCalls.single['msg'], '帮顶');
     expect(find.text('已转发'), findsOneWidget);
+    expect(find.text('1'), findsOneWidget, reason: '成功后原卡转发计数 +1');
   });
+
+  testWidgets('转发成功后在途点赞失败: 只回滚点赞，不回滚转发', (tester) async {
+    final gate = Completer<bool>();
+    final hooks = _Hooks()..liking = gate;
+    await _pumpFeed(
+      tester,
+      events: [event(likedCount: 7, shareCount: 2)],
+      hooks: hooks,
+    );
+    await tester.tap(find.byIcon(Icons.favorite_border));
+    await tester.pumpAndSettle();
+    expect(find.text('8'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.autorenew));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('转发动态'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '转发'));
+    await tester.pumpAndSettle();
+    gate.complete(false);
+    await tester.pumpAndSettle();
+    expect(find.text('7'), findsOneWidget);
+    expect(find.text('3'), findsOneWidget);
+    expect(hooks.forwardCalls, hasLength(1));
+    expect(hooks.likeCalls, hasLength(1));
+  });
+
+  testWidgets('详情转发未生效: 列表和详情都不虚增', (tester) async {
+    final hooks = _Hooks()..forwarding = (Completer<bool>()..complete(false));
+    await _pumpFeed(tester, events: [event(shareCount: 4)], hooks: hooks);
+    await tester.tap(find.text('正文'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.autorenew));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '转发'));
+    await tester.pumpAndSettle();
+    expect(find.text('转发未生效'), findsOneWidget);
+    expect(find.text('4'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('4'), findsOneWidget);
+    expect(hooks.forwardCalls, hasLength(1));
+  });
+
+  for (final viaShare in [false, true]) {
+    testWidgets('详情${viaShare ? "分享后" : "直接"}转发沿用列表动作, 手动收起面板后迟到成功不退详情', (
+      tester,
+    ) async {
+      final gate = Completer<bool>();
+      final hooks = _Hooks()..forwarding = gate;
+      await _pumpFeed(
+        tester,
+        events: [event(id: 31, userId: 47)],
+        hooks: hooks,
+      );
+      await tester.tap(find.text('正文'));
+      await tester.pumpAndSettle();
+      if (viaShare) {
+        await tester.tap(find.byTooltip('分享'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('转发动态'));
+      } else {
+        await tester.tap(find.byIcon(Icons.autorenew));
+      }
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '转发语');
+      await tester.tap(find.widgetWithText(FilledButton, '转发'));
+      await tester.pump();
+      expect(hooks.forwardCalls, [
+        {'eventId': BigInt.from(31), 'userId': BigInt.from(47), 'msg': '转发语'},
+      ]);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      gate.complete(true);
+      await tester.pumpAndSettle();
+      expect(find.byType(FeedForwardSheet), findsNothing);
+      expect(find.byType(CommentThread), findsOneWidget);
+      expect(find.text('已转发'), findsNothing);
+      expect(find.text('1'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('1'), findsOneWidget);
+    });
+  }
 
   testWidgets('300dp+1.25: 操作行(点赞/评论/分享/查看详情)不溢出', (tester) async {
     tester.view.physicalSize = const Size(300, 640);

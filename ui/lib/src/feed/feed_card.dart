@@ -5,25 +5,12 @@ class _FeedCard extends StatelessWidget {
   const _FeedCard({
     required this.event,
     required this.onOpenUrl,
-    required this.onOpenChanged,
-    required this.onLike,
-    this.forwardEvent,
+    required this.actions,
   });
 
   final rust.FeedEventDto event;
   final Future<void> Function(String url) onOpenUrl;
-  final void Function(rust.FeedEventDto updated) onOpenChanged;
-
-  /// 列表行点赞(乐观更新/回滚在 FeedView 的列表状态里做)
-  final VoidCallback onLike;
-
-  /// 转发动作(分享面板"转发动态"), 默认 rust.forwardEvent
-  final Future<bool> Function({
-    required BigInt eventId,
-    required BigInt userId,
-    required String msg,
-  })?
-  forwardEvent;
+  final FeedActions actions;
 
   /// 分享面板(与详情页同源): 预览卡片 + 水印/二维码开关 + 系统分享/保存图片/
   /// 复制链接/转发动态。转发走 forwardEvent 注入(默认 rust.forwardEvent)。
@@ -31,7 +18,7 @@ class _FeedCard extends StatelessWidget {
     return showFeedShareSheet(
       context,
       event: event,
-      forwardEvent: forwardEvent,
+      forwardEvent: actions.forwardFor(event),
     );
   }
 
@@ -45,9 +32,7 @@ class _FeedCard extends StatelessWidget {
       onOpenUrl: onOpenUrl,
       // 从"评论"数字/图标进来时直接定位到评论区(不弹输入框)
       focusComments: focusComments,
-      onLikeChanged: (id, liked, likedCount) => onOpenChanged(
-        _copyEventWith(event, liked: liked, likedCount: likedCount),
-      ),
+      actions: actions,
     );
   }
 
@@ -55,6 +40,7 @@ class _FeedCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final stats = actions.stats(event);
     final hasBody =
         event.text.trim().isNotEmpty ||
         event.title.trim().isNotEmpty ||
@@ -145,10 +131,10 @@ class _FeedCard extends StatelessWidget {
                 const SizedBox(height: 6),
                 Row(
                   children: [
-                    // 点赞: 可点, 乐观翻转(变色/变数), 失败由 FeedView 回滚
+                    // 点赞: 可点, 乐观翻转(变色/变数), 与详情共用在途状态
                     InkWell(
                       borderRadius: BorderRadius.circular(6),
-                      onTap: onLike,
+                      onTap: () => actions.toggleLike(context, event),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 2,
@@ -158,20 +144,20 @@ class _FeedCard extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              event.liked
+                              stats.liked
                                   ? Icons.favorite
                                   : Icons.favorite_border,
                               size: 14,
-                              color: event.liked
+                              color: stats.liked
                                   ? scheme.primary
                                   : scheme.outline,
                             ),
-                            if (event.likedCount > BigInt.zero) ...[
+                            if (stats.likes > BigInt.zero) ...[
                               const SizedBox(width: 4),
                               Text(
-                                '${event.likedCount}',
+                                '${stats.likes}',
                                 style: theme.textTheme.labelSmall?.copyWith(
-                                  color: event.liked
+                                  color: stats.liked
                                       ? scheme.primary
                                       : scheme.outline,
                                 ),
@@ -230,10 +216,10 @@ class _FeedCard extends StatelessWidget {
                               size: 14,
                               color: scheme.outline,
                             ),
-                            if (event.shareCount > BigInt.zero) ...[
+                            if (stats.shares > BigInt.zero) ...[
                               const SizedBox(width: 4),
                               Text(
-                                '${event.shareCount}',
+                                '${stats.shares}',
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   color: scheme.outline,
                                 ),
