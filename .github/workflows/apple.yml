@@ -1,0 +1,218 @@
+name: Apple CI
+
+# 无签名 Apple 门: Rust FFI 预检 + 无签名 Runner 构建。不使用任何签名/发布凭据，
+# 普通 push/PR 只读权限，不产出发布包。
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'core/**'
+      - 'rust-toolchain.toml'
+      - 'ui/ios/**'
+      - 'ui/macos/**'
+      - 'ui/rust_builder/**'
+      - 'ui/lib/**'
+      - 'ui/test/**'
+      - 'ui/integration_test/**'
+      - 'ui/pubspec.yaml'
+      - 'ui/pubspec.lock'
+      - 'tools/ci-gates.sh'
+      - 'tools/check-apple-pods.rb'
+      - 'tools/apple-smoke.sh'
+      - 'tools/apple-native*.sh'
+      - 'tools/test_apple_ci.py'
+      - '.github/workflows/apple.yml'
+  push:
+    branches: [main, 'apple/**']
+    paths:
+      - 'core/**'
+      - 'rust-toolchain.toml'
+      - 'ui/ios/**'
+      - 'ui/macos/**'
+      - 'ui/rust_builder/**'
+      - 'ui/lib/**'
+      - 'ui/test/**'
+      - 'ui/integration_test/**'
+      - 'ui/pubspec.yaml'
+      - 'ui/pubspec.lock'
+      - 'tools/ci-gates.sh'
+      - 'tools/check-apple-pods.rb'
+      - 'tools/apple-smoke.sh'
+      - 'tools/apple-native*.sh'
+      - 'tools/test_apple_ci.py'
+      - '.github/workflows/apple.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  apple-ffi:
+    name: Apple FFI (macOS 12 / iOS 15 arm64)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo (core)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+
+      - name: Apple FFI gate (podspec fixture + 3-target build + lipo/nm)
+        run: bash tools/ci-gates.sh apple-ffi --required
+
+  apple-test:
+    name: Darwin shared Rust and Flutter tests
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: apple-test
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - name: Offline shared regressions with isolated test data
+        run: bash tools/ci-gates.sh apple-test --required
+
+  apple-host-ios-device:
+    name: iOS device unsigned build (no codesign)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo (core)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: apple-host-ios-device
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: iOS device build + Pod link/arch check (unsigned)
+        run: bash tools/ci-gates.sh apple-host --required ios-device
+
+  apple-host-ios-simulator:
+    name: iOS simulator debug build (unsigned)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo (core)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: apple-host-ios-simulator
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: iOS simulator build + Pod link/arch check
+        run: bash tools/ci-gates.sh apple-host --required ios-simulator
+
+      - name: iOS simulator native RunnerTests (unsigned)
+        run: bash tools/ci-gates.sh apple-native --required ios-simulator
+
+  apple-host-macos:
+    name: macOS debug build (unsigned)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo (core)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: apple-host-macos
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: macOS debug build + Pod link/arch check
+        run: bash tools/ci-gates.sh apple-host --required macos
+
+      - name: macOS native RunnerTests (unsigned)
+        run: bash tools/ci-gates.sh apple-native --required macos
+
+  apple-smoke-macos:
+    needs: apple-host-macos
+    name: macOS startup smoke (two cold launches, unsigned)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo (core)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: apple-smoke-macos
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: macOS two-launch startup smoke
+        run: bash tools/ci-gates.sh apple-smoke --required macos
+
+  apple-smoke-ios-simulator:
+    needs: apple-host-ios-simulator
+    name: iOS simulator startup smoke (two cold launches, unsigned)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo (core)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: apple-smoke-ios-simulator
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: iOS simulator two-launch startup smoke
+        run: bash tools/ci-gates.sh apple-smoke --required ios-simulator

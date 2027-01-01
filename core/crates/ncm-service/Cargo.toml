@@ -1,0 +1,57 @@
+[package]
+name = "ncm-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints.rust]
+# RunnerTests 由 xcodebuild 显式传 --cfg；不能被普通 --all-features 打开。
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(minincm_apple_keychain_tests)'] }
+
+[features]
+# ncm_ffi 的测试二进制链接普通依赖（不带 cfg(test)）。只对专属探针目录
+# 开放与 Debug 相同的隔离，避免 --all-features 改变正常用户目录的行为。
+apple-test-probe = []
+
+[dependencies]
+ncm-domain.workspace = true
+ncm-provider.workspace = true
+ncm-api-rs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+futures.workspace = true
+# time/fs: 云盘上传要分步轮询转码状态并读本地文件
+tokio = { workspace = true, features = ["sync", "time", "fs"] }
+# stream: 桌面端"边下边播"(cache::AudioCache::download_progressive)要按块读响应体
+# blocking: 插件宿主 Transport 是同步 trait(见 plugins/transport.rs 头注释), 复用同一套
+# UA/连接超时/读超时/重试口径, 只是换同步入口。
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "blocking"] }
+# 云盘上传要按秒传/查重协议给上游算文件 md5(没有现成 digest 链)
+md-5 = "0.10"
+# Android 凭据单文件后端(AES-256-GCM; 主密钥由 Android Keystore 包住).
+# 纯 Rust、四端可编: 单测在 Linux 跑同一份实现. 版本与 Cargo.lock 缓存一致.
+aes-gcm = "0.10"
+# 插件宿主接缝(plugins::ReqwestTransport 实现 ncm-plugin 的 Transport)。
+# 依赖方向 service -> plugin; plugin 只依赖 domain/provider, 无环。
+# 四端同一份实现(2026-11-21 起 Android 也编插件宿主: ncm-plugin 对 Android 目标用构建期
+# bindgen, 构建入口必须带 NDK sysroot 环境 —— 见 tools/android-bindgen-env.sh 与
+# docs/audit/2026-11-21-plugin-android-crosscompile.md)。
+ncm-plugin.workspace = true
+
+# P0 Windows DPAPI 后端(credential_store.rs 的 dpapi 模块). windows-sys 0.61 已在
+# 依赖树里(Cargo.lock), 选 0.61 与树中多数一致; 只开 Cryptography 所需的两个
+# feature(近零增量, 且 windows-sys 是 link-only crate, 不引入编译期依赖).
+# 仅 cfg(windows) 生效, Linux/Android 构建完全不受影响.
+# P2 Linux secret-service 后端(credential_keyring.rs). keyring 3.x 默认不带 linux 后端,
+# 开 sync-secret-service(zbus 系, 阻塞式 API 与本 crate 同步 trait 匹配). 仅 cfg(linux)
+# 生效, Android(target_os=android) 与 Windows 构建不受影响.
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+# Security.framework generic-password API. Apple targets fail closed when this
+# backend cannot probe the user's Keychain; there is no plaintext fallback.
+security-framework = { version = "3.7", default-features = false }

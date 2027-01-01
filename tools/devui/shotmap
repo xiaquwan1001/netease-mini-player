@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# 截图 → 灰度 ASCII（薄封装 → 全局 `~/bin/shotmap`，实现在那里）
+set -euo pipefail
+exec "$HOME/bin/shotmap" "$@"

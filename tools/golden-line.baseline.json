@@ -1,0 +1,110 @@
+{
+  "schema": 1,
+  "ref": "74f0220",
+  "date": "2026-12-14",
+  "note": "2026-12-14 Lane B: 新增 static-invariants 门(ci-gates 子命令 + verify + ci.sh + ci.yml + release.yml 接线) ⇒ gates.subcommands 补该条; 新增指标 hygiene.static_shadowing_violations(kind=max, 值 0), 取 check-static-invariants.sh --count 的 R1 违规条数(只许收敛; 判红由该门自己做, 本指标只报趋势)。ci.yml 加 workflow_dispatch + schedule(定时只跑静态/单测腿, build-android-debug/build-linux 用 if 收掉)。tests.dart_cases 收口时收到 1955(含 Lane A 新增的 inset_quadrant_test.dart 12 例)。改基线必须写明理由(哪一项、为什么合法变动)。",
+  "metrics": {
+    "tests.rust_attrs": {
+      "value": 666,
+      "kind": "min",
+      "desc": "Rust #[test] 注解数(含同时属性写法)"
+    },
+    "tests.dart_cases": {
+      "value": 1955,
+      "kind": "min",
+      "desc": "Dart test(/testWidgets( 用例数"
+    },
+    "tests.kotlin_attrs": {
+      "value": 35,
+      "kind": "min",
+      "desc": "Kotlin @Test 数(JVM 单测)"
+    },
+    "tests.golden_pngs": {
+      "value": 21,
+      "kind": "min",
+      "desc": "视觉基线 golden png 张数"
+    },
+    "wiring.ffi_exports": {
+      "value": 186,
+      "kind": "info",
+      "desc": "FFI 导出函数数(api-coverage.sh 口径; 只报不棘轮)"
+    },
+    "wiring.ffi_dead": {
+      "value": 6,
+      "kind": "max",
+      "desc": "无 UI 入口的 FFI 导出数(只许收敛; 明细与理由在白名单)"
+    },
+    "wiring.service_used": {
+      "value": 136,
+      "kind": "min",
+      "desc": "已接入 vendor endpoint 数"
+    },
+    "docs.root_unindexed": {
+      "value": 0,
+      "kind": "max",
+      "desc": "docs 根未进索引的篇数"
+    },
+    "hygiene.token_ok": {
+      "value": 19,
+      "kind": "max",
+      "desc": "// token-ok 例外条数(设计口径越界)"
+    },
+    "hygiene.docs_allowlist": {
+      "value": 0,
+      "kind": "max",
+      "desc": "文档门白名单条数"
+    },
+    "hygiene.static_shadowing_violations": {
+      "value": 0,
+      "kind": "max",
+      "desc": "静态不变量门 R1(static 遮蔽)违规条数(只许收敛; 判红由该门自己做)"
+    }
+  },
+  "gates": {
+    "manual_ok": {
+      "verify": "人工总闸: CI 只调具体子命令(这是有意的), 收尾/发版前由人跑它"
+    },
+    "subcommands": [
+      "version",
+      "check-version",
+      "rust-lint",
+      "rust-test",
+      "dart-format",
+      "dart-analyze",
+      "golden-line",
+      "write-guard",
+      "lock-poison",
+      "tokens",
+      "icons",
+      "icons-pixels",
+      "row-padding",
+      "sheet-entry",
+      "global-slots",
+      "static-invariants",
+      "flutter-test",
+      "android-unit",
+      "android-instrumented",
+      "desktop-smoke",
+      "android-lint",
+      "verify"
+    ]
+  },
+  "wiring": {
+    "ffi_no_ui_entry_allow": {
+      "cache_stats": "宿主/排障口: 缓存页开关与诊断用, UI 走 cacheStats 的不同入口(有意保留)",
+      "cloud_song_url": "宿主口: 网盘取链由 CLI/插件用, 产品 UI 不暴露",
+      "consent_plaintext_storage": "宿主口: 明文凭据开关只在设置页的确认流里以文案出现",
+      "eq_profile_normalize": "宿主口: EQ 归一化给插件/CLI 校验, UI 用 normalizeEqProfile 之外的同值入口",
+      "player_tuning": "宿主口: 播放器调参由 CLI 与实验性设置用",
+      "local_recent_songs": "保留: 宿主口(离线/未登录可直读本地库), UI 已收敛到 recent_songs 单一入口(v0.46.0)"
+    },
+    "pending_cleanup": [
+      "cache_stats",
+      "cloud_song_url",
+      "consent_plaintext_storage",
+      "eq_profile_normalize",
+      "local_recent_songs",
+      "player_tuning"
+    ]
+  }
+}

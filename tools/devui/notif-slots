@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# 断言「当前 post 出来的媒体通知」的按钮槽位是否符合契约:
+#   上一首 -> 播放/暂停 -> 下一首 -> 喜欢/取消喜欢 -> 播放顺序   (见 .pi/memory/media-notification-custom-buttons.md)
+#
+# 用法:
+#   tools/devui/notif-slots [--pkg com.minincm.minincm.dev]
+#   tools/devui/notif-slots --dump saved.txt                   # 解析已保存的 dump(离线)
+#   tools/devui/notif-slots --selftest                         # 用内置离线样例自测解析器
+#
+# 退出码: 0 = 全部 PASS; 1 = 有 FAIL; 2 = 用法/设备纪律问题(拒跑); 3 = 读不到 dump
+#
+# 为什么读 dumpsys notification 而不是 media_session:
+#   media_session 的 PlaybackState.customActions 是**滞后快照**(只在播放状态变化时重发布),
+#   而 notification 里 actions=[N] 就是 SystemUI 真拿去画的那一份。
+#
+# 限制(务必先读):
+#   - 必须先有**正在播放**的媒体会话(通知只在播放/暂停态存在; 停了就没有 NotificationRecord)。
+#   - Android 13+ 需要 App 已授予 POST_NOTIFICATIONS, 否则通知被丢弃, 脚本会报「没找到记录」。
+#   - --dump 仅用于离线读取已有文件。
+set -uo pipefail
+original=("$@")
+PKG=""
+DUMP=""
+MODE=device
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)
+SAMPLES="$SELF_DIR/notif-slots-samples"
+PARSER="$SELF_DIR/notif_slots_parser.py"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --pkg) [[ -n ${2:-} ]] || exit 2; PKG=$2; shift 2 ;;
+    --pkg=*) PKG=${1#--pkg=}; [[ -n $PKG ]] || exit 2; shift ;;
+    --dump) [[ -n ${2:-} ]] || exit 2; DUMP=$2; shift 2 ;;
+    --dump=*) DUMP=${1#--dump=}; [[ -n $DUMP ]] || exit 2; shift ;;
+    --selftest) MODE=selftest; shift ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    *) echo "未知参数: $1(见 --help)" >&2; exit 2 ;;
+  esac
+done
+
+if [ "$MODE" = selftest ]; then
+  rc=0
+  shopt -s nullglob
+  files=("$SAMPLES"/*.txt)
+  if [ ${#files[@]} -eq 0 ]; then
+    echo "没有样例: $SAMPLES" >&2; exit 2
+  fi
+  for f in "${files[@]}"; do
+    base=$(basename "$f")
+    case "$base" in
+      *expect-fail*) want=1 ;;
+      *) want=0 ;;
+    esac
+    output=$(python3 "$PARSER" "$f" 2>&1)
+    got=$?
+    if [ "$got" = "$want" ]; then
+      echo "SELFTEST ok    $base (exit=$got)"
+    else
+      echo "SELFTEST FAIL  $base (exit=$got, 期望 $want)"
+      printf '%s\n' "$output"
+      rc=1
+    fi
+  done
+  [ "$rc" = 0 ] && echo "自测通过(PASS / FAIL 两种判定都被覆盖)"
+  exit "$rc"
+fi
+
+if [ -z "$DUMP" ]; then
+  case "$PKG" in
+    ''|com.minincm.minincm|com.minincm.minincm.dev) ;;
+    *) echo '仅检查本应用的通知' >&2; exit 2 ;;
+  esac
+  source "$SELF_DIR/lease.sh"
+  ncm_lease read "$SELF_DIR/notif-slots" "${original[@]}"
+  ncm_online || { echo "设备 $ANDROID_SERIAL 不在线" >&2; exit 3; }
+  adb -s "$ANDROID_SERIAL" shell dumpsys notification --noredact | python3 "$PARSER" - "$PKG"
+  codes=("${PIPESTATUS[@]}")
+  [[ ${codes[0]} == 0 ]] || exit 3
+  exit "${codes[1]}"
+fi
+
+if [ ! -f "$DUMP" ]; then
+  echo "dump 文件不存在: $DUMP" >&2
+  exit 2
+fi
+
+python3 "$PARSER" "$DUMP" "$PKG"
+exit $?

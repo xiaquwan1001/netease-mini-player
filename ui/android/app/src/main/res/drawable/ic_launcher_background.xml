@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 由 tools/gen-icon.py 生成, 不要手改。
+     自适应图标的背景层: 品牌绿竖向渐变(与 legacy 图标同一对颜色)。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="270"
+        android:endColor="#0C7A37"
+        android:startColor="#16A34A"
+        android:type="linear" />
+</shape>

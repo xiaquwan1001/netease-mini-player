@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Scope connectedDebugAndroidTest to the leased device, never all adb targets.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+if [[ -z ${GITHUB_ACTIONS:-} && -z ${CI:-} ]]; then
+  source "$ROOT/tools/env.sh"
+fi
+source "$ROOT/tools/devui/lease.sh"
+ncm_lease exclusive "$ROOT/tools/devui/androidtest" "$@"
+ncm_online || { echo "设备 $ANDROID_SERIAL 不在线" >&2; exit 3; }
+cd "$ROOT/ui/android"
+[[ -x ./gradlew ]] || { echo "缺 gradlew，先跑 tools/ci-gates.sh android-instrumented" >&2; exit 2; }
+exec timeout -k 30 2400 ./gradlew :app:connectedDebugAndroidTest "$@"

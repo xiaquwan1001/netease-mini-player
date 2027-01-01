@@ -1,0 +1,159 @@
+# USTC GitLab：仅作镜像仓，不参与发布验收（发布验收以 GitHub CI + Release 为准）。
+# 2026-11-16 口径：USTC 侧不用本机 runner；只用平台共享 runner，且只在空闲时跑、
+# 没空间就跳过（不建 arm64 包、不做 Windows，这些由 GitHub 侧负责）。
+stages: [test, build]
+
+default:
+  interruptible: true
+
+before_script:
+  - export PATH="$HOME/flutter/sdks/3.50.1/bin:$HOME/android-dev/bin:$HOME/.cargo/bin:$HOME/bin:$PATH"
+
+variables:
+  CARGO_TERM_COLOR: always
+  FLUTTER_ROOT: /home/xuqianhui/flutter/sdks/3.50.1
+
+rust:
+  stage: test
+  timeout: 40m
+  script:
+    - bash tools/ci-gates.sh rust-lint
+    - bash tools/ci-gates.sh rust-test
+
+flutter:
+  stage: test
+  timeout: 40m
+  script:
+    - flutter --version
+    - flutter config --no-analytics >/dev/null
+    - (cd ui && flutter pub get)
+    - bash tools/ci-gates.sh dart-analyze
+    - bash tools/ci-gates.sh dart-format
+    - bash tools/check-write-guard.sh
+    # golden(视觉回归)需要系统 CJK 字体, 缺了用例会整组 skip(等于没测)。
+    # 本机 runner 一般已有(宿主装的 Noto CJK), 只在缺的时候走 apt(带重试+镜像兜底)。
+    - |
+      if ! find /usr/share/fonts -maxdepth 3 \( -name 'NotoSansCJK-*.ttc' -o -name 'NotoSansSC-*' -o -name 'wqy-*.ttc' -o -name 'DroidSansFallback*.ttf' \) -print -quit | grep -q .; then
+        bash tools/apt-install.sh fonts-noto-cjk
+      fi
+    # 全量(含 golden 18 张), 只排除联网 smoke: CI 无出口网络与凭据。
+    - bash tools/ci-gates.sh flutter-test
+
+# Android JVM 门(与 GitHub ci.yml 的 android job 对等): 单测 + lintDebug, 命令只在
+# tools/ci-gates.sh 里(GitLab 侧不再手抄)。USTC 无云 runner, 本 job 只在平台共享 runner
+# 空闲时跑、不作发布验收依据(验收以 GitHub CI + Release 为准)。
+# gradlew/local.properties 不入库(ui/android/.gitignore), 门内用 flutter --config-only 现场生成;
+# JAVA_HOME 也由 tools/ci-gates.sh 兜底(缺 javac 时回落到 ~/android-dev/jdk)。
+android-jvm:
+  stage: test
+  timeout: 40m
+  script:
+    - bash tools/ci-gates.sh android-unit
+    # lintDebug 现状 67 error(66 × media3 缺 @OptIn + 1 × GestureBackNavigation), 必红,
+    # 因此只暴露不阻塞(与 GitHub 侧的 continue-on-error 同口径); 修到 0 后改成阻塞门。
+    - bash tools/ci-gates.sh android-lint || true
+
+# ---------- 产物：tag 上自动跑；分支上手动触发（GitLab 页面/glab ci run 的 play） ----------
+
+.build_rules: &build_rules
+  - if: $CI_COMMIT_TAG
+  - if: $CI_COMMIT_BRANCH
+    when: manual
+  - when: never
+
+build-linux-x64:
+  stage: build
+  timeout: 60m
+  rules: *build_rules
+  script:
+    - |
+      set -e
+      VERSION="${CI_COMMIT_TAG#v}"
+      if [ -z "$VERSION" ]; then
+        VERSION=$(bash tools/ci-gates.sh version)
+      fi
+      echo "building v$VERSION"
+      cd ui && flutter pub get && flutter build linux --release && cd ..
+      BUNDLE=ui/build/linux/x64/release/bundle
+      BAD=$(nm -D --undefined-only "$BUNDLE/minincm" | grep -oE 'g_once_init_(enter|leave)_pointer' | sort -u || true)
+      if [ -n "$BAD" ]; then
+        echo "ERROR: minincm 引用了 GLib 2.80 才有的符号: $BAD"
+        exit 1
+      fi
+      mkdir -p dist
+      tar -C ui/build/linux/x64/release -czf "dist/MiniNCM-$VERSION-linux-x64.tar.gz" bundle
+      bash packaging/linux/build-deb.sh "$PWD/dist"
+      bash packaging/linux/build-appimage.sh "$PWD/dist"
+      ls -lh dist
+  artifacts:
+    name: "MiniNCM-${CI_COMMIT_TAG:-manual}-linux-x64"
+    paths: [dist/*]
+    expire_in: 30 days
+
+build-android-arm64:
+  stage: build
+  timeout: 60m
+  rules: *build_rules
+  script:
+    - |
+      set -e
+      export ANDROID_HOME="$HOME/android-dev/sdk"
+      export ANDROID_SDK_ROOT="$ANDROID_HOME"
+      export JAVA_HOME="$HOME/android-dev/jdk"
+      VERSION="${CI_COMMIT_TAG#v}"
+      if [ -z "$VERSION" ]; then
+        VERSION=$(bash tools/ci-gates.sh version)
+      fi
+      # 正式签名材料放仓库外（$HOME/.config/minincm-android/key.properties, 600）；
+      # 没有就退回 debug 签名并在产物名里标出来，绝不冒充正式包。
+      SIGN=release
+      if [ -f "$HOME/.config/minincm-android/key.properties" ]; then
+        cp "$HOME/.config/minincm-android/key.properties" ui/android/key.properties
+      else
+        SIGN=debug-signed
+        echo "WARN: 无 key.properties, 本次 APK 用 debug 签名"
+      fi
+      # --split-per-abi: 与 GitHub Release / 本地 build-android.sh 同口径(带 1000*ABI
+      # 的 versionCode 偏移), 否则同一版本的包互相升不上去(2026-12-08 用户反馈)。
+      cd ui && flutter pub get && flutter build apk --release --split-per-abi --target-platform android-arm64 && cd ..
+      mkdir -p dist
+      cp ui/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/MiniNCM-$VERSION-android-arm64-$SIGN.apk"
+      ls -lh dist
+  artifacts:
+    name: "MiniNCM-${CI_COMMIT_TAG:-manual}-android-arm64"
+    paths: [dist/*]
+    expire_in: 30 days
+
+# 可直接安装的 debug 包(x86_64 = 模拟器 / arm64 = 真机), 给视觉与回归验收用。
+# 与 GitHub Actions 的 build-android-debug 对等; release 只出 arm64 正式包, 模拟器装不上。
+build-android-debug:
+  stage: build
+  timeout: 40m
+  rules: *build_rules
+  script:
+    - |
+      set -e
+      export ANDROID_HOME="$HOME/android-dev/sdk"
+      export ANDROID_SDK_ROOT="$ANDROID_HOME"
+      export JAVA_HOME="$HOME/android-dev/jdk"
+      VERSION="${CI_COMMIT_TAG#v}"
+      if [ -z "$VERSION" ]; then
+        VERSION=$(bash tools/ci-gates.sh version)
+      fi
+      echo "building debug APKs for v$VERSION"
+      cd ui
+      flutter pub get
+      # --split-per-abi: 不分割时 debug 是 170MB 的 universal 包(四套 ABI 全塞);
+      # --target-platform 限定 64 位两种, 32 位产物本项目不支持。
+      flutter build apk --debug --split-per-abi --target-platform android-arm64,android-x64
+      cd ..
+      mkdir -p dist
+      # 只上传 x86_64(模拟器验收用): 两个 ABI 的 debug APK 合计约 187MB, 超过
+      # USTC GitLab 的 artifact 上限(实测 413 Request Entity Too Large, v0.9.1 踩到),
+      # 而 arm64 真机包由 GitHub Release 出正式签名版, 这里不需要重复上传。
+      cp ui/build/app/outputs/flutter-apk/app-x86_64-debug.apk "dist/MiniNCM-$VERSION-android-x86_64-debug.apk"
+      ls -lh dist
+  artifacts:
+    name: "MiniNCM-${CI_COMMIT_TAG:-manual}-android-debug-x86_64"
+    paths: [dist/*]
+    expire_in: 30 days

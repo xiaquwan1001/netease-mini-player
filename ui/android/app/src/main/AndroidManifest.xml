@@ -1,0 +1,110 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- 分享卡片保存到图库: Android 10 起走 MediaStore 免权限, 老系统才需要这条 -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28"/>
+
+    <!-- 明文流量只对白名单域名放开(P-22): 域名清单见 res/xml/network_security_config.xml,
+         其余一律拒绝。不要再改回全局 android:usesCleartextTraffic="true"。 -->
+    <!-- allowBackup 必须显式 false(默认 true): 否则 files/ncm/identity.json 里的
+         device_id 与 files/cred/*.bin 会进云备份/换机恢复 ⇒ 两台设备可能共用同一个
+         device_id(身份纪律 + 风控会把两台设备当成一台, 2026-11-28 平台层审计)。
+         代价: 重装后本地设置/历史不恢复(播放列表与收藏在服务端, 不是数据损失)。 -->
+    <application
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:allowBackup="false"
+        android:label="@string/app_name"
+        android:name="${applicationName}"
+        android:icon="@mipmap/ic_launcher">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize">
+            <meta-data
+              android:name="io.flutter.embedding.android.NormalTheme"
+              android:resource="@style/NormalTheme"
+              />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <!-- 「打开方式」/文件管理器: 把音频文件交给本应用播放(MainActivity 接住
+                 ACTION_VIEW, 落盘后经 ncm/player#openLocalAudio 交给 Dart)。
+                 scheme 两个都要: content:// 来自其它 App 的 ContentProvider/FileProvider,
+                 file:// 来自老式文件管理器。MIME 由系统按 audio/* 过滤。
+                 不声明 BROWSABLE: 网页链接不该把本应用拉起来。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="audio/*"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".MvPlayerActivity"
+            android:exported="false"
+            android:label="MV 播放"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+            android:theme="@style/MvTheme" />
+
+        <!-- configChanges: 旋转/分屏/展开折叠屏时不要重建 Activity —— WebView 一重建
+             已输入的手机号/验证码就全丢(2026-11-26 Android 交互审计 #9) -->
+        <activity
+            android:name=".LoginActivity"
+            android:exported="false"
+            android:label="登录网易云"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+            android:theme="@style/LoginTheme" />
+
+        <!-- 只读网页容器(年度听歌报告等官方 H5 活动页); 旋转/分屏不重建, 保留页面状态 -->
+        <activity
+            android:name=".WebPageActivity"
+            android:exported="false"
+            android:label="年度听歌报告"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+            android:theme="@style/LoginTheme" />
+
+        <service
+            android:name=".PlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService"/>
+            </intent-filter>
+        </service>
+
+        <!-- 分享图片: content:// URI 交给其它 App 读 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <meta-data
+            android:name="flutterEmbedding"
+            android:value="2" />
+    </application>
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.PROCESS_TEXT"/>
+            <data android:mimeType="text/plain"/>
+        </intent>
+    </queries>
+</manifest>

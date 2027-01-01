@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+source "$here/lease.sh"
+ncm_lease ui "$here/shot" "$@"
+exec atouch shot "${1:?需要输出路径}"

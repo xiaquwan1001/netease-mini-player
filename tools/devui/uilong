@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+source "$here/lease.sh"
+ncm_lease ui "$here/uilong" "$@"
+exec atouch tap-on "${1:?需要关键词}" --hold 900

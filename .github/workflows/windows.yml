@@ -1,0 +1,96 @@
+name: Windows desktop
+
+# 仅用于验证/产出 Windows 桌面版(不阻塞主 CI)。flutter/cargokit 会在 windows-latest 上
+# 用 MSVC 编译 Rust(core 上的 rodio/cpal 走 WASAPI)。
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/windows]
+    paths:
+      - 'ui/windows/**'
+      - 'ui/lib/**'
+      - 'ui/pubspec.yaml'
+      - 'core/**'
+      - '.github/workflows/windows.yml'
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+
+      # 不用 subosito/flutter-action: GitHub 2026-12-12 起把 windows-latest 换成
+      # `windows-2025-vs2026` 镜像, 里面**没有 unzip** ⇒ flutter-action 的 setup.sh
+      # 拉完 1.7GB zip 后 `unzip: command not found`(exit 127)。改成自己下官方 zip
+      # 用内置 tar 解, 不依赖镜像装了什么(`tar.exe` 是 Windows 10+ 自带)。
+      - name: Install Flutter 3.50.1 (windows, 不依赖 unzip)
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'flutter.zip'
+          Invoke-WebRequest -UseBasicParsing `
+            -Uri 'https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.50.1-stable.zip' `
+            -OutFile $zip
+          tar.exe -xf $zip -C $env:RUNNER_TEMP
+          "$env:RUNNER_TEMP\flutter\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Fetch WebView2 SDK (pinned NuGet package)
+        shell: pwsh
+        run: pwsh -File tools/fetch-webview2-sdk.ps1
+
+      - name: Enable Windows desktop
+        run: flutter config --enable-windows-desktop
+
+      - name: pub get
+        working-directory: ui
+        run: flutter pub get
+
+      # 单独先跑一次 cargo: cargokit 的 custom build 失败时 MSBuild 只报 MSB8066,
+      # 真正的 rustc 报错会被吞掉; 这一步让错误直接出现在日志里(也顺便预热缓存)。
+      - name: cargo build (ncm_ffi, windows)
+        working-directory: core
+        run: cargo build --release -p ncm_ffi --target x86_64-pc-windows-msvc
+
+      # DPAPI 代码只有 windows 目标才编译, 主 CI 跑不到; 在这条腿上把对应单测真正执行一次。
+      - name: cargo test (ncm-service dpapi, windows)
+        working-directory: core
+        run: cargo test --release -p ncm-service dpapi --target x86_64-pc-windows-msvc
+
+      - name: build windows (release)
+        working-directory: ui
+        run: flutter build windows --release -v
+
+      # 版本号解析走同一实现(tools/ci-gates.sh version, 与 release.yml 一致);
+      # 不再在 pwsh 里二次手抄 pubspec 正则。
+      - name: Resolve version
+        shell: bash
+        run: echo "APP_VER=$(bash tools/ci-gates.sh version)" >> "$GITHUB_ENV"
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $ver = $env:APP_VER
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path ui/build/windows/x64/runner/Release/* -DestinationPath "dist/MiniNCM-$ver-windows-x64.zip"
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-x64
+          path: dist/*.zip
+          if-no-files-found: error
