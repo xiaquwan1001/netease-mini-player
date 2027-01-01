@@ -14,6 +14,7 @@ import 'paged_list_view.dart' show OffsetPager;
 import 'popup_routes.dart' show dismissPopupRoute;
 import 'rust/api_all.dart' as rust;
 import 'song_actions.dart';
+import 'state_views.dart';
 import 'toast.dart' show showToast;
 import 'i18n/i18n.dart';
 
@@ -349,12 +350,7 @@ class _CloudPageState extends State<CloudPage> {
           IconButton(
             tooltip: tr('上传音频到云盘'),
             icon: _uploading
-                // token-ok: 进度图标固定 18dp, 与 IconButton 图标同档
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
+                ? const LoadingView.inline(size: 18)
                 : const Icon(Icons.upload_file_outlined),
             onPressed: _uploading ? null : _upload,
           ),
@@ -481,12 +477,7 @@ class _UploadingDialog extends StatelessWidget {
     return AlertDialog(
       content: Row(
         children: [
-          // token-ok: 对话框内进度圈固定 22dp, 不参与页面栅格
-          SizedBox(
-            width: 22,
-            height: 22,
-            child: CircularProgressIndicator(strokeWidth: 2.5),
-          ),
+          const LoadingView.inline(size: 22, strokeWidth: 2.5),
           SizedBox(width: kSectionGap),
           Expanded(
             child: Text(tr('正在上传并等待云端转码…\n(大文件可能需要几十秒)'), softWrap: true),

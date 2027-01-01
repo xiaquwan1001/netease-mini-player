@@ -5,8 +5,7 @@
 /// - [LoadingView]: 加载中(页面级居中 + 可选说明; [LoadingView.inline] 给按钮/行尾);
 /// - [EmptyView]: 空态(图标 / 标题 / 提示 / 可选按钮)。
 ///
-/// 除 `search_loading.dart`(带关键词的搜索占位薄封装)与本文件外,
-/// `CircularProgressIndicator` 不应再出现在别处。
+/// 业务代码统一用 [LoadingView]，只在本文件构造 [CircularProgressIndicator]。
 library;
 
 import 'package:material_ui/material_ui.dart';

@@ -701,11 +701,7 @@ class _LoadOlderFooterState extends State<_LoadOlderFooter> {
       padding: const EdgeInsets.symmetric(vertical: 16),
       child: Center(
         child: widget.busy
-            ? const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
+            ? const LoadingView.inline(size: 20)
             : Text(
                 tr('加载更早的动态'),
                 style: theme.textTheme.labelSmall?.copyWith(

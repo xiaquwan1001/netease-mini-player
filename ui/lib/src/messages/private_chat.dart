@@ -15,7 +15,7 @@ import '../user_nav.dart';
 import 'message_types.dart';
 import '../i18n/i18n.dart';
 
-/// 单人私信历史(只读; 官方 App 才允许回复)
+/// 单人私信历史与回复。
 Future<void> showPrivateChat(
   BuildContext context, {
   required rust.PrivateSession session,
@@ -86,7 +86,7 @@ class _ChatBody extends StatefulWidget {
   final HistoryPageLoader load;
   final int pageSize;
 
-  /// 发送私信(为 null 时退回只读: 测试/宿主未注入时不显示输入框)
+  /// 可注入发送动作；未注入时调用 rust.privateSend。
   final PrivateSender? send;
 
   @override
@@ -265,12 +265,7 @@ class _ChatBodyState extends State<_ChatBody> {
               tooltip: tr('发送'),
               onPressed: _sending ? null : _send,
               icon: _sending
-                  ? const SizedBox(
-                      // token-ok: 行内 spinner 的方形尺寸(与 Material 默认 18 一致), 不是间距
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
+                  ? const LoadingView.inline(size: 18)
                   : const Icon(Icons.send),
             ),
           ],

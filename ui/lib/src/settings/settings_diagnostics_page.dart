@@ -260,11 +260,7 @@ class _OneClickDiagTileState extends State<_OneClickDiagTile> {
     final enabled = _configured && !_busy;
     return ListTile(
       leading: _busy
-          ? const SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
+          ? const LoadingView.inline(size: 20)
           : const Icon(Icons.cloud_upload_outlined),
       title: Text(tr('一键匿名提交')),
       subtitle: Text(
@@ -648,11 +644,7 @@ class _DailyCacheTileState extends State<_DailyCacheTile> {
         const Divider(height: 1),
         ListTile(
           leading: _cleaning
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
+              ? const LoadingView.inline(size: 20)
               : const Icon(Icons.cleaning_services_outlined),
           title: Text(tr('清理过期缓存')),
           subtitle: Text(

@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/messages_page.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
+import 'package:minincm/src/state_views.dart';
 
 rust.MessageCountsDto counts({
   int private = 0,
@@ -87,7 +90,7 @@ rust.RecentContact contact(int uid, String nickname, {String? remark}) =>
 Widget host(Widget child) => MaterialApp(home: child);
 
 void main() {
-  testWidgets('消息页: 页签带未读数, 私信列表可点开只读会话', (tester) async {
+  testWidgets('消息页: 页签带未读数, 私信列表可点开会话并显示回复框', (tester) async {
     await tester.pumpWidget(
       host(
         MessagesPage(
@@ -125,7 +128,8 @@ void main() {
   });
 
   testWidgets('消息页: 私信可发送(注入 sender 后调用并重拉历史)', (tester) async {
-    final sent = <String>[];
+    final sent = <(BigInt, String)>[];
+    final sending = Completer<bool>();
     var reloads = 0;
     await tester.pumpWidget(
       host(
@@ -140,9 +144,9 @@ void main() {
           },
           loadNotices: () async => const [],
           loadComments: () async => const [],
-          sendPrivate: (uid, content) async {
-            sent.add(content);
-            return true;
+          sendPrivate: (uid, content) {
+            sent.add((uid, content));
+            return sending.future;
           },
         ),
       ),
@@ -154,9 +158,20 @@ void main() {
     final before = reloads;
     await tester.enterText(find.byType(TextField), '收到, 谢谢');
     await tester.tap(find.byTooltip('发送'));
+    await tester.pump();
+    final progress = find.descendant(
+      of: find.byTooltip('发送'),
+      matching: find.byType(LoadingView),
+    );
+    expect(progress, findsOneWidget);
+    expect(tester.getSize(progress), const Size.square(18));
+    await tester.tap(find.byTooltip('发送'));
+    expect(reloads, before);
+    sending.complete(true);
     await tester.pumpAndSettle();
 
-    expect(sent, ['收到, 谢谢']);
+    expect(progress, findsNothing);
+    expect(sent, [(BigInt.from(7), '收到, 谢谢')]);
     expect(reloads, greaterThan(before), reason: '发送成功后应重拉最新一页');
   });
 

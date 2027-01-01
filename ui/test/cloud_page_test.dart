@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_sheet.dart';
 import 'package:minincm/src/cloud_page.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
+import 'package:minincm/src/state_views.dart';
 
 rust.CloudSong _song(
   int id, {
@@ -298,6 +299,13 @@ void main() {
       );
       await tester.tap(find.byTooltip('上传音频到云盘'));
       await tester.pump();
+      expect(find.byType(AlertDialog), findsNothing);
+      final icon = find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byType(LoadingView),
+      );
+      expect(icon, findsOneWidget);
+      expect(tester.getSize(icon), const Size.square(18));
       await tester.tap(find.byTooltip('上传音频到云盘'));
       pick.complete('/tmp/music.mp3');
       await tester.pumpAndSettle();
@@ -318,6 +326,13 @@ void main() {
         await tester.tap(find.byTooltip('上传音频到云盘'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
+        final progress = find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(LoadingView),
+        );
+        expect(progress, findsOneWidget);
+        expect(tester.getSize(progress), const Size.square(22));
+        expect(tester.widget<LoadingView>(progress).strokeWidth, 2.5);
         final dialog = tester.element(find.byType(AlertDialog));
         unawaited(
           showAppDialog<void>(

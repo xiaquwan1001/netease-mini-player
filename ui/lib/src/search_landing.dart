@@ -270,11 +270,7 @@ class _HotSectionState extends State<_HotSection> {
               if (expanded && widget.loading)
                 const Padding(
                   padding: EdgeInsets.only(right: 4),
-                  child: SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
+                  child: LoadingView.inline(size: 16),
                 ),
               // 一个按钮即可: 隐藏时同时收起内容并记住, 再点显示恢复。
               // (原来这里还有一枚 ❌, 与「隐藏」完全重合, 2026-11 用户要求删掉。)
