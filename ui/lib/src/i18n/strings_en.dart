@@ -10,6 +10,12 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '修复切号过程中播放条仍显示旧账号红心，以及「添加账号」登录换人后旧收藏未清空的问题': 'Fixed the player bar showing the old account heart during account switching, and old likes remaining after signing in a different account via Add Account.',
+  '修复提交新建歌单后切号仍继续加歌、旧日推队列在切号或跨天后仍显示「不感兴趣」的问题': 'Fixed adding to a newly created playlist after switching accounts, and stale Daily Picks queues still offering Not Interested after switching accounts or crossing midnight.',
+  '修复同账号旧红心读取覆盖新写入、连续收藏取消失败时回滚状态错误，以及新建歌单输入框生命周期报错': 'Fixed stale like reads overwriting newer writes, wrong rollback state after consecutive like/unlike failures, and the new-playlist input lifecycle error.',
+  '修复私人 FM 跳过不可播曲目失败或达到保护上限后，播放条与实际播放脱节，以及暂停/切号后旧补批回包抢播的问题': 'Fixed Personal FM player bar and actual playback getting out of sync after a skipped track has no refill or hits the skip limit, and stale refill responses taking over after pause or account switch.',
+  '修复切歌取链期间暂停把旧歌进度存给新歌，以及歌词页展开时切回本地仍显示上一首云端歌词的问题': 'Fixed pausing while a new stream URL is loading saving the old track progress for the new track, and expanded lyrics still showing the previous cloud track after switching back to a local file.',
+  '修复动态「全部艺人」超过四位重叠候选时仍重复显示同一艺人的问题': 'Fixed All Artists in Feed showing duplicate rows for the same artist when more than four overlapping candidates match.',
   '修复通知栏和切歌时红心写到错误曲目，以及启动时提前点击红心丢失的问题': 'Fixed notification and track-change likes being written to the wrong song, and early likes being lost during startup.',
   '切换账号后，旧账号的收藏、播放条、通知红心和日推缓存不再串到新账号': 'After switching accounts, likes, the player bar, notification hearts and Daily Picks cache from the old account no longer leak into the new account.',
   '修复本地文件与云端歌曲混合播放时无法续播、返回上一首重置队列，以及恢复播放现场后选中错误歌曲的问题': 'Fixed mixed local and cloud queues failing to continue, going back resetting the queue, and restoring playback selecting the wrong song.',
