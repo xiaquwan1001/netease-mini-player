@@ -50,6 +50,28 @@ void main() {
       expect(back.libraryTitle, '我喜欢的音乐');
     });
 
+    test('本地项不写入文件，截断长队列也不能把当前曲进度移给别的歌', () {
+      for (final current in [2, SavedPlayback.maxSongs + 1]) {
+        final text = encodePlayback(
+          SavedPlayback(
+            songs: [
+              _song(-1),
+              for (var i = 1; i <= SavedPlayback.maxSongs + 1; i++) _song(i),
+            ],
+            index: current,
+            positionMs: 12345,
+          ),
+        );
+        final raw = jsonDecode(text) as Map;
+        final songs = raw['songs'] as List;
+        expect(songs.length, lessThanOrEqualTo(SavedPlayback.maxSongs));
+        expect(songs.map((s) => s['id']), isNot(contains('-1')));
+        final back = decodePlayback(text)!;
+        expect(back.current.id, BigInt.from(current));
+        expect(back.positionMs, 12345);
+      }
+    });
+
     test('坏 JSON / 空队列 / 非对象 一律返回 null(启动流程不能被打断)', () {
       expect(decodePlayback(''), isNull);
       expect(decodePlayback('{'), isNull);

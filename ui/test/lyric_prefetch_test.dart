@@ -137,6 +137,17 @@ void main() {
     await c.load(b);
     expect(fetches, <BigInt>[a, b]);
 
+    // 从云端切回混合队列里的本地文件时，不能显示 B 的歌词；展开和重试
+    // 都不应向任一来源查询 -1，切回 A 时仍可复用 A 的会话缓存。
+    current = BigInt.from(-1);
+    await c.ensureLoaded();
+    expect(c.lines, isEmpty);
+    await c.retryLoad();
+    expect(fetches, [a, b]);
+    expect(c.lines, isEmpty);
+    expect(c.error, isNull);
+
+    current = a;
     await c.load(a); // 命中缓存
     expect(fetches, <BigInt>[a, b], reason: '回到 A 不该再请求');
     expect(c.lines.single.text, 'A11');

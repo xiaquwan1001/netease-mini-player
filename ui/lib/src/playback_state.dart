@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'local_audio.dart' show isLocalAudioTrackId;
 import 'queue.dart' show PlayMode;
 import 'rust/api_all.dart' as rust;
 
@@ -83,20 +84,36 @@ rust.SongDto? songFromJson(Object? raw) {
 }
 
 /// 把现场编码成 JSON 文本(纯函数, 单测用)。
-String encodePlayback(SavedPlayback state) => jsonEncode({
-  'version': 1,
-  'index': state.index,
-  'positionMs': state.positionMs,
-  'mode': state.mode.name,
-  'libraryTitle': state.libraryTitle,
-  // 现场列表可能含本地音频 -1，它在读取时会被过滤；保存当前曲目 ID
-  // 才能在过滤/去重后仍把进度对回真正的云端曲目，而不是沿用旧下标。
-  'currentTrackId': state.current.id.toString(),
-  'songs': [
-    for (final song in state.songs.take(SavedPlayback.maxSongs))
-      songToJson(song),
-  ],
-});
+String encodePlayback(SavedPlayback state) {
+  // 本地音频 -1 不是云端曲目，不能写入现场文件；过滤后再按当前曲目所在
+  // 位置截取窗口，长队列里当前曲位于上限之后时也不能被截掉而把进度移给
+  // 另一首歌。
+  final playable = <rust.SongDto>[];
+  var currentIndex = 0;
+  for (var i = 0; i < state.songs.length; i++) {
+    final song = state.songs[i];
+    if (isLocalAudioTrackId(song.id)) continue;
+    if (i == state.index) currentIndex = playable.length;
+    playable.add(song);
+  }
+  final start = currentIndex >= SavedPlayback.maxSongs
+      ? currentIndex - SavedPlayback.maxSongs + 1
+      : 0;
+  final window = playable.skip(start).take(SavedPlayback.maxSongs).toList();
+  final index = currentIndex - start;
+  return jsonEncode({
+    'version': 1,
+    'index': index,
+    'positionMs': state.positionMs,
+    'mode': state.mode.name,
+    'libraryTitle': state.libraryTitle,
+    // 保存当前曲目 ID，读取过滤/去重/截断后仍能把进度对回真正的云端曲目。
+    'currentTrackId': isLocalAudioTrackId(state.current.id)
+        ? ''
+        : state.current.id.toString(),
+    'songs': [for (final song in window) songToJson(song)],
+  });
+}
 
 /// JSON 文本 → 现场。任何异常/空队列都返回 null(启动流程不该被脏文件打断)。
 SavedPlayback? decodePlayback(String text) {

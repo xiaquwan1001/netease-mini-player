@@ -130,7 +130,12 @@ class _FakeApi implements RustLibApi {
   @override
   Future<rust.AccountDto> crateApiAccountAccountSyncActive() async {
     if (notificationSync != null) await notificationSync!.future;
-    return rust.AccountDto(userId: uid, nickname: '测试账号', active: true, vip: false);
+    return rust.AccountDto(
+      userId: uid,
+      nickname: '测试账号',
+      active: true,
+      vip: false,
+    );
   }
 
   @override
