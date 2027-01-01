@@ -26,12 +26,16 @@ Future<void> showUpdateDialog(BuildContext context, UpdateInfo info) async {
         highlights: highlights,
         notes: trimUpdateNotes(upd.notes),
       ),
+      contentPadding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(8, 0, 12, 8),
       actions: [
         TextButton(
+          style: _actionButtonStyle(),
           onPressed: () => Navigator.of(dialogContext).pop('later'),
           child: Text(tr('稍后')),
         ),
         TextButton(
+          style: _actionButtonStyle(),
           onPressed: () => Navigator.of(dialogContext).pop('download'),
           child: Text(tr('前往下载')),
         ),
@@ -66,8 +70,11 @@ Future<void> showWhatsNewDialog(
     builder: (dialogContext) => AlertDialog(
       title: Text(trArgs('已更新到 {0}', <Object?>[version])),
       content: UpdateNotesBody(highlights: highlights, notes: ''),
+      contentPadding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(8, 0, 12, 8),
       actions: [
         TextButton(
+          style: _actionButtonStyle(),
           onPressed: () => Navigator.of(dialogContext).pop('ok'),
           child: Text(tr('知道了')),
         ),
@@ -75,6 +82,15 @@ Future<void> showWhatsNewDialog(
     ),
   );
 }
+
+/// 弹窗底部动作按钮的紧凑样式：默认 TextButton 带 48 高的点击热区与
+/// Material 的 actions 底边距，会让单个「知道了」占掉一大块高度、挤压更新正文。
+ButtonStyle _actionButtonStyle() => TextButton.styleFrom(
+  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+  visualDensity: VisualDensity.compact,
+  minimumSize: const Size(0, 32),
+  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+);
 
 /// 弹窗正文: 新特性公告(带圆点) + release 说明。两边都空时给一句兜底文案。
 ///

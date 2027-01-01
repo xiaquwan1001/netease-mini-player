@@ -164,6 +164,41 @@ void main() {
     expect(find.text('稍后'), findsOneWidget);
   });
 
+  testWidgets('更新后公告弹窗: 知道了按钮紧凑，不挤占正文高度', (tester) async {
+    tester.view.physicalSize = const Size(360 * 3, 640 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => TextButton(
+              onPressed: () => showWhatsNewDialog(
+                ctx,
+                version: '0.61.0',
+                highlights: kReleaseHighlights['v0.61.0']!,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    final button = find.widgetWithText(TextButton, '知道了');
+    expect(button, findsOneWidget);
+    expect(tester.getSize(button).height, lessThan(40));
+    expect(
+      tester.getSize(find.byType(SingleChildScrollView)).height,
+      greaterThan(400),
+    );
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text('知道了'), findsNothing);
+  });
+
   testWidgets('更新后公告弹窗: 「已更新到 X」+ 本版本条目 + 知道了', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

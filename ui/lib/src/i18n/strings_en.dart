@@ -10,6 +10,8 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '更新公告弹窗的「知道了」按钮改为紧凑样式，减少留白并给正文留出更多空间': 'Made the Got it button in the What\'s New dialog compact, reducing empty space and giving the changelog more room.',
+  '统一多处加载状态的内联指示样式，加载反馈更一致': 'Unified inline loading indicators across several screens for more consistent feedback.',
   '关注艺人或用户时连点不再重复提交，收藏和「不感兴趣」未生效时会提示': 'Repeated taps no longer send duplicate follow requests for artists or users. Failed saves and Not interested actions now show a message.',
   '歌曲菜单和分享卡使用同一链接，切换账号后旧分享面板不会向新账号发布动态': 'Song menus and share cards now use the same link. An open share sheet can no longer post to another account after you switch.',
   '歌单改名或新建后，后续操作失败不再把已完成的步骤报成失败；删除歌单只关闭原详情': 'Playlist edits and creation now show which steps succeeded if a later step fails. Deleting a playlist closes only its own details.',

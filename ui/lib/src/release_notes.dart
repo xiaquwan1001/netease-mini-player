@@ -14,6 +14,8 @@ import 'i18n/i18n.dart';
 ///
 /// 发版时在表头补上新版本和对应英文, release_notes_test 会检查当前版本。
 Map<String, List<String>> get kReleaseHighlights => <String, List<String>>{
+  'v0.65.2': <String>[tr('更新公告弹窗的「知道了」按钮改为紧凑样式，减少留白并给正文留出更多空间')],
+  'v0.65.1': <String>[tr('统一多处加载状态的内联指示样式，加载反馈更一致')],
   'v0.65.0': <String>[
     tr('关注艺人或用户时连点不再重复提交，收藏和「不感兴趣」未生效时会提示'),
     tr('歌曲菜单和分享卡使用同一链接，切换账号后旧分享面板不会向新账号发布动态'),
