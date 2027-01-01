@@ -35,7 +35,7 @@ bash tools/build-android.sh  # Android debug APK(按 ABI 分包: x86_64 = 模拟
 
 ### 怎样排查 API 漏接和重复实现
 
-1. **找没有消费者的接口。** 用 [覆盖报告](tools/api-coverage.sh)（`bash tools/api-coverage.sh --json`）从 vendor 查到 service、从 FFI 导出反查 UI。`golden-line` 对照[基线与例外理由](tools/golden-line.baseline.json)拦新增的无入口导出。注释、字符串示例和 DTO 构造不计；有调用点不代表用户能触发。
+1. **找没有消费者的接口。** 用 [覆盖报告](tools/api-coverage.sh)（`bash tools/api-coverage.sh --json`）从 vendor 查到 service、从 FFI 导出反查 UI。`unused` 保留全部未调用接口，`intentional_unused` 列出有意未接入的理由，优先核对 `unclassified_unused`。`golden-line` 对照[基线与例外理由](tools/golden-line.baseline.json)拦新增的无入口导出。注释、字符串示例和 DTO 构造不计；有调用点不代表用户能触发。
 2. **查有没有绕开公共入口。** [写入门](tools/check-write-guard.py)从生成桥接收集 `Future<bool>`，新增返回 ID、DTO 等的远端写入要登记到 `OTHER`，补正反例。统一 `as rust`；测试注入假实现，不直接引用写接口。产品写入不套读重试，不丢弃确认值；通用失败走 [requireApplied / friendlyWriteError](ui/lib/src/net_retry.dart)，有部分成功的分步处理。资源分享走 [showResourceShareSheet](ui/lib/src/detail/detail_shared.dart)。
 3. **从真实入口验结果。** 静态门只看直接引用，不推断回调和异步时序。按[写入契约示例](ui/test/home_race_test.dart)给测试名加“写入契约”，核对目标 ID、账号、次数、成功后的可见状态；再让请求返回 false、抛错或切号后才完成，断言不重复写、不误报成功、不改新页面。用例随全量 Flutter 测试运行。
 

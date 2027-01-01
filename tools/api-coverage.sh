@@ -2,6 +2,7 @@
 # 网易云接口覆盖率: vendor/ncm-api 里有多少 endpoint, 我们实际用了多少, 差集是什么.
 # 用法: bash tools/api-coverage.sh [--list] [--json] [--root DIR]
 #   --json     机读口径(给 tools/golden-line.py 与收尾统计用; 字段名是契约, 改前先搜调用方)
+#              unused 保留完整差集; intentional_unused 为接口→理由, unclassified_unused 待审计
 #   --root DIR 在别的树里统计(老 tag 回放用; 三个路径都是相对该根的)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -51,6 +52,14 @@ used = sorted(set(re.findall(r"client\s*\.\s*([a-z0-9_]+)\s*\(", src)))
 used = [m for m in used if m in all_endpoints]
 unused = [m for m in all_endpoints if m not in used]
 
+# 只分类本次差集，不把有意弃用的接口算作调用，也不影响旧 tag 的实测覆盖率。
+# 依据: ncm-service/src/content/netease/vip.rs 的 vip_overview。
+INTENTIONAL_UNUSED = {
+    "vip_sign_info": "旧签到来源已废弃：仅记录乐签成长值，会员总览改用 signin_progress（云贝签到）",
+}
+intentional = {m: INTENTIONAL_UNUSED[m] for m in unused if m in INTENTIONAL_UNUSED}
+unclassified = [m for m in unused if m not in intentional]
+
 # FFI 导出 vs UI 调用(Dart 侧是 camelCase)
 ffi = sorted(set(re.findall(r"^pub (?:async )?fn ([a-z0-9_]+)", ffi_src(), re.M)))
 def camel(s):
@@ -69,6 +78,8 @@ report = {
     "vendor_endpoints": len(all_endpoints),
     "service_used": len(used),
     "unused": unused,
+    "intentional_unused": intentional,
+    "unclassified_unused": unclassified,
     "ffi_exports": len(ffi),
     "ffi_no_ui_entry": no_ui,
     "service_source": str(SERVICE),
@@ -78,7 +89,7 @@ if "--json" in sys.argv:
 else:
     print(f"vendor endpoint 模块 : {len(all_endpoints)}")
     print(f"service 已调用        : {len(used)}  ({len(used) * 100 // max(len(all_endpoints), 1)}%)  <- {SERVICE}")
-    print(f"未接入               : {len(unused)}")
+    print(f"未接入               : {len(unused)}  (有意未接入 {len(intentional)}，待审计 {len(unclassified)})")
     print(f"FFI 导出函数          : {len(ffi)}")
     print(f"其中 UI 没有入口      : {len(no_ui)} -> {' '.join(no_ui) if no_ui else '(无)'}")
 
@@ -88,12 +99,13 @@ if all_endpoints and not used:
     print("ERROR: service 侧读到 0 个 client 调用 —— 统计口径已漂(见 SERVICE_CANDIDATES), 不当作 0% 覆盖率", file=sys.stderr)
     sys.exit(3)
 
-if "--list" in sys.argv:
+if "--list" in sys.argv and "--json" not in sys.argv:
     print()
     print("== 已接入 ==")
     print(" ".join(used))
     print()
     print("== 未接入 ==")
     for i, m in enumerate(unused, 1):
-        print(f"{i:>3}. {m}")
+        reason = f"有意未接入: {intentional[m]}" if m in intentional else "待审计"
+        print(f"{i:>3}. {m}  [{reason}]")
 PY
