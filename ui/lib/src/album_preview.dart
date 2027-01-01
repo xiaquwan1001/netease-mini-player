@@ -9,7 +9,8 @@ import 'artist_page.dart';
 import 'copy_title.dart';
 import 'cover_art.dart';
 import 'detail/cover_header.dart';
-import 'detail/detail_shared.dart' show showResourceShareSheet;
+import 'detail/detail_shared.dart'
+    show DetailSubscription, showResourceShareSheet;
 import 'detail/playlist_detail_parts.dart' show PlaylistActionRow;
 import 'error_views.dart' show InlineError;
 import 'layout.dart'
@@ -107,15 +108,25 @@ class AlbumPreviewPage extends StatefulWidget {
   State<AlbumPreviewPage> createState() => _AlbumPreviewPageState();
 }
 
-class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
+class _AlbumPreviewPageState extends State<AlbumPreviewPage>
+    with DetailSubscription<AlbumPreviewPage> {
   /// AppBar 标题要用"取到的专辑名", 而四态内容在 body 的 AsyncView 里 ——
   /// 这里只留一份专辑引用给标题用, 四态判定仍在 AsyncView(见 _buildBody)。
   rust.AlbumDetailDto? _album;
 
-  /// 收藏状态: 由入参决定初值, 点按钮后本地翻转(没有可靠的"是否已收藏"查询接口)
-  late bool _subscribed = widget.initiallySubscribed;
-  bool _subBusy = false;
-  String? _subError;
+  // 专辑详情不返回收藏态。「我的」带来的初值只属于打开页面的账号，
+  // 即使还没点过收藏、详情也还在加载，切号后也不能继续显示取消收藏。
+  bool Function()? _openingSession;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _openingSession ??= AppActions.maybeOf(context)?.isCurrentSession;
+  }
+
+  bool get _subscribed =>
+      confirmedSubscription ??
+      (widget.initiallySubscribed && _openingSession?.call() != false);
 
   /// 取数(**不要**再套 retryNetwork: AsyncView 的 load 形态已套了一层,
   /// 双层会变成 3x3 = 9 次重试); 顺手记下专辑给 AppBar 标题用。
@@ -129,24 +140,10 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
     return album;
   }
 
-  Future<void> _toggleSubscribe() async {
-    if (_subBusy) return;
-    final target = !_subscribed;
-    setState(() {
-      _subBusy = true;
-      _subError = null;
-    });
-    try {
-      requireApplied(await widget.setSubscribed(widget.albumId, target));
-      if (!mounted) return;
-      setState(() => _subscribed = target);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _subError = friendlyWriteError(e));
-    } finally {
-      if (mounted) setState(() => _subBusy = false);
-    }
-  }
+  Future<void> _toggleSubscribe() => setSubscription(
+    target: !_subscribed,
+    write: (target) => widget.setSubscribed(widget.albumId, target),
+  );
 
   /// 分享专辑: 与歌单/播客同一个资源分享面板(分享到动态 / 复制链接)
   void _showShareSheet() {
@@ -410,11 +407,11 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
             ),
           ),
         ),
-        if (_subError != null)
+        if (subscriptionError case final error?)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
             child: Text(
-              _subError!,
+              error,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -442,7 +439,7 @@ class _AlbumPreviewPageState extends State<AlbumPreviewPage> {
     onToggleSubscribe: widget.albumId > BigInt.zero ? _toggleSubscribe : null,
     subscribeLabel: tr('收藏专辑'),
     subscribed: _subscribed,
-    subscribeBusy: _subBusy,
+    subscribeBusy: subscriptionBusy,
   );
 
   /// 空态吃掉剩余视口(hasScrollBody: false ⇒ 不满屏时正常停在中间);

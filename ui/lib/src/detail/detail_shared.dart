@@ -36,37 +36,46 @@ LoadMoreSongs detailQueueContinuation<T>({
   };
 }
 
-/// 歌单和播客共用的收藏写入。歌单展示在途目标，播客只展示已确认的结果。
+/// 歌单展示在途目标，播客和专辑只展示已确认的收藏结果。
 /// 页面销毁、切号或后续写入成功后，根 Messenger 上的旧撤销不能再发请求。
 mixin DetailSubscription<T extends StatefulWidget> on State<T> {
   bool? _pending;
   bool? _confirmed;
-  bool Function()? _confirmedSession;
+  String? _error;
+  bool Function()? _writeSession;
   int _revision = 0;
 
-  bool get subscriptionBusy => _pending != null;
-  bool? get confirmedSubscription =>
-      _confirmedSession?.call() == false ? null : _confirmed;
-  bool? get optimisticSubscription => _pending ?? confirmedSubscription;
+  bool get _current => _writeSession?.call() != false;
+  bool get subscriptionBusy => _current && _pending != null;
+  bool? get confirmedSubscription => _current ? _confirmed : null;
+  bool? get optimisticSubscription => _current ? _pending ?? _confirmed : null;
+  String? get subscriptionError => _current ? _error : null;
 
+  /// 歌单和播客传入成对的提示文案，取消后可撤销。专辑沿用行内错误。
   Future<void> setSubscription({
     required bool target,
     required Future<bool> Function(bool) write,
-    required String addedMessage,
-    required String removedMessage,
+    String? addedMessage,
+    String? removedMessage,
   }) async {
+    assert((addedMessage == null) == (removedMessage == null));
     if (subscriptionBusy) return;
     final current = AppActions.maybeOf(context)?.isCurrentSession;
     final route = ModalRoute.of(context);
     bool active() => route?.isActive != false && current?.call() != false;
     if (!active()) return;
-    setState(() => _pending = target);
+    setState(() {
+      if (!_current) _confirmed = null;
+      _writeSession = current;
+      _pending = target;
+      _error = null;
+    });
     try {
       requireApplied(await write(target));
       if (!mounted || !active()) return;
       _confirmed = target;
-      _confirmedSession = current;
       final revision = ++_revision;
+      if (addedMessage == null || removedMessage == null) return;
       if (target) {
         showToast(context, addedMessage);
       } else {
@@ -90,10 +99,18 @@ mixin DetailSubscription<T extends StatefulWidget> on State<T> {
         );
       }
     } catch (e) {
-      if (mounted && active()) showToast(context, friendlyWriteError(e));
+      if (!mounted || !active()) return;
+      final message = friendlyWriteError(e);
+      if (addedMessage == null) {
+        _error = message;
+      } else {
+        showToast(context, message);
+      }
     } finally {
-      // 失败或账号过期只撤下临时目标，不能把旧账号的确认写回页面。
-      if (mounted) setState(() => _pending = null);
+      // 新账号可能已经发起下一笔，旧请求不能解锁它的按钮。
+      if (mounted && identical(_writeSession, current)) {
+        setState(() => _pending = null);
+      }
     }
   }
 }

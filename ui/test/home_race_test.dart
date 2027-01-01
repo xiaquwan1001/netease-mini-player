@@ -89,6 +89,8 @@ class _FakeApi implements RustLibApi {
   final dislikes = <(BigInt, BigInt)>[];
   final trashed = <BigInt>[];
   bool dislikeOk = true;
+  final albumWrites = <(BigInt, BigInt, bool)>[];
+  Completer<bool>? albumGate;
   final shares = <(BigInt, String, BigInt, String)>[];
   Completer<bool>? shareGate;
   final created = <(BigInt, String, int)>[];
@@ -126,6 +128,8 @@ class _FakeApi implements RustLibApi {
     dislikes.clear();
     trashed.clear();
     dislikeOk = true;
+    albumWrites.clear();
+    albumGate = null;
     shares.clear();
     shareGate = null;
     created.clear();
@@ -212,6 +216,26 @@ class _FakeApi implements RustLibApi {
   Future<bool> crateApiRecommendTrashFmSong({required BigInt songId}) async {
     trashed.add(songId);
     return dislikeOk;
+  }
+
+  @override
+  Future<rust.AlbumDetailDto> crateApiDetailAlbumDetail({
+    required BigInt albumId,
+  }) async => rust.AlbumDetailDto(
+    id: albumId,
+    name: '测试专辑',
+    artist: '艺人',
+    description: '',
+    songs: [fakeSong(id: 27)],
+  );
+
+  @override
+  Future<bool> crateApiDiscoverSetAlbumSubscribed({
+    required BigInt albumId,
+    required bool subscribed,
+  }) async {
+    albumWrites.add((uid, albumId, subscribed));
+    return albumGate?.future ?? Future.value(true);
   }
 
   @override
@@ -1564,6 +1588,83 @@ void main() {
     await _settle(tester);
     return login;
   }
+
+  for (final applied in [false, true]) {
+    for (final delayed in [false, true]) {
+      testWidgets('专辑收藏: 切号隔离旧确认和错误，成功=$applied，迟到=$delayed', (tester) async {
+        await playAccountSong(tester);
+        final login = await startAddAccount(tester);
+        playerBarActions.value!.onMenu!();
+        await _settle(tester, frames: 30);
+        await tester.ensureVisible(find.text('专辑信息'));
+        await _settle(tester);
+        await tester.tap(find.text('专辑信息'));
+        await _settle(tester, frames: 30);
+
+        final save = find.text('收藏专辑');
+        final remove = find.text('取消收藏');
+        final error = find.textContaining('操作未生效');
+        final first = api.albumGate = Completer<bool>();
+        await tester.tap(save);
+        await tester.tap(save);
+        await _settle(tester);
+        expect(api.albumWrites, [(BigInt.one, accountSong.albumId, true)]);
+        expect(remove, findsNothing);
+        if (!delayed) {
+          first.complete(applied);
+          await _settle(tester);
+          expect(applied ? remove : error, findsOneWidget);
+        }
+        login.complete('synthetic');
+        await _settle(tester, frames: 30);
+        expect(api.likedReads, [BigInt.one, BigInt.two]);
+        if (delayed) first.complete(applied);
+        await _settle(tester);
+        expect(error, findsNothing);
+        expect(remove, findsNothing);
+
+        api.albumGate = null;
+        await tester.tap(save);
+        await _settle(tester);
+        expect(api.albumWrites, [
+          (BigInt.one, accountSong.albumId, true),
+          (BigInt.two, accountSong.albumId, true),
+        ]);
+        expect(remove, findsOneWidget);
+        expect(api.likeWrites, isEmpty);
+      });
+    }
+  }
+
+  testWidgets('专辑收藏: 我的收藏初值和在途取消只属于原账号，旧回包不能解锁新写入', (tester) async {
+    await playAccountSong(tester);
+    final home = tester.element(find.byType(HomePage));
+    final login = await startAddAccount(tester);
+    final id = BigInt.from(91);
+    unawaited(showAlbumPreview(home, albumId: id, initiallySubscribed: true));
+    await _settle(tester, frames: 30);
+    final first = api.albumGate = Completer<bool>();
+    await tester.tap(find.text('取消收藏'));
+    await _settle(tester);
+    expect(api.albumWrites, [(BigInt.one, id, false)]);
+    login.complete('synthetic');
+    await _settle(tester, frames: 30);
+    expect(api.likedReads, [BigInt.one, BigInt.two]);
+    final second = api.albumGate = Completer<bool>();
+    final save = find.text('收藏专辑');
+    expect(save, findsOneWidget);
+    await tester.tap(save);
+    await _settle(tester);
+    expect(api.albumWrites, [(BigInt.one, id, false), (BigInt.two, id, true)]);
+    first.complete(false);
+    await _settle(tester);
+    expect(find.textContaining('操作未生效'), findsNothing);
+    await tester.tap(save);
+    expect(api.albumWrites, hasLength(2));
+    second.complete(true);
+    await _settle(tester);
+    expect(find.text('取消收藏'), findsOneWidget);
+  });
 
   testWidgets('写入契约: 点分享到动态只发布所选歌曲一次', (tester) async {
     await playAccountSong(tester);
