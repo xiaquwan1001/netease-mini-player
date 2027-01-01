@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pre-push 门: 只跑「改一行就可能红、但本机极易忘」的四道便宜门(Dart 两道 + 最优线 + i18n-live)。
+# pre-push 门: Dart 两道 + 最优线 + 写入接线 + i18n-live。
 #
 # 为什么有它(2026-12-13): v0.48.1 / v0.50.0 两次 CI 红在 `format check (dart format, 只读不写)`,
 # 门本身一直存在、也一直在 `tools/ci.sh` 里, 问题只是"推送前没人跑它"。
@@ -7,7 +7,7 @@
 #
 # 启用(每份克隆一次):  git config core.hooksPath .githooks
 # 临时跳过:            SKIP_PRE_PUSH=1 git push ...
-# 口径: 与 CI 完全同源 —— 只转发 `tools/ci-gates.sh dart-format|dart-analyze`, 不在这里手抄命令。
+# 口径: 与 CI 完全同源，只转发 tools/ci-gates.sh。
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
@@ -23,7 +23,7 @@ if ! source tools/env.sh >/dev/null 2>&1 || ! command -v dart >/dev/null; then
 fi
 
 rc=0
-for gate in dart-format dart-analyze golden-line i18n-live; do
+for gate in dart-format dart-analyze golden-line write-guard i18n-live; do
   echo "== pre-push: $gate"
   if ! bash tools/ci-gates.sh "$gate"; then
     rc=1
@@ -33,8 +33,8 @@ done
 if [ "$rc" -ne 0 ]; then
   cat <<'EOF'
 
-pre-push 拦下: 上面至少一道 Dart 门红了。
-  · dart-format: 用 `dart format lib test`(只改你自己的越界文件, 不要整仓重排)后重提;
+pre-push 拦下: 上面至少一道门红了。
+  · dart-format: 只格式化自己的越界文件，不要整仓重排；
   · dart-analyze: 按提示修, 别用 `flutter analyze`(本机会偶发 SIGSEGV)。
 确认要硬推: SKIP_PRE_PUSH=1 git push ...  (CI 会红, 别常态化)
 EOF

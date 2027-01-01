@@ -14,7 +14,7 @@
 #   tools/ci-gates.sh rust-test            # workspace 单测(只排除 vendor 的联网 smoke)
 #   tools/ci-gates.sh dart-format          # dart format --output=none --set-exit-if-changed lib test
 #   tools/ci-gates.sh dart-analyze         # dart analyze(不用 flutter analyze, 见下)
-#   tools/ci-gates.sh write-guard          # tools/check-write-guard.sh
+#   tools/ci-gates.sh write-guard          # 测试隔离 + 写接口接线（含正反例）
 #   tools/ci-gates.sh lock-poison          # tools/check-lock-poison.sh(生产代码里禁 lock().unwrap())
 #   tools/ci-gates.sh tokens               # tools/check-tokens.sh --strict
 #   tools/ci-gates.sh icons                # tools/gen-icon.py --check(应用图标产物必须可由脚本复现)
@@ -151,8 +151,8 @@ cmd_dart_analyze() {
 }
 
 cmd_write_guard() {
-  echo "+ bash tools/check-write-guard.sh"
-  bash "$ROOT/tools/check-write-guard.sh"
+  echo "+ python3 tools/check-write-guard.py"
+  python3 "$ROOT/tools/check-write-guard.py"
 }
 
 cmd_lock_poison() {

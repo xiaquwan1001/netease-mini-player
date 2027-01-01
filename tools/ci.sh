@@ -36,7 +36,7 @@ if [ "$smoke_ok" != 1 ]; then
   echo "WARN: vendor 匿名联网 smoke 连续 3 次失败(已知上游风控/公网抖动, 不阻塞); 复核: NCM_VENDOR_SMOKE_STRICT=1 tools/ci.sh"
 fi
 
-echo "== write-guard (测试不得直连写接口)"
+echo "== write-guard (测试隔离 + 写接口接线)"
 bash tools/ci-gates.sh write-guard
 
 echo "== design token 门 (间距/圆角/字号只允许有限集合)"
