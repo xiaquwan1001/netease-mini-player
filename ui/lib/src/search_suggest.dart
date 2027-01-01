@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 
 import 'category_bar.dart';
+import 'platform_is.dart' show isAndroidPlatform;
 import 'cover_art.dart';
 import 'layout.dart';
 import 'nav_autohide.dart';
@@ -105,6 +107,7 @@ class SuggestionPanel extends StatefulWidget {
     this.keyword = '',
     this.onSearchAll,
     this.onPlaySong,
+    this.onSongMenu,
   });
 
   final List<rust.SuggestItem> items;
@@ -115,6 +118,10 @@ class SuggestionPanel extends StatefulWidget {
   /// 不传 ⇒ 单曲也回落 [onSelected](旧调用点行为不变)。同一面板两种语义,
   /// 单曲行用 [Icons.play_arrow] 暗示"点了就播"。
   final Future<void> Function(rust.SuggestItem)? onPlaySong;
+
+  /// 长按/右键**单曲**候选: 打开这首歌的统一动作菜单(调用方负责取详情/弹面板)。
+  /// 不传 ⇒ 单曲候选只响应点击, 没有长按菜单。
+  final Future<void> Function(rust.SuggestItem)? onSongMenu;
 
   /// 当前输入词(底部「搜索全部结果」按钮用)
   final String keyword;
@@ -186,33 +193,54 @@ class _SuggestionPanelState extends State<SuggestionPanel> {
           padding: const EdgeInsets.only(bottom: kSectionTitleGap),
           children: [
             for (final item in items)
-              ListTile(
-                dense: true,
-                leading: item.coverUrl == null
-                    ? Icon(_iconOf(item.kind), size: 22)
-                    : CoverArt(url: item.coverUrl, size: 36, radius: 4),
-                title: Text(
-                  item.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: item.subtitle.isEmpty
-                    ? null
-                    : Text(
-                        item.subtitle,
+              Builder(
+                builder: (context) {
+                  final songMenu = item.kind == 'song'
+                      ? widget.onSongMenu
+                      : null;
+                  final VoidCallback? menuAction = songMenu == null
+                      ? null
+                      : () => songMenu(item);
+                  return GestureDetector(
+                    onSecondaryTap: menuAction,
+                    child: ListTile(
+                      dense: true,
+                      leading: item.coverUrl == null
+                          ? Icon(_iconOf(item.kind), size: 22)
+                          : CoverArt(url: item.coverUrl, size: 36, radius: 4),
+                      title: Text(
+                        item.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                trailing: item.kind == 'song' && widget.onPlaySong != null
-                    ? const Icon(Icons.play_arrow, size: 22)
-                    : null,
-                onTap: () {
-                  // 单曲 = 立刻起播; 其它 kind 保持"再做一次搜索"
-                  if (item.kind == 'song' && widget.onPlaySong != null) {
-                    widget.onPlaySong!(item);
-                    return;
-                  }
-                  widget.onSelected(item);
+                      subtitle: item.subtitle.isEmpty
+                          ? null
+                          : Text(
+                              item.subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                      trailing: item.kind == 'song' && widget.onPlaySong != null
+                          ? const Icon(Icons.play_arrow, size: 22)
+                          : null,
+                      onTap: () {
+                        // 单曲 = 立刻起播; 其它 kind 保持"再做一次搜索"
+                        if (item.kind == 'song' && widget.onPlaySong != null) {
+                          widget.onPlaySong!(item);
+                          return;
+                        }
+                        widget.onSelected(item);
+                      },
+                      onLongPress: menuAction == null
+                          ? null
+                          : () {
+                              if (isAndroidPlatform) {
+                                HapticFeedback.selectionClick();
+                              }
+                              menuAction();
+                            },
+                    ),
+                  );
                 },
               ),
             if (widget.onSearchAll != null)

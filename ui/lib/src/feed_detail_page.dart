@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 
 import 'comment_thread.dart';
 import 'cover_art.dart';
@@ -7,8 +8,10 @@ import 'feed_media.dart';
 import 'feed_share.dart';
 import 'format.dart' show relativeTime;
 import 'net_retry.dart';
+import 'platform_is.dart' show isAndroidPlatform;
 import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
+import 'song_actions.dart';
 import 'song_tile.dart' show SongTitleWithBadges;
 import 'toast.dart' show showToast;
 import 'user_nav.dart';
@@ -364,9 +367,26 @@ class _SongCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // 详情页内嵌单曲卡与列表行同一套歌曲动作入口(长按/右键)。
+    final actionsHost = AppActions.maybeOf(context);
+    final VoidCallback? menuAction = actionsHost == null
+        ? null
+        : () => showSongActionsSheet(
+            context,
+            song,
+            actionsHost,
+            source: SongActionSource.other,
+          );
     return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: song.playable ? onPlay : null,
+      onLongPress: menuAction == null
+          ? null
+          : () {
+              if (isAndroidPlatform) HapticFeedback.selectionClick();
+              menuAction();
+            },
+      onSecondaryTap: menuAction,
       child: Container(
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(

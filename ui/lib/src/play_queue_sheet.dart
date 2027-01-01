@@ -16,6 +16,7 @@ import 'layout.dart'
 import 'platform_is.dart' show isAndroidPlatform;
 import 'queue.dart';
 import 'sheet_header.dart';
+import 'song_actions.dart';
 import 'song_tile.dart' show SongTitleWithBadges;
 import 'toast.dart' show showUndoToast;
 import 'i18n/i18n.dart';
@@ -448,72 +449,101 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
                                   ),
                                 ),
                                 onDismissed: (_) => _dismissAt(context, i),
-                                child: ListTile(
-                                  dense: true,
-                                  selected: current,
-                                  // 行铺满: 序号贴左 4dp、拖拽手柄贴右 4dp,
-                                  // 中间(歌名+徽标)因此多出 ~34dp(用户 2026-11-15:
-                                  // "数字序号左移、删除和移动 icon 右移, 为中间内容腾空间")。
-                                  // 与 SongTile 用同一套 token: 不再出现 16+28+16+76 的
-                                  // 四段固定留白。
-                                  contentPadding: kCardRowPadding,
-                                  horizontalTitleGap: kRowTitleGap,
-                                  leading: SizedBox(
-                                    // token-ok: 队列序号列宽(两位数字 + 播放图标)的内容宽度
-                                    width: 28,
-                                    child: Center(
-                                      child: current
-                                          ? Icon(
-                                              Icons.volume_up,
-                                              size: 18,
-                                              color: scheme.primary,
-                                            )
-                                          : Text(
-                                              '${i + 1}',
-                                              style: theme.textTheme.labelSmall
-                                                  ?.copyWith(
-                                                    color: scheme.outline,
+                                child: Builder(
+                                  builder: (context) {
+                                    final actionsHost = AppActions.maybeOf(
+                                      context,
+                                    );
+                                    final VoidCallback? menuAction =
+                                        actionsHost == null
+                                        ? null
+                                        : () => showSongActionsSheet(
+                                            context,
+                                            song,
+                                            actionsHost,
+                                            source: SongActionSource.other,
+                                          );
+                                    return GestureDetector(
+                                      onSecondaryTap: menuAction,
+                                      child: ListTile(
+                                        dense: true,
+                                        selected: current,
+                                        // 行铺满: 序号贴左 4dp、拖拽手柄贴右 4dp,
+                                        // 中间(歌名+徽标)因此多出 ~34dp(用户 2026-11-15:
+                                        // "数字序号左移、删除和移动 icon 右移, 为中间内容腾空间")。
+                                        // 与 SongTile 用同一套 token: 不再出现 16+28+16+76 的
+                                        // 四段固定留白。
+                                        contentPadding: kCardRowPadding,
+                                        horizontalTitleGap: kRowTitleGap,
+                                        leading: SizedBox(
+                                          // token-ok: 队列序号列宽(两位数字 + 播放图标)的内容宽度
+                                          width: 28,
+                                          child: Center(
+                                            child: current
+                                                ? Icon(
+                                                    Icons.volume_up,
+                                                    size: 18,
+                                                    color: scheme.primary,
+                                                  )
+                                                : Text(
+                                                    '${i + 1}',
+                                                    style: theme
+                                                        .textTheme
+                                                        .labelSmall
+                                                        ?.copyWith(
+                                                          color: scheme.outline,
+                                                        ),
                                                   ),
+                                          ),
+                                        ),
+                                        // 歌名 + VIP/付费/无版权标记(VIP 之前在这里完全看不到)
+                                        title: SongTitleWithBadges(
+                                          song: song,
+                                          marquee: true,
+                                          style: current
+                                              ? TextStyle(
+                                                  color: scheme.primary,
+                                                  fontWeight: FontWeight.w600,
+                                                )
+                                              : null,
+                                        ),
+                                        subtitle: Text(
+                                          song.artist,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        // 行尾只剩拖拽手柄: 「从队列移除」的垃圾桶与二次确认已删除
+                                        // (与左滑删除功能重复, 用户 2026-11-18)
+                                        trailing: ReorderableDragStartListener(
+                                          index: i,
+                                          child: Padding(
+                                            // 拖拽手柄贴到行右边缘(触控区由行高决定)
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 4,
+                                              vertical: 10,
                                             ),
-                                    ),
-                                  ),
-                                  // 歌名 + VIP/付费/无版权标记(VIP 之前在这里完全看不到)
-                                  title: SongTitleWithBadges(
-                                    song: song,
-                                    marquee: true,
-                                    style: current
-                                        ? TextStyle(
-                                            color: scheme.primary,
-                                            fontWeight: FontWeight.w600,
-                                          )
-                                        : null,
-                                  ),
-                                  subtitle: Text(
-                                    song.artist,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  // 行尾只剩拖拽手柄: 「从队列移除」的垃圾桶与二次确认已删除
-                                  // (与左滑删除功能重复, 用户 2026-11-18)
-                                  trailing: ReorderableDragStartListener(
-                                    index: i,
-                                    child: Padding(
-                                      // 拖拽手柄贴到行右边缘(触控区由行高决定)
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 4,
-                                        vertical: 10,
+                                            child: Icon(
+                                              Icons.drag_handle,
+                                              size: 20,
+                                              color: scheme.outline,
+                                            ),
+                                          ),
+                                        ),
+                                        onTap: () {
+                                          // 面板自己先跟着切(独立/常开使用时一致; 宿主一般会顺手关掉面板)
+                                          setState(() => _index = i);
+                                          widget.onSelect(song);
+                                        },
+                                        onLongPress: menuAction == null
+                                            ? null
+                                            : () {
+                                                if (isAndroidPlatform) {
+                                                  HapticFeedback.selectionClick();
+                                                }
+                                                menuAction();
+                                              },
                                       ),
-                                      child: Icon(
-                                        Icons.drag_handle,
-                                        size: 20,
-                                        color: scheme.outline,
-                                      ),
-                                    ),
-                                  ),
-                                  onTap: () {
-                                    // 面板自己先跟着切(独立/常开使用时一致; 宿主一般会顺手关掉面板)
-                                    setState(() => _index = i);
-                                    widget.onSelect(song);
+                                    );
                                   },
                                 ),
                               );

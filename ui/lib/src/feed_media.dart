@@ -1,8 +1,11 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 
 import 'cover_art.dart';
+import 'platform_is.dart' show isAndroidPlatform;
 import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
+import 'song_actions.dart';
 import 'song_tile.dart' show SongTitleWithBadges;
 import 'i18n/i18n.dart';
 
@@ -129,6 +132,17 @@ class FeedSongMiniCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    // 内嵌单曲卡同样是歌曲入口: 长按/右键与行尾菜单共用统一歌曲动作面板
+    // (动态卡片本身的长按是分享, 但按在单曲卡上应以歌曲操作为准)。
+    final actionsHost = AppActions.maybeOf(context);
+    final VoidCallback? menuAction = actionsHost == null
+        ? null
+        : () => showSongActionsSheet(
+            context,
+            song,
+            actionsHost,
+            source: SongActionSource.other,
+          );
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: InkWell(
@@ -136,6 +150,13 @@ class FeedSongMiniCard extends StatelessWidget {
         onTap: song.playable
             ? () => PlaybackBridge.instance.playSongs([song], 0)
             : null,
+        onLongPress: menuAction == null
+            ? null
+            : () {
+                if (isAndroidPlatform) HapticFeedback.selectionClick();
+                menuAction();
+              },
+        onSecondaryTap: menuAction,
         child: Container(
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(

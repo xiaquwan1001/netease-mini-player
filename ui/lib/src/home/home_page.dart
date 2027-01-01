@@ -871,6 +871,26 @@ class _HomePageState extends State<HomePage> {
   /// + 不透明底, 盖着时看不到播放条, 用户会以为"点了没反应"而重复点。
   /// `unfocus()` 经 `_onFocusChanged` 清空 suggestions ⇒ 面板可见条件立刻为 false;
   /// 不用 `_search.clear()`, 那会连用户输入与上一轮结果一起清掉。
+  /// 联想里长按单曲: 取完整 SongDto 后打开统一歌曲动作面板(与点播同一次详情请求)。
+  Future<void> _openSuggestSongMenu(rust.SuggestItem item) async {
+    try {
+      final song = await rust.songDetail(songId: item.id);
+      if (!mounted) return;
+      if (song == null) {
+        _toast(tr('找不到这首歌'));
+        return;
+      }
+      await showSongActionsSheet(
+        context,
+        song,
+        _songActions.buildHost(),
+        source: SongActionSource.search,
+      );
+    } catch (e) {
+      if (mounted) _toast(friendlyError(e));
+    }
+  }
+
   Future<void> _playSuggestSong(rust.SuggestItem item) async {
     _searchFocus.unfocus();
     // 取详情是真实往返: 期间用户可能从列表点了别的歌/又发起了新操作(队列与
@@ -1357,6 +1377,8 @@ class _HomePageState extends State<HomePage> {
               onSelected: (item) => _search.searchKeyword(item.title),
               // 单曲候选: 点了就播(见 [_playSuggestSong]); 其它 kind 仍走 onSelected
               onPlaySong: _playSuggestSong,
+              // 长按/右键单曲候选 = 统一歌曲动作菜单(收藏到歌单/下一首播放等)
+              onSongMenu: _openSuggestSongMenu,
               onSearchAll: _search.busy ? null : _search.search,
             ),
           ),
