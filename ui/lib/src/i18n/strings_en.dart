@@ -11,6 +11,11 @@
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
   '更新日志': 'Changelog',
+  '听歌排行支持右键打开歌曲菜单，搜索联想不再弹出过期的菜单或遮住新结果': 'Right-click a song in listening charts to open its menu. Outdated suggestions and menus no longer cover new search results.',
+  '日推和私人 FM 的「不感兴趣」按歌曲来源生效，手动插队的歌曲不受影响': 'Not interested now uses the correct Daily Picks or Personal FM action and excludes manually queued songs.',
+  '修复搜索点歌后仍续播上一批推荐、旧歌单翻页混入新队列，以及点无版权歌曲误播下一首的问题': 'Playing a search result no longer continues the previous recommendations or mixes old playlist pages into the queue. Tapping an unavailable song no longer starts a different track.',
+  '「下一首播放」立即更新队列，同一首歌不重复添加，也不会错换当前曲目': 'Play Next updates the queue immediately without adding duplicates or changing the current song.',
+  '修复收藏失败没有提示、加入「我喜欢的音乐」后通知栏红心未同步的问题，本地文件不再显示云端操作': 'Failed likes now show an error. Adding the current track to Liked Songs updates the notification heart, and local files no longer show online actions.',
   '修复动态内嵌单曲卡、动态详情单曲卡、搜索联想单曲和播放队列行无法长按或右键打开歌曲操作（加入歌单等）的问题': 'Fixed song cards in feeds and feed details, search suggestions and play queue rows not opening song actions (such as adding to playlist) on long-press or right-click.',
   '修复听歌排行、曲风详情、新歌页、音乐云盘和已购单曲的歌曲行无法长按或通过行尾菜单加入歌单等操作': 'Fixed song rows in listening ranking, style detail, new releases, cloud drive and purchased songs not supporting long-press or the overflow menu (such as adding to playlist).',
   '补齐 iOS 与 macOS 开发预览：前台播放、登录与活动页、文件导入、图片保存与分享、下载和系统窗口/快捷键': 'Added an iOS and macOS developer preview with foreground playback, sign-in and activity pages, file import, image saving and sharing, downloads, and native window and keyboard shortcuts.',
