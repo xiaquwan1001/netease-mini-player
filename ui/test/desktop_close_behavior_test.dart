@@ -333,6 +333,44 @@ void main() {
       expect(calls.single.method, 'hideToTray');
     });
 
+    test('托盘宿主离开再恢复: 关闭始终 cancel，设置页能力随实际结果更新', () async {
+      if (!DesktopShell.isSupportedPlatform) return;
+      await localSettings.update(closeBehavior: CloseBehavior.minimizeToTray);
+      var available = true;
+      mock((call) async {
+        if (call.method == 'getStatus') {
+          return {
+            'trayAvailable': available,
+            'libAppIndicator': true,
+            'closeToTray': true,
+            'reason': available ? 'ok' : 'no-status-notifier-host',
+          };
+        }
+        expect(call.method, 'hideToTray');
+        return available;
+      });
+      final observer = DesktopCloseObserver(
+        shell: shell,
+        settings: localSettings,
+      );
+      var notified = 0;
+      observer.onFallbackToTaskbar = () => notified++;
+      await shell.refresh();
+      for (final present in [true, false, true]) {
+        available = present;
+        expect(await observer.didRequestAppExit(), AppExitResponse.cancel);
+        expect(shell.status.value.trayAvailable, present);
+        expect(
+          shell.status.value.reason,
+          present ? 'ok' : 'no-status-notifier-host',
+        );
+      }
+      expect(notified, 1);
+      expect(calls.where((c) => c.method == 'hideToTray'), hasLength(3));
+      // 初始快照 + 降级原因。成功恢复时不需要额外查询。
+      expect(calls.where((c) => c.method == 'getStatus'), hasLength(2));
+    });
+
     test('托盘模式 + 无托盘宿主: 仍然 cancel(不能退出), 降级提示只弹一次', () async {
       mock((_) async => false); // 原生 hideToTray 返回 false = 降级为最小化
       await localSettings.update(closeBehavior: CloseBehavior.minimizeToTray);

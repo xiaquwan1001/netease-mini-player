@@ -243,6 +243,16 @@ class DesktopShell {
     return status.value;
   }
 
+  // 原生成功创建或使用托盘就能确认宿主和库均可用，无需再跨通道查询。
+  void _markTrayAvailable(bool closeToTray) {
+    status.value = TrayStatus(
+      trayAvailable: true,
+      libAppIndicator: true,
+      closeToTray: closeToTray,
+      reason: 'ok',
+    );
+  }
+
   /// 把设置推给原生。返回原生侧托盘是否真的可用(false = 只能降级)。
   Future<bool> setCloseBehavior(CloseBehavior behavior) async {
     if (!isSupportedPlatform) return false;
@@ -252,13 +262,10 @@ class DesktopShell {
         behavior.id,
       );
       if (active == true) {
-        // 原生说托盘活着 ⇒ 顺手把快照刷成可用(不必等下一次 getStatus)
-        status.value = TrayStatus(
-          trayAvailable: true,
-          libAppIndicator: status.value.libAppIndicator,
-          closeToTray: behavior == CloseBehavior.minimizeToTray,
-          reason: 'ok',
-        );
+        _markTrayAvailable(behavior == CloseBehavior.minimizeToTray);
+      } else if (behavior == CloseBehavior.minimizeToTray &&
+          status.value.trayAvailable) {
+        await refresh();
       }
       return active ?? false;
     } on MissingPluginException {
@@ -274,8 +281,16 @@ class DesktopShell {
   Future<bool> hideToTray() async {
     if (!isSupportedPlatform) return false;
     try {
-      final hidden = await _channel.invokeMethod<bool>('hideToTray');
-      return hidden ?? false;
+      final hidden = await _channel.invokeMethod<bool>('hideToTray') ?? false;
+      // 托盘宿主可能在启动后退出或重启。实际结果变化时同步设置页的能力和降级原因。
+      if (hidden != status.value.trayAvailable) {
+        if (hidden) {
+          _markTrayAvailable(true);
+        } else {
+          await refresh();
+        }
+      }
+      return hidden;
     } on MissingPluginException {
       return false;
     } on PlatformException {

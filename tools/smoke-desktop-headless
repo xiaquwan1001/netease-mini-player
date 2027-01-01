@@ -19,7 +19,7 @@
 #      a. 默认配置 ⇒ 收到关闭请求即退出(与旧版一致);
 #      b. closeBehavior=tray 且**没有**托盘宿主 ⇒ 进程仍在 + 降级为"最小化到任务栏"(日志留痕);
 #      c. closeBehavior=tray 且**有**宿主(脚本自带最小假 StatusNotifierWatcher)⇒ 主窗口
-#         unmap(隐藏), 进程仍在 —— 这就是"关到托盘不停播放"的自动化证据。
+#         unmap(隐藏), 进程仍在; SecondaryActivate 恢复后移除宿主再关闭, 必须降级而非隐藏。
 #
 #   ⑥ 窗口存在 + 标题非空 + WM_CLASS = application-id + 几何 >= 200x200。
 #      注意: 仍要 unset WAYLAND_DISPLAY + GDK_BACKEND=x11(脚本内已做) —— 让 GTK 走
@@ -545,7 +545,7 @@ if [ -n "$WATCHER" ]; then
   python3 "$WATCHER" >"$LOG.watcher" 2>&1 &
   WPID=$!
   sleep 2
-  trap 'kill -9 "$WPID" 2>/dev/null || true' EXIT
+  trap 'if [ -n "$WPID" ]; then kill -9 "$WPID" 2>/dev/null || true; fi' EXIT
 fi
 mkdir -p "$DATA"
 if [ "$CASE" = "tray" ] || [ "$CASE" = "watched" ]; then
@@ -582,6 +582,24 @@ if [ "$CASE" = "watched" ]; then
     sleep 3
     RMAP=$(xwininfo -id "$WID" 2>/dev/null | sed -n 's/^ *Map State: *//p')
     echo "MAP_AFTER_RESTORE=${RMAP:-gone}"
+    if [ "$RMAP" = IsViewable ]; then
+      # 同一进程再关一次: 已缓存 AppIndicator 不代表当前还有宿主能恢复窗口。
+      kill -TERM "$WPID"
+      wait "$WPID" 2>/dev/null || true
+      WPID=""
+      if gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+          --method org.freedesktop.DBus.NameHasOwner org.kde.StatusNotifierWatcher | grep -q '(false,)' &&
+          "$HELPER" "$WID"; then
+        sleep 3
+        if kill -0 "$P" 2>/dev/null; then
+          # sway 可忽略 iconify。仍可见或被 WM 最小化都不是 GTK 隐藏(Withdrawn)。
+          if xwininfo -id "$WID" 2>/dev/null | grep -q 'Map State: IsViewable' ||
+              xprop -id "$WID" WM_STATE 2>/dev/null | grep -q 'window state: Iconic'; then
+            echo "WINDOW_AFTER_HOST_LOSS=1"
+          fi
+        fi
+      fi
+    fi
   fi
 fi
 kill -TERM "$P" 2>/dev/null || true
@@ -715,6 +733,12 @@ WATCHER
       # 恢复: 托盘条目的次要激活(中键口径)必须把主窗口重新 map 回来
       if grep -q '^MAP_AFTER_RESTORE=IsViewable$' <<<"$OUTW"; then
         ok "托盘恢复: 触发托盘条目的 SecondaryActivate 后主窗口重新显示"
+        if grep -q '^WINDOW_AFTER_HOST_LOSS=1$' <<<"$OUTW" &&
+            grep -qa '无托盘宿主, 降级为最小化到任务栏' "$TMP/close-watched.log"; then
+          ok "托盘宿主退出后再关闭: 回退到最小化, 原窗口仍可访问"
+        else
+          bad "托盘宿主退出后再关闭: 未确认降级或原窗口已不可访问"
+        fi
       elif ! grep -q '^MAP_AFTER_RESTORE=' <<<"$OUTW"; then
         skip "托盘恢复断言: 托盘条目没注册上来(无 gdbus 或注册延迟)"
       else

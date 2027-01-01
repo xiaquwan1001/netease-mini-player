@@ -461,7 +461,6 @@ void apply_tray_menu_state(MyApplication* self) {
 
 /// 确保托盘图标存在(幂等)。返回 FALSE = 这台机器上没有可用托盘宿主。
 gboolean ensure_tray(MyApplication* self) {
-  if (self->indicator != nullptr) return TRUE;
   AppIndicatorApi& api = appindicator_api();
   if (!api.ready()) {
     g_message("close-to-tray: 没有 libayatana-appindicator3, 托盘不可用");
@@ -471,6 +470,8 @@ gboolean ensure_tray(MyApplication* self) {
     g_message("close-to-tray: 没有 StatusNotifierWatcher 宿主, 托盘不可用");
     return FALSE;
   }
+  // 桌面面板退出后 AppIndicator 对象仍在。只有宿主在场才能复用它并隐藏窗口。
+  if (self->indicator != nullptr) return TRUE;
   // 图标: deb 装到 hicolor 主题里叫 minincm; 源码运行/AppImage 未集成时退回主题
   // 自带的音乐图标(否则托盘是个空白方块)。
   const char* icon_name = "minincm";
@@ -555,9 +556,7 @@ FlValue* tray_status_value(MyApplication* self) {
     reason = "no-status-notifier-host";
   }
   FlValue* map = fl_value_new_map();
-  fl_value_set_string_take(map, "trayAvailable",
-                           fl_value_new_bool(self->indicator != nullptr ||
-                                             watcher));
+  fl_value_set_string_take(map, "trayAvailable", fl_value_new_bool(watcher));
   fl_value_set_string_take(map, "libAppIndicator",
                            fl_value_new_bool(appindicator));
   fl_value_set_string_take(map, "closeToTray",
@@ -662,11 +661,11 @@ void desktop_channel_on_method_call(FlMethodChannel* /*channel*/,
     self->close_to_tray = g_strcmp0(behavior, "tray") == 0;
     g_message("close-to-tray: 关闭行为 = %s",
               self->close_to_tray ? "隐藏到托盘" : "直接退出");
-    if (self->close_to_tray) {
-      // 提前建好托盘: 首次点关闭时才是"即时隐藏", 不用等首次探测。
-      ensure_tray(self);
-    }
-    FlValue* active = fl_value_new_bool(self->indicator != nullptr);
+    // 提前建好托盘, 但不能把没有宿主的旧图标上报为可用。
+    const gboolean available =
+        self->close_to_tray ? ensure_tray(self)
+                            : self->indicator != nullptr && tray_watcher_available();
+    FlValue* active = fl_value_new_bool(available);
     fl_method_call_respond_success(method_call, active, nullptr);
     fl_value_unref(active);
     return;
