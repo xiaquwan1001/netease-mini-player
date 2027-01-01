@@ -409,6 +409,123 @@ void main() {
     });
   }
 
+  testWidgets('五组同名候选: 初始和宽搜均合并为五行, 精确搜索点选用绑定 uid', (tester) async {
+    final resolved = <BigInt>[];
+    final uids = <BigInt>[];
+    final ids = [for (var i = 0; i < 5; i++) BigInt.from(900 + i)];
+    await _pumpAtPhone(
+      tester,
+      _feed(
+        events: [
+          for (var i = 0; i < ids.length; i++)
+            _event(i + 1, userId: 3000 + i, userName: '歌手$i'),
+        ],
+        subscribed: [
+          for (var i = 0; i < ids.length; i++)
+            rust.Artist(id: ids[i], name: '歌手$i'),
+        ],
+        loadArtistUserId: (id) async {
+          resolved.add(id);
+          return id + BigInt.from(2100);
+        },
+        loadArtistEvents: _recordPages(uids),
+      ),
+    );
+    final bar = find.byWidgetPredicate(
+      (w) => w is ListView && w.scrollDirection == Axis.horizontal,
+    );
+    await tester.dragUntilVisible(
+      find.text('进入全部'),
+      bar,
+      const Offset(-330, 0),
+    );
+    await tester.pumpAndSettle();
+    await _openSheet(tester);
+    expect(
+      _inSheet(find.text('共 5 位')),
+      findsOneWidget,
+      reason: '不必等到输入关键词才补查',
+    );
+
+    await tester.enterText(_inSheet(find.byType(TextField)), '歌手');
+    await tester.pumpAndSettle();
+    expect(_inSheet(find.text('共 5 位')), findsOneWidget);
+    expect(_inSheet(find.text('共 6 位')), findsNothing);
+    expect(resolved, ids);
+    // 滚到底部, 防止第二行仅因 ListView 尚未构建而漏检。
+    await tester.drag(_inSheet(find.byType(ListView)), const Offset(0, -520));
+    await tester.pumpAndSettle();
+    expect(_row('歌手4'), findsOneWidget);
+
+    await tester.enterText(_inSheet(find.byType(TextField)), '歌手4');
+    await tester.pumpAndSettle();
+    expect(_inSheet(find.text('共 1 位')), findsOneWidget);
+    expect(_row('歌手4'), findsOneWidget);
+    expect(uids, isEmpty);
+    await tester.tap(_row('歌手4'));
+    await tester.pumpAndSettle();
+    expect(resolved, ids, reason: '精确搜索和点选均不重复查询绑定');
+    expect(uids, [BigInt.from(3004)]);
+    expect(find.text('新正文3004'), findsOneWidget);
+  });
+
+  testWidgets('同名核验最多四个在途, 空位只补当前搜索的未查候选', (tester) async {
+    final ids = [for (var i = 0; i < 6; i++) BigInt.from(900 + i)];
+    final gates = <Completer<BigInt?>>[];
+    final (:resolved, :uids) = await _openWithBinding(
+      tester,
+      userName: '歌手甲',
+      subscribed: [
+        for (final id in ids) rust.Artist(id: id, name: '歌手甲'),
+        rust.Artist(id: BigInt.from(999), name: '歌手乙'),
+      ],
+      lookup: () {
+        final gate = Completer<BigInt?>();
+        gates.add(gate);
+        return gate.future;
+      },
+    );
+    expect(resolved, ids.take(4));
+    final field = _inSheet(find.byType(TextField));
+    await tester.enterText(field, '歌手乙');
+    await tester.pumpAndSettle();
+    gates.first.completeError(StateError('旧核验失败'));
+    await tester.pumpAndSettle();
+    expect(resolved, ids.take(4), reason: '不再补查已被过滤的歌手甲');
+
+    await tester.enterText(field, '歌手');
+    await tester.pumpAndSettle();
+    expect(resolved, ids.take(5), reason: '旧请求仍占三席, 失败的也不自动重试');
+    gates[1].complete(null);
+    await tester.pumpAndSettle();
+    expect(resolved, ids);
+    for (final gate in gates.skip(2)) {
+      gate.complete(null);
+    }
+    await tester.pumpAndSettle();
+    expect(resolved, ids, reason: '宽搜不核验异名的歌手乙');
+    expect(_inSheet(find.text('共 8 位')), findsOneWidget, reason: '无绑定不合并');
+    expect(uids, isEmpty);
+  });
+
+  testWidgets('关闭面板的退场动画中: 在途核验结束不再补查', (tester) async {
+    final gate = Completer<BigInt?>();
+    final ids = [for (var i = 0; i < 5; i++) BigInt.from(900 + i)];
+    final (:resolved, :uids) = await _openWithBinding(
+      tester,
+      userName: 'ABC',
+      subscribed: [for (final id in ids) rust.Artist(id: id, name: 'ABC')],
+      lookup: () => gate.future,
+    );
+    expect(resolved, ids.take(4));
+    await tester.tap(_row('全部动态'));
+    gate.complete(null);
+    await tester.pumpAndSettle();
+    expect(_panel, findsNothing);
+    expect(resolved, ids.take(4));
+    expect(uids, isEmpty);
+  });
+
   testWidgets('同号又同名但绑定不同: 保留两行, 选关注行复用在途核验', (tester) async {
     final gate = Completer<BigInt?>();
     final (:resolved, :uids) = await _openWithBinding(

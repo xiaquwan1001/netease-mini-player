@@ -367,6 +367,11 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
   /// 本次面板已尝试核验的艺人, 输入关键词时不重复探测。
   final _checked = <BigInt>{};
 
+  /// 一批最多四个在途。只有一批能查完的搜索结果才额外核验异名候选。
+  static const _checkLimit = 4;
+  int _checksInFlight = 0;
+  Iterator<rust.Artist>? _candidates;
+
   final TextEditingController _filter = TextEditingController();
   String _query = '';
 
@@ -409,19 +414,30 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
   // 关注列表不带 uid。仅核验同名候选, 或搜索后两个区块都有命中、关注结果
   // 已很少时的候选(昵称可能与艺名不同)。限量且不阻塞展示, 名字不作合并依据。
   void _checkOverlaps() {
-    const limit = 4;
+    // 换词只替换待查候选, 已发出的请求仍占并发名额。
+    _candidates = null;
     if (_subscribed == null) return;
     final authors = _filteredAuthors;
     if (authors.isEmpty) return;
     final matches = _matchingSubscribed;
     final names = {for (final a in authors) a.name.trim().toLowerCase()}
       ..remove('');
-    final candidates = _query.trim().isNotEmpty && matches.length <= limit
+    final candidates = _query.trim().isNotEmpty && matches.length <= _checkLimit
         ? matches
         : matches.where((a) => names.contains(a.name.trim().toLowerCase()));
-    for (final a in candidates.take(limit)) {
-      if (widget.bindings.hasResult(a.id) || !_checked.add(a.id)) continue;
-      _checkBinding(a.id);
+    _candidates = candidates.iterator;
+    _pumpChecks();
+  }
+
+  void _pumpChecks() {
+    final candidates = _candidates;
+    // 退场动画期间仍 mounted, 但已经关闭的面板不应再发新请求。
+    if (candidates == null || ModalRoute.isActiveOf(context) == false) return;
+    while (_checksInFlight < _checkLimit && candidates.moveNext()) {
+      final id = candidates.current.id;
+      if (widget.bindings.hasResult(id) || !_checked.add(id)) continue;
+      _checksInFlight++;
+      _checkBinding(id);
     }
   }
 
@@ -432,6 +448,9 @@ class _AllArtistsSheetState extends State<_AllArtistsSheet> {
     } catch (_) {
       // 未能证实绑定就保留两行, 不影响搜索, 也不代用户跳转或报错。
       return;
+    } finally {
+      _checksInFlight--;
+      if (mounted) _pumpChecks();
     }
     if (mounted && uid != null) setState(() {});
   }
