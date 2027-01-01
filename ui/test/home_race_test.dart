@@ -35,7 +35,9 @@ import 'package:minincm/src/daily_cache.dart';
 import 'package:minincm/src/daily_refresh.dart';
 import 'package:minincm/src/detail/podcast_detail_page.dart';
 import 'package:minincm/src/home/home_page.dart';
+import 'package:minincm/src/i18n/i18n.dart';
 import 'package:minincm/src/lyric.dart' show TimedLyricView;
+import 'package:minincm/src/marquee_text.dart';
 import 'package:minincm/src/platform_is.dart' show debugForceAndroid;
 import 'package:minincm/src/play_queue_sheet.dart';
 import 'package:minincm/src/playback.dart';
@@ -1083,6 +1085,51 @@ void main() {
     expect(find.textContaining('暂无版权, 无法播放'), findsOneWidget);
     expect(ch.plays, [77]);
     expect(playerBarData.value!.queueLength, 1);
+  });
+
+  testWidgets('英文搜索结果放大字号后仍能看见并点中无版权歌名，不误播或取消喜欢', (tester) async {
+    I18n.debugSetLanguage('en');
+    addTearDown(() => I18n.debugSetLanguage(null));
+    final ch = makeChannel();
+    await _pumpHome(tester, ch.handler);
+    addTearDown(() => _teardownHome(tester));
+    await PlaybackBridge.instance.playSongs([fakeSong(id: 77)], 0);
+    await _settle(tester);
+    await actionsHost.value!.toggleLike(fakeSong(id: 1));
+    await tester.tap(
+      find.descendant(of: navChromeFinder, matching: find.text('Search')),
+    );
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField).first, 'grey');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await _settle(tester, frames: 20);
+
+    final title = find.widgetWithText(MarqueeText, 'grey-0');
+    final badge = find.text('Unavailable');
+    expect(title.hitTestable(), findsOneWidget);
+    expect(badge, findsOneWidget);
+    tester.view.physicalSize = const Size(300, 900);
+    final platform = tester.view.platformDispatcher;
+    addTearDown(platform.clearTextScaleFactorTestValue);
+    platform.textScaleFactorTestValue = 1.625;
+    await _settle(tester);
+    expect(tester.takeException(), isNull);
+    final nameRect = tester.getRect(title);
+    final badgeRect = tester.getRect(badge);
+    final like = find.descendant(
+      of: find.ancestor(of: title, matching: find.byType(ListTile)),
+      matching: find.byTooltip('Unlike'),
+    );
+    expect(nameRect.width, greaterThan(badgeRect.width));
+    expect(nameRect.right, lessThanOrEqualTo(badgeRect.left));
+    expect(badgeRect.right, lessThanOrEqualTo(tester.getRect(like).left));
+    expect(badge.hitTestable(), findsOneWidget);
+    await tester.tap(title);
+    await _settle(tester);
+    expect(find.textContaining('"grey-0" is not licensed'), findsOneWidget);
+    expect(ch.plays, [77]);
+    expect(playerBarData.value!.queueLength, 1);
+    expect(api.likeWrites, hasLength(1));
   });
 
   testWidgets('宽屏专辑署名与歌曲菜单选第二位艺人进入同一主页，返回只退一层', (tester) async {

@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:minincm/src/detail/playlist_songs_sliver.dart';
+import 'package:minincm/src/i18n/i18n.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/song_actions.dart' show AppActions, SongActionHost;
 import 'package:minincm/src/song_tile.dart';
@@ -83,6 +84,7 @@ Future<void> pumpCase(
   tester.view.physicalSize = Size(width, 700);
   tester.view.devicePixelRatio = 1;
   tester.view.platformDispatcher.textScaleFactorTestValue = scale;
+  addTearDown(tester.view.platformDispatcher.clearTextScaleFactorTestValue);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -159,6 +161,26 @@ void main() {
       });
     }
   }
+
+  testWidgets('英文无版权标不挤掉歌单副标题，歌名和行尾操作仍可见', (tester) async {
+    I18n.debugSetLanguage('en');
+    addTearDown(() => I18n.debugSetLanguage(null));
+    await pumpCase(
+      tester,
+      width: 300,
+      scale: 1.625,
+      song: song(vip: false, paid: false, playable: false),
+    );
+    expect(tester.takeException(), isNull);
+    final artist = tester.getRect(find.text('$_longArtist · $_longAlbum'));
+    final badge = find.text('Unavailable');
+    final mark = tester.getRect(badge);
+    expect(artist.width, greaterThan(mark.width));
+    expect(mark.right, lessThanOrEqualTo(artist.left));
+    expect(badge.hitTestable(), findsOneWidget);
+    expect(find.text(_longName).hitTestable(), findsOneWidget);
+    expect(find.byIcon(Icons.more_vert).hitTestable(), findsOneWidget);
+  });
 
   testWidgets('400dp 宽屏 VIP 曲目: 徽标照常显示(未被误隐藏)', (tester) async {
     await pumpCase(

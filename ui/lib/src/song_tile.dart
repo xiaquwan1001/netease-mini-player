@@ -127,8 +127,7 @@ String formatSongDuration(BigInt durationMs) {
 
 /// 行内「VIP / 付费 / 无版权」标记组(紧凑, 不参与窄宽收起).
 ///
-/// 用于自带排版、不走 [SongTile] 的曲目行(专辑预览/播放队列/相似歌曲/推荐预览等):
-/// 与歌名同一行, 歌名 Expanded + ellipsis, 标记固定宽度 ⇒ 标记永远可见。
+/// 同一行最多有一个状态标记。与文字并排时由 [_songBadgeLine] 限宽。
 class SongFeeBadges extends StatelessWidget {
   const SongFeeBadges({super.key, required this.song, this.small = true});
 
@@ -148,11 +147,40 @@ class SongFeeBadges extends StatelessWidget {
   }
 }
 
+/// 标题和副标题共用的徽标行。版权信息不能像 AdaptiveText.badges 那样收起；
+/// 以文字区实际宽度为准，给标记封顶，英文长标记放不下时等比缩小，不挤掉文字。
+Widget _songBadgeLine({
+  required rust.SongDto song,
+  required Widget text,
+  bool beforeText = false,
+  List<Widget> extraBadges = const [],
+}) {
+  if (song.playable && !song.vip && !song.paid && extraBadges.isEmpty) {
+    return SizedBox(width: double.infinity, child: text);
+  }
+  final badges = SongFeeBadges(song: song);
+  final group = extraBadges.isEmpty
+      ? badges
+      : Row(mainAxisSize: MainAxisSize.min, children: [...extraBadges, badges]);
+  return LayoutBuilder(
+    builder: (context, box) {
+      final mark = capRowTrailing(
+        box.maxWidth,
+        FittedBox(fit: BoxFit.scaleDown, child: group),
+      );
+      return Row(
+        children: [
+          if (beforeText) mark,
+          Expanded(child: text),
+          if (!beforeText) mark,
+        ],
+      );
+    },
+  );
+}
+
 /// 「歌名 + VIP/付费/无版权标记」的整行标题(供 ListTile.title 等窄位使用).
-///
-/// 歌名部分走统一组件 [AdaptiveText](跑马灯形态, 放得下就不动); 徽标是语义信息
-/// (VIP/付费/无版权, 用户反馈"歌曲没有是否为 VIP 的标记"), 因此**永不按宽度收起**,
-/// 固定宽度排在歌名之后, 只有歌名 Expanded 会被压缩。
+/// 歌名走 [AdaptiveText]，语义标记始终排在歌名之后。
 class SongTitleWithBadges extends StatelessWidget {
   const SongTitleWithBadges({
     super.key,
@@ -176,13 +204,7 @@ class SongTitleWithBadges extends StatelessWidget {
       mode: marquee ? AdaptiveTextMode.marquee : AdaptiveTextMode.ellipsis,
       style: style,
     );
-    return Row(
-      children: [
-        Expanded(child: title),
-        for (final badge in extraBadges) badge,
-        SongFeeBadges(song: song),
-      ],
-    );
+    return _songBadgeLine(song: song, text: title, extraBadges: extraBadges);
   }
 }
 
@@ -649,12 +671,7 @@ class SongRow extends StatelessWidget {
         const SizedBox(height: 2),
         // 徽标放副标题行时任何宽度都可见(不会被标题区的宽度收起)
         if (badgesInSubtitle)
-          Row(
-            children: [
-              SongFeeBadges(song: song),
-              Expanded(child: subtitleText),
-            ],
-          )
+          _songBadgeLine(song: song, text: subtitleText, beforeText: true)
         else
           subtitleText,
       ],
