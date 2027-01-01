@@ -10,6 +10,7 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '切换账号后，专辑页不再显示上个账号的收藏状态或错误提示，也不必等旧请求结束就能收藏': 'After switching accounts, you can save an album without waiting for the previous request to finish. The previous account’s saved status and errors no longer appear.',
   '顺序播放歌单或播客时，提前翻页不再跳过曲目或节目，切换排序也不会把新顺序混入当前队列': 'During sequential playback, scrolling ahead in a playlist or podcast no longer skips tracks or episodes. Changing the sort order no longer affects the current queue.',
   '发布前会用真实的歌词评分程序检查逐字歌词来源的自动选择': 'Pre-release tests now use the actual scoring engine to check how the app chooses a source for word-by-word lyrics.',
   'Linux 下从 F11 全屏直接退出后，重新打开应用会恢复全屏前的窗口大小': 'On Linux, quitting in F11 fullscreen mode now restores the previous window size when you reopen the app.',
