@@ -12,9 +12,9 @@ Rust core(协议/身份/缓存/播放) + Flutter UI(一份代码跑三端，并�
 [![Rust](https://img.shields.io/badge/Rust-core-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Android](https://img.shields.io/badge/Android-14%2B-3DDC84?logo=android&logoColor=white)](#)
 [![Linux](https://img.shields.io/badge/Linux-desktop-FCC624?logo=linux&logoColor=black)](#)
-[![Windows](https://img.shields.io/badge/Windows-x64-0078D4?logo=windows&logoColor=white)](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/windows.yml)
-[![Apple](https://img.shields.io/badge/Apple-iOS%20%2F%20macOS%20preview-000000?logo=apple&logoColor=white)](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/apple.yml)
-[![CI](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/ci.yml)
+[![Windows](https://img.shields.io/badge/Windows-x64-0078D4?logo=windows&logoColor=white)](https://github.com/xuqianhui1001/netease-mini-player/actions/workflows/windows.yml)
+[![Apple](https://img.shields.io/badge/Apple-iOS%20%2F%20macOS%20preview-000000?logo=apple&logoColor=white)](https://github.com/xuqianhui1001/netease-mini-player/actions/workflows/apple.yml)
+[![CI](https://github.com/xuqianhui1001/netease-mini-player/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xuqianhui1001/netease-mini-player/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![tests](https://img.shields.io/badge/tests-Dart%201800%20%2B%20Rust%20640-brightgreen)](#测试与门禁)
 
@@ -156,7 +156,7 @@ Rust core(协议/身份/缓存/播放) + Flutter UI(一份代码跑三端，并�
 
 ## 下载(三端)
 
-从 [**GitHub Releases**](https://github.com/xiaquwan1001/netease-mini-player/releases/latest) 获取:
+从 [**GitHub Releases**](https://github.com/xuqianhui1001/netease-mini-player/releases/latest) 获取:
 
 | 平台 | 资产 | 安装方式 |
 |---|---|---|
@@ -172,7 +172,7 @@ Rust core(协议/身份/缓存/播放) + Flutter UI(一份代码跑三端，并�
 ## 快速开始
 
 ```bash
-git clone https://github.com/xiaquwan1001/netease-mini-player.git
+git clone https://github.com/xuqianhui1001/netease-mini-player.git
 cd netease-mini-player
 source tools/env.sh          # 用户级 JDK21 / Flutter / Android SDK / Rust(按需改成本机路径)
 
@@ -250,7 +250,7 @@ cargo run -p ncm-cli -- lyric 186016
 本地 `tools/ci.sh`、GitHub `.github/workflows/ci.yml` 的 rust/flutter 两个 job、`.github/workflows/release.yml` 的 verify job
 调的都是同一处 —— 发版门不会再比 CI 弱(token / write-guard / format / clippy / golden 在 CI 与发版里都跑)。
 
-## 项目进度(版本号唯一事实来源是 `ui/pubspec.yaml`; 当前已发布线见 [Releases](https://github.com/xiaquwan1001/netease-mini-player/releases/latest))
+## 项目进度(版本号唯一事实来源是 `ui/pubspec.yaml`; 当前已发布线见 [Releases](https://github.com/xuqianhui1001/netease-mini-player/releases/latest))
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
