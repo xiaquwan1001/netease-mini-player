@@ -189,9 +189,11 @@ class LyricController extends ChangeNotifier {
   Future<void> load(BigInt trackId) async {
     // -1 只是本地文件的播放器哨兵, 不能落入任何云端歌词 loader；展开歌词
     // 或错误重试都会再次经过这里，因此守卫必须放在唯一取数入口。
+    if (_lyricTrackId == trackId) return;
+    _lyricTrackId = trackId;
+    // 行号只属于上一首的歌词，命中缓存或切回本地时也不能继续选中。
+    _selectedLyricLines.clear();
     if (isLocalAudioTrackId(trackId)) {
-      if (_lyricTrackId == trackId) return;
-      _lyricTrackId = trackId;
       if (!_disposed) {
         _lyricLines = const [];
         _lyricTimes = const [];
@@ -204,8 +206,6 @@ class LyricController extends ChangeNotifier {
       }
       return;
     }
-    if (_lyricTrackId == trackId) return;
-    _lyricTrackId = trackId;
     debugLoadCount += 1;
     // 会话缓存 key 带上来源偏好(C7①): 同一首歌在不同偏好下是不同的条目。
     final cacheKey = _cacheKeyFor(trackId);

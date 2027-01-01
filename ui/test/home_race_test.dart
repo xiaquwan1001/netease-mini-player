@@ -32,6 +32,7 @@ import 'package:minincm/src/category_bar.dart';
 import 'package:minincm/src/daily_cache.dart';
 import 'package:minincm/src/daily_refresh.dart';
 import 'package:minincm/src/home/home_page.dart';
+import 'package:minincm/src/lyric.dart' show TimedLyricView;
 import 'package:minincm/src/platform_is.dart' show debugForceAndroid;
 import 'package:minincm/src/play_queue_sheet.dart';
 import 'package:minincm/src/playback.dart';
@@ -323,7 +324,10 @@ class _FakeApi implements RustLibApi {
     required BigInt trackId,
   }) async {
     lyricCalls.add(trackId);
-    return const <rust.LyricLineDto>[];
+    return [
+      if (trackId == BigInt.one)
+        rust.LyricLineDto(timeMs: BigInt.zero, text: '云端歌词-$trackId'),
+    ];
   }
 
   @override
@@ -1398,4 +1402,291 @@ void main() {
       reason: '被取代的旧联想「找不到」toast 不许压在新操作上',
     );
   });
+
+  Future<void> deliver(String method, [Object? arguments]) async {
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(
+          _channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall(method, arguments),
+          ),
+          (_) {},
+        );
+  }
+
+  Future<void> searchShort(WidgetTester tester) async {
+    await tester.tap(
+      find.descendant(of: navChromeFinder, matching: find.text('搜索')),
+    );
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField).first, 'short');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await _settle(tester, frames: 20);
+  }
+
+  testWidgets('混合队列保持歌词页展开: 云端 → 本地 → 云端，歌词跟随实际起播', (tester) async {
+    final ch = makeChannel();
+    await _pumpHome(tester, ch.handler);
+    addTearDown(() => _teardownHome(tester));
+    await deliver('openLocalAudio', {
+      'path': '/synthetic/test.mp3',
+      'title': '本地',
+    });
+    await _settle(tester);
+    expect(ch.plays, [-1]);
+    await searchShort(tester);
+    await tester.longPress(find.text('short-0'));
+    await _settle(tester, frames: 30);
+    await tester.tap(find.text('下一首播放'));
+    await _settle(tester, frames: 30);
+    await deliver('skipNext');
+    await _settle(tester);
+    expect(ch.plays, [-1, 1]);
+    playerBarActions.value!.onToggleLyrics();
+    await _settle(tester, frames: 30);
+    final timed = find.byType(TimedLyricView);
+    expect(find.byTooltip('收起歌词'), findsOneWidget);
+    expect(tester.widget<TimedLyricView>(timed).lines.single.text, '云端歌词-1');
+    await tester.longPress(find.text('云端歌词-1'));
+    await _settle(tester);
+    expect(find.byTooltip('分享所选歌词'), findsOneWidget);
+    final calls = api.lyricCalls.toList();
+    expect(calls, isNotEmpty);
+    expect(calls, everyElement(BigInt.one));
+
+    await deliver('skipPrevious');
+    await _settle(tester, frames: 40);
+    expect(ch.plays, [-1, 1, -1]);
+    expect(playerBarData.value!.current!.id, BigInt.from(-1));
+    expect(find.byTooltip('收起歌词'), findsOneWidget);
+    expect(timed, findsNothing);
+    expect(find.byTooltip('分享所选歌词'), findsNothing);
+    expect(find.text('暂无歌词'), findsOneWidget);
+    await deliver('skipNext');
+    await _settle(tester);
+    expect(ch.plays, [-1, 1, -1, 1]);
+    expect(tester.widget<TimedLyricView>(timed).lines.single.text, '云端歌词-1');
+    expect(api.lyricCalls, calls, reason: '本地不查云端，切回云端命中缓存');
+  });
+
+  testWidgets('搜索切歌取链期间暂停并退出: 重启仍从已确认的 77 续播，不把 45s 交给 1', (tester) async {
+    final ch = makeChannel();
+    await _pumpHome(tester, (call) async {
+      final result = await ch.handler(call);
+      if (call.method == 'pause') {
+        return {...(result as Map), 'positionMs': 45000};
+      }
+      if (call.method == 'play') {
+        return {...(result as Map), 'positionMs': 12000};
+      }
+      return result;
+    });
+    addTearDown(() => _teardownHome(tester));
+    await PlaybackBridge.instance.playSongs([
+      fakeSong(id: 77, durationMs: 200000),
+    ], 0);
+    await _settle(tester);
+    final gate = api.notificationUrlGate = Completer<void>();
+    await searchShort(tester);
+    await tester.tap(find.text('short-0'));
+    await _settle(tester);
+    expect(api.notificationUrlRequested, isTrue);
+    await tester.tap(find.byTooltip('暂停').last);
+    await _settle(tester);
+    expect(ch.plays, [77]);
+    expect(playerBarData.value!.player.playing, isFalse);
+    expect(playerBarData.value!.player.trackId, BigInt.from(77));
+    await _teardownHome(tester);
+    gate.complete();
+    await _settle(tester);
+    expect(ch.plays, [77], reason: '已退出首页，旧取链不得再起播');
+
+    // 等真实文件 IO 完成再重启，不能只走虚拟时钟。
+    SavedPlayback? disk;
+    for (var i = 0; i < 50 && disk == null; i++) {
+      disk = await tester.runAsync<SavedPlayback?>(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        return PlaybackStateStore(dir).load();
+      });
+      await tester.pump();
+    }
+    expect(disk?.current.id, BigInt.from(77));
+    final restart = makeChannel();
+    final positions = <int?>[];
+    playerBarData.value = null;
+    await _pumpHome(tester, (call) async {
+      if (call.method == 'play') {
+        positions.add((call.arguments as Map)['positionMs'] as int?);
+      }
+      return restart.handler(call);
+    });
+    for (var i = 0; i < 50 && playerBarData.value?.current == null; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await _settle(tester);
+    }
+    final saved = await tester.runAsync(PlaybackStateStore(dir).load);
+    expect(saved!.current.id, BigInt.from(77));
+    expect(saved.positionMs, 12000);
+    expect(playerBarData.value!.current!.id, saved.current.id);
+    expect(playerBarData.value!.player.positionMs.toInt(), saved.positionMs);
+    expect(restart.plays, isEmpty);
+    await tester.tap(find.byTooltip('播放').last);
+    await _settle(tester);
+    expect(restart.plays, [77]);
+    expect(positions, [saved.positionMs]);
+  });
+
+  Future<List<int>> startFm(
+    WidgetTester tester, {
+    bool vip = true,
+    List<Map>? states,
+  }) async {
+    final ch = makeChannel();
+    await _pumpHome(tester, (call) async {
+      if (call.method == 'setActionState') states?.add(call.arguments as Map);
+      return ch.handler(call);
+    });
+    addTearDown(() => _teardownHome(tester));
+    settings.skipVipSongs = true;
+    api.fmSongs = [
+      fakeSong(id: 71, name: 'FM71'),
+      if (vip) fakeSong(id: 72, name: 'FM72', vip: true),
+    ];
+    await tester.tap(find.text('私人FM'));
+    await _settle(tester, frames: 25);
+    expect(ch.plays, [71]);
+    expect(playerBarData.value!.fmActive, isTrue);
+    expect(playerBarData.value!.queueLength, vip ? 2 : 1);
+    return ch.plays;
+  }
+
+  for (final result in ['空批', '达到上限', '续播成功']) {
+    testWidgets('私人 FM 跳过 VIP $result: 队列高亮、播放条、通知和红心写入与实际播放一致', (
+      tester,
+    ) async {
+      final states = <Map>[];
+      final plays = await startFm(tester, states: states);
+      final success = result == '续播成功';
+      final capped = result == '达到上限';
+      api.fmSongs = [if (success) fakeSong(id: 73, name: 'FM73')];
+      if (capped) {
+        for (var i = 73; i <= 111; i++) {
+          api.fmQueue.add(
+            Completer<List<rust.SongDto>>()
+              ..complete([fakeSong(id: i, vip: true)]),
+          );
+        }
+      }
+      final before = api.fmCalls;
+      final hint = settings.queueSwipeHintDismissed;
+      settings.queueSwipeHintDismissed = true;
+      addTearDown(() => settings.queueSwipeHintDismissed = hint);
+      if (success) {
+        // 保持面板展开，从系统通道续播，验证高亮实时更新。
+        playerBarActions.value!.onOpenQueue();
+        await _settle(tester, frames: 30);
+        await deliver('skipNext');
+      } else {
+        await tester.tap(find.byTooltip('下一首').last);
+        await _settle(tester, frames: 40);
+        playerBarActions.value!.onOpenQueue();
+      }
+      await _settle(tester, frames: 40);
+      expect(api.fmCalls - before, capped ? 32 : (success ? 2 : 1));
+      expect(plays, [71, if (success) 73]);
+      final id = plays.last;
+      final track = BigInt.from(id);
+      final data = playerBarData.value!;
+      expect(data.current!.id, track);
+      expect(data.player.trackId, track);
+      expect(data.queueIndex, success ? 3 : 1);
+      expect(data.queueLength, success ? 3 : 2);
+      final tile = find.descendant(
+        of: find.byType(PlayQueueSheet),
+        matching: find.widgetWithText(ListTile, 'FM$id'),
+      );
+      expect(tester.widget<ListTile>(tile).selected, isTrue);
+      expect(states.last['trackId'], id);
+      await tester.binding.handlePopRoute();
+      await _settle(tester, frames: 30);
+      await notifyLike(likeTarget(id));
+      await _settle(tester);
+      expect(api.likeWrites, [(BigInt.one, track, true)]);
+      expect(states.last['liked'], isTrue);
+      await tester.tap(find.byTooltip('取消喜欢').last);
+      await _settle(tester);
+      expect(api.likeWrites, [
+        (BigInt.one, track, true),
+        (BigInt.one, track, false),
+      ]);
+      expect(states.last['trackId'], id);
+      expect(states.last['liked'], isFalse);
+      expect(
+        playerBarData.value!.current!.id,
+        playerBarData.value!.player.trackId,
+      );
+      if (capped) {
+        // 达到上限的坏批次不能困住下一次手动重试。
+        api.fmQueue.clear();
+        api.fmSongs = [fakeSong(id: 120)];
+        await tester.tap(find.byTooltip('下一首').last);
+        await _settle(tester);
+        expect(plays, [71, 120]);
+      }
+    });
+  }
+
+  for (final action in ['暂停', '切号', '换歌', '自然结束补批后暂停', '切号同步中']) {
+    testWidgets('私人 FM 补批在途$action: 不抢播、不追加、不再拉第二批', (tester) async {
+      final ended = action == '自然结束补批后暂停';
+      final plays = await startFm(tester, vip: !ended);
+      final gate = Completer<List<rust.SongDto>>();
+      api.fmQueue.add(gate);
+      final before = api.fmCalls;
+      if (ended) {
+        await deliver('trackEnded');
+      } else {
+        await tester.tap(find.byTooltip('下一首').last);
+      }
+      await _settle(tester, frames: 25);
+      expect(api.fmCalls, before + 1);
+      expect(api.fmQueue, isEmpty);
+      expect(playerBarData.value!.current!.id, BigInt.from(71));
+      Completer<void>? sync;
+      if (action == '切号同步中') {
+        sync = api.notificationSync = Completer<void>();
+        await tester.tap(
+          find.descendant(of: navChromeFinder, matching: find.text('设置')),
+        );
+        await _settle(tester, frames: 30);
+        await tester.tap(find.text('账号与同步'));
+        await _settle(tester, frames: 30);
+        await tester.tap(find.text('账号2').last);
+        await _settle(tester, frames: 30);
+        expect(api.uid, BigInt.two);
+        expect(api.likedReads, [BigInt.one], reason: '已切号，尚未完成新账号同步');
+      } else if (action == '换歌') {
+        await PlaybackBridge.instance.playSongs([fakeSong(id: 88)], 0);
+      } else if (action == '切号') {
+        await switchToB(tester);
+      } else {
+        await tester.tap(find.byTooltip('暂停').last);
+      }
+      await _settle(tester);
+      api.fmSongs = [fakeSong(id: 74)];
+      gate.complete([fakeSong(id: 73)]);
+      await _settle(tester, frames: 40);
+      expect(plays, [71, if (action == '换歌') 88]);
+      expect(api.fmCalls, before + 1);
+      final data = playerBarData.value!;
+      expect(data.current!.id, BigInt.from(plays.last));
+      expect(data.player.trackId, data.current!.id);
+      expect(data.queueLength, ended || action == '换歌' ? 1 : 2);
+      if (action.endsWith('暂停')) expect(data.player.playing, isFalse);
+      sync?.complete();
+      await _settle(tester);
+    });
+  }
 }

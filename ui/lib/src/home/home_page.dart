@@ -312,6 +312,7 @@ class _HomePageState extends State<HomePage> {
       // 引导态(心动模式/私人FM): 播完一首不看 PlayMode, 由页面续播(见 _guideNext)
       guideOf: () => _queueUI.guide,
       guideNext: _guideNext,
+      sessionGeneration: () => _account.sessionGeneration,
       // 必须包一层闭包: 直接写 `_queueUI.queueChanged` 会在 initState 里**立刻**
       // 解引用 _queueUI(它在这行之后才初始化)⇒ LateInitializationError。
       queueChanged: () => _queueUI.queueChanged(),
@@ -1018,17 +1019,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> _next() async {
     // 引导态(心动/私人FM): 下一首按 provider 的顺序走, 不许随机/单曲循环接管
     if (_queueUI.guide != QueueGuide.none) {
-      final guide = _queueUI.guide;
-      final gen = _coordinator.playGeneration;
-      final song = await _guideNext();
-      if (song == null) return;
-      // await 期间引导态被切/已有新的起播: 不许把旧曲目抢播出去
-      if (!mounted ||
-          _queueUI.guide != guide ||
-          gen != _coordinator.playGeneration) {
-        return;
-      }
-      await _coordinator.playSong(song);
+      await _coordinator.playGuideNext();
       return;
     }
     final next = _queue.next();
@@ -1049,41 +1040,27 @@ class _HomePageState extends State<HomePage> {
     await _coordinator.playSong(prev, backward: true);
   }
 
-  /// 引导态续播取料(心动模式/私人FM 各一批; 逻辑在 queue_guide.dart)。
-  late final GuideQueueAdvance _guideAdvance = GuideQueueAdvance(
-    fetchFm: () => retryNetwork(() => rust.personalFm(limit: 30)),
-    fetchHeart: (seed) => retryNetwork(
-      () => rust.heartModeSongs(
-        songId: seed.id,
-        playlistId: _account.libraryPlaylistId ?? BigInt.zero,
-        count: 30,
+  /// 只推进本次起播的候选游标，正式队列和面板由协调器在起播后一起更新。
+  Future<rust.SongDto?> _guideNext() {
+    final cursor = _coordinator.guideCursor;
+    bool stale() => !mounted || cursor.isStale();
+    // 网络退避重试也可能跨越暂停、切号或换歌，发出下一次请求之前再核对。
+    Future<List<rust.SongDto>> fetch(
+      Future<List<rust.SongDto>> Function() request,
+    ) => retryNetwork(() async => stale() ? const <rust.SongDto>[] : request());
+    final advance = GuideQueueAdvance(
+      fetchFm: () => fetch(() => rust.personalFm(limit: 30)),
+      fetchHeart: (seed) => fetch(
+        () => rust.heartModeSongs(
+          songId: seed.id,
+          playlistId: _account.libraryPlaylistId ?? BigInt.zero,
+          count: 30,
+        ),
       ),
-    ),
-    // 续一批 = 连取 2 次: 接口一次只回 2 首, 2 次够下一首立刻有货且只多花一个请求
-    fmBatches: 2,
-  );
-
-  /// 引导态的"下一首": 顺序前进一首, 到这段队列末尾就向 provider 续一批再前进。
-  /// 返回 null = 没有更多(播放器停在当前这首)。
-  ///
-  /// 队列是页面持有的普通对象(不是 ChangeNotifier), 队列面板订阅的是
-  /// [QueueSheetController], 所以每次续播/追加后都要显式 [queueChanged]
-  /// (用户反馈: FM 切下一首时列表不跟随刷新)。
-  Future<rust.SongDto?> _guideNext() async {
-    final guide = _queueUI.guide;
-    if (guide == QueueGuide.none) return null;
-    final gen = _coordinator.playGeneration;
-    final next = await _guideAdvance.next(
-      _queue,
-      guide,
-      // 取数期间用户点歌/换引导态/已有新起播: 续播结果作废(不追加/不推进下标)
-      isStale: () =>
-          !mounted ||
-          _queueUI.guide != guide ||
-          gen != _coordinator.playGeneration,
+      // 接口一次只回 2 首，连取 2 次。
+      fmBatches: 2,
     );
-    _queueUI.queueChanged();
-    return next;
+    return advance.next(cursor.queue, _queueUI.guide, isStale: stale);
   }
 
   /// 当前曲目封面主色(歌词页背景用); null = 回退主题色

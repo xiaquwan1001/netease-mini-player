@@ -26,6 +26,12 @@ import '../i18n/i18n.dart';
 /// 但输出不可用/失效流不是"这首歌不能播", 必须停在当前曲目等用户重试。
 enum _StartOutcome { started, skipped, playbackFailed }
 
+/// 单次引导续播的候选队列。补批、跳过只动这份游标，起播成功才对外提交。
+typedef GuideCursor = ({
+  PlayQueue<rust.SongDto> queue,
+  bool Function() isStale,
+});
+
 /// 播放协调器(从 main.dart 的 `_HomePageState` 搬出, 2026-11 拆壳 S4)。
 ///
 /// 搬的是什么(逐行等价搬运, 不改时序/不改阈值):
@@ -40,7 +46,7 @@ enum _StartOutcome { started, skipped, playbackFailed }
 ///   通知栏封面字节([_artworkFor], 300ms 超时, 最多 8 张)。
 ///
 /// 所有权边界(为什么有些东西仍留在页面):
-/// - **队列** `PlayQueue` 由页面持有并【注入引用】, 这里不复制: 队列面板的
+/// - **队列** `PlayQueue` 由页面持有并【注入引用】，仅引导续播暂存候选: 队列面板的
 ///   拖拽/删除/清空、`_sourceSongs`、播放条快照都直接读同一份对象。
 /// - **歌词索引计算**仍归 [LyricController]: 这里只在 [poll] 里 `followPlayer`
 ///   喂位置; 歌词展开期的高频刷新是 LyricController 自己的 120ms ticker 回调
@@ -70,6 +76,7 @@ class PlaybackCoordinator extends ChangeNotifier {
     required this.onRestored,
     required this.guideOf,
     required this.guideNext,
+    this.sessionGeneration,
     required this.queueChanged,
     required this.syncCoverPalette,
     required this.syncActionState,
@@ -119,9 +126,14 @@ class PlaybackCoordinator extends ChangeNotifier {
   /// 于是「切下一首列表不跟随刷新」「一直在两首里循环」。
   final QueueGuide Function() guideOf;
 
-  /// 引导态下的"下一首"(页面实现: 顺序前进或续一批, 会把曲目追加进队列)。
-  /// 返回 null = 没有更多, 停在当前这首。
+  /// 仅在回调入口读取本轮 [guideCursor]，顺序前进或续一批，返回 null 表示没有更多。
   final Future<rust.SongDto?> Function() guideNext;
+
+  /// 切号提交时即失效，不等到新账号资料同步、UI 换代。
+  final int Function()? sessionGeneration;
+
+  GuideCursor? _guideCursor;
+  GuideCursor get guideCursor => _guideCursor!;
 
   /// 队列内容/当前下标被本类改过(自动续播、跳过曲目)时通知队列面板重排。
   ///
@@ -474,28 +486,26 @@ class PlaybackCoordinator extends ChangeNotifier {
       // 引导态(心动模式/私人FM): 下一首由 provider 续播, 不受 PlayMode 约束。
       // 以前这里一律走 queue.onEnded() ⇒ 随机播放会打乱 FM 的顺序、单曲循环
       // 会把它钉成一首歌循环(用户反馈 4/5)。
-      var next = guideOf() == QueueGuide.none
-          ? queue.onEnded()
-          : await guideNext();
-      // 等待引导态续播取数期间用户可能已手动点歌/换了队列(playGen 变):
-      // 页面侧 GuideQueueAdvance 的队列快照守卫已保证旧结果不污染新队列; 这里
-      // 也不再补页/通知/抢播。
-      if (_superseded(endGen)) return;
+      if (guideOf() != QueueGuide.none) {
+        await playGuideNext();
+        return;
+      }
+      var next = queue.onEnded();
       // 分页列表起的队列只含已加载的那几页: 顺序播放走到队尾且还有下一页时,
       // 先补一页再续播(否则连续播放会停在「第 100 首」)。repeatAll/shuffle 在
       // onEnded 里永远不会返回 null, 所以它们的行为一字不变。
-      if (next == null && guideOf() == QueueGuide.none) {
+      if (next == null) {
         final appended = await _appendQueuePage(endGen);
         if (_disposed || _superseded(endGen)) return;
         if (appended) next = queue.onEnded();
       }
       if (next == null) {
-        // 顺序播放到队尾 / 引导态续不到新歌: 停在最后一首
+        // 顺序播放到队尾: 停在最后一首
         queueChanged();
         if (!_disposed) notifyListeners();
         return;
       }
-      // 下标/队列已经变了(引导态还可能追加了一批): 队列面板要跟着重排
+      // 下标/队列已经变了，队列面板要跟着重排
       queueChanged();
       // 等待分页/引导期间用户可能已手动点了别的歌(playGen 变): 不抢走这次起播
       if (_superseded(endGen)) return;
@@ -703,10 +713,49 @@ class PlaybackCoordinator extends ChangeNotifier {
     rust.SongDto song, {
     bool explicit = false,
     bool backward = false,
+  }) => _play(song, explicit: explicit, backward: backward);
+
+  /// 手动下一首和自然结束必须与「跳过 VIP 后再续」共用同一个游标和动作代际。
+  Future<void> playGuideNext() => _play(null);
+
+  GuideCursor _beginGuide(QueueGuide guide, int gen) {
+    final action = playActionSeq;
+    final session = sessionGeneration?.call();
+    final candidates = PlayQueue<rust.SongDto>()
+      ..setAll(queue.items, startAt: queue.index);
+    // 面板跳播、上一首等入口已定位到候选。若已播项仍在队中，先还原对外下标。
+    final playing = _player?.trackId;
+    if (playing != null && queue.current?.id != playing) {
+      final index = queue.items.indexWhere((s) => s.id == playing);
+      if (index >= 0) {
+        queue.jumpTo(index);
+        queueChanged();
+      }
+    }
+    // provider 推进的是候选队列，还要防止用户在取数期间编辑了正式队列。
+    final shape = QueueShape.of(queue);
+    return (
+      queue: candidates,
+      isStale: () =>
+          _disposed ||
+          _superseded(gen) ||
+          action != playActionSeq ||
+          session != sessionGeneration?.call() ||
+          guide != guideOf() ||
+          !shape.matches(queue),
+    );
+  }
+
+  Future<void> _play(
+    rust.SongDto? song, {
+    bool explicit = false,
+    bool backward = false,
   }) async {
-    if (_inBackground) return;
+    if (_disposed || _inBackground) return;
+    final guide = guideOf();
+    if (song == null && guide == QueueGuide.none) return;
     // 本地音频(哨兵 id): 云端取链对它没有意义 —— 上一首/下一首/手动重播都回到同一个文件
-    if (isLocalAudioTrackId(song.id)) {
+    if (isLocalAudioTrackId(song?.id)) {
       final local = _localAudio;
       if (local != null) await playLocalAudio(local, keepQueue: true);
       return;
@@ -717,10 +766,14 @@ class PlaybackCoordinator extends ChangeNotifier {
     // 空播放器, 提前清 _restoredFromDisk 会让 poll 把恢复出来的进度条冲成 00:00
     // (用户反馈: 续播先回退到开头、闪到记忆点再回到开头)。
     // 只有改播别的曲目才提前放开; 同一首续播的成功路径在 `_resolveAndPlay` 里清。
-    if (_player?.trackId != song.id) _restoredFromDisk = false;
+    if (_player?.trackId != song?.id) _restoredFromDisk = false;
     // 续播位置不在这里清: 同一首在 `_resolveAndPlay` 成功落地后才 consume
     // (失败/被取代保留); 改播别的曲目会在取位置时清掉上一首的记忆
+    GuideCursor? cursor;
     try {
+      if (guide != QueueGuide.none) {
+        cursor = _guideCursor = _beginGuide(guide, gen);
+      }
       var allowVip = explicit;
       var attempts = 0;
       var skippedVip = 0;
@@ -732,6 +785,22 @@ class PlaybackCoordinator extends ChangeNotifier {
 
       var target = song;
       while (true) {
+        if (target == null) {
+          if (cursor != null) {
+            target = backward
+                ? cursor.queue.previousSequential()
+                : await guideNext();
+            if (cursor.isStale()) return;
+          } else {
+            target = backward ? queue.previous() : queue.next();
+            if (target != null) queueChanged();
+          }
+          if (target == null) {
+            queueChanged();
+            reportSkipped();
+            return;
+          }
+        }
         // 本地哨兵只能交给文件播放器，绝不能落入 _resolveAndPlay 的云端
         // songUrl/retryNetwork 分支。它可能是混合队列中被跳过曲目的下一项。
         if (isLocalAudioTrackId(target.id)) {
@@ -744,10 +813,14 @@ class PlaybackCoordinator extends ChangeNotifier {
         if (!allowVip && _skipVip(target)) {
           skippedVip += 1;
         } else {
-          final outcome = await _resolveAndPlay(target, gen);
+          final outcome = await _resolveAndPlay(target, gen, cursor);
           // 已经被后一次起播取代: 既不继续往后跳(那是给别人跳的), 也不落盘/提示 ——
           // 播放器、队列与现场此刻都属于新的那一次。
-          if (_superseded(gen)) return;
+          if (_disposed || _superseded(gen)) return;
+          if (outcome == _StartOutcome.skipped &&
+              (cursor?.isStale() ?? false)) {
+            return;
+          }
           if (outcome == _StartOutcome.playbackFailed) {
             // 输出不可用/失效流不是"这首歌没直链": 保留当前曲目与队列位置，
             // 等用户重试，不跳到下一首也不把整队跳过。
@@ -756,6 +829,7 @@ class PlaybackCoordinator extends ChangeNotifier {
           }
           if (outcome == _StartOutcome.started) {
             reportSkipped();
+            _playLoadingGen = null;
             _persist(force: true);
             return;
           }
@@ -763,7 +837,6 @@ class PlaybackCoordinator extends ChangeNotifier {
         // 跳过只发生在非主动点选的曲目上; 一旦绕到下一首就回到"自动续播"口径
         allowVip = false;
         attempts += 1;
-        final guide = guideOf();
         if (guide == QueueGuide.none && attempts >= queue.items.length) {
           if (!_disposed) notifyListeners();
           reportSkipped();
@@ -778,18 +851,13 @@ class PlaybackCoordinator extends ChangeNotifier {
           reportSkipped();
           return;
         }
-        final next = guide != QueueGuide.none
-            ? (backward ? queue.previousSequential() : await guideNext())
-            : (backward ? queue.previous() : queue.next());
-        // guideNext 跨真实 await; 过期回包不能再把坏曲跳转落到新引导态。
-        if (_superseded(gen) || guideOf() != guide) return;
-        // 跳过不可播曲目时下标也动了: 面板高亮要跟上, 否则「正在播放」指在别的行
-        queueChanged();
-        if (next == null) return;
-        target = next;
+        target = null;
       }
     } finally {
       if (_playLoadingGen == gen) _playLoadingGen = null;
+      if (cursor != null && identical(_guideCursor?.queue, cursor.queue)) {
+        _guideCursor = null;
+      }
     }
   }
 
@@ -853,6 +921,8 @@ class PlaybackCoordinator extends ChangeNotifier {
       if (_disposed) return;
       if (_superseded(gen)) return await _silenceLateStart(state);
       adoptPlayer(state);
+      // 歌词面可能一直展开，不能等下次 toggle 才清除上一首云端歌词。
+      unawaited(lyric.load(localAudioTrackId));
       _armSettleGuard(
         trackId: localAudioTrackId,
         minPositionMs: 0,
@@ -987,7 +1057,13 @@ class PlaybackCoordinator extends ChangeNotifier {
   ///
   /// 取链优先用预取结果, 没有才真的去取(retryNetwork: 移动网络切网偶发
   /// connection reset, 取链幂等所以值得重试)。
-  Future<_StartOutcome> _resolveAndPlay(rust.SongDto song, int gen) async {
+  Future<_StartOutcome> _resolveAndPlay(
+    rust.SongDto song,
+    int gen,
+    GuideCursor? cursor,
+  ) async {
+    bool stale() =>
+        _disposed || _superseded(gen) || (cursor?.isStale() ?? false);
     // 没版权的曲目连取链都不用试; 自动续播时静默跳过(点列表才提示, 否则一路弹窗)
     if (!song.playable) return _StartOutcome.skipped;
     try {
@@ -1014,7 +1090,7 @@ class PlaybackCoordinator extends ChangeNotifier {
       }
       // 代际守卫(第一个 await 之后): 取链期间用户又点了别的歌 ⇒ 这次结果作废,
       // 不提示、不改提示条、不上播放器、不动队列、不落盘。
-      if (_superseded(gen)) return _StartOutcome.skipped;
+      if (stale()) return _StartOutcome.skipped;
       if (url == null) {
         // 没拿到直链 ⇒ 清掉提示(不能让上一条曲目的「试听」标签挂在别的曲子上)
         publishStreamNote(null, null);
@@ -1042,7 +1118,7 @@ class PlaybackCoordinator extends ChangeNotifier {
       // 封面是第二个真实 await(命中缓存时是微任务级, 未命中要下载): 期间可能又被点歌
       final artwork = await _artworkFor(song);
       // 代际守卫(上播放器之前): 旧代绝不能把播放器改成自己要播的那首
-      if (_superseded(gen)) return _StartOutcome.skipped;
+      if (stale()) return _StartOutcome.skipped;
       final resumeMs = _resumePositionFor(song.id);
       final state = await playback.play(
         trackId: song.id,
@@ -1059,7 +1135,7 @@ class PlaybackCoordinator extends ChangeNotifier {
       if (_disposed) return _StartOutcome.started;
       // 代际守卫(adoptPlayer 之前): 播放调用本身也是异步的 —— 它落地期间用户又切歌时,
       // 这份快照属于旧曲, 写回播放条/现场就是「播错歌」。真实状态由 500ms 轮询收敛。
-      if (_superseded(gen)) {
+      if (stale()) {
         await _silenceLateStart(state);
         return _StartOutcome.skipped;
       }
@@ -1070,6 +1146,11 @@ class PlaybackCoordinator extends ChangeNotifier {
       // 播放真的落地了: 恢复占位态到此结束(失败路径保留它, 别把记忆位置冲掉)
       _restoredFromDisk = false;
       _consumeResumePosition(song.id, resumeMs);
+      // 在发布播放态和预取下一首之前，一次提交实际起播的下标及新增批次。
+      if (cursor != null) {
+        queue.setAll(cursor.queue.items, startAt: cursor.queue.index);
+        queueChanged();
+      }
       if (adopted.outputError != null) {
         adoptPlayer(adopted);
         _reportPlaybackFailure(song.id, adopted.outputError!);
@@ -1104,7 +1185,7 @@ class PlaybackCoordinator extends ChangeNotifier {
       // 播放没起来: 同一首的续播位置仍在(只有成功落地才 consume), 重试仍从记忆位置续。
       // 改播别的曲目才会清掉它(见 `_resumePositionFor`)。
       // 被后一次起播取代的旧代失败也不许弹错(会盖掉新曲的操作反馈)。
-      if (_disposed || _superseded(gen)) return _StartOutcome.skipped;
+      if (stale()) return _StartOutcome.skipped;
       final failure = playbackFailureFromError(e);
       if (failure != null) {
         _reportPlaybackFailure(song.id, failure);
@@ -1291,10 +1372,16 @@ class PlaybackCoordinator extends ChangeNotifier {
   void _persist({bool force = false}) {
     final dir = dataDirOf();
     if (dir == null || dir.isEmpty || _restoredFromDisk) return;
-    // 本地音频不进现场记忆: 下次启动会恢复出一个没有云端 id 的空壳, 点播放只会去取链
-    if (isLocalAudioTrackId(_player?.trackId)) return;
-    final songs = queue.items;
-    if (songs.isEmpty) return;
+    // 取链中队列可能已换成 B，但暂停/轮询仍读到 A。保留上一次完整的现场，
+    // 直到新曲起播且下标与播放器一致；本地文件和空播放器也不落盘。
+    final player = _player;
+    if (_playLoadingGen != null ||
+        player == null ||
+        player.trackId == null ||
+        isLocalAudioTrackId(player.trackId) ||
+        player.trackId != queue.current?.id) {
+      return;
+    }
     final now = DateTime.now();
     final last = _lastStateSave;
     if (!force &&
@@ -1306,9 +1393,9 @@ class PlaybackCoordinator extends ChangeNotifier {
     unawaited(
       PlaybackStateStore(dir).save(
         SavedPlayback(
-          songs: songs,
-          index: queue.index < 0 ? 0 : queue.index,
-          positionMs: _player?.positionMs.toInt() ?? 0,
+          songs: queue.items,
+          index: queue.index,
+          positionMs: player.positionMs.toInt(),
           mode: queue.mode,
           libraryTitle: libraryTitleOf(),
         ),

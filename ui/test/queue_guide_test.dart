@@ -176,6 +176,51 @@ void main() {
       expect(queue.index, 0, reason: '不得移动新队列下标');
     });
 
+    test('请求已作废: 段内不推进、段尾不取数', () async {
+      final fm = FakeFm([
+        [3],
+      ]);
+      final advance = GuideQueueAdvance(
+        fetchFm: fm.call,
+        fetchHeart: (_) async => const [],
+      );
+      final queue = PlayQueue<rust.SongDto>()
+        ..setAll([fakeSong(id: 1), fakeSong(id: 2)]);
+      for (final index in [0, 1]) {
+        queue.jumpTo(index);
+        expect(
+          await advance.next(queue, QueueGuide.fm, isStale: () => true),
+          isNull,
+        );
+        expect(queue.index, index);
+      }
+      expect(fm.calls, 0);
+    });
+
+    test('第 2 批在途失效: 整段丢弃，不能再取第 3 批', () async {
+      final gate = Completer<List<rust.SongDto>>();
+      var calls = 0;
+      var stale = false;
+      final advance = GuideQueueAdvance(
+        fmBatches: 3,
+        fetchFm: () async {
+          if (++calls == 2) return gate.future;
+          return [fakeSong(id: calls + 1)];
+        },
+        fetchHeart: (_) async => const [],
+      );
+      final queue = PlayQueue<rust.SongDto>()..setAll([fakeSong(id: 1)]);
+      final pending = advance.next(queue, QueueGuide.fm, isStale: () => stale);
+      await pumpEventQueue();
+      expect(calls, 2);
+      stale = true;
+      gate.complete([fakeSong(id: 3)]);
+      expect(await pending, isNull);
+      expect(calls, 2);
+      expect(queue.items, hasLength(1));
+      expect(queue.index, 0);
+    });
+
     test('isStale 在 await 后为真: 丢弃续批且不推进下标', () async {
       final gate = Completer<void>();
       final advance = GuideQueueAdvance(

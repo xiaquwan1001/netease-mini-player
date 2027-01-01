@@ -139,8 +139,11 @@ void main() {
 
     // 从云端切回混合队列里的本地文件时，不能显示 B 的歌词；展开和重试
     // 都不应向任一来源查询 -1，切回 A 时仍可复用 A 的会话缓存。
+    c.selectLine(0, longPress: true);
+    expect(c.selecting, isTrue);
     current = BigInt.from(-1);
     await c.ensureLoaded();
+    expect(c.selecting, isFalse);
     expect(c.lines, isEmpty);
     await c.retryLoad();
     expect(fetches, [a, b]);

@@ -43,11 +43,16 @@ Future<List<rust.SongDto>> loadFmBatches(
   Future<List<rust.SongDto>> Function() fetch, {
   int batches = kFmBatchesPerFill,
   Set<BigInt>? seen,
+  bool Function()? isStale,
 }) async {
   final known = seen ?? <BigInt>{};
   final fresh = <rust.SongDto>[];
   for (var i = 0; i < batches; i++) {
-    final got = filterFreshSongs(await fetch(), known);
+    // 当前批回包已跨越暂停/换歌/切号时，整段作废，不再用新会话拉下一批。
+    if (isStale?.call() ?? false) return const [];
+    final songs = await fetch();
+    if (isStale?.call() ?? false) return const [];
+    final got = filterFreshSongs(songs, known);
     if (got.isEmpty) break;
     fresh.addAll(got);
   }
@@ -114,13 +119,14 @@ class GuideQueueAdvance {
   /// [queue] 会被就地修改(追加新曲目 + 移动下标), 调用方负责通知 UI。
   ///
   /// [isStale] 是调用方补的"这次续播是否已作废"判据(引导态被切/播放代际变了);
-  /// 与队列快照一样只在取数 `await` 之后、真正改队列之前检查 —— 一旦作废直接
+  /// 每一批取数前后和真正改队列之前都检查 —— 一旦作废直接
   /// 返回 null, 不追加、不推进下标。
   Future<rust.SongDto?> next(
     PlayQueue<rust.SongDto> queue,
     QueueGuide guide, {
     bool Function()? isStale,
   }) async {
+    if (isStale?.call() ?? false) return null;
     if (guide == QueueGuide.none) return queue.onEnded();
     final forward = queue.advanceSequential();
     if (forward != null) return forward;
@@ -133,7 +139,12 @@ class GuideQueueAdvance {
     final List<rust.SongDto> fresh;
     try {
       if (guide == QueueGuide.fm) {
-        fresh = await loadFmBatches(fetchFm, batches: fmBatches, seen: seen);
+        fresh = await loadFmBatches(
+          fetchFm,
+          batches: fmBatches,
+          seen: seen,
+          isStale: stale,
+        );
       } else {
         if (seed == null) return null;
         fresh = filterFreshSongs(await fetchHeart(seed), seen);

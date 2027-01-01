@@ -28,6 +28,7 @@ import 'package:minincm/src/local_audio.dart';
 import 'package:minincm/src/playback.dart';
 import 'package:minincm/src/playback_state.dart';
 import 'package:minincm/src/queue.dart';
+import 'package:minincm/src/queue_guide.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/rust/frb_generated.dart';
 import 'package:minincm/src/sleep_timer.dart';
@@ -378,9 +379,18 @@ class _Harness {
     onPlaybackStarted: (playlistId, source) => startedCalls += 1,
     onRestored: () => restoredCalls += 1,
     guideOf: () => guide,
-    guideNext: () async {
-      guideCalls += 1;
-      return guideResults.isEmpty ? null : guideResults.removeAt(0);
+    guideNext: () {
+      Future<List<rust.SongDto>> fetch() async {
+        guideCalls += 1;
+        final song = guideResults.isEmpty ? null : guideResults.removeAt(0);
+        return [?song];
+      }
+
+      final cursor = coordinator.guideCursor;
+      return GuideQueueAdvance(
+        fetchFm: fetch,
+        fetchHeart: (_) => fetch(),
+      ).next(cursor.queue, guide, isStale: cursor.isStale);
     },
     queueChanged: () => queueChangedCalls += 1,
     syncCoverPalette: () async => paletteCalls += 1,
@@ -817,12 +827,34 @@ void main() {
       h.guideResults.add(fakeSong(id: 73));
       settings.skipVipSongs = true;
 
-      await h.coordinator.playSong(h.queue.current!);
+      final pending = h.coordinator.playSong(h.queue.current!);
+      expect(h.queue.current!.id, BigInt.from(72));
+      await pending;
       await pumpEventQueue();
 
       expect(h.playback.plays.map((p) => p.trackId), [BigInt.from(73)]);
-      expect(h.queue.current!.id, BigInt.from(72));
+      expect(h.queue.current!.id, BigInt.from(73));
       expect(api.songUrlCalls, [BigInt.from(73)]);
+    });
+
+    test('心动模式自动续播: 批尾无直链且续不到时，停在确认播放项', () async {
+      final h = _Harness(songs: [fakeSong(id: 71), fakeSong(id: 72)]);
+      addTearDown(h.dispose);
+      h.guide = QueueGuide.heart;
+      api.urlByTrack['72'] = null;
+      await h.coordinator.playSong(h.queue.current!);
+      await pumpEventQueue();
+      final gate = api.songUrlGates['72'] = Completer<void>();
+      h.coordinator.onNativeTrackEnded();
+      await pumpEventQueue();
+      expect(api.songUrlCalls.last, BigInt.from(72));
+      expect(h.queue.index, 0, reason: '取链在途也不能高亮候选');
+      gate.complete();
+      await pumpEventQueue();
+      expect(h.guideCalls, 1);
+      expect(h.errors.single, contains('没有可用直链'));
+      expect(h.playback.plays.map((p) => p.trackId), [BigInt.from(71)]);
+      expect(h.queue.current!.id, h.coordinator.player!.trackId);
     });
 
     test('引导态反向跳过 VIP 只回退当前批次, 不取下一批', () async {
