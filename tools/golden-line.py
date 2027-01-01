@@ -7,7 +7,8 @@
 这里有两类判据:
 
   A 接线完整性 (wiring)  —— 门禁子命令必须至少有一个真调用方(ci.sh / ci.yml / release.yml /
-     .githooks / verify); FFI 导出必须要么有 UI 调用点、要么在白名单里写明理由。
+     .githooks / verify); `verify` 里的默认离线门还必须逐项出现在 ci.yml 与 release.yml，
+     即使两条 workflow 为并行 job 也不能只在本地总闸里存在; FFI 导出必须要么有 UI 调用点、要么在白名单里写明理由。
   B 回归棘轮 (ratchet)   —— 测试用例数/视觉基线数/覆盖率只许涨不许跌; 例外条数只许跌不许涨。
 
 三态退出码(规则: SKIP 不是绿):
@@ -106,13 +107,38 @@ def static_invariant_violations(root: Path) -> int:
     return int(out)
 
 
+def gate_cases(script: str) -> list[str]:
+    """从 dispatch 的 case arms 读取真实可接受的门禁名。
+
+    旧实现只匹配 ``foo) cmd_foo``，会静默漏掉两个真实形状：
+    ``docs|doc) cmd_docs`` 的别名，以及直接调用 helper 的
+    ``apple-native) bash ...`` / ``apple-release-gate) ...``。历史上“门存在
+    但没人调”的检查不能再因为实现写法不同而放过它们；别名组只保留首个
+    canonical 名，避免把同一条门算两次。
+    """
+    m = re.search(r'^case "\$sub" in\n(.*?)^esac$', script, re.M | re.S)
+    if not m:
+        return []
+    names: list[str] = []
+    for line in m.group(1).splitlines():
+        arm = re.match(r'^\s*((?:[a-z][a-z0-9-]*)(?:\|[a-z][a-z0-9-]*)*)\)\s+', line)
+        if not arm:
+            continue
+        canonical = arm.group(1).split('|')[0]
+        if canonical != 'list':
+            names.append(canonical)
+    return names
+
+
 def gate_matrix(root: Path) -> dict:
     """门禁子命令 × 调用方。判「门存在 ≠ 会被调用」的唯一机检。"""
     script = root / "tools/ci-gates.sh"
     if not script.exists():
         return {"subcommands": [], "callers": {}, "orphans": [], "verify": []}
     s = read(script)
-    subs = re.findall(r"^\s{2}([a-z][a-z0-9-]*)\)\s+cmd_", s, re.M)
+    # 按 dispatch 的真实 case arms 取名，而不是只猜 cmd_<name> 的 helper 形状。
+    # 否则 docs|doc、apple-native 和 apple-release-gate 会从接线矩阵消失。
+    subs = gate_cases(s)
     m = re.search(r"^cmd_verify\(\)\s*\{(.*?)^\}", s, re.M | re.S)
     verify = [x.replace("_", "-") for x in re.findall(r"^\s*cmd_([a-z0-9_]+)", m.group(1), re.M)] if m else []
 
@@ -139,7 +165,45 @@ def gate_matrix(root: Path) -> dict:
         "verify": verify,
         "callers": {k: sorted(set(v)) for k, v in sorted(callers.items())},
         "orphans": orphans,
+        "workflow_missing": workflow_missing(root, verify),
     }
+
+
+def workflow_gate_calls(root: Path, workflow: str) -> set[str]:
+    """读取一个 workflow 的真实 ci-gates.sh 调用，不把注释当接线。"""
+    path = root / workflow
+    if not path.exists():
+        return set()
+    calls: set[str] = set()
+    for line in read(path).splitlines():
+        code = line.split("#", 1)[0]
+        match = re.search(r"ci-gates\.sh\s+([a-z][a-z0-9-]*)", code)
+        if match:
+            calls.add(match.group(1))
+    return calls
+
+
+def workflow_missing(root: Path, verify: list[str]) -> dict[str, list[str]]:
+    """默认 verify 门必须在 CI 与 Release 各有真实调用。
+
+    CI/Release 为并行 job，不能直接调用 verify；这里检查等价的子命令集合。
+    ``icons`` 是本地 verify 的字节精确口径，两个 workflow 用跨 runner 稳定的
+    ``icons-pixels``，是同一条图标门的有意别名。设备/桌面门在 verify 中是显式
+    环境开关，不能要求普通 workflow 伪跑它们。
+    """
+    optional = {"android-instrumented", "desktop-smoke"}
+    aliases = {"icons": {"icons", "icons-pixels"}}
+    required = [gate for gate in verify if gate not in optional]
+    missing: dict[str, list[str]] = {}
+    for label, workflow in (("ci", ".github/workflows/ci.yml"),
+                            ("release", ".github/workflows/release.yml")):
+        if not (root / workflow).exists():
+            missing[label] = [f"<缺少 {workflow}>"]
+            continue
+        calls = workflow_gate_calls(root, workflow)
+        missing[label] = [gate for gate in required
+                          if not (calls & aliases.get(gate, {gate}))]
+    return {label: gates for label, gates in missing.items() if gates}
 
 
 def coverage(root: Path) -> dict:
@@ -235,6 +299,12 @@ def evaluate(snap: dict, base: dict) -> tuple[int, list[str], list[str], list[st
             warns.append(f"门禁孤儿(待接): {g} —— {manual_ok[g]}")
         else:
             fails.append(f"门禁孤儿: ci-gates.sh `{g}` 没有任何调用方(ci.sh / ci.yml / release.yml / .githooks / verify)")
+
+    # A1b 默认门的三方接线：历史上门实现了却没被触发，单看“有任意调用方”仍会漏掉
+    # “只接 verify、没接 CI/Release”的回归。两条 workflow 采用并行子命令，逐项核对。
+    for workflow, missing in snap["gates"].get("workflow_missing", {}).items():
+        for gate in missing:
+            fails.append(f"默认门漏接: `{gate}` 在 {workflow} workflow 没有实际 ci-gates.sh 调用")
 
     # A2 FFI 出口没有 UI 入口(白名单要带理由, 只许缩不许涨)
     allow = base.get("wiring", {}).get("ffi_no_ui_entry_allow", {})
@@ -411,7 +481,8 @@ def cmd_selftest(args) -> int:
         "wiring": {"ffi_no_ui_entry_allow": {"cache_stats": "宿主口"}},
     }
 
-    def snap(dart=100, tok=5, orphans=(), dead=("cache_stats",), used=10, exports=190, ok=True):
+    def snap(dart=100, tok=5, orphans=(), dead=("cache_stats",), used=10, exports=190,
+             ok=True, workflow_missing=None):
         return {
             "ok": ok,
             "coverage": {"reason": "synthetic"},
@@ -421,7 +492,11 @@ def cmd_selftest(args) -> int:
                 "wiring.service_used": {"v": used, "kind": "min"},
                 "wiring.ffi_exports": {"v": exports, "kind": "min"},
             },
-            "gates": {"subcommands": ["verify", "dart-format"], "orphans": list(orphans)},
+            "gates": {
+                "subcommands": ["verify", "dart-format"],
+                "orphans": list(orphans),
+                "workflow_missing": workflow_missing or {},
+            },
             "detail": {"ffi_no_ui_entry": list(dead)},
         }
 
@@ -435,6 +510,7 @@ def cmd_selftest(args) -> int:
         ("统计读到 0(空夹具)", snap(used=0), 1),
         ("口径自检失败", snap(ok=False), 1),
         ("门禁被删", {**snap(), "gates": {"subcommands": ["verify"], "orphans": []}}, 1),
+        ("门禁漏接 CI/Release", snap(workflow_missing={"ci": ["docs"]}), 1),
     ]
     bad = 0
     for name, s, want in cases:
@@ -451,7 +527,17 @@ def cmd_selftest(args) -> int:
     ok = bool(fails)
     bad += 0 if ok else 1
     print(f"  {'OK  ' if ok else 'BAD '} {'白名单空理由(真)':<20} want=1 got={1 if fails else 0}")
-    print(f"selftest: {len(cases) + 1 - bad}/{len(cases) + 1} 负控符合预期" + ("  ✗" if bad else ""))
+    parser_script = '''case "$sub" in
+  docs|doc)       cmd_docs ;;
+  apple-native)   bash "$ROOT/tools/apple-native.sh" ;;
+  apple-release-gate) apple_release_gate ;;
+  list)           sed -n x ;;
+esac'''
+    parser_names = gate_cases(parser_script)
+    parser_ok = parser_names == ["docs", "apple-native", "apple-release-gate"]
+    bad += 0 if parser_ok else 1
+    print(f"  {'OK  ' if parser_ok else 'BAD '} dispatch parser sees aliases/helpers")
+    print(f"selftest: {len(cases) + 2 - bad}/{len(cases) + 2} 负控符合预期" + ("  ✗" if bad else ""))
     return 0 if bad == 0 else 1
 
 

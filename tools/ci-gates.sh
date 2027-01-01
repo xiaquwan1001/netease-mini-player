@@ -142,6 +142,8 @@ cmd_dart_format() {
 # ② 回归棘轮: 用例数/视觉基线/覆盖率只许涨, 例外只许跌
 # 为什么它是门而不是脚本(365b067 的教训): 脚本躺着没人调 = 不存在; 这里接进 verify/CI/pre-push。
 cmd_golden_line() {
+  echo "+ python3 tools/golden-line.py selftest"
+  python3 "$ROOT/tools/golden-line.py" selftest
   run python3 "$ROOT/tools/test_api_coverage.py"
   echo "+ python3 tools/golden-line.py check"
   python3 "$ROOT/tools/golden-line.py" check

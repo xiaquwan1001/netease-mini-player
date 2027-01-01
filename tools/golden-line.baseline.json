@@ -2,7 +2,7 @@
   "schema": 1,
   "ref": "74f0220",
   "date": "2026-12-14",
-  "note": "2026-12-14 Lane B: 新增 static-invariants 门(ci-gates 子命令 + verify + ci.sh + ci.yml + release.yml 接线) ⇒ gates.subcommands 补该条; 新增指标 hygiene.static_shadowing_violations(kind=max, 值 0), 取 check-static-invariants.sh --count 的 R1 违规条数(只许收敛; 判红由该门自己做, 本指标只报趋势)。ci.yml 加 workflow_dispatch + schedule(定时只跑静态/单测腿, build-android-debug/build-linux 用 if 收掉)。tests.dart_cases 收口时收到 1955(含 Lane A 新增的 inset_quadrant_test.dart 12 例)。改基线必须写明理由(哪一项、为什么合法变动)。",
+  "note": "2027-01-02 #20 gates: golden-line 门矩阵改按 ci-gates.sh dispatch 的真实 case arms 解析，补入 docs 别名及 apple-native/apple-release-gate 这类直接 helper 分支；新增默认 verify 门逐项核对 ci.yml 与 release.yml 实际调用，icons 允许跨 runner 的 icons-pixels 等价口径，设备/桌面门保留显式环境开关。原有指标与门实现不变。改基线必须写明理由(哪一项、为什么合法下降)。",
   "metrics": {
     "tests.rust_attrs": {
       "value": 666,
@@ -81,10 +81,18 @@
       "sheet-entry",
       "global-slots",
       "static-invariants",
+      "i18n-live",
+      "docs",
       "flutter-test",
       "android-unit",
       "android-instrumented",
       "desktop-smoke",
+      "apple-ffi",
+      "apple-test",
+      "apple-host",
+      "apple-native",
+      "apple-smoke",
+      "apple-release-gate",
       "android-lint",
       "verify"
     ]
