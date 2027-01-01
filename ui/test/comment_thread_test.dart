@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/comment_thread.dart';
@@ -41,7 +43,301 @@ rust.CommentPage page(
 
 Widget host(Widget child) => MaterialApp(home: Scaffold(body: child));
 
+Future<void> submit(WidgetTester tester, String entry) async {
+  await tester.tap(find.text(entry));
+  await tester.pumpAndSettle();
+  await tester.enterText(find.byType(TextField), '新内容');
+  await tester.pump();
+  await tester.tap(find.widgetWithText(FilledButton, '发送'));
+  await tester.pump();
+}
+
 void main() {
+  testWidgets('点赞挂起后删除前一行: 连点只发一次, 失败按 ID 回滚', (tester) async {
+    final gate = Completer<bool>();
+    final writes = <BigInt>[];
+    await tester.pumpWidget(
+      host(
+        CommentThread(
+          threadId: 'R_SO_4_1',
+          myUid: BigInt.from(101),
+          loadPage: (_, _) async => page([
+            comment(1, '我的'),
+            comment(2, '目标', likedCount: 13),
+            comment(3, '邻居', likedCount: 27),
+          ]),
+          like: (id, _) {
+            writes.add(id);
+            return gate.future;
+          },
+          delete: (_) async => true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('13'));
+    await tester.pump();
+    await tester.tap(find.text('14'));
+    await tester.pump();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, '删除'));
+    await tester.pumpAndSettle();
+    gate.complete(false);
+    await tester.pumpAndSettle();
+    expect(writes, [BigInt.two]);
+    expect(find.text('我的'), findsNothing);
+    expect(find.text('13'), findsOneWidget);
+    expect(find.text('27'), findsOneWidget);
+    expect(find.textContaining('操作未生效'), findsOneWidget);
+  });
+
+  for (final deleting in [false, true]) {
+    testWidgets('切到热门后原评论的${deleting ? "删除成功" : "点赞失败"}迟到: 不覆盖新行', (
+      tester,
+    ) async {
+      final gate = Completer<bool>();
+      final writes = <BigInt>[];
+      await tester.pumpWidget(
+        host(
+          CommentThread(
+            threadId: 'R_SO_4_1',
+            myUid: BigInt.from(101),
+            loadPage: (_, _) async => page([comment(1, '原评论')]),
+            loadHot: (_, _) async => page([comment(2, '新行', likedCount: 21)]),
+            like: (id, _) {
+              writes.add(id);
+              return gate.future;
+            },
+            delete: (id) {
+              writes.add(id);
+              return gate.future;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (deleting) {
+        await tester.tap(find.text('删除'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(TextButton, '删除'));
+      } else {
+        await tester.tap(find.byIcon(Icons.favorite_border));
+      }
+      await tester.pumpAndSettle();
+      expect(writes, [BigInt.one]);
+      await tester.tap(find.text('热门'));
+      await tester.pumpAndSettle();
+      if (deleting) {
+        gate.complete(true);
+      } else {
+        gate.completeError(StateError('旧失败'));
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('新行'), findsOneWidget);
+      expect(find.text('21'), findsOneWidget);
+      expect(find.text('原评论'), findsNothing);
+      expect(find.textContaining('旧失败'), findsNothing);
+    });
+  }
+
+  testWidgets('全部 → 热门 → 全部: 第一次加载的结果不得覆盖新列表', (tester) async {
+    final old = Completer<rust.CommentPage>();
+    var reads = 0;
+    await tester.pumpWidget(
+      host(
+        CommentThread(
+          threadId: 'R_SO_4_1',
+          myUid: BigInt.zero,
+          loadPage: (_, _) async =>
+              ++reads == 1 ? old.future : page([comment(2, '新列表')]),
+          loadHot: (_, _) async => page([]),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('热门'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全部'));
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    old.complete(page([comment(1, '过期列表')]));
+    await tester.pumpAndSettle();
+    expect(find.text('新列表'), findsOneWidget);
+    expect(find.text('过期列表'), findsNothing);
+  });
+
+  for (final reply in [true, false]) {
+    final entry = reply ? '回复' : '写评论…';
+    testWidgets('$entry 返回 false: 留住输入，不改列表也不报成功', (tester) async {
+      final sent = <BigInt>[];
+      await tester.pumpWidget(
+        host(
+          CommentThread(
+            threadId: 'R_SO_4_1',
+            myUid: BigInt.zero,
+            loadPage: (_, _) async => page([comment(7, '原评论')]),
+            loadReplies: (_, _) async => page([]),
+            reply: (id, _) async {
+              sent.add(id);
+              return false;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await submit(tester, entry);
+      await tester.pumpAndSettle();
+      expect(sent, [reply ? BigInt.from(7) : BigInt.zero]);
+      expect(find.textContaining('操作未生效'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        '新内容',
+      );
+      expect(find.text('已发表'), findsNothing);
+      expect(find.textContaining('展开全部'), findsNothing);
+      expect(find.text('1'), findsOneWidget);
+    });
+
+    testWidgets('$entry 手动收起后成功: 只更新原楼层，不退出页面', (tester) async {
+      final gate = Completer<bool>();
+      final sent = <BigInt>[];
+      await tester.pumpWidget(
+        host(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => Scaffold(
+                    body: CommentThread(
+                      threadId: 'R_SO_4_1',
+                      myUid: BigInt.from(101),
+                      loadPage: (_, _) async => page([comment(7, '原评论')]),
+                      loadReplies: (_, _) async =>
+                          page(gate.isCompleted ? [comment(8, '新回复')] : []),
+                      reply: (id, _) {
+                        sent.add(id);
+                        return gate.future;
+                      },
+                    ),
+                  ),
+                ),
+              ),
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+      await submit(tester, entry);
+      expect(sent, [reply ? BigInt.from(7) : BigInt.zero]);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      gate.complete(true);
+      await tester.pumpAndSettle();
+      expect(find.text('原评论'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text(reply ? '用户8：新回复' : '新内容'), findsOneWidget);
+    });
+  }
+
+  testWidgets('未回填 ID 的评论不显示点赞和回复，不把回复误发成顶层评论', (tester) async {
+    final writes = <BigInt>[];
+    await tester.pumpWidget(
+      host(
+        CommentThread(
+          threadId: 'R_SO_4_1',
+          myUid: BigInt.from(101),
+          loadPage: (_, _) async => page([]),
+          reply: (id, _) async {
+            writes.add(id);
+            return true;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await submit(tester, '写评论…');
+    await tester.pumpAndSettle();
+    expect(find.text('新内容'), findsOneWidget);
+    expect(find.text('回复'), findsNothing);
+    expect(find.byIcon(Icons.favorite_border), findsNothing);
+    expect(writes, [BigInt.zero]);
+  });
+
+  testWidgets('在旧预览返回前回复成功: 再拉一次新预览，不能只显示旧回复', (tester) async {
+    final old = Completer<rust.CommentPage>();
+    var previews = 0;
+    await tester.pumpWidget(
+      host(
+        CommentThread(
+          threadId: 'R_SO_4_1',
+          myUid: BigInt.zero,
+          loadPage: (_, _) async => page([comment(7, '原评论', replyCount: 1)]),
+          loadReplies: (_, limit) async {
+            if (limit > 4) return page([]);
+            return ++previews == 1 ? old.future : page([comment(8, '最新回复')]);
+          },
+          reply: (_, _) async => true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await submit(tester, '回复');
+    await tester.pumpAndSettle();
+    old.complete(page([comment(9, '过期内容')]));
+    await tester.pumpAndSettle();
+    expect(previews, 2);
+    expect(find.text('用户8：最新回复'), findsOneWidget);
+  });
+
+  testWidgets('发表成功重取时只有总数已更新: 补回本地行不能再加一次', (tester) async {
+    var sent = false;
+    await tester.pumpWidget(
+      host(
+        CommentThread(
+          threadId: 'A_EV_2_1_2',
+          myUid: BigInt.from(101),
+          loadPage: (_, _) async => rust.CommentPage(
+            threadId: 'A_EV_2_1_2',
+            comments: [comment(7, '旧评论')],
+            total: BigInt.from(sent ? 12 : 11),
+            hasMore: false,
+          ),
+          send: (_, _) async => sent = true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await submit(tester, '写评论…');
+    await tester.pumpAndSettle();
+    expect(find.text('新内容'), findsOneWidget);
+    expect(find.text('12'), findsOneWidget);
+    expect(find.text('13'), findsNothing);
+  });
+
+  testWidgets('删除返回 false 不移除、不谎报成功', (tester) async {
+    await tester.pumpWidget(
+      host(
+        CommentThread(
+          threadId: 'R_SO_4_1',
+          myUid: BigInt.from(101),
+          loadPage: (_, _) async => page([comment(1, '我的评论')]),
+          delete: (_) async => false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, '删除'));
+    await tester.pumpAndSettle();
+    expect(find.text('我的评论'), findsOneWidget);
+    expect(find.text('已删除'), findsNothing);
+    expect(find.textContaining('操作未生效'), findsOneWidget);
+  });
+
   testWidgets('评论列表: 点赞本地翻转 + 回调, 回复数展示', (tester) async {
     final liked = <String>[];
     await tester.pumpWidget(

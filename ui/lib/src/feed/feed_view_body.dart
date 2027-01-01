@@ -630,7 +630,7 @@ class _Author {
     firstSeen: firstSeen,
     postCount: postCount + 1,
     likes: likes + stats.likes.toInt(),
-    comments: comments + e.commentCount.toInt(),
+    comments: comments + stats.comments.toInt(),
     shares: shares + stats.shares.toInt(),
   );
 

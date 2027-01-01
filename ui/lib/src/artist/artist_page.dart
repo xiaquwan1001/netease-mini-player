@@ -626,8 +626,8 @@ class _DynamicsTab extends StatelessWidget {
                       [
                         feedRelativeTime(e.timeMs),
                         feedKindLabels[e.kind] ?? tr('动态'),
-                        if (e.commentCount > BigInt.zero)
-                          trArgs('{0} 评论', <Object?>[e.commentCount]),
+                        if (stats.comments > BigInt.zero)
+                          trArgs('{0} 评论', <Object?>[stats.comments]),
                         if (stats.likes > BigInt.zero)
                           trArgs('{0} 赞', <Object?>[stats.likes]),
                       ].where((s) => s.isNotEmpty).join(' · '),

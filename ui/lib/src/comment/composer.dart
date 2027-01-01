@@ -51,22 +51,14 @@ class _ComposerBar extends StatelessWidget {
   }
 }
 
-/// 发表顶层评论的输入面板: TextField + 发送(不新增 FFI, 发送走 [submit])。
-///
-/// 键盘避让: 面板整体按 MediaQuery.viewInsets.bottom 抬升。它是
-/// isScrollControlled 的 bottom sheet, 高度随内容撑开, 底部再垫键盘高度,
-/// 所以输入框始终贴在键盘上沿 —— 从详情页的评论区弹层里打开也一样。
-class _ComposeSheet extends StatefulWidget {
-  const _ComposeSheet({required this.submit});
+/// 发表和回复的写入、列表更新归线程；两种面板只管理输入、重试和自身路由。
+abstract class _CommentSheet extends StatefulWidget {
+  const _CommentSheet({required this.submit});
 
-  /// 真正的发送动作(父级做乐观插入 + 失败回滚); 抛异常 = 失败
   final Future<void> Function(String content) submit;
-
-  @override
-  State<_ComposeSheet> createState() => _ComposeSheetState();
 }
 
-class _ComposeSheetState extends State<_ComposeSheet> {
+abstract class _CommentSheetState<T extends _CommentSheet> extends State<T> {
   final TextEditingController _controller = TextEditingController();
   bool _sending = false;
   String? _error;
@@ -87,21 +79,30 @@ class _ComposeSheetState extends State<_ComposeSheet> {
       _sending = true;
       _error = null;
     });
+    final route = ModalRoute.of(context);
     try {
       await widget.submit(content);
-      if (!mounted) return;
-      _controller.clear();
-      FocusScope.of(context).unfocus();
-      Navigator.of(context).pop();
+      // 手动收起后退场期间仍 mounted，不能再退掉下层页面。
+      if (mounted) dismissPopupRoute(route);
     } catch (e) {
       // 失败: 保留已输入文本, 原地给 friendlyError, 按钮恢复可点(= 重试)
-      if (!mounted) return;
-      setState(() => _error = friendlyError(e));
-    } finally {
-      if (mounted) setState(() => _sending = false);
+      if (!mounted || route?.isActive != true) return;
+      setState(() {
+        _sending = false;
+        _error = friendlyError(e);
+      });
     }
   }
+}
 
+class _ComposeSheet extends _CommentSheet {
+  const _ComposeSheet({required super.submit});
+
+  @override
+  State<_ComposeSheet> createState() => _ComposeSheetState();
+}
+
+class _ComposeSheetState extends _CommentSheetState<_ComposeSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);

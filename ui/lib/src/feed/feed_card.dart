@@ -185,10 +185,10 @@ class _FeedCard extends StatelessWidget {
                               size: 14,
                               color: scheme.outline,
                             ),
-                            if (event.commentCount > BigInt.zero) ...[
+                            if (stats.comments > BigInt.zero) ...[
                               const SizedBox(width: 4),
                               Text(
-                                '${event.commentCount}',
+                                '${stats.comments}',
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   color: scheme.outline,
                                 ),

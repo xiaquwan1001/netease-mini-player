@@ -241,7 +241,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.enterText(find.byType(TextField), '刚发的回复');
     await tester.tap(find.text('发送'));
-    // 发送链路: reply hook → 面板内重拉 → pop(true) → 外层 bump + 预览重拉
+    // 发送链路: reply hook → 线程更新回复数并重取预览 → 面板只关闭自身
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();

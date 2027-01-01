@@ -279,8 +279,8 @@ class _FeedDetailPageState extends State<_FeedDetailPage> {
                           : null,
                       icon: const Icon(Icons.mode_comment_outlined, size: 18),
                       label: Text(
-                        event.commentCount > BigInt.zero
-                            ? '${event.commentCount}'
+                        stats.comments > BigInt.zero
+                            ? '${stats.comments}'
                             : tr('评论'),
                       ),
                     ),
@@ -318,7 +318,9 @@ class _FeedDetailPageState extends State<_FeedDetailPage> {
                 child: CommentThread(
                   key: _commentThreadKey,
                   threadId: event.threadId,
-                  totalHint: event.commentCount.toInt(),
+                  totalHint: _actions.stats(event).comments.toInt(),
+                  trackCountChange: (write, delta) =>
+                      _actions.trackComment(event, write, delta),
                   // 评论分享卡片上的"来自动态《...》": 标题优先, 没有就用正文摘要
                   shareSourceTitle: event.title.trim().isNotEmpty
                       ? event.title.trim()

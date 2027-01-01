@@ -213,6 +213,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
 
   /// 内联评论区是否已挂载(点评论入口 / 滚到底附近才挂, 挂上后保留)
   bool _commentsMounted = false;
+  int _commentCount = 0;
 
   /// 红心状态的页面内副本(渲染用)。
   ///
@@ -305,6 +306,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
     if (!mounted) return d;
     setState(() {
       _detail = d;
+      _commentCount = d.commentCount.toInt();
       _subscribed = d.subscribed;
       _canEdit =
           widget.loggedIn &&
@@ -967,7 +969,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
   /// 仍然保留在 tooltip 里(读屏/悬停/长按都拿得到), 信息不丢。
   ({Widget icon, String tooltip}) _commentsEntry() {
     const icon = Icon(Icons.mode_comment_outlined);
-    final count = _detail?.commentCount.toInt() ?? 0;
+    final count = _commentCount;
     if (count <= 0) {
       return (icon: icon, tooltip: tr('查看评论'));
     }
@@ -1253,7 +1255,17 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage> {
       key: _commentsKey,
       kind: 'playlist',
       resourceId: widget.playlistId,
-      totalHint: _detail?.commentCount.toInt() ?? 0,
+      totalHint: _commentCount,
+      trackCountChange: (write, delta) async {
+        final ok = await write;
+        if (ok && mounted) {
+          setState(() {
+            _commentCount += delta;
+            if (_commentCount < 0) _commentCount = 0;
+          });
+        }
+        return ok;
+      },
       // 评论分享卡片的语境(需求 10): 来自哪个歌单
       shareSourceTitle: widget.name,
       shareSourceKind: commentSourceKindLabel('playlist'),

@@ -61,6 +61,73 @@ Future<void> pump(WidgetTester tester, List<rust.Comment> page) async {
 }
 
 void main() {
+  testWidgets('回复缩进楼层后翻页: offset 仍按接口返回的评论数推进', (tester) async {
+    final offsets = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CommentThread(
+            threadId: 'A_EV_2_1_2',
+            myUid: BigInt.zero,
+            loadPage: (_, offset) async {
+              offsets.add(offset);
+              if (offset == 0) {
+                return rust.CommentPage(
+                  threadId: 'A_EV_2_1_2',
+                  comments: [c(1, '主评论'), c(2, '楼中楼', parentId: 1)],
+                  total: BigInt.from(3),
+                  hasMore: true,
+                );
+              }
+              return pageOf([c(3, '下一页')]);
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('用户2：楼中楼'), findsOneWidget);
+    await tester.tap(find.text('加载更多评论'));
+    await tester.pumpAndSettle();
+    expect(offsets, [0, 2]);
+    expect(find.text('下一页'), findsOneWidget);
+  });
+
+  testWidgets('时间排序缩进楼中楼后仍带上页最后一条的时间，不用主评论时间', (tester) async {
+    final cursors = <BigInt>[];
+    final reply = c(1, '楼中楼', parentId: 2);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CommentThread(
+            threadId: 'A_EV_2_1_2',
+            myUid: BigInt.zero,
+            loadPage: (_, _) async => pageOf([]),
+            loadLatest: (_, page, cursor) async {
+              cursors.add(cursor);
+              if (page == 1) {
+                return rust.CommentPage(
+                  threadId: 'A_EV_2_1_2',
+                  comments: [c(2, '主评论'), reply],
+                  total: BigInt.from(3),
+                  hasMore: true,
+                );
+              }
+              return pageOf([c(3, '下一页')]);
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('时间'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('加载更多评论'));
+    await tester.pumpAndSettle();
+    expect(cursors, [BigInt.zero, reply.timeMs]);
+    expect(find.text('下一页'), findsOneWidget);
+  });
+
   testWidgets('被当顶层返回的回复收进主评论, 不再单独成条', (tester) async {
     await pump(tester, [
       c(1, '主评论', name: '楼主', replyCount: 1),

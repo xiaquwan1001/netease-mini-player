@@ -202,39 +202,40 @@ class _CommentTileState extends State<_CommentTile> {
                       // 点赞(需求: 与用户名/发布时间同行, 时间右侧, 展示数量,
                       // 0 也显示): 与「回复」按钮同一套颜色/描边 token
                       const Spacer(),
-                      InkWell(
-                        onTap: onToggleLike,
-                        borderRadius: BorderRadius.circular(6),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 2,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                comment.liked
-                                    ? Icons.favorite
-                                    : Icons.favorite_border,
-                                size: 14,
-                                color: comment.liked
-                                    ? scheme.primary
-                                    : scheme.outline,
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                '${comment.likedCount}',
-                                style: theme.textTheme.labelSmall?.copyWith(
+                      if (comment.id != BigInt.zero)
+                        InkWell(
+                          onTap: onToggleLike,
+                          borderRadius: BorderRadius.circular(6),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 2,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  comment.liked
+                                      ? Icons.favorite
+                                      : Icons.favorite_border,
+                                  size: 14,
                                   color: comment.liked
                                       ? scheme.primary
                                       : scheme.outline,
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: 3),
+                                Text(
+                                  '${comment.likedCount}',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: comment.liked
+                                        ? scheme.primary
+                                        : scheme.outline,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
                     ],
                   ),
                   const SizedBox(height: 2),
@@ -334,43 +335,18 @@ class _CommentTileState extends State<_CommentTile> {
                   // 4 个图标+文字+间距在 300dp x1.625 下必然超出卡片宽度。
                   // 用 Wrap 让多出的动作换到下一行: 不做横向滚动, 否则「删除」会被
                   // 推到屏幕外且没有任何可滚动提示。
-                  Wrap(
-                    spacing: 10,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      // 点赞已上移到「用户名 + 发布时间」行(见头行右端), 动作行
-                      // 只留回复/删除。
-                      // 「回复」= 写回复动作本体(打开面板并聚焦输入框);
-                      // 数量与浏览全量回复由预览行/「展开全部」承担, 不再混在一个按钮里。
-                      InkWell(
-                        onTap: onReply,
-                        borderRadius: BorderRadius.circular(6),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 2,
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.mode_comment_outlined,
-                                size: 14,
-                                color: scheme.outline,
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                tr('回复'),
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: scheme.outline,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (onDelete != null)
+                  // 0 是「发表顶层评论」的哨兵，拿到真实 ID 前不能回复。
+                  if (comment.id != BigInt.zero)
+                    Wrap(
+                      spacing: 10,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        // 点赞已上移到「用户名 + 发布时间」行(见头行右端), 动作行
+                        // 只留回复/删除。
+                        // 「回复」= 写回复动作本体(打开面板并聚焦输入框);
+                        // 数量与浏览全量回复由预览行/「展开全部」承担, 不再混在一个按钮里。
                         InkWell(
-                          onTap: onDelete,
+                          onTap: onReply,
                           borderRadius: BorderRadius.circular(6),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
@@ -380,13 +356,13 @@ class _CommentTileState extends State<_CommentTile> {
                             child: Row(
                               children: [
                                 Icon(
-                                  Icons.delete_outline,
+                                  Icons.mode_comment_outlined,
                                   size: 14,
                                   color: scheme.outline,
                                 ),
                                 const SizedBox(width: 3),
                                 Text(
-                                  tr('删除'),
+                                  tr('回复'),
                                   style: theme.textTheme.labelSmall?.copyWith(
                                     color: scheme.outline,
                                   ),
@@ -395,8 +371,35 @@ class _CommentTileState extends State<_CommentTile> {
                             ),
                           ),
                         ),
-                    ],
-                  ),
+                        if (onDelete != null)
+                          InkWell(
+                            onTap: onDelete,
+                            borderRadius: BorderRadius.circular(6),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 2,
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.delete_outline,
+                                    size: 14,
+                                    color: scheme.outline,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    tr('删除'),
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: scheme.outline,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                 ],
               ),
             ),

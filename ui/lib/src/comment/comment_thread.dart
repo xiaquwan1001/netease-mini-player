@@ -23,6 +23,7 @@ import '../feed_share.dart' show showCommentShareSheet;
 import '../format.dart' show relativeTime;
 import '../layout.dart' show AppMetrics;
 import '../net_retry.dart';
+import '../popup_routes.dart' show dismissPopupRoute;
 import '../sheet_header.dart';
 import '../rust/api_all.dart' as rust;
 import '../toast.dart' show showToast;
@@ -48,6 +49,11 @@ String commentSourceKindLabel(String kind) => switch (kind) {
   _ => tr('动态'),
 };
 
+class _CommentNotApplied implements Exception {
+  @override
+  String toString() => tr('操作未生效, 请稍后重试');
+}
+
 class CommentThread extends StatefulWidget {
   const CommentThread({
     super.key,
@@ -55,6 +61,7 @@ class CommentThread extends StatefulWidget {
     this.resourceId,
     this.threadId,
     this.totalHint = 0,
+    this.trackCountChange,
     this.title = '评论',
     this.pageSize = 10,
     this.loadPage,
@@ -78,6 +85,11 @@ class CommentThread extends StatefulWidget {
   /// 动态评论的 threadId(给了它就不看 kind/resourceId)
   final String? threadId;
   final int totalHint;
+
+  /// 宿主跟踪已发出的写请求：在途刷新不能重复计数，成功后才应用增量。
+  /// 返回原写入结果，即使详情已退回列表，宿主也能完成回写。
+  final Future<bool> Function(Future<bool> write, int delta)? trackCountChange;
+
   final String title;
   final int pageSize;
 
@@ -150,6 +162,9 @@ class CommentThreadState extends State<CommentThread> {
   /// 评论/分享/点赞统计(comment_info_list; 动态评论接口不支持, 保持 null)
   rust.CommentStats? _stats;
 
+  /// 发表后静默重取时，统计接口可能还没更新。保留已确认的增减，直到切换排序重新取数。
+  BigInt? _confirmedCount;
+
   /// 当前排序页签: 全部(推荐) / 热门(只看精彩评论) / 时间(最新在前)
   CommentSortTab _tab = CommentSortTab.all;
 
@@ -165,8 +180,8 @@ class CommentThreadState extends State<CommentThread> {
   /// 每个列表项的 key: 发表后要把它滚进视野(ensureVisible 需要 context)
   final Map<BigInt, GlobalKey> _tileKeys = <BigInt, GlobalKey>{};
 
-  /// 乐观项(id == 0)没有服务端 id, 单独给一个 key
-  final GlobalKey _draftKey = GlobalKey();
+  final _liking = <BigInt>{};
+  final _deleting = <BigInt>{};
 
   // ---------------- 楼层回复行内预览 ----------------
 
@@ -184,10 +199,7 @@ class CommentThreadState extends State<CommentThread> {
   final List<BigInt> _previewQueue = <BigInt>[];
   int _previewInFlight = 0;
 
-  /// 整页重载时自增, 旧 gen 的在途预览响应直接作废
-  int _previewGen = 0;
-
-  /// 列表代际: 整页重载 ++, 丢弃仍在飞行的旧 _loadMore 结果
+  /// 换排序或整页重载时自增。翻页、预览和点赞回滚不能再写入新列表。
   int _listGen = 0;
 
   /// 用户刚回复过的楼层: 预览兜底带上 timeMs 最新的一条(通常就是刚发的回复,
@@ -296,11 +308,12 @@ class CommentThreadState extends State<CommentThread> {
   /// [_items]。返回值就是 [_items] 实例本身 —— 发表后的静默重取与「加载更多」
   /// 都是就地改这一份, AsyncView 的空态判定读同一实例才不会停在旧快照上
   /// (改造前这里靠 _loading/_error 两个字段自己判四态)。
-  Future<List<rust.Comment>> _loadFirstPage() async {
-    final tab = _tab;
-    final page = await _firstPage(tab);
-    // 取数期间用户切了页签: 旧页签的响应直接丢弃(AsyncView 已按页签换代)
-    if (!mounted || tab != _tab) return _items;
+  Future<List<rust.Comment>> _loadFirstPage(int mode) async {
+    // AsyncView 在网络错误后可能延迟重试；必须仍是挂载这一页时的排序代次。
+    if (!mounted || mode != _modeGen) return _items;
+    final gen = _listGen;
+    final page = await _firstPage(_tab);
+    if (!mounted || gen != _listGen) return _items;
     _applyFirstPage(page);
     return _items;
   }
@@ -311,27 +324,28 @@ class CommentThreadState extends State<CommentThread> {
       ? _loadLatestPage(widget.pageSize, 1, BigInt.zero)
       : _fetchPage(widget.pageSize, 0);
 
+  void _invalidateList() {
+    _listGen++;
+    _replyPreviews.clear();
+    _justReplied.clear();
+    _previewFailed.clear();
+    _previewQueue.clear();
+    _moreError = null;
+    _loadingMore = false;
+  }
+
   /// 第一页落到 [_items] 上(整页重载的唯一落点): 作废旧代际的在途响应与预览缓存,
   /// 顺带补统计条与行内预览。
   void _applyFirstPage(rust.CommentPage page) {
     if (!mounted) return;
     setState(() {
-      _listGen++;
-      // 整页重载: 预览缓存一并作废, 旧 gen 的在途响应会被丢弃
-      _previewGen++;
-      _replyPreviews.clear();
-      _previewFailed.clear();
-      _previewQueue.clear();
-      _moreError = null;
-      // 整页换过之后旧的翻页请求已作废, 别让 footer 的加载圈一直挂着
-      _loadingMore = false;
-      // 时间档的 pageNo 从 1 重新数(第一页已落地)
-      _latestPage = 1;
+      _invalidateList();
+      _nextOffset = 0;
+      _latestPage = 0;
+      _advancePage(page);
       _items
         ..clear()
         ..addAll(page.comments);
-      _total = page.total;
-      _hasMore = page.hasMore;
       if (page.threadId.isNotEmpty) _threadId = page.threadId;
       // 列表换了就丢掉旧项的 key, 免得 _tileKeys 无限增长
       final ids = _items.map((c) => c.id).toSet();
@@ -346,10 +360,13 @@ class CommentThreadState extends State<CommentThread> {
   /// 发表后的静默重取: 不经过 AsyncView(整块不闪回加载态), 失败保留现状
   /// (乐观项还在), 不把整页打成错误。
   Future<void> _reloadSilently() async {
-    final tab = _tab;
+    final mode = _modeGen;
     try {
-      final page = await retryNetwork(() => _firstPage(tab));
-      if (!mounted || tab != _tab) return;
+      final page = await retryNetwork(() async {
+        if (!mounted || mode != _modeGen) return null;
+        return _firstPage(_tab);
+      });
+      if (!mounted || mode != _modeGen || page == null) return;
       _applyFirstPage(page);
     } catch (_) {
       // 静默重载失败: 保留现状
@@ -364,34 +381,36 @@ class CommentThreadState extends State<CommentThread> {
   /// 所以这里不要拿它假装红心数。
   Future<void> _loadStats() async {
     final tid = _threadId;
+    final gen = _listGen;
     if (tid.isEmpty || widget.threadId != null) return;
     try {
       final s = await rust.commentStats(threadId: tid);
-      if (!mounted || _threadId != tid) return;
+      if (!mounted || gen != _listGen || _threadId != tid) return;
       setState(() => _stats = s);
     } catch (_) {
       // 统计是锦上添花, 失败不打扰用户
     }
   }
 
-  /// "全部"页的 offset 只能数"最新评论"(接口的 offset 作用在 latest 上,
-  /// 精彩评论每次都随首页一起返回; 用 items.length 会把位置算多, 还会重复拉热评)。
-  /// "热门"页是纯排序结果(没有夹带热评), 直接数总数。
-  /// "时间"档不走 offset: 按 pageNo + cursor 翻页(见 [_loadLatestNext])。
-  int get _nextOffset => _tab == CommentSortTab.all
-      ? _items.where((c) => !c.hot).length
-      : _items.length;
-
-  /// 「时间」档已加载的页数(服务端 pageNo 从 1 起); 其他档不用
+  // 翻页位置属于接口页，不能从插入草稿、折叠楼中楼以后的可见行反推。
+  int _nextOffset = 0;
   int _latestPage = 0;
+  BigInt _latestCursor = BigInt.zero;
 
-  /// 「时间」档下一页: pageNo = 已加载页数 + 1, cursor = 已加载末条的 time(ms)。
-  ///
-  /// 服务端文档(新版评论接口): `sortType=3` 且非第一页时必须带 cursor,
-  /// 值就是上一条数据的 `time`。少了它第二页会从头顶重新开始(或者干脆不动)。
-  Future<rust.CommentPage> _loadLatestNext(int limit) {
-    final cursor = _items.isEmpty ? BigInt.zero : _items.last.timeMs;
-    return _loadLatestPage(limit, _latestPage + 1, cursor);
+  void _advancePage(rust.CommentPage page) {
+    _total = page.total;
+    if (_tab == CommentSortTab.latest) {
+      _latestPage++;
+      _latestCursor = page.comments.lastOrNull?.timeMs ?? BigInt.zero;
+      _hasMore = page.hasMore && _latestCursor > BigInt.zero;
+      return;
+    }
+    // 全部档的热评会在每页重复出现，只有最新评论占用 offset；热门档全算。
+    final consumed = _tab == CommentSortTab.all
+        ? page.comments.where((c) => !c.hot).length
+        : page.comments.length;
+    _nextOffset += consumed;
+    _hasMore = consumed > 0 && page.hasMore;
   }
 
   Future<void> _loadMore() async {
@@ -402,20 +421,19 @@ class CommentThreadState extends State<CommentThread> {
       _moreError = null;
     });
     try {
-      final page = await retryNetwork(
-        () => _tab == CommentSortTab.latest
-            ? _loadLatestNext(widget.pageSize)
-            : _fetchPage(widget.pageSize, _nextOffset),
-      );
-      if (!mounted || gen != _listGen) return;
+      final page = await retryNetwork(() async {
+        if (!mounted || gen != _listGen) return null;
+        return _tab == CommentSortTab.latest
+            ? _loadLatestPage(widget.pageSize, _latestPage + 1, _latestCursor)
+            : _fetchPage(widget.pageSize, _nextOffset);
+      });
+      if (!mounted || gen != _listGen || page == null) return;
       setState(() {
         // 兜底去重: 同一页里热评可能再次出现
         final seen = _items.map((c) => c.id).toSet();
         _items.addAll(page.comments.where((c) => seen.add(c.id)));
-        _total = page.total;
-        _hasMore = page.hasMore;
+        _advancePage(page);
         _loadingMore = false;
-        if (_tab == CommentSortTab.latest) _latestPage++;
         _absorbOrphanReplies();
       });
       _schedulePreviews();
@@ -446,19 +464,25 @@ class CommentThreadState extends State<CommentThread> {
   void _pumpPreviews() {
     while (_previewInFlight < _previewMaxConcurrent &&
         _previewQueue.isNotEmpty) {
-      final id = _previewQueue.removeAt(0);
-      if (_previewActive.contains(id)) continue;
+      // 回复提交时同一楼层的旧预览可能还在飞；留下重取任务，先跑其他楼层。
+      final index = _previewQueue.indexWhere(
+        (id) => !_previewActive.contains(id),
+      );
+      if (index < 0) return;
+      final id = _previewQueue.removeAt(index);
       _previewInFlight++;
-      unawaited(_fetchPreview(id, _previewGen));
+      unawaited(_fetchPreview(id, _listGen));
     }
   }
 
   Future<void> _fetchPreview(BigInt parentId, int gen) async {
     _previewActive.add(parentId);
+    bool stale() =>
+        !mounted || gen != _listGen || _previewQueue.contains(parentId);
     try {
       // 预览是 best-effort: 不套 retryNetwork, 失败直接静默
       final page = await _loadReplies(parentId, _previewLimit);
-      if (!mounted || gen != _previewGen) return;
+      if (stale()) return;
       setState(() {
         // 合并而不是覆盖: 主列表里"吸收"进来的回复(parentId 指向本楼层)不能被顶掉
         final merged = <rust.Comment>[...?_replyPreviews[parentId]];
@@ -469,13 +493,13 @@ class CommentThreadState extends State<CommentThread> {
         _previewFailed.remove(parentId);
       });
     } catch (_) {
-      if (!mounted || gen != _previewGen) return;
+      if (stale()) return;
       setState(() => _previewFailed.add(parentId));
     } finally {
       _previewActive.remove(parentId);
       _previewInFlight--;
       if (mounted) {
-        if (gen != _previewGen) {
+        if (gen != _listGen) {
           _schedulePreviews(); // 整页已重载, 给新 gen 重新排队
         } else {
           _pumpPreviews();
@@ -488,11 +512,8 @@ class CommentThreadState extends State<CommentThread> {
   void _refreshPreview(BigInt parentId) {
     _previewFailed.remove(parentId);
     _justReplied.add(parentId);
-    if (_previewActive.contains(parentId) || _previewQueue.contains(parentId)) {
-      return; // 在拉的话这页大概率不含新回复, 但兜底标记会让下一轮把它带上
-    }
     _replyPreviews.remove(parentId);
-    _previewQueue.add(parentId);
+    if (!_previewQueue.contains(parentId)) _previewQueue.add(parentId);
     _pumpPreviews();
   }
 
@@ -554,47 +575,74 @@ class CommentThreadState extends State<CommentThread> {
     return picked;
   }
 
-  /// 点赞: 先本地乐观翻转, 失败回滚
-  Future<void> _toggleLike(int index) async {
-    final c = _items[index];
-    final target = !c.liked;
-    final delta = target ? 1 : -1;
+  /// 四种写操作统一判定返回值。只有发表、回复、删除改变评论数。
+  Future<void> _commit(Future<bool> write, {int delta = 0}) async {
+    final track = delta == 0 ? null : widget.trackCountChange;
+    final ok = await (track?.call(write, delta) ?? write);
+    if (!ok) throw _CommentNotApplied();
+    if (delta == 0 || !mounted || widget.threadId != null) return;
+    final count = _confirmedCount ?? _stats?.commentCount;
+    if (count == null) return;
     setState(() {
-      _items[index] = _copy(c, liked: target, likedDelta: delta);
+      final next = count + BigInt.from(delta);
+      _confirmedCount = next.isNegative ? BigInt.zero : next;
+    });
+  }
+
+  Future<void> _toggleLike(BigInt id) async {
+    final index = _items.indexWhere((c) => c.id == id);
+    if (id == BigInt.zero || index < 0 || !_liking.add(id)) return;
+    final gen = _listGen;
+    final before = _items[index];
+    final target = !before.liked;
+    final count = before.likedCount + BigInt.from(target ? 1 : -1);
+    setState(() {
+      _items[index] = _copy(
+        before,
+        liked: target,
+        likedCount: count.isNegative ? BigInt.zero : count,
+      );
     });
     try {
-      await _like(c.id, target);
+      await _commit(_like(id, target));
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _listGen) return;
+      // 期间可以发评论、删除其他行或回复该楼层，不能用旧下标或整条旧快照。
+      final at = _items.indexWhere((c) => c.id == id);
+      if (at < 0) return;
       setState(() {
-        _items[index] = _copy(c, liked: c.liked, likedDelta: 0);
+        _items[at] = _copy(
+          _items[at],
+          liked: before.liked,
+          likedCount: before.likedCount,
+        );
       });
       _snack(trArgs('点赞失败: {0}', <Object?>[friendlyError(e)]));
+    } finally {
+      _liking.remove(id);
     }
   }
 
   rust.Comment _copy(
     rust.Comment c, {
-    required bool liked,
-    required int likedDelta,
-  }) {
-    final count = c.likedCount + BigInt.from(likedDelta);
-    return rust.Comment(
-      id: c.id,
-      userId: c.userId,
-      userName: c.userName,
-      avatarUrl: c.avatarUrl,
-      content: c.content,
-      timeMs: c.timeMs,
-      likedCount: count < BigInt.zero ? BigInt.zero : count,
-      liked: liked,
-      replyCount: c.replyCount,
-      ipLocation: c.ipLocation,
-      hot: c.hot,
-      repliedTo: c.repliedTo,
-      parentId: c.parentId,
-    );
-  }
+    bool? liked,
+    BigInt? likedCount,
+    BigInt? replyCount,
+  }) => rust.Comment(
+    id: c.id,
+    userId: c.userId,
+    userName: c.userName,
+    avatarUrl: c.avatarUrl,
+    content: c.content,
+    timeMs: c.timeMs,
+    likedCount: likedCount ?? c.likedCount,
+    liked: liked ?? c.liked,
+    replyCount: replyCount ?? c.replyCount,
+    ipLocation: c.ipLocation,
+    hot: c.hot,
+    repliedTo: c.repliedTo,
+    parentId: c.parentId,
+  );
 
   /// [focusComposer] = 直接进写回复(「回复」按钮): 面板打开即聚焦输入框。
   /// 预览行/「展开全部」入口走默认 false = 浏览模式, 不抢输入框焦点。
@@ -602,45 +650,35 @@ class CommentThreadState extends State<CommentThread> {
     rust.Comment comment, {
     bool focusComposer = false,
   }) async {
-    final sent = await showAppSheet<bool>(
+    if (comment.id == BigInt.zero) return;
+    await showAppSheet<void>(
       context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (sheetContext) => _RepliesSheet(
+      builder: (_) => _RepliesSheet(
         parent: comment,
         load: _loadReplies,
-        reply: _reply,
+        submit: (content) => _submitReply(comment.id, content),
         focusComposer: focusComposer,
       ),
     );
-    if (sent != true || !mounted) return;
-    final index = _items.indexWhere((c) => c.id == comment.id);
+  }
+
+  Future<void> _submitReply(BigInt id, String content) async {
+    await _commit(_reply(id, content), delta: 1);
+    if (!mounted) return;
+    final index = _items.indexWhere((c) => c.id == id);
     if (index < 0) return;
     setState(() {
       final c = _items[index];
-      _items[index] = rust.Comment(
-        id: c.id,
-        userId: c.userId,
-        userName: c.userName,
-        avatarUrl: c.avatarUrl,
-        content: c.content,
-        timeMs: c.timeMs,
-        likedCount: c.likedCount,
-        liked: c.liked,
-        replyCount: c.replyCount + BigInt.one,
-        ipLocation: c.ipLocation,
-        hot: c.hot,
-        repliedTo: c.repliedTo,
-        parentId: c.parentId,
-      );
+      _items[index] = _copy(c, replyCount: c.replyCount + BigInt.one);
+      _total += BigInt.one;
     });
-    // 刚发的回复要立刻出现在行内预览里: 丢缓存重拉一次并打上兜底标记
-    _refreshPreview(comment.id);
+    _refreshPreview(id);
   }
 
-  /// 删除自己发的评论: 先确认, 成功后本地移除(不整页刷新)
-  Future<void> _deleteComment(int index) async {
-    final comment = _items[index];
+  /// 删除自己发的评论: 先确认, 成功后按 ID 移除(不整页刷新)。
+  Future<void> _deleteComment(rust.Comment comment) async {
+    final id = comment.id;
+    if (_deleting.contains(id)) return;
     final ok = await showAppDialog<bool>(
       context,
       builder: (dialogContext) => AlertDialog(
@@ -662,17 +700,33 @@ class CommentThreadState extends State<CommentThread> {
         ],
       ),
     );
-    if (ok != true || !mounted) return;
+    if (ok != true ||
+        !mounted ||
+        !_items.any((c) => c.id == id) ||
+        !_deleting.add(id)) {
+      return;
+    }
+    final gen = _listGen;
     try {
-      await _delete(comment.id);
+      await _commit(_delete(id), delta: -1);
       if (!mounted) return;
+      final index = _items.indexWhere((c) => c.id == id);
+      if (index < 0) return;
       setState(() {
-        _items.removeAt(index);
+        final removed = _items.removeAt(index);
+        if (_nextOffset > 0 && (_tab == CommentSortTab.hot || !removed.hot)) {
+          _nextOffset--;
+        }
+        _tileKeys.remove(id);
         if (_total > BigInt.zero) _total -= BigInt.one;
       });
       _snack(tr('已删除'));
     } catch (e) {
-      _snack(trArgs('删除失败: {0}', <Object?>[friendlyError(e)]));
+      if (gen == _listGen) {
+        _snack(trArgs('删除失败: {0}', <Object?>[friendlyError(e)]));
+      }
+    } finally {
+      _deleting.remove(id);
     }
   }
 
@@ -712,9 +766,10 @@ class CommentThreadState extends State<CommentThread> {
   /// 发顶层评论: 先乐观插入(无头像 / "刚刚"), 失败回滚并把异常抛回面板。
   /// 走 [CommentSendHook](= rust.replyComment + commentId 0), 没有新增 FFI。
   Future<void> _submitComment(String content) async {
+    final mode = _modeGen;
     final at = _draftIndex;
     final draft = rust.Comment(
-      // 服务端还没回 id: 这一项不给"删除"入口(id == 0 时不显示删除)
+      // 尚无服务端 ID，不能对这行发点赞、回复或删除请求。
       id: BigInt.zero,
       userId: _myUid,
       userName: tr('我'),
@@ -733,24 +788,26 @@ class CommentThreadState extends State<CommentThread> {
       _total += BigInt.one;
     });
     try {
-      await _send(BigInt.zero, content);
+      await _commit(_send(BigInt.zero, content), delta: 1);
     } catch (e) {
       // 回滚乐观项: 用对象身份定位, 不受相同文案的其它评论影响
       if (mounted) {
         setState(() {
           final i = _items.indexWhere((c) => identical(c, draft));
-          if (i >= 0) _items.removeAt(i);
+          if (i < 0) return;
+          _items.removeAt(i);
           if (_total > BigInt.zero) _total -= BigInt.one;
         });
       }
       rethrow; // 面板据此显示 friendlyError 并保留已输入文本
     }
-    if (!mounted) return;
+    if (!mounted || mode != _modeGen) return;
     // 乐观项是「我 / 刚刚 / 无头像」: 发表成功后静默重取一页, 用服务端的真实
     // 昵称/头像/时间/评论 id 替换掉, 并把这条滚进视野 + 高亮一下。
     // 不做这一步, 用户看到的就是一条假头像的"我", 得退出重进才正常。
+    final optimisticTotal = _total;
     await _reloadSilently();
-    if (!mounted) return;
+    if (!mounted || mode != _modeGen) return;
     final posted = _items.where(
       (c) => c.id != BigInt.zero && c.userId == _myUid && c.content == content,
     );
@@ -766,7 +823,8 @@ class CommentThreadState extends State<CommentThread> {
         // 否则同一个 draft 会有两个 key → "Duplicate keys found"
         if (!_items.any((c) => identical(c, draft))) {
           _items.insert(at.clamp(0, _items.length), draft);
-          _total += BigInt.one;
+          // 总数可能已经更新，但最新那条还没出现在当前排序中。
+          if (_total < optimisticTotal) _total = optimisticTotal;
         }
       });
     }
@@ -811,6 +869,8 @@ class CommentThreadState extends State<CommentThread> {
     if (_tab == tab) return;
     setState(() {
       _tab = tab;
+      _confirmedCount = null;
+      _invalidateList();
       _items.clear();
       _total = BigInt.zero;
       _hasMore = false;
@@ -837,6 +897,7 @@ class CommentThreadState extends State<CommentThread> {
     // 评论条数: 第一页回来之前先用外部给的 totalHint(改造前读 _loading/_error,
     // 那份信息现在由 AsyncView 持有, 这里用 _firstPageLoaded 等价表达)
     final count = _firstPageLoaded ? _total : BigInt.from(widget.totalHint);
+    final mode = _modeGen;
     return Padding(
       padding: widget.inset,
       child: Column(
@@ -867,7 +928,7 @@ class CommentThreadState extends State<CommentThread> {
             const SizedBox(height: 4),
             CommentStatsBar(
               view: CommentStatsView(
-                commentCount: _stats!.commentCount.toInt(),
+                commentCount: (_confirmedCount ?? _stats!.commentCount).toInt(),
                 shareCount: _stats!.shareCount.toInt(),
                 likedCount: _stats!.likedCount.toInt(),
               ),
@@ -907,8 +968,8 @@ class CommentThreadState extends State<CommentThread> {
           // 右侧「重试」), 空态 = EmptyView, 有数据 = 评论列表 + 翻页 footer。
           // key 按「全部/热门」页签换代: 切页签要重挂载才能重新取数。
           AsyncView<List<rust.Comment>>(
-            key: ValueKey(_modeGen),
-            load: _loadFirstPage,
+            key: ValueKey(mode),
+            load: () => _loadFirstPage(mode),
             emptyText: tr('还没有评论'),
             loadingBuilder: (_) => const LoadingView(
               size: 22,
@@ -939,27 +1000,27 @@ class CommentThreadState extends State<CommentThread> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (var i = 0; i < _items.length; i++)
+        for (final item in _items)
           _CommentTile(
-            // 乐观项(id == 0)没有服务端 id, 共用一个 key; 其余按 id 缓存
-            key: _items[i].id == BigInt.zero
-                ? _draftKey
-                : _tileKeys.putIfAbsent(_items[i].id, () => GlobalKey()),
-            highlight: _highlightId != null && _highlightId == _items[i].id,
-            comment: _items[i],
+            // 乐观项(id == 0)没有服务端 id, 按对象身份区分; 其余按 id 缓存
+            key: item.id == BigInt.zero
+                ? ObjectKey(item)
+                : _tileKeys.putIfAbsent(item.id, () => GlobalKey()),
+            highlight: _highlightId != null && _highlightId == item.id,
+            comment: item,
             shareSourceTitle: widget.shareSourceTitle,
             shareSourceKind: widget.shareSourceKind,
-            timeText: relativeTime(_items[i].timeMs),
-            onToggleLike: () => _toggleLike(i),
-            previewReplies: _previewFor(_items[i]),
-            onExpandReplies: () => _openReplies(_items[i]),
-            onReply: () => _openReplies(_items[i], focusComposer: true),
+            timeText: relativeTime(item.timeMs),
+            onToggleLike: () => _toggleLike(item.id),
+            previewReplies: _previewFor(item),
+            onExpandReplies: () => _openReplies(item),
+            onReply: () => _openReplies(item, focusComposer: true),
             // 刚发表的乐观项(id == 0)还没有服务端 id, 不给删除入口
             onDelete:
                 _myUid != BigInt.zero &&
-                    _items[i].userId == _myUid &&
-                    _items[i].id != BigInt.zero
-                ? () => _deleteComment(i)
+                    item.userId == _myUid &&
+                    item.id != BigInt.zero
+                ? () => _deleteComment(item)
                 : null,
           ),
         const SizedBox(height: 4),

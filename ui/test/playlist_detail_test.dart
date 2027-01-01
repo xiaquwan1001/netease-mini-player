@@ -15,6 +15,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/comment/comment_thread.dart' show CommentThread;
+import 'package:minincm/src/comment_stats_bar.dart';
 import 'package:minincm/src/detail/playlist_detail_page.dart';
 import 'package:minincm/src/layout.dart' show ContentWidthLimit;
 import 'package:minincm/src/playback_bridge.dart';
@@ -106,6 +107,18 @@ class _FakeRustApi implements RustLibApi {
     return true;
   }
 
+  final commentWrites = <(String, BigInt, String)>[];
+
+  @override
+  Future<bool> crateApiSocialReplyComment({
+    required String threadId,
+    required BigInt commentId,
+    required String content,
+  }) async {
+    commentWrites.add((threadId, commentId, content));
+    return true;
+  }
+
   @override
   Future<rust.CommentPage> crateApiDetailComments({
     required String kind,
@@ -115,7 +128,7 @@ class _FakeRustApi implements RustLibApi {
   }) async => rust.CommentPage(
     threadId: 'A_PL_0_24381616',
     comments: <rust.Comment>[],
-    total: BigInt.zero,
+    total: BigInt.from(88),
     hasMore: false,
   );
 
@@ -125,8 +138,8 @@ class _FakeRustApi implements RustLibApi {
   }) async => rust.CommentStats(
     threadId: threadId,
     resourceId: BigInt.from(24381616),
-    commentCount: BigInt.zero,
-    commentCountDesc: '0',
+    commentCount: BigInt.from(88),
+    commentCountDesc: '88',
     shareCount: BigInt.zero,
     likedCount: BigInt.zero,
     liked: false,
@@ -237,6 +250,7 @@ void main() {
     _creatorId = BigInt.from(999999999);
     api.subCalls = <bool>[];
     api.removedCalls = <BigInt>[];
+    api.commentWrites.clear();
     PlaybackBridge.instance.resetDebugOverride();
   });
 
@@ -372,11 +386,28 @@ void main() {
     await tester.tap(find.byTooltip('查看评论(88)'));
     await tester.pumpAndSettle();
 
-    // 评论区整块落进视口(假数据的评论数为 0, 评论区到头了, 会被
+    // 评论区整块落进视口(假数据列表为空, 评论区到头了, 会被
     // maxScrollExtent 夹在视口底部 —— 真实数据下则是顶部对齐视口顶)
     final rect = tester.getRect(find.byType(CommentThread));
     expect(rect.top, greaterThanOrEqualTo(0));
     expect(rect.bottom, lessThanOrEqualTo(800));
+  });
+
+  testWidgets('内联评论发表成功: 统计尚未刷新时也同步右上角提示与统计条', (tester) async {
+    await _pumpPage(tester, const Size(360, 800));
+    await tester.tap(find.byTooltip('查看评论(88)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('写评论…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '我的评论');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, '发送'));
+    await tester.pumpAndSettle();
+    expect(api.commentWrites, [('A_PL_0_24381616', BigInt.zero, '我的评论')]);
+    expect(find.byTooltip('查看评论(89)'), findsOneWidget);
+    final bar = tester.widget<CommentStatsBar>(find.byType(CommentStatsBar));
+    expect(bar.view.commentCount, 89);
+    expect(find.byType(Badge), findsNothing);
   });
 
   testWidgets('双列: 点评论入口滚动的是右栏', (tester) async {

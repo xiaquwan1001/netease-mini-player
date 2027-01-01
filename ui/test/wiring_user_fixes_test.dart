@@ -35,31 +35,47 @@ rust.ProfileDetail _profile() => rust.ProfileDetail(
   level: BigInt.from(5),
 );
 
-rust.FeedEventDto _event({int likedCount = 17, int id = 1234, String? text}) =>
-    rust.FeedEventDto(
-      id: BigInt.from(id),
-      threadId: 'A_EV_$id',
-      userId: _profileUid,
-      kind: 'text',
-      userName: '小红',
-      avatarUrl: null,
-      text: text ?? '一条用于 W1 回归的动态正文',
-      song: null,
-      coverUrl: null,
-      images: const <String>[],
-      videoUrl: null,
-      title: '',
-      timeMs: BigInt.from(1700000000000),
-      liked: false,
-      likedCount: BigInt.from(likedCount),
-      shareCount: BigInt.zero,
-      commentCount: BigInt.from(3),
-    );
+rust.FeedEventDto _event({
+  int likedCount = 17,
+  int id = 1234,
+  String? text,
+  int comments = 3,
+}) => rust.FeedEventDto(
+  id: BigInt.from(id),
+  threadId: 'A_EV_$id',
+  userId: _profileUid,
+  kind: 'text',
+  userName: '小红',
+  avatarUrl: null,
+  text: text ?? '一条用于 W1 回归的动态正文',
+  song: null,
+  coverUrl: null,
+  images: const <String>[],
+  videoUrl: null,
+  title: '',
+  timeMs: BigInt.from(1700000000000),
+  liked: false,
+  likedCount: BigInt.from(likedCount),
+  shareCount: BigInt.zero,
+  commentCount: BigInt.from(comments),
+);
 
 /// Rust 侧最小替身: 动态详情(点赞/评论首屏) + 歌单详情(详情/曲目分页)。
 class _FakeApi implements RustLibApi {
   final List<Map<String, Object>> likeCalls = <Map<String, Object>>[];
   Completer<bool>? likeGate;
+  final commentWrites = <(String, BigInt, String)>[];
+  Completer<bool>? commentGate;
+
+  @override
+  Future<bool> crateApiSocialReplyComment({
+    required String threadId,
+    required BigInt commentId,
+    required String content,
+  }) async {
+    commentWrites.add((threadId, commentId, content));
+    return commentGate?.future ?? true;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -88,7 +104,7 @@ class _FakeApi implements RustLibApi {
   }) async => rust.CommentPage(
     threadId: threadId,
     comments: const <rust.Comment>[],
-    total: BigInt.zero,
+    total: BigInt.from(3),
     hasMore: false,
   );
 
@@ -213,6 +229,8 @@ void main() {
   setUp(() {
     api.likeCalls.clear();
     api.likeGate = null;
+    api.commentWrites.clear();
+    api.commentGate = null;
     PlaybackBridge.instance.resetDebugOverride();
     detailPaneSlot.value = null;
   });
@@ -347,7 +365,10 @@ void main() {
     expect(api.likeCalls, hasLength(1));
   });
 
-  Future<void> pumpFeed(WidgetTester tester) async {
+  Future<void> pumpFeed(
+    WidgetTester tester, {
+    Future<List<rust.FeedEventDto>> Function()? load,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -355,7 +376,7 @@ void main() {
             loggedIn: true,
             onLogin: () {},
             onOpenUrl: (_) async {},
-            loadFeed: () async => [_event(text: '关注流正文')],
+            loadFeed: load ?? () async => [_event(text: '关注流正文')],
             loadArtistEvents:
                 ({required uid, required lastTime, required limit}) async =>
                     rust.FeedPageDto(
@@ -368,6 +389,76 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+  }
+
+  testWidgets('发表评论还在途：刷新已带回新计数，完成后不要叠加两次', (tester) async {
+    final sent = api.commentGate = Completer<bool>();
+    var reads = 0;
+    await pumpFeed(
+      tester,
+      load: () async => [_event(text: '关注流正文', comments: ++reads == 1 ? 3 : 4)],
+    );
+    await tester.tap(find.text('关注流正文'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.mode_comment_outlined));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '新评论');
+    await tester.pump();
+    await tester.tap(find.text('发送'));
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.fling(find.byType(ListView).last, const Offset(0, 400), 1200);
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    sent.complete(true);
+    await tester.pumpAndSettle();
+    expect(api.commentWrites, hasLength(1));
+    expect(find.text('4'), findsOneWidget);
+    expect(find.text('5'), findsNothing);
+  });
+
+  for (final leaveDetail in [false, true]) {
+    testWidgets('动态评论提交时${leaveDetail ? "已返回列表" : "停留详情"}：仅成功后回写一次，点赞失败不撤销评论', (
+      tester,
+    ) async {
+      final sent = api.commentGate = Completer<bool>();
+      final liked = api.likeGate = Completer<bool>();
+      await pumpFeed(tester);
+      await tester.tap(find.text('关注流正文'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.favorite_border));
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.mode_comment_outlined));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '我来评论');
+      await tester.pump();
+      await tester.tap(find.text('发送'));
+      await tester.pump();
+      expect(api.commentWrites, [('A_EV_1234', BigInt.zero, '我来评论')]);
+      if (leaveDetail) {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.text('3'), findsOneWidget);
+      }
+      sent.complete(true);
+      await tester.pumpAndSettle();
+      liked.complete(false);
+      await tester.pumpAndSettle();
+      if (!leaveDetail) {
+        expect(find.text('4'), findsNWidgets(2), reason: '详情动作栏和评论区');
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('17'), findsOneWidget);
+      expect(find.text('4'), findsOneWidget);
+      expect(find.text('3'), findsNothing);
+      expect(api.commentWrites, hasLength(1));
+    });
   }
 
   testWidgets('关注列表的点赞还在途: 详情不能重复写, 失败两处一起回滚', (tester) async {

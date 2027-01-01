@@ -34,17 +34,16 @@ const double _kRepliesMinHeight = 240;
 const double _kRepliesRatio = 0.6;
 
 /// 楼层: 某条评论的回复列表 + 底部输入框发回复
-class _RepliesSheet extends StatefulWidget {
+class _RepliesSheet extends _CommentSheet {
   const _RepliesSheet({
     required this.parent,
     required this.load,
-    required this.reply,
+    required super.submit,
     this.focusComposer = false,
   });
 
   final rust.Comment parent;
   final CommentRepliesLoader load;
-  final CommentReplyHook reply;
 
   /// true = 「回复」动作打开: 直接聚焦输入框进写回复
   final bool focusComposer;
@@ -53,26 +52,14 @@ class _RepliesSheet extends StatefulWidget {
   State<_RepliesSheet> createState() => _RepliesSheetState();
 }
 
-class _RepliesSheetState extends State<_RepliesSheet> {
+class _RepliesSheetState extends _CommentSheetState<_RepliesSheet> {
   static const _limit = 20;
-  final TextEditingController _controller = TextEditingController();
-
-  /// 发送失败的提示。改造前写进 `_error`, 而那个位置只在「整块加载失败」时显示,
-  /// 列表已经加载出来时发送失败等于静默; 现在单独留一处, 贴在输入框上方。
-  String? _sendError;
-  bool _sending = false;
 
   /// 已取到的回复条数(null = 还在取数, 行数不可知)。
   ///
   /// 面板高度按它算, 而列表本身的四态由 [AsyncView] 管 —— 后者重建时**不会**重建
   /// 外层的定高盒, 所以取数完成时要自己 setState 一次把条数递上来。
   int? _replyCount;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
 
   /// [AsyncView] 的取数入口(组件自己套 [retryNetwork]): 楼层回复一次全量返回,
   /// 无游标不分页。
@@ -93,29 +80,6 @@ class _RepliesSheetState extends State<_RepliesSheet> {
         _kRepliesListPadding +
         count * metrics.rowExtent(_kReplyRowExtent) +
         _kReplyComposerHeight;
-  }
-
-  Future<void> _send() async {
-    final content = _controller.text.trim();
-    if (content.isEmpty || _sending) return;
-    setState(() {
-      _sending = true;
-      _sendError = null;
-    });
-    try {
-      await widget.reply(widget.parent.id, content);
-      if (!mounted) return;
-      _controller.clear();
-      FocusScope.of(context).unfocus();
-      // 不在面板里再重拉一次(结果在 pop 前看不到): 回传 true, 由外层本地 +1
-      // 并重取行内预览。
-      Navigator.of(context).pop(true);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _sendError = friendlyError(e));
-    } finally {
-      if (mounted) setState(() => _sending = false);
-    }
   }
 
   @override
@@ -171,11 +135,11 @@ class _RepliesSheetState extends State<_RepliesSheet> {
                     _buildReplies(context, replies),
               ),
             ),
-            if (_sendError != null)
+            if (_error != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 2),
                 child: Text(
-                  _sendError!,
+                  _error!,
                   style: TextStyle(color: scheme.error, fontSize: 12),
                 ),
               ),

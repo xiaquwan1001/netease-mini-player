@@ -836,8 +836,8 @@ class _EventSummaryCard extends StatelessWidget {
 
   String _counts(FeedStats stats) => [
     if (stats.likes > BigInt.zero) trArgs('赞 {0}', <Object?>[stats.likes]),
-    if (event.commentCount > BigInt.zero)
-      trArgs('评论 {0}', <Object?>[event.commentCount]),
+    if (stats.comments > BigInt.zero)
+      trArgs('评论 {0}', <Object?>[stats.comments]),
     if (stats.shares > BigInt.zero) trArgs('转发 {0}', <Object?>[stats.shares]),
   ].join(' · ');
 
