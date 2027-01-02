@@ -138,6 +138,7 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
 
   /// 动态 tab 数据可用性: 探测第一页, 非空才显示 tab。
   List<rust.FeedEventDto>? _dynamics;
+  Future<void>? _dynamicsRefresh;
   final _feedActions = FeedActions();
 
   late TabController _tabController = TabController(length: 0, vsync: this);
@@ -210,6 +211,10 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
     }
   }
 
+  Future<List<rust.FeedEventDto>> _fetchDynamics(BigInt uid) =>
+      widget.loadDynamics?.call(uid) ??
+      rust.userEvents(uid: uid, limit: 10, lastTime: -1);
+
   /// 艺人动态探测: 拿不到/空列表就不生成「动态」tab(需求 13: 有数据才显示)。
   ///
   /// **必须用艺人绑定的用户账号 id(userId), 不能用 artistId**:
@@ -228,9 +233,7 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
       return;
     }
     try {
-      final list = await (widget.loadDynamics != null
-          ? widget.loadDynamics!(uid)
-          : rust.userEvents(uid: uid, limit: 10, lastTime: -1));
+      final list = await _fetchDynamics(uid);
       if (!mounted) return;
       setState(() => _dynamics = list);
       _rebuildTabs();
@@ -244,21 +247,30 @@ class _ArtistDetailPageState extends State<ArtistDetailPage>
   /// 不能用新页整体替换: 最新页常常只回 1 条, 替换会让 3 条变 1 条
   /// (用户 2026-11-18: "歌手个人空间展示三条, 下拉刷新只有一条")。
   /// 失败保留原列表(不把已展示的内容打成错误态)。
-  Future<void> _refreshDynamics() async {
+  /// 滚轮和下拉各自防重，跨入口还要共用一个 Future，直到刷新指示器可以收起。
+  Future<void> _refreshDynamics() =>
+      _dynamicsRefresh ??= _reloadDynamics().whenComplete(() {
+        _dynamicsRefresh = null;
+      });
+
+  Future<void> _reloadDynamics() async {
     final uid = _detail?.userId;
     if (uid == null || uid == BigInt.zero) return;
     final revision = _feedActions.beginRefresh();
     try {
-      final latest = await (widget.loadDynamics != null
-          ? widget.loadDynamics!(uid)
-          : rust.userEvents(uid: uid, limit: 10, lastTime: -1));
+      final latest = await _fetchDynamics(uid);
       if (!mounted) return;
       _feedActions.acceptRefresh(latest, revision);
       setState(
         () => _dynamics = mergeFeedEvents(latest, _dynamics ?? const []),
       );
-    } catch (_) {
-      // 刷新失败: 保留原列表
+    } catch (e) {
+      if (!mounted ||
+          ModalRoute.isCurrentOf(context) == false ||
+          _tabs[_tabController.index] != _TabKind.dynamics) {
+        return;
+      }
+      showToast(context, trArgs('刷新失败: {0}', <Object?>[friendlyError(e)]));
     }
   }
 

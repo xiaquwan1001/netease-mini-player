@@ -21,9 +21,10 @@ rust.FeedEventDto ev(
   String name = '艺人甲',
   String text = '',
   int liked = 0,
+  String? threadId,
 }) => rust.FeedEventDto(
   id: BigInt.from(id),
-  threadId: 'A_EV_2_${id}_$userId',
+  threadId: threadId ?? 'A_EV_2_${id}_$userId',
   userId: BigInt.from(userId),
   kind: 'text',
   userName: name,
@@ -307,8 +308,10 @@ void main() {
     expect(find.textContaining('刷新失败'), findsOneWidget);
   });
 
-  testWidgets('艺人空间动态: 刷新只回 1 条也不清掉已有条目', (tester) async {
-    var calls = 0;
+  Future<void> openArtistFeed(
+    WidgetTester tester,
+    Future<List<rust.FeedEventDto>> Function(BigInt) load,
+  ) async {
     await tester.pumpWidget(
       host(
         ArtistDetailPage(
@@ -324,7 +327,7 @@ void main() {
             musicCount: BigInt.zero,
             fansCount: BigInt.zero,
             followed: false,
-            userId: BigInt.from(6452),
+            userId: BigInt.from(10),
             eventCount: BigInt.from(3),
             songs: const [],
             albums: const [],
@@ -334,17 +337,7 @@ void main() {
               const rust.ArtistSongPageDto(songs: [], hasMore: false),
           loadMvsPage: (id, offset) async =>
               const rust.ArtistMvPageDto(mvs: [], hasMore: false),
-          loadDynamics: (uid) async {
-            calls++;
-            if (calls == 1) {
-              return [
-                ev(1, text: '艺人第一条'),
-                ev(2, text: '艺人第二条'),
-                ev(3, text: '艺人第三条'),
-              ];
-            }
-            return [ev(9, text: '艺人刷新回来的新动态')];
-          },
+          loadDynamics: load,
           toggleFollow: (id, sub) async => true,
         ),
       ),
@@ -354,13 +347,99 @@ void main() {
     // 切到「动态」tab(它是最后一条)
     await tester.tap(find.text('动态').last);
     await tester.pumpAndSettle();
+  }
+
+  testWidgets('艺人空间动态: 刷新只回 1 条也不清掉已有条目', (tester) async {
+    final requests = <BigInt>[];
+    await openArtistFeed(tester, (uid) async {
+      requests.add(uid);
+      if (requests.length == 1) {
+        return [
+          ev(1, text: '艺人第一条'),
+          ev(2, text: '艺人第二条'),
+          ev(3, text: '艺人第三条'),
+        ];
+      }
+      return [ev(9, text: '艺人刷新回来的新动态')];
+    });
     expect(find.text('艺人第三条'), findsOneWidget);
 
     await pullToRefresh(tester);
 
-    expect(calls, greaterThan(1));
+    expect(requests, [BigInt.from(10), BigInt.from(10)]);
     expect(find.text('艺人第一条'), findsOneWidget, reason: '已展示的条目不能被刷新清掉');
     expect(find.text('艺人第三条'), findsOneWidget);
     expect(find.text('艺人刷新回来的新动态'), findsOneWidget);
   });
+
+  testWidgets('艺人动态: 滚轮刷新在途时下拉，等待同一请求，不重复取数', (tester) async {
+    final gate = Completer<List<rust.FeedEventDto>>();
+    final requests = <BigInt>[];
+    await openArtistFeed(tester, (uid) async {
+      requests.add(uid);
+      return requests.length == 1 ? [ev(1)] : gate.future;
+    });
+    await wheel(tester, -120);
+    expect(requests, [BigInt.from(10), BigInt.from(10)]);
+
+    await tester.fling(verticalList(), const Offset(0, 400), 1200);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(requests, hasLength(2), reason: '下拉与滚轮不能分别发请求');
+    expect(find.byType(RefreshProgressIndicator), findsOneWidget);
+
+    gate.complete([ev(2)]);
+    await tester.pumpAndSettle();
+    expect(find.byType(RefreshProgressIndicator), findsNothing);
+    expect(find.text('动态 2'), findsOneWidget);
+    expect(find.text('动态 1'), findsOneWidget);
+  });
+
+  testWidgets('艺人动态: 刷新失败保留原帖并提示，重试空页后仍能刷新', (tester) async {
+    var calls = 0;
+    await openArtistFeed(tester, (_) async {
+      return switch (++calls) {
+        1 => [ev(1)],
+        2 => throw StateError('未能更新'),
+        3 => [],
+        _ => [ev(2)],
+      };
+    });
+    await wheel(tester, -120);
+    await tester.pumpAndSettle();
+    expect(calls, 2);
+    expect(find.text('动态 1'), findsOneWidget);
+    expect(find.textContaining('刷新失败'), findsOneWidget);
+
+    await pullToRefresh(tester);
+    expect(calls, 3);
+    expect(find.text('动态 1'), findsOneWidget);
+    await pullToRefresh(tester);
+    expect(calls, 4);
+    expect(find.text('动态 2'), findsOneWidget);
+    expect(find.text('动态 1'), findsOneWidget);
+  });
+
+  for (final target in ['全部歌曲', '动态 1']) {
+    testWidgets('艺人动态: 点「$target」后，迟到的刷新失败不打扰当前页', (tester) async {
+      final gate = Completer<List<rust.FeedEventDto>>();
+      var calls = 0;
+      await openArtistFeed(
+        tester,
+        (_) async => ++calls == 1 ? [ev(1, threadId: '')] : gate.future,
+      );
+      await wheel(tester, -120);
+      expect(calls, 2);
+      await tester.tap(find.text(target));
+      await tester.pumpAndSettle();
+      final destination = target == '全部歌曲'
+          ? find.byTooltip('搜索该艺人的歌曲')
+          : find.byType(SelectableText);
+      expect(destination.hitTestable(), findsOneWidget);
+      gate.completeError(StateError('未能更新'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('刷新失败'), findsNothing);
+    });
+  }
 }
