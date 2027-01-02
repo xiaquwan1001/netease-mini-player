@@ -10,6 +10,7 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '听歌排行会标出无版权歌曲，点击时会提示无法播放，并保留当前队列': 'Listening charts now mark unavailable songs. Tapping one explains why it can’t play and leaves your queue unchanged.',
   '拖动进度条时不再自动切歌，期间用耳机或通知栏切歌也不会把新歌跳到旧位置': 'Dragging the seek bar no longer advances to the next track. If you switch tracks using your headphones or the notification controls, releasing the slider won’t seek in the new track.',
   '在艺人主页滚轮刷新动态时再下拉，不会重复加载；刷新失败会提示，原有动态仍会保留': 'Pulling down while a scroll-wheel refresh is in progress on an artist’s feed no longer loads posts twice. If the refresh fails, you’ll see a message and keep your existing posts.',
   '在播放队列点无版权歌曲时，面板会提示原因，不再关闭或跳到下一首': 'Tapping an unavailable song in the queue now explains why it cannot play without closing the queue or skipping to the next song.',
