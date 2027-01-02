@@ -353,6 +353,11 @@ class SongActionWiring {
       return;
     }
     final existing = queue.items.where((s) => s.id == song.id).firstOrNull;
+    // 所选歌曲和实际要移动的在队项都必须可播，否则续播会静默跳过它。
+    if (!song.playable || existing?.playable == false) {
+      if (isMounted()) toast(trArgs('《{0}》暂无版权, 无法播放', <Object?>[song.name]));
+      return;
+    }
     if (existing == null) markManualEntry(song);
     queue.insertNext(existing ?? song);
     if (isMounted()) {

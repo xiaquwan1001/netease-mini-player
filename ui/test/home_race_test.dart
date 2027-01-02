@@ -1239,7 +1239,84 @@ void main() {
     }
   });
 
+  Future<void> searchSongs(WidgetTester tester, String query) async {
+    await tester.tap(
+      find.descendant(of: navChromeFinder, matching: find.text('搜索')),
+    );
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField).first, query);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await _settle(tester, frames: 20);
+  }
+
+  Future<void> playNextFromRow(
+    WidgetTester tester,
+    String title,
+    String gesture,
+  ) async {
+    final target = find.text(title);
+    final before = playerBarData.value!.queueLength;
+    switch (gesture) {
+      case '长按':
+        await tester.longPress(target);
+      case '右键':
+        final mouse = await tester.startGesture(
+          tester.getCenter(target),
+          buttons: kSecondaryButton,
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pump();
+        await mouse.up();
+      case '行尾菜单':
+        await tester.tap(
+          find.descendant(
+            of: find.widgetWithText(ListTile, title),
+            matching: find.byTooltip('更多操作'),
+          ),
+        );
+    }
+    await _settle(tester, frames: 30);
+    expect(find.text('下一首播放'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(BottomSheet), matching: target),
+      findsOneWidget,
+    );
+    expect(playerBarData.value!.queueLength, before);
+    await tester.tap(find.text('下一首播放'));
+    await _settle(tester, frames: 30);
+    expect(find.text('下一首播放'), findsNothing);
+  }
+
   for (final gesture in ['长按', '右键', '行尾菜单']) {
+    testWidgets('搜索行 · $gesture：无版权歌不能插队，可播歌排到下一首', (tester) async {
+      api.initialLikes = [1];
+      final ch = makeChannel();
+      await _pumpHome(tester, ch.handler);
+      addTearDown(() => _teardownHome(tester));
+      await PlaybackBridge.instance.playSongs([
+        fakeSong(id: 77),
+        fakeSong(id: 88),
+      ], 0);
+      await _settle(tester);
+      await searchSongs(tester, 'grey');
+
+      await playNextFromRow(tester, 'grey-0', gesture);
+      expect(playerBarData.value!.queueLength, 2);
+      expect(playerBarData.value!.current!.id, BigInt.from(77));
+      expect(ch.plays, [77]);
+      expect(api.likeWrites, isEmpty);
+      expect(find.text('《grey-0》暂无版权, 无法播放'), findsOneWidget);
+      expect(find.text('已添加到下一首播放'), findsNothing);
+
+      await playNextFromRow(tester, 'grey-1', gesture);
+      expect(find.text('已添加到下一首播放'), findsOneWidget);
+      expect(playerBarData.value!.queueLength, 3);
+      expect(ch.plays, [77]);
+      playerBarActions.value!.onNext();
+      await _settle(tester);
+      expect(ch.plays, [77, 2]);
+    });
+
     testWidgets('云盘行 · $gesture：下一首播放用所选歌曲 ID，不打断当前曲', (tester) async {
       final ch = makeChannel();
       await _pumpHome(tester, ch.handler);
@@ -1257,32 +1334,8 @@ void main() {
       await _settle(tester);
       expect(ch.plays, [101]);
 
-      final target = find.text('云盘单曲2');
-      switch (gesture) {
-        case '长按':
-          await tester.longPress(target);
-        case '右键':
-          final mouse = await tester.startGesture(
-            tester.getCenter(target),
-            buttons: kSecondaryButton,
-            kind: PointerDeviceKind.mouse,
-          );
-          await tester.pump();
-          await mouse.up();
-        case '行尾菜单':
-          await tester.tap(
-            find.descendant(
-              of: find.widgetWithText(ListTile, '云盘单曲2'),
-              matching: find.byTooltip('更多操作'),
-            ),
-          );
-      }
-      await _settle(tester, frames: 30);
-      expect(find.text('下一首播放'), findsOneWidget);
       expect(playerBarData.value!.queueLength, 1);
-      await tester.tap(find.text('下一首播放'));
-      await _settle(tester, frames: 30);
-      expect(find.text('下一首播放'), findsNothing);
+      await playNextFromRow(tester, '云盘单曲2', gesture);
       expect(ch.plays, [101]);
       expect(playerBarData.value!.queueLength, 2);
       playerBarActions.value!.onNext();
@@ -1290,6 +1343,33 @@ void main() {
       expect(ch.plays, [101, 102]);
     });
   }
+
+  testWidgets('搜索行 · 同 ID 的在队项不可播时不重排或误报已添加', (tester) async {
+    final ch = makeChannel();
+    await _pumpHome(tester, ch.handler);
+    addTearDown(() => _teardownHome(tester));
+    await PlaybackBridge.instance.playSongs([
+      fakeSong(id: 77),
+      fakeSong(id: 88, name: '原定下一首'),
+      fakeSong(id: 1, name: '旧版本', playable: false),
+    ], 0);
+    await _settle(tester);
+    await searchSongs(tester, 'short');
+    await playNextFromRow(tester, 'short-0', '行尾菜单');
+    expect(find.text('《short-0》暂无版权, 无法播放'), findsOneWidget);
+    expect(find.text('已添加到下一首播放'), findsNothing);
+    expect(playerBarData.value!.queueLength, 3);
+    expect(ch.plays, [77]);
+    final hint = settings.queueSwipeHintDismissed;
+    settings.queueSwipeHintDismissed = true;
+    addTearDown(() => settings.queueSwipeHintDismissed = hint);
+    playerBarActions.value!.onOpenQueue();
+    await _settle(tester, frames: 30);
+    expect(
+      tester.getTopLeft(find.text('旧版本')).dy,
+      greaterThan(tester.getTopLeft(find.text('原定下一首')).dy),
+    );
+  });
 
   testWidgets('队列菜单的下一首播放立即重排面板, 同 ID 的不同版本不重复入队', (tester) async {
     final ch = makeChannel();
@@ -2578,16 +2658,6 @@ void main() {
     }
   }
 
-  Future<void> searchShort(WidgetTester tester) async {
-    await tester.tap(
-      find.descendant(of: navChromeFinder, matching: find.text('搜索')),
-    );
-    await _settle(tester);
-    await tester.enterText(find.byType(TextField).first, 'short');
-    await tester.testTextInput.receiveAction(TextInputAction.search);
-    await _settle(tester, frames: 20);
-  }
-
   testWidgets('混合队列保持歌词页展开: 云端 → 本地 → 云端，歌词跟随实际起播', (tester) async {
     final ch = makeChannel();
     await _pumpHome(tester, ch.handler);
@@ -2598,7 +2668,7 @@ void main() {
     });
     await _settle(tester);
     expect(ch.plays, [-1]);
-    await searchShort(tester);
+    await searchSongs(tester, 'short');
     await tester.longPress(find.text('short-0'));
     await _settle(tester, frames: 30);
     await tester.tap(find.text('下一首播放'));
@@ -2651,7 +2721,7 @@ void main() {
     ], 0);
     await _settle(tester);
     final gate = api.notificationUrlGate = Completer<void>();
-    await searchShort(tester);
+    await searchSongs(tester, 'short');
     await tester.tap(find.text('short-0'));
     await _settle(tester);
     expect(api.notificationUrlRequested, isTrue);
