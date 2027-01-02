@@ -10,6 +10,9 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '歌单详情里的高亮和定位会跟着当前播放更新，只把歌曲加入队列不会改变高亮': 'Playlist highlights and the locate button now follow the current track. Adding a song to the queue no longer highlights it.',
+  '从歌单开启心动模式后，首批和后续推荐都会参考这个歌单，切回搜索也不会丢失来源': 'Heart Mode now uses the playlist you started from for both initial and subsequent recommendations, even after you return to Search.',
+  '换歌或切换账号后，可以立即重开心动模式或私人 FM，旧请求不会再抢播或继续加载': 'After changing tracks or accounts, you can restart Heart Mode or Personal FM immediately. Old requests no longer interrupt playback or load more tracks.',
   '补齐中英文更新日志，修复「关于」页未标出当前版本的问题': 'Restored the missing changelog entries in Chinese and English. The changelog under About now marks the current version.',
   '发布前会自动核对测试和打包流程，防止漏跑必要的检查': 'Before each release, we now check that both testing and packaging workflows include all required checks.',
   '修复 Android 播放通知测试的编译问题，发布前会检查这些用例能否编译': 'Fixed a build error in the Android playback notification tests. Pre-release checks now compile these tests.',
