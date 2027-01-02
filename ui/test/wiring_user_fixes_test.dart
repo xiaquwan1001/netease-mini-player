@@ -8,15 +8,18 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/artist_page.dart';
 import 'package:minincm/src/auth.dart';
 import 'package:minincm/src/detail_pane.dart';
 import 'package:minincm/src/feed_view.dart';
 import 'package:minincm/src/home/account_actions.dart';
+import 'package:minincm/src/now_playing.dart' show nowPlayingSongId;
 import 'package:minincm/src/playback_bridge.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/rust/frb_generated.dart' show RustLib, RustLibApi;
 import 'package:minincm/src/song_actions.dart' show SongActionSource;
+import 'package:minincm/src/song_tile.dart' show SongRow;
 import 'package:minincm/src/user/user_page.dart' show UserPage;
 
 import 'support/fakes.dart';
@@ -153,7 +156,7 @@ class _FakeApi implements RustLibApi {
 
 /// 搭一套「首页已绑定 PlaybackBridge 宿主」的测试环境, 打开用户主页歌单 tab,
 /// 队列来源歌单 = [queuePlaylistId], 当前曲目 id = 501。
-Future<void> _pumpUserPageWithHost(
+Future<AccountActions> _pumpUserPageWithHost(
   WidgetTester tester, {
   required BigInt? queuePlaylistId,
   required List<rust.Playlist> playlists,
@@ -162,6 +165,9 @@ Future<void> _pumpUserPageWithHost(
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
 
+  final previous = nowPlayingSongId.value;
+  addTearDown(() => nowPlayingSongId.value = previous);
+  nowPlayingSongId.value = BigInt.from(501);
   late BuildContext hostContext;
   final actions = AccountActions(
     contextOf: () => hostContext,
@@ -184,7 +190,7 @@ Future<void> _pumpUserPageWithHost(
     clearLiked: () {},
     rebuildActionsHost: () {},
     setSearchBusy: (_) {},
-    currentTrackIdOf: () => BigInt.from(501),
+    currentTrackIdOf: () => nowPlayingSongId.value,
     touchInteraction: (_, _) {},
   );
   addTearDown(actions.dispose);
@@ -220,7 +226,18 @@ Future<void> _pumpUserPageWithHost(
     ),
   );
   await tester.pumpAndSettle();
+  return actions;
 }
+
+List<BigInt> _highlighted(WidgetTester tester) => [
+  for (final row in tester.widgetList<SongRow>(
+    find.ancestor(
+      of: find.byIcon(Icons.volume_up),
+      matching: find.byType(SongRow),
+    ),
+  ))
+    row.song.id,
+];
 
 void main() {
   final api = _FakeApi();
@@ -569,6 +586,107 @@ void main() {
 
     // currentPlaylistId(=7) == 打开的 playlistId(7) 且当前曲目非空 → 定位入口出现
     expect(find.byTooltip('定位正在播放'), findsOneWidget);
+  });
+
+  testWidgets('用户主页 → 歌单保持打开：切歌只亮新行，同曲换队列收回定位，清空不复活旧行', (tester) async {
+    final actions = await _pumpUserPageWithHost(
+      tester,
+      queuePlaylistId: BigInt.from(7),
+      playlists: [fakePlaylist(id: 7, name: '队列歌单')],
+    );
+    await tester.tap(find.text('队列歌单'));
+    await tester.pumpAndSettle();
+    expect(_highlighted(tester), [BigInt.from(501)]);
+    nowPlayingSongId.value = BigInt.from(502);
+    await tester.pump();
+    expect(_highlighted(tester), [BigInt.from(502)]);
+    expect(find.byTooltip('定位正在播放'), findsOneWidget);
+
+    actions.applyPlaybackStarted(null, SongActionSource.search);
+    await tester.pump();
+    expect(find.byTooltip('定位正在播放'), findsNothing);
+    expect(_highlighted(tester), [BigInt.from(502)]);
+    actions.applyPlaybackStarted(BigInt.from(7), SongActionSource.playlist);
+    await tester.pump();
+    expect(find.byTooltip('定位正在播放'), findsOneWidget);
+    nowPlayingSongId.value = null;
+    await tester.pump();
+    expect(_highlighted(tester), isEmpty);
+    expect(find.byTooltip('定位正在播放'), findsNothing);
+  });
+
+  testWidgets('从别的队列点播歌单第二首，立即获得定位；随后切回第一首只亮一行', (tester) async {
+    final actions = await _pumpUserPageWithHost(
+      tester,
+      queuePlaylistId: BigInt.from(8),
+      playlists: [fakePlaylist(id: 7, name: '队列歌单')],
+    );
+    final starts = <(BigInt?, BigInt)>[];
+    PlaybackBridge.instance.debugOverride(
+      playSongs:
+          (
+            songs,
+            index, {
+            playlistId,
+            source = SongActionSource.other,
+            loadMore,
+          }) async {
+            final track = songs[index].id;
+            starts.add((playlistId, track));
+            nowPlayingSongId.value = track;
+            actions.applyPlaybackStarted(playlistId, source);
+          },
+    );
+    await tester.tap(find.text('队列歌单'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('定位正在播放'), findsNothing);
+    await tester.tap(find.byType(SongRow).last);
+    await tester.pump();
+    expect(starts, [(BigInt.from(7), BigInt.from(502))]);
+    expect(find.byTooltip('定位正在播放'), findsOneWidget);
+    expect(_highlighted(tester), [BigInt.from(502)]);
+    nowPlayingSongId.value = BigInt.from(501);
+    await tester.pump();
+    expect(_highlighted(tester), [BigInt.from(501)]);
+    expect(starts, hasLength(1));
+  });
+
+  testWidgets('跨歌单搜索只追加第二首，不切歌、不高亮追加项、不冒出定位', (tester) async {
+    final settings = AppSettings.instance;
+    final previous = settings.librarySearchPlayAction;
+    addTearDown(() => settings.librarySearchPlayAction = previous);
+    settings.librarySearchPlayAction = LibrarySearchPlayAction.appendCurrent;
+    await _pumpUserPageWithHost(
+      tester,
+      queuePlaylistId: BigInt.from(8),
+      playlists: [fakePlaylist(id: 7, name: '队列歌单')],
+    );
+    final appended = <BigInt>[];
+    PlaybackBridge.instance.debugOverride(
+      appendNext: (song) async => appended.add(song.id),
+      playSongs:
+          (
+            _,
+            _, {
+            playlistId,
+            source = SongActionSource.other,
+            loadMore,
+          }) async {
+            fail('只追加不换队列');
+          },
+    );
+    await tester.tap(find.text('队列歌单'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '第二首');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(SongRow));
+    await tester.pump();
+    expect(appended, [BigInt.from(502)]);
+    expect(_highlighted(tester), isEmpty);
+    expect(find.byTooltip('定位正在播放'), findsNothing);
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pumpAndSettle();
+    expect(_highlighted(tester), [BigInt.from(501)]);
   });
 
   testWidgets('B1 反例: 队列来自别的歌单时, 用户主页入口不显示定位', (tester) async {

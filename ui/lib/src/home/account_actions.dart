@@ -6,7 +6,7 @@ import '../app_settings.dart' show AppSettings;
 import '../auth.dart' show Auth;
 import '../daily_cache.dart' show DailyCacheDay, DailySongsCache;
 import '../daily_refresh.dart' show DailyRefresh;
-import '../detail_page.dart' show showPlaylistDetail;
+import '../detail_page.dart' show PlaylistPlayback, showPlaylistDetail;
 import '../detail/playlist_search.dart' show PlaylistSearch;
 import '../keystore.dart' show credentialSync;
 import '../login_sheet.dart' show showLoginSheet;
@@ -705,6 +705,12 @@ class AccountActions extends ChangeNotifier {
     await showUserList(contextOf(), startOnFans: startOnFans);
   }
 
+  PlaylistPlayback get _playlistPlayback => (
+    changes: this,
+    trackId: currentTrackIdOf,
+    playlistId: () => queuePlaylistId,
+  );
+
   /// 打开歌单详情页(全屏路由): 曲目/收藏/分享/评论都在详情页里,
   /// 不再把曲目塞进搜索页列表。
   Future<void> openPlaylist(rust.Playlist pl) async {
@@ -720,8 +726,7 @@ class AccountActions extends ChangeNotifier {
       likedIds: likedOf(),
       // D06: 传访问器而不是快照 —— 分栏里打开期间从播放条/菜单改的红心也能回流
       likedOf: (id) => likedOf().contains(id),
-      currentTrackId: currentTrackIdOf(),
-      currentPlaylistId: _queuePlaylistId,
+      playback: _playlistPlayback,
       onLikeChanged: markLiked,
     );
   }
@@ -784,8 +789,7 @@ class AccountActions extends ChangeNotifier {
         loggedIn: infoOf()?.loggedIn == true,
         likedIds: likedOf(),
         likedOf: (id) => likedOf().contains(id),
-        currentTrackId: currentTrackIdOf(),
-        currentPlaylistId: _queuePlaylistId,
+        playback: _playlistPlayback,
         onLikeChanged: markLiked,
       );
     } catch (e) {

@@ -44,7 +44,7 @@ class PlaylistSongsSliver extends StatelessWidget {
   final bool special;
   final int hiddenCount;
 
-  /// 正在播放的曲目(页内乐观态优先)
+  /// 正在播放的曲目，与工具栏定位同源。
   final BigInt? playingId;
 
   /// 红心集合(页面内副本)
@@ -110,9 +110,7 @@ class PlaylistSongsSliver extends StatelessWidget {
           indexWidth: 26,
           indexAlign: TextAlign.right,
           indexGap: 10,
-          // 页内乐观态(playingId)与全局"正在播放"取并集: 在别处换了歌再回来也要跟着走
           active: playingId == song.id,
-          unionWithNowPlaying: true,
           playingTint: true,
           // 保持原行为: 单行 ellipsis, 不跑马灯
           titleMarquee: false,

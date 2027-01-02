@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/detail/playlist_detail_page.dart';
 import 'package:minincm/src/layout.dart' show ContentWidthLimit;
+import 'package:minincm/src/now_playing.dart' show nowPlayingSongId;
 import 'package:minincm/src/playback_bridge.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/rust/frb_generated.dart' show RustLib, RustLibApi;
@@ -480,6 +481,52 @@ void main() {
       isTrue,
       reason: '滚到第 150 首附近',
     );
+  });
+
+  testWidgets('定位补页失败不循环重取，也不误报曲目缺失；再次点击可以重试', (tester) async {
+    final gate = _pages.secondPageGate = Completer<void>();
+    await _pumpPage(tester, currentTrackId: BigInt.from(650));
+    await tester.tap(find.byTooltip('定位正在播放'));
+    await tester.pump();
+    gate.completeError(
+      const rust.FfiError(
+        kind: 'forbidden',
+        retryable: false,
+        detail: '暂时无法查看该页',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(_pages.calls.map((c) => c.offset), [0, _pageSize]);
+    expect(find.text('正在播放的曲目不在当前列表里'), findsNothing);
+    expect(find.text('暂时无法查看该页'), findsOneWidget);
+    expect(_scrollOf(tester).offset, 0);
+
+    _pages.secondPageGate = null;
+    await tester.tap(find.byTooltip('定位正在播放'));
+    await tester.pumpAndSettle();
+    expect(_pages.calls.map((c) => c.offset), [0, _pageSize, _pageSize]);
+    expect(_builtRowNames(tester), contains(_songName(150)));
+  });
+
+  testWidgets('定位补页时切歌：迟到的页不再滚到旧曲，下一次定位按新曲滚动', (tester) async {
+    final before = nowPlayingSongId.value;
+    addTearDown(() => nowPlayingSongId.value = before);
+    nowPlayingSongId.value = BigInt.from(650);
+    final gate = _pages.secondPageGate = Completer<void>();
+    await _pumpPage(tester, currentTrackId: nowPlayingSongId.value);
+    await tester.tap(find.byTooltip('定位正在播放'));
+    await tester.pump();
+    expect(_pages.calls.map((c) => c.offset), [0, _pageSize]);
+    nowPlayingSongId.value = BigInt.from(550);
+    await tester.pump();
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(_scrollOf(tester).offset, 0);
+    expect(find.text('正在播放的曲目不在当前列表里'), findsNothing);
+    await tester.tap(find.byTooltip('定位正在播放'));
+    await tester.pumpAndSettle();
+    expect(_builtRowNames(tester), contains(_songName(50)));
+    expect(_pages.calls, hasLength(2));
   });
 
   testWidgets('total 漂移: 整表 reset 一次, 不出现重复 key/拼接', (tester) async {

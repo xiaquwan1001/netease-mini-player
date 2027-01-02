@@ -24,6 +24,7 @@ import '../layout.dart'
         twoColumnFor;
 import '../list_order.dart' show ListOrder;
 import '../net_retry.dart';
+import '../now_playing.dart' show nowPlayingSongId;
 import '../playback_bridge.dart';
 import '../popup_routes.dart' show dismissPopupRoute;
 import '../rust/api_all.dart' as rust;
@@ -46,6 +47,13 @@ import 'playlist_search.dart';
 import 'playlist_songs_sliver.dart' show PlaylistSongsSliver;
 import '../i18n/i18n.dart';
 
+/// 切换来源时可能仍播同一首。宿主通知来源变化，切歌另由全局播放样本通知。
+typedef PlaylistPlayback = ({
+  Listenable changes,
+  BigInt? Function() trackId,
+  BigInt? Function() playlistId,
+});
+
 /// 打开歌单详情(主从分栏的右栏 **或** 全屏路由). special=true 表示"我喜欢的音乐"
 /// (曲目走 likedSongs)。
 ///
@@ -67,6 +75,8 @@ Future<void> showPlaylistDetail(
   /// 页内副本 —— 从播放条/歌曲菜单改的同曲红心也能立刻反映到详情页。
   /// 只给 [likedIds] 快照的旧调用方仍按快照工作(行为不变)。
   bool Function(BigInt id)? likedOf,
+  PlaylistPlayback? playback,
+  // 无宿主时用作初始快照。
   BigInt? currentTrackId,
   BigInt? currentPlaylistId,
   void Function(BigInt id, bool liked)? onLikeChanged,
@@ -80,6 +90,7 @@ Future<void> showPlaylistDetail(
     loggedIn: loggedIn,
     likedIds: likedIds,
     likedOf: likedOf,
+    playback: playback,
     currentTrackId: currentTrackId,
     currentPlaylistId: currentPlaylistId,
     onLikeChanged: onLikeChanged,
@@ -104,6 +115,7 @@ class _PlaylistDetailPage extends StatefulWidget {
     this.loggedIn = false,
     this.likedIds = const {},
     this.likedOf,
+    this.playback,
     this.currentTrackId,
     this.currentPlaylistId,
     this.onLikeChanged,
@@ -124,6 +136,7 @@ class _PlaylistDetailPage extends StatefulWidget {
 
   /// 红心实时访问器(见 [showPlaylistDetail] 的同名参数); null = 只认 [likedIds] 快照.
   final bool Function(BigInt id)? likedOf;
+  final PlaylistPlayback? playback;
   final BigInt? currentTrackId;
   final BigInt? currentPlaylistId;
   final void Function(BigInt id, bool liked)? onLikeChanged;
@@ -261,6 +274,9 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage>
   @override
   void initState() {
     super.initState();
+    _initialTrackId = nowPlayingSongId.value ?? widget.currentTrackId;
+    nowPlayingSongId.addListener(_onTrackChanged);
+    widget.playback?.changes.addListener(_onPlaybackChanged);
     _liked = Set<BigInt>.of(widget.likedIds);
     _openingUid = _currentUid();
     _detailFuture = _loadDetail();
@@ -271,6 +287,13 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage>
   @override
   void didUpdateWidget(_PlaylistDetailPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.playback?.changes != oldWidget.playback?.changes) {
+      oldWidget.playback?.changes.removeListener(_onPlaybackChanged);
+      widget.playback?.changes.addListener(_onPlaybackChanged);
+    }
+    if (widget.currentTrackId != oldWidget.currentTrackId) {
+      _initialTrackId = nowPlayingSongId.value ?? widget.currentTrackId;
+    }
     // 入参红心集合换了(例如还停在分栏里又被重新选中: openDetail 会拿新的
     // `likedIds` 重建本页) ⇒ 快照跟上, 不要留两份互不通知的状态(D06)。
     // 不需要 setState: didUpdateWidget 之后紧跟一次 build。
@@ -284,6 +307,8 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage>
 
   @override
   void dispose() {
+    nowPlayingSongId.removeListener(_onTrackChanged);
+    widget.playback?.changes.removeListener(_onPlaybackChanged);
     _searchTimer?.cancel();
     _scroll.dispose();
     _filterController.dispose();
@@ -541,17 +566,28 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage>
 
   int get _hiddenCount => hiddenUnplayableCount(_rows, _liked);
 
-  /// 页内点播过的曲目(点完立刻能"定位"，不必等父层把状态传回来)
-  BigInt? _localTrackId;
+  // 无宿主时，第一份全局通知（包括清空）取代进页快照。
+  BigInt? _initialTrackId;
 
-  /// 当前正在播放的曲目: 页内点播优先, 其次父层传入
-  BigInt? get _playingId => _localTrackId ?? widget.currentTrackId;
+  void _onTrackChanged() {
+    _initialTrackId = nowPlayingSongId.value;
+    _onPlaybackChanged();
+  }
 
-  /// 当前队列正是这个歌单(或本页刚点播过)时才显示"定位正在播放"
-  bool get _canLocate =>
-      (_localTrackId != null ||
-          widget.currentPlaylistId == widget.playlistId) &&
-      _playingId != null;
+  void _onPlaybackChanged() => setState(() {});
+
+  // 点行、播放全部和随机播放都由宿主更新队列。只追加、取消或跳曲时
+  // 不能把用户点过的行当成正在播放，更不能和全局高亮取并集。
+  BigInt? get _playingId {
+    final live = widget.playback;
+    return live == null ? _initialTrackId : live.trackId();
+  }
+
+  bool get _canLocate {
+    final live = widget.playback;
+    final source = live == null ? widget.currentPlaylistId : live.playlistId();
+    return source == widget.playlistId && _playingId != null;
+  }
 
   // ---------- 动作 ----------
 
@@ -744,7 +780,6 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage>
       playlistId: widget.playlistId,
       loadMore: filtering ? null : _queueContinuation(),
     );
-    setState(() => _localTrackId = display.first.id);
   }
 
   /// 随机播放: 只随机**已加载**的展示列表(未加载的页不在本地, 无从随机), 结果是
@@ -766,11 +801,10 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage>
       0,
       playlistId: widget.playlistId,
     );
-    setState(() => _localTrackId = shuffled.first.id);
     _toast(trArgs('仅随机已加载的 {0} 首', <Object?>[shuffled.length]));
   }
 
-  /// 点曲目行: 移出模式下 = 移出歌单; 否则按设置决定起播范围并记下页内播放态
+  /// 点曲目行: 移出模式下 = 移出歌单; 否则按设置决定起播范围
   void _handleSongTap(rust.SongDto song, int index) {
     // 移出模式下点行 = 移出歌单(不动播放队列)
     if (_editingTracks) {
@@ -827,7 +861,6 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage>
         loadMore: filtering ? null : _queueContinuation(),
       );
     }
-    setState(() => _localTrackId = song.id);
   }
 
   /// 切正序/倒序: **清空已加载并从第 0 页按新 `descending` 重取**。
@@ -840,8 +873,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage>
       _order = _order == ListOrder.asc ? ListOrder.desc : ListOrder.asc;
     });
     unawaited(_loadFirstPage(scrollToTop: true));
-    if (widget.currentPlaylistId == widget.playlistId &&
-        widget.currentTrackId != null) {
+    if (_canLocate) {
       _toast(tr('顺序已切换，下次起播生效'));
     }
   }
@@ -854,15 +886,23 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage>
   /// 因为头部/搜索框高度是动态的); 量不到就只保留行内高亮。
   Future<void> _locateCurrent() async {
     final trackId = _playingId;
-    if (trackId == null) return;
+    if (trackId == null || !_canLocate) return;
+    final generation = _searchGen;
+    bool sameTarget() =>
+        generation == _searchGen && _canLocate && trackId == _playingId;
     var index = _display.indexWhere((s) => s.id == trackId);
     var pulled = 0;
     while (!_filtering && index < 0 && _hasMore && pulled < _locateMaxPages) {
-      final added = await _loadMorePage();
-      if (!mounted) return;
+      await _loadMorePage();
+      if (!mounted || !sameTarget()) return;
       pulled += 1;
-      if (added.isEmpty && !_hasMore) break;
       index = _display.indexWhere((s) => s.id == trackId);
+      // 补页失败时游标没前进，不能把同一页重试到定位上限，也不能误报缺歌。
+      final error = _songsError;
+      if (index < 0 && error != null) {
+        _toast(error);
+        return;
+      }
     }
     if (index < 0) {
       _toast(tr('正在播放的曲目不在当前列表里'));
@@ -885,7 +925,7 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage>
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeInOut,
     );
-    if (pulled > 0 && mounted && _scroll.hasClients) {
+    if (pulled > 0 && mounted && sameTarget() && _scroll.hasClients) {
       final corrected = target.clamp(0.0, _scroll.position.maxScrollExtent);
       if ((corrected - _scroll.offset).abs() > 1) {
         await _scroll.animateTo(

@@ -2310,7 +2310,7 @@ void main() {
       final action = clear ? '确认清空' : '撤销滑删';
       final replace = change != 'FM 队内切歌';
       final beforeFrame = change == '打开本地文件尚未重绘';
-      testWidgets('队列面板 · $change：${action}只对原队列生效', (tester) async {
+      testWidgets('队列面板 · $change：$action只对原队列生效', (tester) async {
         final ch = makeChannel();
         var stops = 0;
         await _pumpHome(tester, (call) async {

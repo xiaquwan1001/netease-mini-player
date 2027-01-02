@@ -216,7 +216,7 @@ class SongTitleWithBadges extends StatelessWidget {
 /// | 能力 | 参数 |
 /// |---|---|
 /// | 序号列(正在播放时换成喇叭) | [indexText] / [indexWidth] / [indexAlign] / [indexColor] / [indexGap] |
-/// | 正在播放高亮 | [active] / [unionWithNowPlaying] / [highlightNowPlaying] / [playingTint] |
+/// | 正在播放高亮 | [active] / [highlightNowPlaying] / [playingTint] |
 /// | VIP / 付费 / 无版权徽标 | [badgesInSubtitle] (在歌名后 还是 副标题行) |
 /// | 副标题(歌手 / 歌手·专辑) | [subtitle] / [subtitleStyle] |
 /// | 封面 | [coverSize] / [coverGap] |
@@ -241,7 +241,6 @@ class SongRow extends StatelessWidget {
     this.coverSize,
     this.coverGap = 10,
     this.active,
-    this.unionWithNowPlaying = false,
     this.highlightNowPlaying = true,
     this.playingTitleStyle = true,
     this.playingTint = false,
@@ -414,11 +413,8 @@ class SongRow extends StatelessWidget {
   final double coverGap;
 
   /// 显式播放态。null = 读全局 [nowPlayingSongId](推荐);
-  /// 传值时不看全局, 除非同时传 [unionWithNowPlaying]。
+  /// 传值时只看调用方提供的播放态。
   final bool? active;
-
-  /// [active] 与全局"正在播放"取并集(页内乐观态 + 别处换歌都要高亮)。
-  final bool unionWithNowPlaying;
 
   /// 是否包 [NowPlayingHighlight] 读全局播放态。false = 本行永远不显示播放态
   /// (艺人推荐单曲/我喜欢预览历史上就没有这个语汇)。
@@ -502,17 +498,10 @@ class SongRow extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!highlightNowPlaying) return _build(context, active ?? false);
     final explicit = active;
-    if (explicit == null) {
-      return NowPlayingHighlight(
-        songId: song.id,
-        builder: (context, playing) => _build(context, playing),
-      );
-    }
-    if (!unionWithNowPlaying) return _build(context, explicit);
-    // 页面自己算出来的播放态(乐观态/进页时的当前曲目)与全局取并集
+    if (explicit != null) return _build(context, explicit);
     return NowPlayingHighlight(
       songId: song.id,
-      builder: (context, playing) => _build(context, explicit || playing),
+      builder: (context, playing) => _build(context, playing),
     );
   }
 
