@@ -14,6 +14,7 @@ import 'i18n/i18n.dart';
 ///
 /// 发版时在表头补上新版本和对应英文, release_notes_test 会检查当前版本。
 Map<String, List<String>> get kReleaseHighlights => <String, List<String>>{
+  'v0.65.22': <String>[tr('在「我的」点「查看全部」后，收藏的歌单、专辑和播客都按最近打开的顺序排列，从详情返回时也会更新')],
   'v0.65.21': <String>[tr('对无版权歌曲选择「下一首播放」时会提示无法播放，不再改动队列或误报添加成功')],
   'v0.65.20': <String>[tr('在听歌排行点「查看全部」会保留所选周期，查看他人排行时也会显示对应的分段和空状态提示')],
   'v0.65.19': <String>[

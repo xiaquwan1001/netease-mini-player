@@ -10,6 +10,7 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '在「我的」点「查看全部」后，收藏的歌单、专辑和播客都按最近打开的顺序排列，从详情返回时也会更新': 'View all now lists your saved playlists, albums and podcasts in the same order as the preview, with the most recently opened first. The order updates when you go back from a detail page.',
   '对无版权歌曲选择「下一首播放」时会提示无法播放，不再改动队列或误报添加成功': 'Choosing Play Next for an unavailable song now explains why it cannot play, without changing the queue or reporting that the song was added.',
   '在听歌排行点「查看全部」会保留所选周期，查看他人排行时也会显示对应的分段和空状态提示': 'Opening the full listening chart now keeps your selected time period. Other listeners’ charts also retain their own labels and empty-state message.',
   '歌单详情里的高亮和定位会跟着当前播放更新，只把歌曲加入队列不会改变高亮': 'Playlist highlights and the locate button now follow the current track. Adding a song to the queue no longer highlights it.',
