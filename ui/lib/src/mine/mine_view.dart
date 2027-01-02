@@ -695,7 +695,6 @@ class _LikedSection extends StatelessWidget {
                       // 行尾 "..." = 统一歌曲菜单(我喜欢按歌单来源)
                       menuSource: SongActionSource.playlist,
                       // 正在播放那首的高亮由 SongRow 读全局 nowPlayingSongId
-                      tapOnlyWhenPlayable: true,
                       onTap: () {
                         final index = playable.indexWhere(
                           (s) => s.id == preview[i].id,

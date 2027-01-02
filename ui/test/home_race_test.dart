@@ -92,6 +92,7 @@ class _FakeApi implements RustLibApi {
   final dislikes = <(BigInt, BigInt)>[];
   final trashed = <BigInt>[];
   bool dislikeOk = true;
+  List<rust.SongDto> recentSongs = const [];
   List<rust.AlbumItem> albums = const [];
   int albumListReads = 0;
   final albumDetailReads = <BigInt>[];
@@ -134,6 +135,7 @@ class _FakeApi implements RustLibApi {
     dislikes.clear();
     trashed.clear();
     dislikeOk = true;
+    recentSongs = const [];
     albums = const [];
     albumListReads = 0;
     albumDetailReads.clear();
@@ -226,6 +228,11 @@ class _FakeApi implements RustLibApi {
     trashed.add(songId);
     return dislikeOk;
   }
+
+  @override
+  Future<List<rust.SongDto>> crateApiSearchRecentSongs({
+    required int limit,
+  }) async => recentSongs.take(limit).toList();
 
   @override
   Future<List<rust.AlbumItem>> crateApiDiscoverSubscribedAlbums({
@@ -1303,6 +1310,61 @@ void main() {
     await tester.tap(find.text('下一首播放'));
     await _settle(tester, frames: 30);
     expect(find.text('下一首播放'), findsNothing);
+  }
+
+  for (final entry in ['查看全部', '预览']) {
+    testWidgets('最近听过 · $entry：点灰行不换队列，长按仍操作该曲，可播行按原下标起播', (tester) async {
+      api.recentSongs = [
+        fakeSong(id: 11, name: '不可播记录', playable: false),
+        for (var id = 12; id <= 16; id++) fakeSong(id: id, name: '历史$id'),
+      ];
+      final ch = makeChannel();
+      await _pumpHome(tester, ch.handler);
+      addTearDown(() => _teardownHome(tester));
+      await PlaybackBridge.instance.playSongs([
+        fakeSong(id: 77),
+        fakeSong(id: 88),
+      ], 0);
+      await _settle(tester);
+      await tester.tap(
+        find.descendant(of: navChromeFinder, matching: find.text('我的')),
+      );
+      await _settle(tester, frames: 30);
+      final all = find.descendant(
+        of: find.widgetWithText(SectionHeader, '最近听过'),
+        matching: find.text('查看全部'),
+      );
+      await tester.ensureVisible(all);
+      await _settle(tester);
+      if (entry == '查看全部') {
+        await tester.tap(all);
+        await _settle(tester, frames: 30);
+        expect(find.widgetWithText(AppBar, '最近听过'), findsOneWidget);
+      }
+
+      final grey = find.text('不可播记录');
+      expect(grey.hitTestable(), findsOneWidget);
+      await tester.tap(grey);
+      await _settle(tester);
+      expect(ch.plays, [77]);
+      expect(playerBarData.value!.current!.id, BigInt.from(77));
+      expect(playerBarData.value!.queueLength, 2);
+      expect(find.byType(BottomSheet), findsNothing);
+
+      await playNextFromRow(tester, '不可播记录', '长按');
+      expect(find.text('《不可播记录》暂无版权, 无法播放'), findsOneWidget);
+      expect(playerBarData.value!.queueLength, 2);
+      expect(api.likeWrites, isEmpty);
+      playerBarActions.value!.onNext();
+      await _settle(tester);
+      expect(ch.plays, [77, 88]);
+
+      await tester.tap(find.text('历史13'));
+      await _settle(tester);
+      expect(ch.plays, [77, 88, 13]);
+      expect(playerBarData.value!.queueIndex, 3);
+      expect(playerBarData.value!.queueLength, 6);
+    });
   }
 
   for (final gesture in ['长按', '右键', '行尾菜单']) {

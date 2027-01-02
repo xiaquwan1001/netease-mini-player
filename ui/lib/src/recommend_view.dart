@@ -403,8 +403,6 @@ class _NewSongsSection extends StatelessWidget {
                       song: s,
                       // 行尾 "..." = 统一歌曲菜单(本区块历史来源是 other)
                       menuSource: SongActionSource.other,
-                      // 无版权曲目灰显且点了没反应
-                      tapOnlyWhenPlayable: true,
                       onTap: () {
                         final index = playable.indexWhere((x) => x.id == s.id);
                         PlaybackBridge.instance.playSongs(
@@ -743,7 +741,6 @@ class _DailySongsSection extends StatelessWidget {
                       menuSource: s.playable
                           ? SongActionSource.dailyRecommend
                           : null,
-                      tapOnlyWhenPlayable: true,
                       onTap: () {
                         final index = playable.indexWhere((x) => x.id == s.id);
                         PlaybackBridge.instance.playSongs(

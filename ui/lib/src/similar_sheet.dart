@@ -201,7 +201,6 @@ class _SimilarSheetState extends State<_SimilarSheet> {
                       song: songs[i],
                       // 行尾 "..." = 统一歌曲菜单(相似歌曲没有专属来源, 用 other)
                       menuSource: SongActionSource.other,
-                      tapOnlyWhenPlayable: true,
                       onTap: () {
                         Navigator.pop(context);
                         PlaybackBridge.instance.playSongs(songs, i);

@@ -285,7 +285,6 @@ class _SongList extends StatelessWidget {
                   // (列表行审计 C 级, 此前是 Material 默认 16/16 ⇒ 叠成 28)
                   padding: kCardRowPadding,
                   menuSource: SongActionSource.other,
-                  tapOnlyWhenPlayable: true,
                   showLike: false,
                   onTap: () {
                     final index = playable.indexWhere((x) => x.id == s.id);
