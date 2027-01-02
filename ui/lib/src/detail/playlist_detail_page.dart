@@ -811,6 +811,11 @@ class _PlaylistDetailPageState extends State<_PlaylistDetailPage>
       _removeTrack(song);
       return;
     }
+    // 已收藏的灰歌仍可移出，但点播和搜索追加都不能改变队列。
+    if (!song.playable) {
+      _toast(trArgs('《{0}》暂无版权, 无法播放', <Object?>[song.name]));
+      return;
+    }
     // 用户设置: 歌单内搜索后点歌, 是"只加当前歌"还是"切回完整列表"。
     // 没在筛选(或没有追加回调)时保持原行为: 按当前展示的列表起播。
     final filtering = _filter.trim().isNotEmpty;

@@ -51,6 +51,7 @@ import 'package:minincm/src/rust/frb_generated.dart';
 import 'package:minincm/src/section_header.dart';
 import 'package:minincm/src/song_actions.dart';
 import 'package:minincm/src/song_share.dart' show songShareUrl;
+import 'package:minincm/src/song_tile.dart' show SongRow;
 import 'package:minincm/src/update_checker.dart'
     show UpdateCheckHost, UpdateInfo;
 
@@ -84,6 +85,8 @@ class _FakeApi implements RustLibApi {
   Completer<List<rust.SuggestItem>>? suggestGate;
   List<rust.SuggestItem> suggestions = const <rust.SuggestItem>[];
   List<rust.Playlist> playlists = const [];
+  List<rust.SongDto> playlistSongs = const [];
+  final removedTracks = <(BigInt, BigInt)>[];
   BigInt uid = BigInt.one;
   BigInt get notificationUid => uid;
   set notificationUid(BigInt value) => uid = value;
@@ -130,6 +133,8 @@ class _FakeApi implements RustLibApi {
     suggestGate = null;
     suggestions = const <rust.SuggestItem>[];
     playlists = const [];
+    playlistSongs = const [];
+    removedTracks.clear();
     uid = BigInt.one;
     initialLikes = const [];
     likedReads.clear();
@@ -309,6 +314,49 @@ class _FakeApi implements RustLibApi {
 
   @override
   Future<List<rust.Playlist>> crateApiLibraryMyPlaylists() async => playlists;
+
+  @override
+  Future<rust.PlaylistDetail> crateApiDetailPlaylistDetail({
+    required BigInt playlistId,
+  }) async => rust.PlaylistDetail(
+    id: playlistId,
+    name: playlists.singleWhere((p) => p.id == playlistId).name,
+    coverUrl: null,
+    description: '',
+    creatorName: '测试账号',
+    creatorId: uid,
+    trackCount: BigInt.from(playlistSongs.length),
+    playCount: BigInt.zero,
+    subscribed: false,
+    subscribedCount: BigInt.zero,
+    shareCount: BigInt.zero,
+    commentCount: BigInt.zero,
+    tags: const [],
+  );
+
+  @override
+  Future<rust.PlaylistSongPageDto> crateApiLibraryPlaylistSongsPage({
+    required BigInt playlistId,
+    required int offset,
+    required int limit,
+    required bool descending,
+  }) async => rust.PlaylistSongPageDto(
+    songs: playlistSongs,
+    offset: offset,
+    total: playlistSongs.length,
+    hasMore: false,
+    missing: 0,
+  );
+
+  @override
+  Future<bool> crateApiLibraryRemoveFromPlaylist({
+    required BigInt playlistId,
+    required BigInt trackId,
+  }) async {
+    removedTracks.add((playlistId, trackId));
+    playlistSongs = playlistSongs.where((s) => s.id != trackId).toList();
+    return true;
+  }
 
   @override
   Future<BigInt> crateApiLibraryCreatePlaylist({
@@ -1285,8 +1333,9 @@ void main() {
   Future<void> playNextFromRow(
     WidgetTester tester,
     String title,
-    String gesture,
-  ) async {
+    String gesture, {
+    Type rowType = ListTile,
+  }) async {
     final target = find.text(title);
     final before = playerBarData.value!.queueLength;
     switch (gesture) {
@@ -1303,7 +1352,7 @@ void main() {
       case '行尾菜单':
         await tester.tap(
           find.descendant(
-            of: find.widgetWithText(ListTile, title),
+            of: find.widgetWithText(rowType, title),
             matching: find.byTooltip('更多操作'),
           ),
         );
@@ -1389,6 +1438,112 @@ void main() {
     });
   }
 
+  Future<void> openMixedPlaylist(
+    WidgetTester tester,
+    _Handler handler, {
+    bool emptyQueue = false,
+  }) async {
+    api.initialLikes = [52];
+    api.playlists = [fakePlaylist(id: 761, name: '混合歌单')];
+    api.playlistSongs = [
+      fakeSong(id: 51, name: '其他曲目'),
+      fakeSong(id: 52, name: '命中灰曲', playable: false),
+      fakeSong(id: 53, name: '命中可播曲'),
+    ];
+    await _pumpHome(tester, handler);
+    addTearDown(() => _teardownHome(tester));
+    if (!emptyQueue) {
+      await PlaybackBridge.instance.playSongs([
+        fakeSong(id: 77),
+        fakeSong(id: 88),
+      ], 0);
+      await _settle(tester);
+    }
+    await tester.tap(
+      find.descendant(of: navChromeFinder, matching: find.text('我的')),
+    );
+    await _settle(tester, frames: 30);
+    final card = find.text('混合歌单');
+    await tester.ensureVisible(card);
+    await _settle(tester);
+    await tester.tap(card);
+    await _settle(tester, frames: 30);
+    expect(find.text('命中灰曲').hitTestable(), findsOneWidget);
+    expect(playerBarData.value?.queueLength ?? 0, emptyQueue ? 0 : 2);
+  }
+
+  for (final (entry, action, empty) in [
+    ('未筛选', null, false),
+    ('搜索切到完整列表', LibrarySearchPlayAction.fullList, false),
+    ('搜索只追加', LibrarySearchPlayAction.appendCurrent, false),
+    ('搜索只追加到空队列', LibrarySearchPlayAction.appendCurrent, true),
+  ]) {
+    testWidgets('歌单灰行 · $entry：只提示，不入队或跳播，可播行仍按设置执行', (tester) async {
+      final ch = makeChannel();
+      await openMixedPlaylist(tester, ch.handler, emptyQueue: empty);
+      if (action != null) {
+        final previous = settings.librarySearchPlayAction;
+        addTearDown(() => settings.librarySearchPlayAction = previous);
+        settings.librarySearchPlayAction = action;
+        await tester.enterText(find.byType(TextField), '命中');
+        await _settle(tester);
+        expect(find.text('其他曲目'), findsNothing);
+      }
+      await tester.tap(find.text('命中灰曲'));
+      await _settle(tester, frames: 25);
+      expect(ch.plays, [if (!empty) 77]);
+      expect(playerBarData.value?.queueLength ?? 0, empty ? 0 : 2);
+      expect(playerBarData.value?.current?.id, empty ? null : BigInt.from(77));
+      expect(find.byTooltip('定位正在播放'), findsNothing);
+      expect(find.text('《命中灰曲》暂无版权, 无法播放').hitTestable(), findsOneWidget);
+      expect(find.text('已添加到播放队列'), findsNothing);
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(api.likeWrites, isEmpty);
+      expect(api.removedTracks, isEmpty);
+
+      await tester.tap(find.text('命中可播曲'));
+      await _settle(tester, frames: 35);
+      if (empty) {
+        expect(ch.plays, [53]);
+        expect(playerBarData.value!.queueLength, 1);
+      } else if (action == LibrarySearchPlayAction.appendCurrent) {
+        expect(ch.plays, [77]);
+        expect(playerBarData.value!.queueLength, 3);
+        expect(find.text('已添加到播放队列'), findsOneWidget);
+        for (var i = 0; i < 2; i++) {
+          playerBarActions.value!.onNext();
+          await _settle(tester);
+        }
+        expect(ch.plays, [77, 88, 53]);
+      } else {
+        expect(ch.plays, [77, 53]);
+        expect(playerBarData.value!.queueLength, 3);
+        expect(playerBarData.value!.queueIndex, 3);
+        expect(find.byTooltip('定位正在播放'), findsOneWidget);
+      }
+    });
+  }
+
+  testWidgets('歌单灰行 · 移出模式仍能移出所选灰曲，不影响队列或红心', (tester) async {
+    final ch = makeChannel();
+    await openMixedPlaylist(tester, ch.handler);
+    await tester.tap(find.text('移出曲目'));
+    await _settle(tester);
+    await tester.tap(find.text('命中灰曲'));
+    await _settle(tester, frames: 25);
+    await tester.tap(find.text('移出'));
+    await _settle(tester, frames: 35);
+    expect(api.removedTracks, [(BigInt.from(761), BigInt.from(52))]);
+    expect(find.text('命中灰曲'), findsNothing);
+    expect(find.text('命中可播曲'), findsOneWidget);
+    expect(api.likeWrites, isEmpty);
+    expect(ch.plays, [77]);
+    expect(playerBarData.value!.queueLength, 2);
+    playerBarActions.value!.onNext();
+    await _settle(tester);
+    expect(ch.plays, [77, 88]);
+  });
+
   for (final entry in ['查看全部', '预览']) {
     testWidgets('最近听过 · $entry：点灰行不换队列，长按仍操作该曲，可播行按原下标起播', (tester) async {
       api.recentSongs = [
@@ -1445,6 +1600,22 @@ void main() {
   }
 
   for (final gesture in ['长按', '右键', '行尾菜单']) {
+    testWidgets('歌单灰行 · $gesture：下一首播放只提示所选歌曲不可播', (tester) async {
+      final ch = makeChannel();
+      await openMixedPlaylist(tester, ch.handler);
+      await playNextFromRow(tester, '命中灰曲', gesture, rowType: SongRow);
+      expect(find.text('《命中灰曲》暂无版权, 无法播放').hitTestable(), findsOneWidget);
+      expect(find.text('已添加到下一首播放'), findsNothing);
+      expect(playerBarData.value!.queueLength, 2);
+      expect(playerBarData.value!.current!.id, BigInt.from(77));
+      expect(ch.plays, [77]);
+      expect(api.likeWrites, isEmpty);
+      expect(api.removedTracks, isEmpty);
+      playerBarActions.value!.onNext();
+      await _settle(tester);
+      expect(ch.plays, [77, 88]);
+    });
+
     testWidgets('搜索行 · $gesture：无版权歌不能插队，可播歌排到下一首', (tester) async {
       api.initialLikes = [1];
       final ch = makeChannel();
