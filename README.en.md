@@ -13,9 +13,9 @@ Rust core (protocol / identity / cache / playback) + Flutter UI (one codebase fo
 [![Rust](https://img.shields.io/badge/Rust-core-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Android](https://img.shields.io/badge/Android-14%2B-3DDC84?logo=android&logoColor=white)](#)
 [![Linux](https://img.shields.io/badge/Linux-desktop-FCC624?logo=linux&logoColor=black)](#)
-[![Windows](https://img.shields.io/badge/Windows-x64-0078D4?logo=windows&logoColor=white)](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/windows.yml)
-[![Apple](https://img.shields.io/badge/Apple-iOS%20%2F%20macOS%20preview-000000?logo=apple&logoColor=white)](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/apple.yml)
-[![CI](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xiaquwan1001/netease-mini-player/actions/workflows/ci.yml)
+[![Windows](https://img.shields.io/badge/Windows-x64-0078D4?logo=windows&logoColor=white)](https://github.com/xuqianhui1001/netease-mini-player/actions/workflows/windows.yml)
+[![Apple](https://img.shields.io/badge/Apple-iOS%20%2F%20macOS%20preview-000000?logo=apple&logoColor=white)](https://github.com/xuqianhui1001/netease-mini-player/actions/workflows/apple.yml)
+[![CI](https://github.com/xuqianhui1001/netease-mini-player/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xuqianhui1001/netease-mini-player/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![tests](https://img.shields.io/badge/tests-Dart%201800%20%2B%20Rust%20640-brightgreen)](#build--test)
 
@@ -157,7 +157,7 @@ Live phone screenshots (full set of 21 files with page mapping: [`docs/images/sh
 ## Build & run
 
 ```bash
-git clone https://github.com/xiaquwan1001/netease-mini-player.git
+git clone https://github.com/xuqianhui1001/netease-mini-player.git
 cd netease-mini-player
 source tools/env.sh          # JDK 21 / Flutter / Android SDK / Rust (edit for your machine)
 
@@ -174,7 +174,7 @@ bash packaging/linux/build-appimage.sh   # -> dist/MiniNCM-<ver>-linux-x86_64.Ap
 # Windows installer (Inno Setup), on Windows: iscc /DAppVersion=<ver> /Odist packaging\windows\installer.iss
 ```
 
-Every tagged release ships via [**GitHub Releases**](https://github.com/xiaquwan1001/netease-mini-player/releases/latest):
+Every tagged release ships via [**GitHub Releases**](https://github.com/xuqianhui1001/netease-mini-player/releases/latest):
 APK (arm64) · Linux tar.gz · `.deb` · AppImage · Windows `setup.exe` · Windows portable zip · `SHA256SUMS.txt`
 exact asset names come from [`release.yml`](.github/workflows/release.yml); sizes are listed on each release page.
 For the Apple developer preview, see the [personal installation guide](docs/apple-self-sign.md) (Chinese). No paid membership is required.
@@ -219,7 +219,7 @@ cargo run -p ncm-cli -- lyric 186016
 
 All gate commands are implemented once in [`tools/ci-gates.sh`](tools/ci-gates.sh) (`bash tools/ci-gates.sh list`); API coverage is recomputed on demand with `bash tools/api-coverage.sh`.
 
-## Roadmap (the only source of truth for the version is `ui/pubspec.yaml`; the published line is on [Releases](https://github.com/xiaquwan1001/netease-mini-player/releases/latest))
+## Roadmap (the only source of truth for the version is `ui/pubspec.yaml`; the published line is on [Releases](https://github.com/xuqianhui1001/netease-mini-player/releases/latest))
 
 | Stage | Content | Status |
 |---|---|---|
