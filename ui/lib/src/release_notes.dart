@@ -14,6 +14,7 @@ import 'i18n/i18n.dart';
 ///
 /// 发版时在表头补上新版本和对应英文, release_notes_test 会检查当前版本。
 Map<String, List<String>> get kReleaseHighlights => <String, List<String>>{
+  'v0.65.29': <String>[tr('用户主页的「歌单」栏可以横滑查看已加载的所有歌单，不再只显示前 30 张')],
   'v0.65.28': <String>[tr('在歌单或歌单内搜索结果中点无版权歌曲时，只提示无法播放，不再跳播或加入队列')],
   'v0.65.27': <String>[tr('听歌排行会标出无版权歌曲，点击时会提示无法播放，并保留当前队列')],
   'v0.65.26': <String>[tr('拖动进度条时不再自动切歌，期间用耳机或通知栏切歌也不会把新歌跳到旧位置')],

@@ -10,6 +10,7 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '用户主页的「歌单」栏可以横滑查看已加载的所有歌单，不再只显示前 30 张': 'You can now scroll through every loaded playlist on a user’s profile, not just the first 30.',
   '在歌单或歌单内搜索结果中点无版权歌曲时，只提示无法播放，不再跳播或加入队列': 'Tapping an unavailable song in a playlist or its search results now explains why it can’t play, without skipping to another song or adding it to the queue.',
   '听歌排行会标出无版权歌曲，点击时会提示无法播放，并保留当前队列': 'Listening charts now mark unavailable songs. Tapping one explains why it can’t play and leaves your queue unchanged.',
   '拖动进度条时不再自动切歌，期间用耳机或通知栏切歌也不会把新歌跳到旧位置': 'Dragging the seek bar no longer advances to the next track. If you switch tracks using your headphones or the notification controls, releasing the slider won’t seek in the new track.',
