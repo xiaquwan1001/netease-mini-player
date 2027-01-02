@@ -19,7 +19,7 @@ import 'queue.dart';
 import 'sheet_header.dart';
 import 'song_actions.dart';
 import 'song_tile.dart' show SongTitleWithBadges;
-import 'toast.dart' show showUndoToast;
+import 'toast.dart' show showToast, showUndoToast;
 import 'i18n/i18n.dart';
 
 // 面板高度口径用到的三个常量(见 build 里的「高度内容驱动」注记)。
@@ -224,6 +224,17 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
         ..addAll([for (final _ in _items) UniqueKey()]);
       _index = queue.index;
     });
+  }
+
+  void _select(BuildContext context, int i, rust.SongDto song) {
+    // 点灰行只在面板内提示；交给宿主会关面板并跳播下一首。
+    if (!song.playable) {
+      showToast(context, trArgs('《{0}》暂无版权, 无法播放', <Object?>[song.name]));
+      return;
+    }
+    // 独立使用时面板不一定关闭，也要同步高亮。
+    setState(() => _index = i);
+    widget.onSelect(song);
   }
 
   /// 拖拽排序: 本地先动(面板即时反馈), 下标修正规则与 PlayQueue.moveTo 保持一致
@@ -551,11 +562,7 @@ class _PlayQueueSheetState extends State<PlayQueueSheet> {
                                         ),
                                       ),
                                     ),
-                                    onTap: () {
-                                      // 面板自己先跟着切(独立/常开使用时一致; 宿主一般会顺手关掉面板)
-                                      setState(() => _index = i);
-                                      widget.onSelect(song);
-                                    },
+                                    onTap: () => _select(context, i, song),
                                     onLongPress: onLongPress,
                                   ),
                                 ),

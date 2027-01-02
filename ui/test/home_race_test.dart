@@ -2724,6 +2724,79 @@ void main() {
     });
   }
 
+  testWidgets('队列面板 · 点无版权歌曲只在面板内提示，下一首仍跳过灰行，可播行正常跳播', (tester) async {
+    final ch = makeChannel();
+    final states = <Map>[];
+    final interruptions = <String>[];
+    await _pumpHome(tester, (call) async {
+      if (call.method == 'setActionState') states.add(call.arguments as Map);
+      if (call.method == 'pause' || call.method == 'stop') {
+        interruptions.add(call.method);
+      }
+      return ch.handler(call);
+    });
+    addTearDown(() => _teardownHome(tester));
+    final hint = settings.queueSwipeHintDismissed;
+    settings.queueSwipeHintDismissed = true;
+    addTearDown(() => settings.queueSwipeHintDismissed = hint);
+    settings.skipVipSongs = true;
+    await PlaybackBridge.instance.playSongs(
+      [
+        fakeSong(id: 71, name: '原曲'),
+        fakeSong(id: 72, name: '灰曲', playable: false),
+        fakeSong(id: 73, name: '续播曲'),
+        fakeSong(id: 74, name: '点播曲', vip: true),
+      ],
+      0,
+      source: SongActionSource.dailyRecommend,
+    );
+    await _settle(tester);
+    await tester.tap(find.byTooltip('播放队列'));
+    await _settle(tester, frames: 30);
+    final sheet = find.byType(PlayQueueSheet);
+    Finder row(String title) => find.descendant(
+      of: sheet,
+      matching: find.widgetWithText(ListTile, title),
+    );
+    expect(tester.widget<ListTile>(row('原曲')).selected, isTrue);
+    await tester.tap(row('灰曲'));
+    await _settle(tester, frames: 30);
+    expect(ch.plays, [71]);
+    expect(interruptions, isEmpty);
+    expect(states.last['trackId'], 71);
+    expect(playerBarData.value!.current!.id, BigInt.from(71));
+    expect(playerBarData.value!.queueIndex, 1);
+    expect(playerBarData.value!.queueLength, 4);
+    expect(tester.widget<ListTile>(row('原曲')).selected, isTrue);
+    expect(tester.widget<ListTile>(row('灰曲')).selected, isFalse);
+    expect(
+      find.descendant(of: sheet, matching: find.text('《灰曲》暂无版权, 无法播放')),
+      findsOneWidget,
+    );
+
+    await deliver('skipNext');
+    await _settle(tester);
+    expect(ch.plays, [71, 73]);
+    expect(states.last['trackId'], 73);
+    expect(playerBarData.value!.queueIndex, 3);
+    expect(tester.widget<ListTile>(row('续播曲')).selected, isTrue);
+    await tester.pump(const Duration(seconds: 3));
+    await _settle(tester, frames: 30);
+    await tester.longPress(row('灰曲'));
+    await _settle(tester, frames: 30);
+    expect(find.text('不感兴趣'), findsOneWidget, reason: '灰行仍保留日推菜单');
+    await tester.binding.handlePopRoute();
+    await _settle(tester, frames: 30);
+    await tester.tap(row('点播曲'));
+    await _settle(tester, frames: 30);
+    expect(sheet, findsNothing);
+    expect(ch.plays, [71, 73, 74]);
+    expect(states.last['trackId'], 74);
+    expect(playerBarData.value!.queueIndex, 4);
+    expect(api.dislikes, isEmpty);
+    expect(api.likeWrites, isEmpty);
+  });
+
   for (final clear in [true, false]) {
     for (final change in ['打开本地文件', '打开本地文件尚未重绘', 'FM 队内切歌']) {
       final action = clear ? '确认清空' : '撤销滑删';
