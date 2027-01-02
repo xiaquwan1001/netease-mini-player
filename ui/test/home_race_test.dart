@@ -47,6 +47,7 @@ import 'package:minincm/src/queue.dart';
 import 'package:minincm/src/recommend_view.dart' show RecommendView;
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/rust/frb_generated.dart';
+import 'package:minincm/src/section_header.dart';
 import 'package:minincm/src/song_actions.dart';
 import 'package:minincm/src/song_share.dart' show songShareUrl;
 import 'package:minincm/src/update_checker.dart'
@@ -91,6 +92,9 @@ class _FakeApi implements RustLibApi {
   final dislikes = <(BigInt, BigInt)>[];
   final trashed = <BigInt>[];
   bool dislikeOk = true;
+  List<rust.AlbumItem> albums = const [];
+  int albumListReads = 0;
+  final albumDetailReads = <BigInt>[];
   final albumWrites = <(BigInt, BigInt, bool)>[];
   Completer<bool>? albumGate;
   final shares = <(BigInt, String, BigInt, String)>[];
@@ -130,6 +134,9 @@ class _FakeApi implements RustLibApi {
     dislikes.clear();
     trashed.clear();
     dislikeOk = true;
+    albums = const [];
+    albumListReads = 0;
+    albumDetailReads.clear();
     albumWrites.clear();
     albumGate = null;
     shares.clear();
@@ -221,15 +228,26 @@ class _FakeApi implements RustLibApi {
   }
 
   @override
+  Future<List<rust.AlbumItem>> crateApiDiscoverSubscribedAlbums({
+    required int limit,
+  }) async {
+    albumListReads++;
+    return albums;
+  }
+
+  @override
   Future<rust.AlbumDetailDto> crateApiDetailAlbumDetail({
     required BigInt albumId,
-  }) async => rust.AlbumDetailDto(
-    id: albumId,
-    name: '测试专辑',
-    artist: '艺人',
-    description: '',
-    songs: [fakeSong(id: 27)],
-  );
+  }) async {
+    albumDetailReads.add(albumId);
+    return rust.AlbumDetailDto(
+      id: albumId,
+      name: '测试专辑',
+      artist: '艺人',
+      description: '',
+      songs: [fakeSong(id: 27)],
+    );
+  }
 
   @override
   Future<bool> crateApiDiscoverSetAlbumSubscribed({
@@ -1924,6 +1942,67 @@ void main() {
       });
     }
   }
+
+  // 从「我的」预览打开 B → 查看全部也应 B 在前；再打开 A 返回，
+  // 整页和预览都应就地把 A 提到首位，不重取、不改收藏、不打断当前曲。
+  testWidgets('收藏专辑：查看全部沿用预览顺序，详情返回只退一层并同步最近交互', (tester) async {
+    api.albums = [
+      for (final id in [601, 602])
+        rust.AlbumItem(
+          id: BigInt.from(id),
+          name: '收藏专辑$id',
+          artist: '艺人',
+          trackCount: BigInt.one,
+        ),
+    ];
+    final ch = makeChannel();
+    await _pumpHome(tester, ch.handler);
+    addTearDown(() => _teardownHome(tester));
+    await PlaybackBridge.instance.playSongs([fakeSong(id: 77)], 0);
+    await _settle(tester);
+    await tester.tap(
+      find.descendant(of: navChromeFinder, matching: find.text('我的')),
+    );
+    await _settle(tester, frames: 30);
+    final all = find.descendant(
+      of: find.widgetWithText(SectionHeader, '收藏的专辑'),
+      matching: find.text('查看全部'),
+    );
+    final a = find.text('收藏专辑601');
+    final b = find.text('收藏专辑602');
+    await tester.ensureVisible(all);
+    await _settle(tester);
+    expect(tester.getCenter(a).dx, lessThan(tester.getCenter(b).dx));
+
+    Future<void> openAndReturn(Finder target, int depth) async {
+      await tester.tap(target);
+      await _settle(tester, frames: 30);
+      expect(pageDepth.value, depth);
+      expect(find.text('取消收藏').hitTestable(), findsOneWidget);
+      await tester.pageBack();
+      await _settle(tester, frames: 30);
+      expect(pageDepth.value, depth - 1);
+    }
+
+    await openAndReturn(b, 2);
+    expect(tester.getCenter(b).dx, lessThan(tester.getCenter(a).dx));
+    await tester.tap(all);
+    await _settle(tester, frames: 30);
+    expect(find.widgetWithText(AppBar, '收藏的专辑'), findsOneWidget);
+    expect(tester.getCenter(b).dy, lessThan(tester.getCenter(a).dy));
+    await openAndReturn(a, 3);
+    expect(tester.getCenter(a).dy, lessThan(tester.getCenter(b).dy));
+    expect(a.hitTestable(), findsOneWidget);
+    await tester.pageBack();
+    await _settle(tester, frames: 30);
+    expect(all.hitTestable(), findsOneWidget);
+    expect(tester.getCenter(a).dx, lessThan(tester.getCenter(b).dx));
+    expect(api.albumDetailReads, [BigInt.from(602), BigInt.from(601)]);
+    expect(api.albumListReads, 2);
+    expect(api.albumWrites, isEmpty);
+    expect(ch.plays, [77]);
+    expect(playerBarData.value!.current!.id, BigInt.from(77));
+  });
 
   testWidgets('专辑收藏: 我的收藏初值和在途取消只属于原账号，旧回包不能解锁新写入', (tester) async {
     await playAccountSong(tester);

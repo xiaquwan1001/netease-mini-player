@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/mine_view.dart';
 import 'package:minincm/src/my_collections_page.dart';
 import 'package:minincm/src/rust/api_all.dart' as rust;
+import 'package:minincm/src/section_header.dart';
 
 import 'support/fakes.dart';
 
@@ -56,8 +58,13 @@ Widget buildMine({required int Function() onLikedLoad}) => MineView(
     onLikedLoad();
     return [fakeSong(id: 1, name: '喜欢的歌')];
   },
-  loadPlaylists: () async => [playlist(2, '收藏歌单A'), playlist(3, '收藏歌单B')],
-  loadPodcasts: () async => [radio(4, '收藏播客A')],
+  loadProfile: () async => throw Exception('[auth]'),
+  loadPlaylists: () async => [
+    fakePlaylist(id: 10, special: true),
+    playlist(20, '收藏歌单A'),
+    playlist(30, '收藏歌单B'),
+  ],
+  loadPodcasts: () async => [radio(30, '收藏播客A'), radio(20, '收藏播客B')],
   loadAlbums: () async => [album(5, '收藏专辑A')],
   loadRecent: () async => [fakeSong(id: 6, name: '最近听的歌')],
   loadRanking: (_) async => const [],
@@ -148,26 +155,67 @@ void main() {
     expect(likedLoads, 1, reason: '区块回到视野应复用已加载数据, 不再转圈');
   });
 
-  testWidgets('三个收藏区块都有"查看全部"入口, 点开是二级整页', (tester) async {
+  testWidgets('收藏歌单和播客的查看全部按类别沿用预览排序，不混入我喜欢', (tester) async {
     setTallView(tester);
+    final settings = AppSettings.instance;
+    await settings.touchInteraction('playlist', BigInt.from(30), nowMs: 100);
+    await settings.touchInteraction('podcast', BigInt.from(20), nowMs: 200);
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(body: buildMine(onLikedLoad: () => 0)),
       ),
     );
     await tester.pumpAndSettle();
-    // 滚到收藏区块那一段(顶部还有资料卡/简介/我的动态)
-    await tester.scrollUntilVisible(
-      find.text('收藏的专辑'),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-
-    // 我喜欢 / 收藏歌单 / 收藏播客 / 收藏专辑 / 最近听过 都应有入口
-    // (各二级整页的打开行为由上面三个用例直接覆盖)
     expect(find.widgetWithText(TextButton, '查看全部'), findsAtLeastNWidgets(4));
-    expect(find.text('收藏的播客'), findsOneWidget);
-    expect(find.text('收藏的专辑'), findsOneWidget);
+    for (final kind in ['歌单', '播客']) {
+      final all = find.descendant(
+        of: find.widgetWithText(SectionHeader, '收藏的$kind'),
+        matching: find.text('查看全部'),
+      );
+      final a = find.text('收藏${kind}A');
+      final b = find.text('收藏${kind}B');
+      await tester.ensureVisible(all);
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(b).dx, lessThan(tester.getCenter(a).dx));
+      await tester.tap(all);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, '收藏的$kind'), findsOneWidget);
+      expect(find.text('我喜欢的音乐'), findsNothing);
+      expect(tester.getCenter(b).dy, lessThan(tester.getCenter(a).dy));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(all.hitTestable(), findsOneWidget);
+    }
+  });
+
+  testWidgets('收藏列表取数失败可重试，下拉刷新后展示空态', (tester) async {
+    var loads = 0;
+    await tester.pumpWidget(
+      pushHost('open', () {
+        showMyAlbumsPage(
+          tester.element(find.text('open')),
+          load: () async {
+            loads++;
+            if (loads == 1 || loads == 3) throw Exception('[internal]');
+            if (loads == 2) return [album(5, '收藏专辑A')];
+            return [];
+          },
+          onOpen: (_) => fail('刷新不应打开专辑'),
+        );
+      }),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(find.text('收藏专辑A').hitTestable(), findsOneWidget);
+    await tester.drag(find.byType(ListView), const Offset(0, 400));
+    await tester.pumpAndSettle();
+    expect(loads, 3);
+    expect(find.text('收藏专辑A'), findsNothing);
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(loads, 4);
+    expect(find.text('还没有收藏专辑(在专辑页点收藏)'), findsOneWidget);
   });
 }

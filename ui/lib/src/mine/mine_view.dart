@@ -774,12 +774,7 @@ class _PlaylistsSection extends StatelessWidget {
             builder: (context, lists, reload) => CoverRow(
               rows: AppSettings.instance.coverRows,
               children: [
-                for (final pl in sortByRecentInteraction(
-                  lists,
-                  (pl) => pl.id,
-                  (id) =>
-                      AppSettings.instance.lastInteractionMs('playlist', id),
-                ))
+                for (final pl in orderSavedPlaylists(lists))
                   CoverCard(
                     coverUrl: pl.coverUrl,
                     title: pl.special ? tr('我喜欢的音乐') : pl.name,
@@ -828,11 +823,7 @@ class _PodcastsSection extends StatelessWidget {
             rows: AppSettings.instance.coverRows,
             children: [
               // 最近播放/打开过的播客排在前面(无记录保持后端顺序)
-              for (final r in sortByRecentInteraction(
-                radios,
-                (r) => r.id,
-                (id) => AppSettings.instance.lastInteractionMs('podcast', id),
-              ))
+              for (final r in orderSavedPodcasts(radios))
                 CoverCard(
                   coverUrl: r.coverUrl,
                   title: r.name,
@@ -886,11 +877,7 @@ class _AlbumsSection extends StatelessWidget {
             rows: AppSettings.instance.coverRows,
             children: [
               // 最近播放/打开过的专辑排在前面(无记录保持后端顺序)
-              for (final a in sortByRecentInteraction(
-                albums,
-                (a) => a.id,
-                (id) => AppSettings.instance.lastInteractionMs('album', id),
-              ))
+              for (final a in orderSavedAlbums(albums))
                 CoverCard(
                   coverUrl: a.coverUrl,
                   title: a.name,
