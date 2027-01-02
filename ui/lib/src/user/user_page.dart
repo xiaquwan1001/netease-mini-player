@@ -593,7 +593,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
             // 用户反馈 16: 设置里的「一排 / 两排」也作用于他人主页的歌单横滑
             rows: AppSettings.instance.coverRows,
             children: [
-              for (final p in lists.take(30))
+              for (final p in lists)
                 CoverCard(
                   coverUrl: p.coverUrl,
                   title: p.name,

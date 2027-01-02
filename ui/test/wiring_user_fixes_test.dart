@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/artist_page.dart';
 import 'package:minincm/src/auth.dart';
+import 'package:minincm/src/cover_row.dart' show CoverRow;
 import 'package:minincm/src/detail_pane.dart';
 import 'package:minincm/src/feed_view.dart';
 import 'package:minincm/src/home/account_actions.dart';
@@ -130,6 +131,8 @@ class _FakeApi implements RustLibApi {
     tags: const <String>[],
   );
 
+  final playlistSongRequests = <BigInt>[];
+
   @override
   Future<rust.PlaylistSongPageDto> crateApiLibraryPlaylistSongsPage({
     required BigInt playlistId,
@@ -137,6 +140,7 @@ class _FakeApi implements RustLibApi {
     required int limit,
     required bool descending,
   }) async {
+    playlistSongRequests.add(playlistId);
     final all = <rust.SongDto>[
       fakeSong(id: 501, name: '正在播的那首'),
       fakeSong(id: 502, name: '第二首'),
@@ -203,7 +207,7 @@ Future<AccountActions> _pumpUserPageWithHost(
       playlistId,
       source = SongActionSource.other,
       loadMore,
-    }) async {},
+    }) async => fail('浏览歌单不应起播'),
     openPlaylist: actions.openPlaylist,
   );
   addTearDown(PlaybackBridge.instance.resetDebugOverride);
@@ -248,6 +252,7 @@ void main() {
     api.likeGate = null;
     api.commentWrites.clear();
     api.commentGate = null;
+    api.playlistSongRequests.clear();
     PlaybackBridge.instance.resetDebugOverride();
     detailPaneSlot.value = null;
   });
@@ -568,6 +573,47 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('新正文'), findsOneWidget);
       expect(find.text(duringWrite ? '18' : '24'), findsOneWidget);
+    });
+  }
+
+  for (final rows in [1, 2]) {
+    testWidgets('用户主页 $rows 排歌单：横滑到末张能进详情，返回保留位置和原队列', (tester) async {
+      final settings = AppSettings.instance;
+      final previous = settings.coverRows;
+      addTearDown(() => settings.coverRows = previous);
+      settings.coverRows = rows;
+      final actions = await _pumpUserPageWithHost(
+        tester,
+        queuePlaylistId: BigInt.from(7),
+        playlists: [
+          fakePlaylist(id: 99, name: '单列的喜欢', special: true),
+          for (var i = 1; i <= 49; i++) fakePlaylist(id: i, name: '公开歌单$i'),
+        ],
+      );
+      expect(find.text('49 个'), findsOneWidget);
+      expect(find.text('单列的喜欢'), findsNothing);
+      expect(find.text('公开歌单1').hitTestable(), findsOneWidget);
+      final strips = find.descendant(
+        of: find.byType(CoverRow),
+        matching: find.byType(ListView),
+      );
+      expect(strips, findsNWidgets(rows));
+      // 滑到底：单排的全部 49 张，或双排的下排末尾。
+      await tester.drag(strips.last, const Offset(-7000, 0));
+      await tester.pumpAndSettle();
+      final last = find.text('公开歌单49').hitTestable();
+      expect(last, findsOneWidget);
+      await tester.tap(last);
+      await tester.pumpAndSettle();
+      expect(api.playlistSongRequests, [BigInt.from(49)]);
+      expect(find.text('第二首').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('定位正在播放'), findsNothing);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(last, findsOneWidget);
+      expect(actions.queuePlaylistId, BigInt.from(7));
+      expect(nowPlayingSongId.value, BigInt.from(501));
     });
   }
 
