@@ -80,6 +80,14 @@ Future<void> _teardownHome(WidgetTester tester) async {
       .setMockMethodCallHandler(_channel, null);
 }
 
+// 和 Slider 一样先按下锁定当前播放，再提交精确的毫秒值。
+void _seek(WidgetTester tester, double target) {
+  final slider = tester.widget<Slider>(find.byType(Slider));
+  slider.onChangeStart!(slider.value);
+  slider.onChanged!(target);
+  slider.onChangeEnd!(target);
+}
+
 Future<void> _settle(WidgetTester tester) async {
   await tester.pump();
   await tester.pump();
@@ -125,9 +133,9 @@ void main() {
     await _pumpHome(tester, handler);
     addTearDown(() => _teardownHome(tester));
 
-    tester.widget<Slider>(find.byType(Slider)).onChangeEnd!(1000);
+    _seek(tester, 1000);
     await _settle(tester);
-    tester.widget<Slider>(find.byType(Slider)).onChangeEnd!(2000);
+    _seek(tester, 2000);
     await _settle(tester);
     expect(seekCalls, 2);
 
@@ -175,7 +183,7 @@ void main() {
     addTearDown(() => _teardownHome(tester));
     expect(playerBarData.value!.player.playing, isTrue);
 
-    tester.widget<Slider>(find.byType(Slider)).onChangeEnd!(12345);
+    _seek(tester, 12345);
     await _settle(tester);
     expect(seekStarted, 1);
 

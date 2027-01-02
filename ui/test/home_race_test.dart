@@ -2642,6 +2642,102 @@ void main() {
         );
   }
 
+  for (final event in ['trackEnded', 'skipNext', '切走再切回', '切歌回执', '回执前松手']) {
+    testWidgets('拖动进度条与 $event：只允许主动切歌，松手不定位到新播放', (tester) async {
+      final ch = makeChannel();
+      final releaseFirst = event == '回执前松手';
+      final opening = event == '切歌回执' || releaseFirst
+          ? Completer<void>()
+          : null;
+      final seeks = <(int, int)>[];
+      final notifications = <int>[];
+      await _pumpHome(tester, (call) async {
+        if (opening != null && !opening.isCompleted) {
+          if (call.method == 'play' &&
+              (call.arguments as Map)['trackId'] == 72) {
+            // 平台已接收新曲，但起播回执和播放器轮询都还没有追上。
+            final reply = await ch.handler(call);
+            await opening.future;
+            return reply;
+          }
+          if (call.method == 'state' && ch.plays.isNotEmpty) {
+            return _stateMap(trackId: 71, playing: true);
+          }
+        }
+        if (call.method == 'seek') {
+          final position = (call.arguments as Map)['positionMs'] as int;
+          seeks.add((ch.plays.last, position));
+        }
+        if (call.method == 'setActionState') {
+          final id = (call.arguments as Map)['trackId'] as int?;
+          if (id != null) notifications.add(id);
+        }
+        return ch.handler(call);
+      });
+      addTearDown(() => _teardownHome(tester));
+      await PlaybackBridge.instance.playSongs([
+        fakeSong(id: 71),
+        fakeSong(id: 72),
+      ], 0);
+      await _settle(tester);
+      if (opening != null) {
+        await deliver('skipNext');
+        await _settle(tester);
+        expect(playerBarData.value!.current!.id, BigInt.from(72));
+        expect(playerBarData.value!.player.trackId, BigInt.from(71));
+      }
+      final slider = find.byType(Slider);
+      final drag = await tester.startGesture(tester.getCenter(slider));
+      await tester.pump();
+      await drag.moveBy(const Offset(-60, 0));
+      await _settle(tester);
+      final target = tester.widget<Slider>(slider).value.round();
+      if (opening == null) {
+        expect(target, inExclusiveRange(0, 100000));
+      } else {
+        expect(target, 0, reason: '平台与播放条目标尚未一致，不预览错误的定位');
+      }
+      final ended = event == 'trackEnded';
+      final switchedBack = event == '切走再切回';
+      if (opening != null) {
+        if (!releaseFirst) opening.complete();
+      } else {
+        await deliver(ended ? 'trackEnded' : 'skipNext');
+      }
+      await _settle(tester);
+      if (switchedBack) {
+        await deliver('skipPrevious');
+        await _settle(tester);
+      }
+      expect(seeks, isEmpty);
+      expect(tester.widget<Slider>(slider).value.round(), ended ? target : 0);
+      await drag.up();
+      await _settle(tester);
+      if (releaseFirst) {
+        opening!.complete();
+        await _settle(tester);
+      }
+      expect(seeks, [if (ended) (71, target)]);
+      expect(playerBarData.value!.dragMs, isNull);
+      expect(playerBarData.value!.dragMax, isNull);
+      if (ended) {
+        expect(ch.plays, [71]);
+        expect(notifications, isNot(contains(72)));
+        expect(playerBarData.value!.queueIndex, 1);
+        expect(playerBarData.value!.current!.id, BigInt.from(71));
+        expect(tester.widget<Slider>(slider).value.round(), target);
+        await deliver('trackEnded');
+        await _settle(tester);
+      }
+      expect(ch.plays, [71, 72, if (switchedBack) 71]);
+      expect(notifications.last, ch.plays.last);
+      expect(playerBarData.value!.queueIndex, switchedBack ? 1 : 2);
+      expect(playerBarData.value!.current!.id, BigInt.from(ch.plays.last));
+      expect(playerBarData.value!.player.trackId, BigInt.from(ch.plays.last));
+      expect(tester.widget<Slider>(slider).value, 0);
+    });
+  }
+
   for (final mode in ['心动模式', '私人FM']) {
     testWidgets('$mode 账号同步时收到通知栏下一首，不跨账号补批，同步后可重试', (tester) async {
       final ch = makeChannel();

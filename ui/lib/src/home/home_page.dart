@@ -149,8 +149,10 @@ class _HomePageState extends State<HomePage> {
   /// 出错时可以一键重试的动作(搜索/打开歌单这类幂等操作)
   Future<void> Function()? _retryLast;
 
-  /// 拖动进度条时的临时值(避免每帧都 seek); _dragMax 在拖动开始时冻结,
-  /// 否则自动续播换曲会让滑杆量程突跳, 把新曲目 seek 到末尾。
+  /// 按下时冻结量程和播放目标，媒体键切走再切回也不能沿用旧手势。
+  (int, BigInt)? _dragOwner;
+  bool get _dragActive =>
+      _dragOwner != null && _dragOwner == _coordinator.seekTarget;
   double? _dragMs;
   double? _dragMax;
 
@@ -306,7 +308,7 @@ class _HomePageState extends State<HomePage> {
         if (!mounted) return;
         showToast(context, message, isError: true);
       },
-      dragActive: () => _dragMs != null,
+      dragActive: () => _dragActive,
       seekTo: _seekTo,
       onPlaybackStarted: _onPlaybackStarted,
       onRestored: _onPlaybackRestored,
@@ -367,11 +369,12 @@ class _HomePageState extends State<HomePage> {
     )..addListener(_onQueueChanged);
     _playerBarActions = PlayerBarActions(
       onSeekStart: (v) => setState(() {
+        _dragOwner = _coordinator.seekTarget;
         _dragMax = (_coordinator.player?.durationMs ?? BigInt.zero).toDouble();
         _dragMs = v;
       }),
       onSeekChanging: (v) => setState(() => _dragMs = v),
-      onSeekEnd: _seekTo,
+      onSeekEnd: _finishSeek,
       // 首页被压住 / 浮层开着时先回到"干净的首屏"再展开歌词: 否则切换的是看不见的
       // 那一层, 用户只会觉得"点了没反应"
       onToggleLyrics: () {
@@ -1168,6 +1171,16 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  void _finishSeek(double ms) {
+    final commit = _dragActive;
+    setState(() {
+      _dragOwner = null;
+      _dragMs = null;
+      _dragMax = null;
+    });
+    if (commit) unawaited(_seekTo(ms));
+  }
+
   Future<void> _seekTo(double ms) async {
     final target = ms.round();
     // 代际取协调器的显式状态回灌代际(adoptPlayer 自增): 覆盖暂停/停止/起播落地,
@@ -1176,12 +1189,7 @@ class _HomePageState extends State<HomePage> {
     final seq = ++_seekSeq;
     // seek 是用户的明确意图: 无论之前是否拖过歌词, seek 后都恢复自动跟随,
     // 否则一次误触/拖动歌词后, 歌词从此不再跟着播放滚动(拖/点进度条都算 seek).
-    setState(() {
-      _dragMs = null;
-      _dragMax = null;
-      // notify: false —— 这次 setState 已经会重建, 不重复通知
-      _lyric.resumeFollow(notify: false);
-    });
+    _lyric.resumeFollow();
     final state = await _playback.seek(BigInt.from(target));
     if (!mounted || seq != _seekSeq || epoch != _coordinator.playerEpoch) {
       return; // 更晚的 seek 或期间有显式状态回灌(换歌 adopt/暂停等): 这份旧回包作废
@@ -1537,8 +1545,8 @@ class _HomePageState extends State<HomePage> {
             liked: _isLiked(current?.id),
             queueIndex: _queue.isEmpty ? 1 : _queue.index + 1,
             queueLength: _queue.items.length,
-            dragMax: _dragMax,
-            dragMs: _dragMs,
+            dragMax: _dragActive ? _dragMax : null,
+            dragMs: _dragActive ? _dragMs : null,
             mode: _queue.mode,
             heartActive: _queueUI.heartActive,
             fmActive: _queueUI.fmActive,

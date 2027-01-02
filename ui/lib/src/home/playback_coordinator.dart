@@ -372,7 +372,6 @@ class PlaybackCoordinator extends ChangeNotifier {
         _backgroundPaused ||
         _advancing ||
         _playLoadingGen != null ||
-        dragActive() ||
         !wasPlaying ||
         s.playing ||
         // 输出失败不是自然播完: 停在当前曲目等用户重试, 不自动续播下一首。
@@ -451,6 +450,12 @@ class PlaybackCoordinator extends ChangeNotifier {
   /// 当前起播代际(getter 给页面入口做 await 前后的代际守卫)。
   int get playGeneration => _playGen;
 
+  /// 拖动只属于按下时的播放。起播回执前平台可能已经换曲，旧快照不能作为目标。
+  (int, BigInt)? get seekTarget {
+    final id = _player?.trackId;
+    return id == null || _playLoadingGen != null ? null : (_playGen, id);
+  }
+
   /// 全进程「用户播放意图」序号(跨协调器实例单调递增)。
   ///
   /// 给跨页面/拿不到协调器实例的入口用(心动模式 / 私人 FM / 联想点歌): 入口
@@ -473,7 +478,8 @@ class PlaybackCoordinator extends ChangeNotifier {
   }
 
   Future<void> _onTrackEnded() async {
-    if (_backgroundPaused || _advancing) return;
+    // 原生 ENDED 和轮询都不能在拖动时抢播下一首，松手后仍可定位当前曲目。
+    if (_backgroundPaused || _advancing || dragActive()) return;
     // 手动起播/切歌在途时, 旧曲的结束事件不能抢跑(否则会把用户的选择取代成自动下一首)
     if (_playLoadingGen != null) return;
     // 输出失败不是自然播完: 保留当前曲目等用户重试, 不自动跳下一首。
