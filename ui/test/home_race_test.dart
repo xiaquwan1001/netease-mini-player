@@ -44,6 +44,7 @@ import 'package:minincm/src/playback.dart';
 import 'package:minincm/src/playback_bridge.dart';
 import 'package:minincm/src/playback_state.dart';
 import 'package:minincm/src/queue.dart';
+import 'package:minincm/src/ranking_view.dart' show PlayRankingView;
 import 'package:minincm/src/recommend_view.dart' show RecommendView;
 import 'package:minincm/src/rust/api_all.dart' as rust;
 import 'package:minincm/src/rust/frb_generated.dart';
@@ -93,6 +94,7 @@ class _FakeApi implements RustLibApi {
   final trashed = <BigInt>[];
   bool dislikeOk = true;
   List<rust.SongDto> recentSongs = const [];
+  List<rust.PlayRankEntryDto> weeklyRanking = const [];
   List<rust.AlbumItem> albums = const [];
   int albumListReads = 0;
   final albumDetailReads = <BigInt>[];
@@ -136,6 +138,7 @@ class _FakeApi implements RustLibApi {
     trashed.clear();
     dislikeOk = true;
     recentSongs = const [];
+    weeklyRanking = const [];
     albums = const [];
     albumListReads = 0;
     albumDetailReads.clear();
@@ -228,6 +231,11 @@ class _FakeApi implements RustLibApi {
     trashed.add(songId);
     return dislikeOk;
   }
+
+  @override
+  Future<List<rust.PlayRankEntryDto>> crateApiMePlayRanking({
+    required String period,
+  }) async => period == 'week' ? weeklyRanking : const [];
 
   @override
   Future<List<rust.SongDto>> crateApiSearchRecentSongs({
@@ -1310,6 +1318,75 @@ void main() {
     await tester.tap(find.text('下一首播放'));
     await _settle(tester, frames: 30);
     expect(find.text('下一首播放'), findsNothing);
+  }
+
+  for (final full in [false, true]) {
+    testWidgets('听歌排行 · ${full ? '查看全部' : '预览'}：点灰行提示原因，可播行按过滤后的下标起播', (
+      tester,
+    ) async {
+      api.weeklyRanking = [
+        for (var i = 1; i <= 6; i++)
+          rust.PlayRankEntryDto(
+            song: fakeSong(id: 10 + i, name: '周榜$i', playable: i != 2),
+            playCount: BigInt.from(100 - i),
+            score: BigInt.zero,
+          ),
+      ];
+      final ch = makeChannel();
+      await _pumpHome(tester, ch.handler);
+      addTearDown(() => _teardownHome(tester));
+      await PlaybackBridge.instance.playSongs([
+        fakeSong(id: 77),
+        fakeSong(id: 88),
+      ], 0);
+      await _settle(tester);
+      await tester.tap(
+        find.descendant(of: navChromeFinder, matching: find.text('我的')),
+      );
+      await _settle(tester, frames: 30);
+      final ranking = find.byType(PlayRankingView);
+      await tester.ensureVisible(ranking);
+      await _settle(tester);
+      await tester.tap(find.text('当周'));
+      await _settle(tester);
+      await tester.ensureVisible(ranking);
+      await _settle(tester);
+      expect(find.text('周榜6'), findsNothing);
+      if (full) {
+        await tester.tap(
+          find.descendant(of: ranking, matching: find.text('查看全部')),
+        );
+        await _settle(tester, frames: 30);
+        expect(find.widgetWithText(AppBar, '听歌排行'), findsOneWidget);
+      }
+
+      final badge = find.descendant(
+        of: find.widgetWithText(ListTile, '周榜2'),
+        matching: find.text('无版权'),
+      );
+      expect(badge.hitTestable(), findsOneWidget);
+      await tester.tap(find.text('周榜2').hitTestable());
+      await _settle(tester, frames: 25);
+      expect(ch.plays, [77]);
+      expect(playerBarData.value!.current!.id, BigInt.from(77));
+      expect(playerBarData.value!.queueLength, 2);
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text('《周榜2》暂无版权, 无法播放').hitTestable(), findsOneWidget);
+      await tester.tap(find.byTooltip('下一首').hitTestable());
+      await _settle(tester);
+      expect(ch.plays, [77, 88]);
+
+      // 预览只展示前五首，点播仍应把整张周榜中可播的五首放入队列。
+      final rank = full ? 6 : 3;
+      await tester.tap(find.text('周榜$rank').hitTestable());
+      await _settle(tester);
+      expect(ch.plays, [77, 88, 10 + rank]);
+      expect(playerBarData.value!.queueIndex, rank - 1);
+      expect(playerBarData.value!.queueLength, 5);
+      final current = find.widgetWithText(ListTile, '周榜$rank');
+      expect(tester.widget<ListTile>(current).selected, isTrue);
+      expect(api.likeWrites, isEmpty);
+    });
   }
 
   for (final entry in ['查看全部', '预览']) {

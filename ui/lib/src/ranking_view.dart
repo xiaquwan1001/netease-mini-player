@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'adaptive_text.dart';
 import 'async_view.dart';
 import 'cover_art.dart';
 import 'layout.dart';
@@ -13,6 +12,8 @@ import 'rust/api_all.dart' as rust;
 import 'section_header.dart';
 import 'state_views.dart';
 import 'song_actions.dart';
+import 'song_tile.dart' show SongTitleWithBadges;
+import 'toast.dart' show showToast;
 import 'i18n/i18n.dart';
 
 /// 听歌排行(需登录): 总量排行 + 当周排行.
@@ -106,6 +107,20 @@ class _PlayRankingViewState extends State<PlayRankingView>
     };
   }
 
+  // 预览和整页都按原名次展示，点播时才从完整榜单中过滤不可播歌曲。
+  void _play(rust.SongDto song, List<rust.PlayRankEntryDto> entries) {
+    if (!song.playable) {
+      showToast(context, trArgs('《{0}》暂无版权, 无法播放', <Object?>[song.name]));
+      return;
+    }
+    final playable = [
+      for (final entry in entries)
+        if (entry.song.playable) entry.song,
+    ];
+    final index = playable.indexWhere((s) => s.id == song.id);
+    if (index >= 0) PlaybackBridge.instance.playSongs(playable, index);
+  }
+
   void _openAll() {
     // 在点击时定格预览的配置, 不让两个入口各自拼装路由参数。
     final page = PlayRankingView(
@@ -180,27 +195,11 @@ class _PlayRankingViewState extends State<PlayRankingView>
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             title: _emptyText,
           ),
-          itemBuilder: (context, e, i, items) {
-            final playable = [
-              for (final e in items)
-                if (e.song.playable) e.song,
-            ];
-            return _RankRow(
-              rank: i + 1,
-              entry: e,
-              onTap: e.song.playable
-                  ? () {
-                      final index = playable.indexWhere(
-                        (s) => s.id == e.song.id,
-                      );
-                      PlaybackBridge.instance.playSongs(
-                        playable,
-                        index < 0 ? 0 : index,
-                      );
-                    }
-                  : null,
-            );
-          },
+          itemBuilder: (context, e, i, items) => _RankRow(
+            rank: i + 1,
+            entry: e,
+            onTap: () => _play(e.song, items),
+          ),
         ),
       );
     }
@@ -222,10 +221,6 @@ class _PlayRankingViewState extends State<PlayRankingView>
           ),
           builder: (context, entries, reload) {
             final shown = entries.take(widget.previewLimit).toList();
-            final playable = [
-              for (final e in entries)
-                if (e.song.playable) e.song,
-            ];
             return Card(
               margin: EdgeInsets.zero,
               clipBehavior: Clip.antiAlias,
@@ -237,17 +232,7 @@ class _PlayRankingViewState extends State<PlayRankingView>
                       rank: i + 1,
                       entry: shown[i],
                       padding: kCardRowPadding,
-                      onTap: shown[i].song.playable
-                          ? () {
-                              final index = playable.indexWhere(
-                                (s) => s.id == shown[i].song.id,
-                              );
-                              PlaybackBridge.instance.playSongs(
-                                playable,
-                                index < 0 ? 0 : index,
-                              );
-                            }
-                          : null,
+                      onTap: () => _play(shown[i].song, entries),
                     ),
                 ],
               ),
@@ -272,7 +257,7 @@ class _RankRow extends StatelessWidget {
   const _RankRow({
     required this.rank,
     required this.entry,
-    this.onTap,
+    required this.onTap,
     this.padding = kPageRowPadding,
   });
 
@@ -282,7 +267,7 @@ class _RankRow extends StatelessWidget {
   /// 行留白: 整页排行用 kPageRowPadding(12/4);
   /// 「我的」页里嵌在卡片里时传 kCardRowPadding, 与同页入口行同一栅格。
   final EdgeInsetsGeometry padding;
-  final VoidCallback? onTap;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -306,6 +291,7 @@ class _RankRow extends StatelessWidget {
           onMenu: menuAction,
           builder: (onLongPress) => ListTile(
             selected: playing,
+            textColor: entry.song.playable ? null : scheme.outline,
             dense: true,
             visualDensity: VisualDensity.compact,
             // 用户反馈听歌排行左右有空隙: 默认 16+16 收到歌曲行统一留白
@@ -338,8 +324,8 @@ class _RankRow extends StatelessWidget {
                 ],
               ),
             ),
-            title: AdaptiveText(
-              entry.song.name,
+            title: SongTitleWithBadges(
+              song: entry.song,
               style: playing
                   ? TextStyle(
                       color: scheme.primary,
