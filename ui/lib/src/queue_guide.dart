@@ -10,6 +10,7 @@
 /// (`ui/test/queue_guide_test.dart`)。
 library;
 
+import 'net_retry.dart';
 import 'queue.dart';
 import 'rust/api_all.dart' as rust;
 
@@ -35,6 +36,12 @@ List<rust.SongDto> filterFreshSongs(
   }
   return fresh;
 }
+
+/// 首批和续播共用；退避等待也可能跨过切号或换歌，重试前重新确认。
+Future<List<rust.SongDto>> fetchGuideSongs(
+  Future<List<rust.SongDto>> Function() request, {
+  required bool Function() isStale,
+}) => retryNetwork(() async => isStale() ? const <rust.SongDto>[] : request());
 
 /// 连取 [batches] 批 FM 曲目并去重。
 ///
@@ -102,7 +109,7 @@ class GuideQueueAdvance {
   final Future<List<rust.SongDto>> Function() fetchFm;
 
   /// 心动模式以 [seed] 为种子取一批(生产: `rust.heartModeSongs`; playlistId 由
-  /// 调用方闭合注入, 这里是"当前歌单"的页面态)。
+  /// 调用方根据队列的种子歌单注入，与页面浏览态无关)。
   final Future<List<rust.SongDto>> Function(rust.SongDto seed) fetchHeart;
 
   /// 续一批时连打几次 FM 接口(见 [kFmBatchesPerFill])。

@@ -157,10 +157,7 @@ class _HomePageState extends State<HomePage> {
   /// seek 请求序号: 连续拖两次时, 先发起但晚返回的那次响应不许盖掉后一次的结果。
   int _seekSeq = 0;
 
-  /// 心动模式请求序号 + 忙锁: 取数期间用户点了别的歌/切了引导态/又发起了
-  /// 新的操作, 旧回包必须作废; 连点入口只发一轮请求。
-  int _heartSeq = 0;
-  bool _heartBusy = false;
+  final _heartStart = GuideStartGate();
 
   // ---- 歌词 ----
   /// 歌词状态机(数据/索引计算/加载/跟随/多选/翻译开关)在拆壳 S2 搬到
@@ -498,7 +495,7 @@ class _HomePageState extends State<HomePage> {
       playFromSearch: _playFromSearch,
       notifyUnplayable: _notifyUnplayable,
       buildActionsHost: _songActions.buildHost,
-      openHeartMode: () => _heartMode(),
+      openHeartMode: _heartMode,
     );
     // 播放能力只在这里接线一次: 任何页面/任何深度的区块都调
     // PlaybackBridge.instance, 不再有 UserNav/ArtistNav 静态字段与构造参数
@@ -793,48 +790,44 @@ class _HomePageState extends State<HomePage> {
 
   // ---------------- 心动模式 / 每日推荐 / 播客 / 最近听过 / 封面预览 ----------------
 
-  /// 心动模式: 以当前曲目为种子, 在当前歌单(0=不限定)里续播一队推荐.
-  /// 网易云这个接口需要登录, 未登录会返回 [auth] 错误.
-  Future<void> _heartMode({rust.SongDto? seed}) async {
-    final current = seed ?? _current;
-    final id = current?.id;
-    if (id == null || isLocalAudioTrackId(id)) {
+  /// 心动模式：以当前曲目和来源歌单为种子，0 由 provider 回退到「我喜欢」。
+  Future<void> _heartMode() async {
+    final current = _current;
+    if (current == null || isLocalAudioTrackId(current.id)) {
       _toast(tr('先播一首歌, 再开启心动模式'));
       return;
     }
-    // 连点入口只发一轮请求: 两轮同接口回包谁后回来都会覆盖同一份全局队列/引导态。
-    if (_heartBusy) return;
-    _heartBusy = true;
-    // 入口抢代际: 取数期间用户点了别的歌/切了引导态/发起了新的播放操作, 这份
-    // 旧回包落地前必须作废 —— 不改队列/引导态/不起播/失败提示也不盖新操作。
-    final gen = ++_heartSeq;
-    final action = PlaybackCoordinator.bumpPlayActionSeq();
+    final session = _account.sessionGeneration;
     final guideAtStart = _queueUI.guide;
-    final queueShape = QueueShape<rust.SongDto>.of(_queue);
-    bool stale() =>
-        !mounted ||
-        gen != _heartSeq ||
-        action != PlaybackCoordinator.playActionSeq ||
-        _queueUI.guide != guideAtStart ||
-        !queueShape.matches(_queue);
+    final queueShape = QueueShape.of(_queue);
+    final stale = _heartStart.begin(
+      () =>
+          !mounted ||
+          !_account.accountReady ||
+          session != _account.sessionGeneration ||
+          _queueUI.guide != guideAtStart ||
+          !queueShape.matches(_queue),
+    );
+    if (stale == null) return;
+    final id = current.id;
+    final playlistId = _account.heartPlaylistIdFor(current);
     // 落地(队列/引导态已提交)之后, stale() 会被本次自己的 setAll/enterGuide 判真;
     // 失败提示只对「尚未提交且被外部新操作取代」的旧回包静默, 已提交的失败要如实报。
     var committed = false;
-    _search.setBusy(true);
     try {
-      final songs = await retryNetwork(
+      final songs = await fetchGuideSongs(
         () => rust.heartModeSongs(
           songId: id,
-          playlistId: _account.libraryPlaylistId ?? BigInt.zero,
+          playlistId: playlistId ?? BigInt.zero,
           count: 30,
         ),
+        isStale: stale,
       );
       if (stale()) return;
-      final seen = <BigInt>{id};
-      final list = <rust.SongDto>[?current];
-      for (final s in songs) {
-        if (s.playable && seen.add(s.id)) list.add(s);
-      }
+      final list = [
+        current,
+        ...filterFreshSongs(songs, {id}),
+      ];
       if (list.length <= 1) {
         _toast(tr('心动模式暂时没有推荐(登录后推荐更准)'));
         return;
@@ -844,7 +837,7 @@ class _HomePageState extends State<HomePage> {
       // 引导态 + 歌单浏览态标题一起改: 引导态决定"下一首怎么来"(不受 PlayMode 约束),
       // 标题决定列表/播放条显示什么。只改一处会出现图标/列表对不上的老问题。
       _queueUI.enterGuide(QueueGuide.heart);
-      _account.enterHeartMode();
+      _account.enterHeartMode(seedPlaylistId: playlistId);
       committed = true;
       unawaited(_syncActionState());
       // 顺序前进一首(种子曲就是 list[0], 从第一条推荐开始播); 不能用 queue.next(),
@@ -856,8 +849,7 @@ class _HomePageState extends State<HomePage> {
       if (!committed && stale()) return;
       _toast(friendlyError(e));
     } finally {
-      _heartBusy = false;
-      if (mounted) _search.setBusy(false);
+      _heartStart.finish(stale);
     }
   }
 
@@ -1061,19 +1053,17 @@ class _HomePageState extends State<HomePage> {
   /// 只推进本次起播的候选游标，正式队列和面板由协调器在起播后一起更新。
   Future<rust.SongDto?> _guideNext() {
     final cursor = _coordinator.guideCursor;
-    bool stale() => !mounted || cursor.isStale();
-    // 网络退避重试也可能跨越暂停、切号或换歌，发出下一次请求之前再核对。
-    Future<List<rust.SongDto>> fetch(
-      Future<List<rust.SongDto>> Function() request,
-    ) => retryNetwork(() async => stale() ? const <rust.SongDto>[] : request());
+    bool stale() => !mounted || !_account.accountReady || cursor.isStale();
     final advance = GuideQueueAdvance(
-      fetchFm: () => fetch(() => rust.personalFm(limit: 30)),
-      fetchHeart: (seed) => fetch(
+      fetchFm: () =>
+          fetchGuideSongs(() => rust.personalFm(limit: 30), isStale: stale),
+      fetchHeart: (seed) => fetchGuideSongs(
         () => rust.heartModeSongs(
           songId: seed.id,
-          playlistId: _account.libraryPlaylistId ?? BigInt.zero,
+          playlistId: _account.heartPlaylistIdFor(seed) ?? BigInt.zero,
           count: 30,
         ),
+        isStale: stale,
       ),
       // 接口一次只回 2 首，连取 2 次。
       fmBatches: 2,

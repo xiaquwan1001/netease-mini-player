@@ -63,7 +63,7 @@ class _FakeApi implements RustLibApi {
   String dataDir = '';
 
   final programPages = <(int, bool)>[];
-  final List<BigInt> heartCalls = <BigInt>[];
+  final heartCalls = <(BigInt, BigInt)>[];
   final Queue<Completer<List<rust.SongDto>>> heartQueue =
       Queue<Completer<List<rust.SongDto>>>();
   List<rust.SongDto> heartSongs = const <rust.SongDto>[];
@@ -312,7 +312,7 @@ class _FakeApi implements RustLibApi {
     required BigInt playlistId,
     required int count,
   }) {
-    heartCalls.add(songId);
+    heartCalls.add((songId, playlistId));
     if (heartQueue.isNotEmpty) return heartQueue.removeFirst().future;
     return Future<List<rust.SongDto>>.value(heartSongs);
   }
@@ -922,6 +922,61 @@ void main() {
     expect(ch.plays, isEmpty);
   });
 
+  testWidgets('心动模式首批和续播都用起播歌单，返回搜索不丢来源，退出后不沿用', (tester) async {
+    final ch = makeChannel();
+    final modes = <String>[];
+    await _pumpHome(tester, (call) async {
+      if (call.method == 'setActionState') {
+        modes.add((call.arguments as Map)['modeIcon'] as String);
+      }
+      return ch.handler(call);
+    });
+    addTearDown(() => _teardownHome(tester));
+    final clearOnSwitch = settings.clearSearchOnTabSwitch;
+    settings.clearSearchOnTabSwitch = true;
+    addTearDown(() => settings.clearSearchOnTabSwitch = clearOnSwitch);
+    final playlist = BigInt.from(761);
+    await PlaybackBridge.instance.playSongs(
+      [fakeSong(id: 1)],
+      0,
+      playlistId: playlist,
+    );
+    await _settle(tester);
+    api.heartSongs = [fakeSong(id: 2)];
+    await tester.tap(find.text('心动模式'));
+    await _settle(tester);
+    expect(ch.plays, [1, 2]);
+    expect(playerBarData.value!.heartActive, isTrue);
+    expect(modes.last, 'heart');
+
+    await tester.tap(
+      find.descendant(of: navChromeFinder, matching: find.text('搜索')),
+    );
+    await _settle(tester);
+    // 切到搜索会退出歌单浏览态，但不改变正在续播的队列。
+    expect(find.byTooltip('返回搜索'), findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
+    api.heartSongs = [fakeSong(id: 3)];
+    await tester.tap(find.byTooltip('下一首').last);
+    await _settle(tester);
+    expect(ch.plays, [1, 2, 3]);
+    expect(api.heartCalls, [(BigInt.one, playlist), (BigInt.two, playlist)]);
+
+    await tester.tap(find.byTooltip('心动模式(点击返回列表循环)'));
+    await _settle(tester);
+    expect(playerBarData.value!.heartActive, isFalse);
+    expect(modes.last, 'repeat');
+    await tester.tap(
+      find.descendant(of: navChromeFinder, matching: find.text('推荐')),
+    );
+    await _settle(tester);
+    api.heartSongs = [fakeSong(id: 4)];
+    await tester.tap(find.text('心动模式'));
+    await _settle(tester);
+    expect(api.heartCalls.last, (BigInt.from(3), BigInt.zero));
+    expect(ch.plays, [1, 2, 3, 4]);
+  });
+
   testWidgets('心动模式旧回包晚到: 不改队列也不抢播用户在取数期间点的歌', (tester) async {
     final ch = makeChannel();
     await _pumpHome(tester, ch.handler);
@@ -1034,6 +1089,7 @@ void main() {
     ]);
     await _settle(tester);
     expect(ch.plays, [2, 3], reason: '旧 FM 回包不许把用户后来点的 C 替换掉');
+    expect(api.fmCalls, 1, reason: '首批回包已过期，不应继续请求下一批');
   });
 
   testWidgets('FM 后从搜索结果换队列: 留在搜索页, 下一首不再续 FM', (tester) async {
@@ -1452,6 +1508,112 @@ void main() {
     expect(api.likedReads.last, BigInt.two);
     expect(actionsHost.value!.isLiked(accountSong.id), isFalse);
     expect(playerBarData.value!.liked, isFalse);
+  }
+
+  testWidgets('心动模式切号后可立即重开，不借用旧歌单，旧错误不打断新推荐', (tester) async {
+    final ch = makeChannel();
+    await _pumpHome(tester, ch.handler);
+    addTearDown(() => _teardownHome(tester));
+    final playlist = BigInt.from(761);
+    await PlaybackBridge.instance.playSongs(
+      [accountSong],
+      0,
+      playlistId: playlist,
+    );
+    await _settle(tester);
+    final old = Completer<List<rust.SongDto>>();
+    api.heartQueue.add(old);
+    await tester.tap(find.text('心动模式'));
+    await _settle(tester);
+    expect(api.heartCalls, [(accountSong.id, playlist)]);
+    await switchToB(tester);
+    await tester.binding.handlePopRoute();
+    await _settle(tester, frames: 40);
+    await tester.tap(
+      find.descendant(of: navChromeFinder, matching: find.text('推荐')),
+    );
+    await _settle(tester);
+    api.heartSongs = [fakeSong(id: 82)];
+    await tester.tap(find.text('心动模式'));
+    await _settle(tester);
+    expect(api.heartCalls.last, (accountSong.id, BigInt.zero));
+    expect(ch.plays, [27, 82]);
+    old.completeError(Exception('上个账号的心动请求失败'));
+    await _settle(tester);
+    expect(find.textContaining('上个账号的心动请求失败'), findsNothing);
+    expect(playerBarData.value!.current!.id, BigInt.from(82));
+    expect(playerBarData.value!.heartActive, isTrue);
+    expect(api.heartCalls, hasLength(2));
+  });
+
+  for (final mode in ['心动模式', '私人FM']) {
+    testWidgets('$mode 换歌后可立即重开，旧请求结束不释放新请求的连点锁', (tester) async {
+      final ch = makeChannel();
+      await _pumpHome(tester, ch.handler);
+      addTearDown(() => _teardownHome(tester));
+      final old = Completer<List<rust.SongDto>>();
+      final fresh = Completer<List<rust.SongDto>>();
+      final fm = mode == '私人FM';
+      (fm ? api.fmQueue : api.heartQueue).addAll([old, fresh]);
+      int calls() => fm ? api.fmCalls : api.heartCalls.length;
+      for (final id in [1, 2]) {
+        await PlaybackBridge.instance.playSongs([fakeSong(id: id)], 0);
+        await _settle(tester);
+        await tester.tap(find.text(mode));
+        await _settle(tester);
+        expect(calls(), id);
+      }
+      old.complete([fakeSong(id: 81)]);
+      await _settle(tester);
+      await tester.tap(find.text(mode));
+      await _settle(tester);
+      expect(calls(), 2);
+      expect(ch.plays, [1, 2]);
+      fresh.complete([fakeSong(id: 82)]);
+      await _settle(tester);
+      expect(ch.plays, [1, 2, 82]);
+      expect(calls(), fm ? 3 : 2);
+      expect(playerBarData.value!.heartActive, !fm);
+      expect(playerBarData.value!.fmActive, fm);
+    });
+
+    for (final retry in [false, true]) {
+      testWidgets('$mode 首批切号同步中：丢弃旧结果，不跨账号${retry ? '重试' : '补批'}', (
+        tester,
+      ) async {
+        final ch = makeChannel();
+        await _pumpHome(tester, ch.handler);
+        addTearDown(() => _teardownHome(tester));
+        await PlaybackBridge.instance.playSongs([accountSong], 0);
+        await _settle(tester);
+        final gate = Completer<List<rust.SongDto>>();
+        final fm = mode == '私人FM';
+        (fm ? api.fmQueue : api.heartQueue).add(gate);
+        int calls() => fm ? api.fmCalls : api.heartCalls.length;
+        await tester.tap(find.text(mode));
+        await _settle(tester);
+        expect(calls(), 1);
+        final sync = api.notificationSync = Completer<void>();
+        await startSwitchToB(tester);
+        expect(api.likedReads, [BigInt.one]);
+        if (retry) {
+          gate.completeError(Exception('[network] offline'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 600));
+        } else {
+          gate.complete([fakeSong(id: 81)]);
+        }
+        await _settle(tester);
+        sync.complete();
+        await _settle(tester);
+        expect(ch.plays, [27]);
+        expect(calls(), 1);
+        expect(playerBarData.value!.queueLength, 1);
+        expect(playerBarData.value!.heartActive, isFalse);
+        expect(playerBarData.value!.fmActive, isFalse);
+        expect(find.textContaining('暂时没有'), findsNothing);
+      });
+    }
   }
 
   void expectHeart(List<bool> states, bool liked) {
@@ -2257,6 +2419,42 @@ void main() {
           ),
           (_) {},
         );
+  }
+
+  for (final mode in ['心动模式', '私人FM']) {
+    testWidgets('$mode 账号同步时收到通知栏下一首，不跨账号补批，同步后可重试', (tester) async {
+      final ch = makeChannel();
+      await _pumpHome(tester, ch.handler);
+      addTearDown(() => _teardownHome(tester));
+      final fm = mode == '私人FM';
+      final playlist = BigInt.from(761);
+      await PlaybackBridge.instance.playSongs(
+        [accountSong],
+        0,
+        playlistId: playlist,
+      );
+      await _settle(tester);
+      api.fmSongs = api.heartSongs = [fakeSong(id: 81)];
+      await tester.tap(find.text(mode));
+      await _settle(tester);
+      expect(ch.plays, [27, 81]);
+      int calls() => fm ? api.fmCalls : api.heartCalls.length;
+      final before = calls();
+      final sync = api.notificationSync = Completer<void>();
+      await startSwitchToB(tester);
+      api.fmSongs = api.heartSongs = [fakeSong(id: 82)];
+      await deliver('skipNext');
+      await _settle(tester);
+      expect(calls(), before);
+      expect(ch.plays, [27, 81]);
+      sync.complete();
+      await _settle(tester, frames: 30);
+      expect(api.likedReads.last, BigInt.two);
+      await deliver('skipNext');
+      await _settle(tester);
+      expect(ch.plays, [27, 81, 82]);
+      if (!fm) expect(api.heartCalls.last, (BigInt.from(81), BigInt.zero));
+    });
   }
 
   for (final action in ['直接续播', '先滚动', '先倒序']) {

@@ -42,7 +42,7 @@ import '../i18n/i18n.dart';
 /// - **队列 `PlayQueue` 由页面持有并注入引用**, 这里不复制(与
 ///   [PlaybackCoordinator] 同一口径): 拖拽/删除/清空/跳播改的就是页面那一份,
 ///   `_sourceSongs`、播放条快照读到的立刻是同一状态。
-/// - **歌单浏览态标题**(`_libraryTitle`/`_libraryPlaylistId`/`_queuePlaylistId`)
+/// - **歌单浏览态标题与队列来源**
 ///   归页面: 起播/恢复/搜索都会改, 不是队列面板的语义, 这里只在退出引导时
 ///   请求一次标题回落([leaveHeartMode])。
 /// - **心动模式/私人FM 取数**(页面 `_heartMode` 与引导态续播)与**通知栏状态回传**

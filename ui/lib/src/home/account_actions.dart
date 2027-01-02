@@ -130,9 +130,18 @@ class AccountActions extends ChangeNotifier {
   String? get libraryTitle => _libraryTitle;
   String? _libraryTitle;
 
-  /// 当前浏览的歌单 id(心动模式要用 playlistId; 搜索态为 null)
-  BigInt? get libraryPlaylistId => _libraryPlaylistId;
-  BigInt? _libraryPlaylistId;
+  // 心动队列已不属于原歌单（不能再定位），但续播仍要用原歌单作种子。
+  BigInt? _heartPlaylistId;
+
+  /// 搜索和返回只影响浏览态。手动插入的种子和其他账号的队列不继承歌单。
+  BigInt? heartPlaylistIdFor(rust.SongDto seed) {
+    if (!accountReady ||
+        _queueEpoch != accountEpoch ||
+        _manualEntries[seed] == true) {
+      return null;
+    }
+    return _queuePlaylistId ?? _heartPlaylistId;
+  }
 
   /// 当前播放队列的来源歌单 id(详情页"定位正在播放"用;
   /// 搜索/心动模式/推荐流等非歌单队列为 null)
@@ -264,7 +273,6 @@ class AccountActions extends ChangeNotifier {
   void applyPlaybackStarted(BigInt? playlistId, SongActionSource source) {
     // 搜索点播和联想点播也走统一换队列流程, 但保留搜索结果, 不切到队列视图。
     _libraryTitle = source == SongActionSource.search ? null : tr('正在播放');
-    _libraryPlaylistId = null;
     _queuePlaylistId = playlistId;
     _setPlaySource(source);
     notifyListeners();
@@ -273,7 +281,6 @@ class AccountActions extends ChangeNotifier {
   /// 启动恢复播放现场后的页面态: 不进"歌单浏览态"(与原 `_onPlaybackRestored` 同一批字段)。
   void applyPlaybackRestored() {
     _libraryTitle = null;
-    _libraryPlaylistId = null;
     _queuePlaylistId = null;
     _setPlaySource(SongActionSource.other);
     notifyListeners();
@@ -283,19 +290,16 @@ class AccountActions extends ChangeNotifier {
   /// 搜索、返回键、顶栏返回按钮三处都走这里)。
   void leaveLibrary() {
     _libraryTitle = null;
-    _libraryPlaylistId = null;
     notifyListeners();
   }
 
-  /// 心动模式接管列表态(原 `_heartMode` 里的 setState: 只改标题与队列来源,
-  /// 保留 [libraryPlaylistId] 作为下一轮的种子歌单)。
-  ///
-  /// 这一处只改**展示**; "心动模式续播"由 [QueueSheetController.enterGuide]
-  /// (`QueueGuide.heart`) 决定, 两处必须一起改(2026-11-19)。
-  void enterHeartMode() {
+  /// 心动模式接管列表态，记录本次实际请求用的种子歌单。
+  /// 必须与 [QueueSheetController.enterGuide] 一起调用。
+  void enterHeartMode({required BigInt? seedPlaylistId}) {
     _libraryTitle = tr('心动模式');
     _queuePlaylistId = null;
     _setPlaySource(SongActionSource.other);
+    _heartPlaylistId = seedPlaylistId;
     notifyListeners();
   }
 
@@ -307,6 +311,8 @@ class AccountActions extends ChangeNotifier {
   /// 「图标还是心动 / 列表标题还是心动模式 / 再点只弹列表循环」(用户反馈 2026-11-18)。
   /// 两条入口已合并成一个: [QueueSheetController.exitGuide]。
   void exitHeartMode() {
+    // 返回搜索后标题已清空，但仍可从播放条退出引导。
+    _heartPlaylistId = null;
     if (_libraryTitle != tr('心动模式')) return;
     _libraryTitle = tr('正在播放');
     notifyListeners();
@@ -315,6 +321,7 @@ class AccountActions extends ChangeNotifier {
   /// 记队列来源(原 `_playSource = ...`; 不重建界面, 与拆分前一致)。
   void _setPlaySource(SongActionSource source) {
     _playSource = source;
+    _heartPlaylistId = null;
     _queueEpoch = accountReady ? accountEpoch : null;
     _dailyDay = DailyRefresh.todayKey();
     _dailyVersion = DailyRefresh.tick.value;

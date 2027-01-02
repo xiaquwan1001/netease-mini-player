@@ -522,12 +522,11 @@ void main() {
         SongActionSource.dailyRecommend,
       );
       expect(h.actions.libraryTitle, '正在播放');
-      expect(h.actions.libraryPlaylistId, isNull);
       expect(h.actions.queuePlaylistId, BigInt.from(5));
       expect(h.actions.playSource, SongActionSource.dailyRecommend);
       expect(h.notifies, 1);
 
-      h.actions.enterHeartMode();
+      h.actions.enterHeartMode(seedPlaylistId: BigInt.from(5));
       expect(h.actions.libraryTitle, '心动模式');
       expect(h.actions.queuePlaylistId, isNull, reason: '心动模式不是歌单队列');
       expect(h.notifies, 2);
@@ -551,6 +550,27 @@ void main() {
       expect(h.notifies, 6);
     });
 
+    test('心动种子来自当前账号的队列，不随浏览态清空，也不传给插队项和新账号', () {
+      final actions = h.actions;
+      final song = fakeSong(id: 7);
+      final manual = fakeSong(id: 8);
+      final playlist = BigInt.from(51);
+      actions.applyPlaybackStarted(playlist, SongActionSource.other);
+      actions.markManualEntry(manual);
+      actions.leaveLibrary();
+      expect(actions.heartPlaylistIdFor(song), playlist);
+      expect(actions.heartPlaylistIdFor(manual), isNull);
+      actions.enterHeartMode(seedPlaylistId: playlist);
+      expect(actions.queuePlaylistId, isNull);
+      expect(actions.heartPlaylistIdFor(song), playlist);
+      actions.bumpAccountEpoch();
+      expect(actions.heartPlaylistIdFor(song), isNull);
+      actions.applyPlaybackStarted(playlist, SongActionSource.other);
+      expect(actions.heartPlaylistIdFor(song), playlist);
+      actions.applyPlaybackRestored();
+      expect(actions.heartPlaylistIdFor(song), isNull);
+    });
+
     test('插队标记仅对当前队列中的对象生效, 换来源后不会串到新队列', () {
       final manual = fakeSong(id: 1);
       h.actions.applyPlaybackStarted(null, SongActionSource.personalFm);
@@ -562,7 +582,7 @@ void main() {
       );
       h.actions.applyPlaybackStarted(null, SongActionSource.dailyRecommend);
       expect(h.actions.queueSourceFor(manual), SongActionSource.dailyRecommend);
-      h.actions.enterHeartMode();
+      h.actions.enterHeartMode(seedPlaylistId: null);
       expect(h.actions.queueSourceFor(manual), SongActionSource.other);
       h.actions.applyPlaybackStarted(null, SongActionSource.search);
       expect(h.actions.queueSourceFor(manual), SongActionSource.search);

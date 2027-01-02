@@ -26,6 +26,25 @@ import '../i18n/i18n.dart';
 /// 但输出不可用/失效流不是"这首歌不能播", 必须停在当前曲目等用户重试。
 enum _StartOutcome { started, skipped, playbackFailed }
 
+/// 心动 / FM 首批取数：相同操作连点只发一次，换歌或切号后可以立即重开。
+/// 每个入口各持一份；跨入口由同一个播放意图序号互斥。
+class GuideStartGate {
+  bool Function()? _pending;
+
+  /// 返回本次请求的失效判据；null 表示当前不能发起或已有有效请求。
+  bool Function()? begin(bool Function() invalid) {
+    if (invalid() || _pending?.call() == false) return null;
+    final action = PlaybackCoordinator.bumpPlayActionSeq();
+    bool stale() => action != PlaybackCoordinator.playActionSeq || invalid();
+    _pending = stale;
+    return stale;
+  }
+
+  void finish(bool Function() stale) {
+    if (identical(_pending, stale)) _pending = null;
+  }
+}
+
 /// 单次引导续播的候选队列。补批、跳过只动这份游标，起播成功才对外提交。
 typedef GuideCursor = ({
   PlayQueue<rust.SongDto> queue,
@@ -116,7 +135,7 @@ class PlaybackCoordinator extends ChangeNotifier {
   onPlaybackStarted;
 
   /// 启动恢复现场后页面的 `setState`(原 `_restorePlayback` 里同时清掉的
-  /// 歌单浏览态三件: `_libraryTitle` / `_libraryPlaylistId` / `_queuePlaylistId`)。
+  /// 歌单浏览态标题、队列来源和心动种子歌单)。
   final void Function() onRestored;
 
   /// 当前引导态(心动模式/私人FM; 真相在 QueueSheetController)。

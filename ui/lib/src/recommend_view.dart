@@ -13,7 +13,8 @@ import 'home/playback_coordinator.dart';
 import 'playback_bridge.dart';
 import 'playlist_square_page.dart';
 import 'radio_explore_page.dart';
-import 'queue_guide.dart' show kFmBatchesPerFill, loadFmBatches;
+import 'queue_guide.dart'
+    show fetchGuideSongs, kFmBatchesPerFill, loadFmBatches;
 import 'rust/api_all.dart' as rust;
 import 'toast.dart' show showToast;
 import 'song_actions.dart';
@@ -85,7 +86,7 @@ class _RecommendViewState extends State<RecommendView> {
   final ValueNotifier<int> _manualRefresh = ValueNotifier<int>(0);
 
   /// 私人 FM 取数在途(连点只发一轮)。
-  bool _fmBusy = false;
+  final _fmStart = GuideStartGate();
 
   /// 日推区块的合并信号(手动刷新 + 跨天/不感兴趣)。
   ///
@@ -224,20 +225,20 @@ class _RecommendViewState extends State<RecommendView> {
       _snack(tr('私人 FM 需要先登录'));
       return;
     }
-    // 连点只发一轮: 两轮同接口回包谁后回来都会覆盖同一份全局队列/引导态。
-    if (_fmBusy) return;
-    _fmBusy = true;
-    // 取数是真实往返: 期间用户可能点了别的歌/开了心动模式/又发了新操作。
-    // 入口抢一次全局播放意图序号, await 后变了就把这份 FM 回包整份作废。
-    final action = PlaybackCoordinator.bumpPlayActionSeq();
-    bool stale() => !mounted || action != PlaybackCoordinator.playActionSeq;
+    // 切号开始就要隔离旧请求，不能等账号资料同步完成、推荐页换 key。
+    final sameSession = AppActions.maybeOf(context)?.isCurrentSession;
+    final stale = _fmStart.begin(
+      () => !mounted || sameSession?.call() == false,
+    );
+    if (stale == null) return;
     try {
       // 私人FM 的 /api/v1/radio/get 实测**一次只回 2 首**(2026-11-19 CLI 取证)。
       // 只取一批 ⇒ 队列面板里永远只有两首歌, 播完就被 PlayMode 接管(用户反馈)。
       // 这里连取 3 批拼成一段队列(6 首起步), 之后由引导态续播接着追加。
       final playable = await loadFmBatches(
-        () => retryNetwork(_fm),
+        () => fetchGuideSongs(_fm, isStale: stale),
         batches: kFmBatchesPerFill,
+        isStale: stale,
       );
       if (stale()) return;
       if (playable.isEmpty) {
@@ -254,7 +255,7 @@ class _RecommendViewState extends State<RecommendView> {
       if (stale()) return;
       _snack(friendlyError(e));
     } finally {
-      _fmBusy = false;
+      _fmStart.finish(stale);
     }
   }
 

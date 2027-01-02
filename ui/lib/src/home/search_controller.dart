@@ -16,7 +16,7 @@ import '../search_landing.dart' show RecommendedKeyword;
 ///
 /// 不搬什么(**留在页面**):
 /// - `_error` / `_retryLast`(顶部错误横幅属于整页, 也服务于歌单/心动模式);
-/// - 歌单浏览态 `_libraryTitle` / `_libraryPlaylistId`(搜索只是"离开"它);
+/// - 歌单浏览态 `_libraryTitle`(搜索只是"离开"它);
 /// - 所有需要 BuildContext 的跳转(精确实体点开艺人/歌单/电台 = 页面的
 ///   `_openExact*`), 以及输入框/焦点本身(仍由页面持有, 这里只借用)。
 ///
@@ -50,7 +50,7 @@ class SearchController extends ChangeNotifier {
   /// 清掉顶部搜索错误(原 `_error = null` 与 `_retryLast = null` 的两处 setState)。
   final VoidCallback onClearSearchError;
 
-  /// 搜索即离开歌单浏览态(原 setState 里的 `_libraryTitle/_libraryPlaylistId = null`)。
+  /// 搜索即离开歌单浏览态，不改变播放队列来源。
   final VoidCallback onLeaveLibrary;
 
   bool _disposed = false;
@@ -124,7 +124,7 @@ class SearchController extends ChangeNotifier {
 
   String? get hotError => _hotError;
 
-  /// 搜索忙碌标志(原 `_busy`)。除搜索外, 心动模式/我喜欢的音乐也用它在
+  /// 搜索忙碌标志(原 `_busy`)。除搜索外, 我喜欢的音乐也用它在
   /// 搜索条上显示"搜索中"并禁用按钮, 所以对外留 [setBusy]。
   bool get busy => _busy;
 
@@ -188,7 +188,7 @@ class SearchController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 心动模式 / 我喜欢的音乐等非搜索流程借用同一个忙碌标志
+  /// 我喜欢的音乐借用同一个忙碌标志
   /// (拆分前它们直接 setState 改 `_busy`; 这里用通知换同一次重建)。
   void setBusy(bool value) {
     _busy = value;
