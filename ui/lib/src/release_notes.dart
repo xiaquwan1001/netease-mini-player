@@ -14,6 +14,7 @@ import 'i18n/i18n.dart';
 ///
 /// 发版时在表头补上新版本和对应英文, release_notes_test 会检查当前版本。
 Map<String, List<String>> get kReleaseHighlights => <String, List<String>>{
+  'v0.65.20': <String>[tr('在听歌排行点「查看全部」会保留所选周期，查看他人排行时也会显示对应的分段和空状态提示')],
   'v0.65.19': <String>[
     tr('歌单详情里的高亮和定位会跟着当前播放更新，只把歌曲加入队列不会改变高亮'),
     tr('从歌单开启心动模式后，首批和后续推荐都会参考这个歌单，切回搜索也不会丢失来源'),

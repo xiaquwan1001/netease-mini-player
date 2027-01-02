@@ -10,6 +10,7 @@
 
 /// 中文原文 → 英文文案。
 const Map<String, String> kEnStrings = <String, String>{
+  '在听歌排行点「查看全部」会保留所选周期，查看他人排行时也会显示对应的分段和空状态提示': 'Opening the full listening chart now keeps your selected time period. Other listeners’ charts also retain their own labels and empty-state message.',
   '歌单详情里的高亮和定位会跟着当前播放更新，只把歌曲加入队列不会改变高亮': 'Playlist highlights and the locate button now follow the current track. Adding a song to the queue no longer highlights it.',
   '从歌单开启心动模式后，首批和后续推荐都会参考这个歌单，切回搜索也不会丢失来源': 'Heart Mode now uses the playlist you started from for both initial and subsequent recommendations, even after you return to Search.',
   '换歌或切换账号后，可以立即重开心动模式或私人 FM，旧请求不会再抢播或继续加载': 'After changing tracks or accounts, you can restart Heart Mode or Personal FM immediately. Old requests no longer interrupt playback or load more tracks.',
