@@ -268,8 +268,9 @@ void main() {
     expect(calls, 0);
   });
 
-  testWidgets('常听栏: 查看全部进整页排行', (tester) async {
+  testWidgets('常听栏: 查看全部沿用所选周期、对方的分段和空态', (tester) async {
     setTallView(tester);
+    final periods = <String>[];
     await tester.pumpWidget(
       host(
         UserPage(
@@ -278,19 +279,36 @@ void main() {
           loadProfile: (_) async => detail(),
           loadPlaylists: (_) async => const [],
           loadEvents: (_) async => const [],
-          loadRanking: (_) async => [entry(1, '常听的歌', 120)],
+          loadRanking: (period) async {
+            periods.add(period);
+            return period == 'week' ? [entry(2, '本周单曲', 7)] : const [];
+          },
           initialTab: '常听',
         ),
       ),
     );
     await pumpFrames(tester);
 
+    await tester.tap(find.text('最近一周'));
+    await pumpFrames(tester);
     await tester.tap(find.text('查看全部'));
     await pumpFrames(tester);
 
-    // 整页排行: 标题是「听歌排行」, 且行不再只有 compact 的 5 条预览(走 PagedListView)。
-    // 下面那条路由仍在树上, 所以歌曲名可能同时存在两份 → findsWidgets。
     expect(find.text('听歌排行'), findsOneWidget);
-    expect(find.text('常听的歌'), findsWidgets);
+    expect(periods, ['all', 'week', 'week']);
+    expect(find.text('本周单曲').hitTestable(), findsOneWidget);
+    expect(find.text('最近一周').hitTestable(), findsOneWidget);
+    expect(find.text('当周'), findsNothing);
+
+    await tester.tap(find.text('所有时间').hitTestable());
+    await pumpFrames(tester);
+    expect(periods, ['all', 'week', 'week', 'all']);
+    expect(find.text('Ta 还没有公开的听歌记录').hitTestable(), findsOneWidget);
+    expect(find.textContaining('登录后听几首歌就有了'), findsNothing);
+
+    await tester.pageBack();
+    await pumpFrames(tester);
+    expect(find.text('本周单曲').hitTestable(), findsOneWidget);
+    expect(periods, ['all', 'week', 'week', 'all']);
   });
 }

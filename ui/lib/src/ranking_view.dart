@@ -10,6 +10,7 @@ import 'net_retry.dart';
 import 'paged_list_view.dart';
 import 'playback_bridge.dart';
 import 'rust/api_all.dart' as rust;
+import 'section_header.dart';
 import 'state_views.dart';
 import 'song_actions.dart';
 import 'i18n/i18n.dart';
@@ -18,7 +19,7 @@ import 'i18n/i18n.dart';
 ///
 /// 数据来自网易云"听歌排行"接口(type=0 全部时间 / type=1 最近一周),
 /// 顺序即名次; [compact] 模式只展示前几条, 供"我的"页内嵌,
-/// "查看全部"用 [showPlayRanking] 打开整页。
+/// "查看全部"沿用预览的周期和数据源打开整页。
 typedef RankingLoader = Future<List<rust.PlayRankEntryDto>> Function(
   String period,
 );
@@ -29,24 +30,13 @@ List<(String, String)> get rankingPeriods => <(String, String)>[
   ('week', tr('当周')),
 ];
 
-Future<void> showPlayRanking(BuildContext context, {RankingLoader? load}) {
-  return Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => Scaffold(
-        appBar: AppBar(title: Text(tr('听歌排行'))),
-        body: PlayRankingView(load: load),
-      ),
-    ),
-  );
-}
-
 class PlayRankingView extends StatefulWidget {
   const PlayRankingView({
     super.key,
     this.load,
     this.compact = false,
     this.previewLimit = 5,
-    this.onOpenAll,
+    this.initialPeriod = 'all',
     this.periods,
     this.emptyText,
   });
@@ -61,8 +51,8 @@ class PlayRankingView extends StatefulWidget {
   /// 只画 5 条会让页面看起来"Ta 的歌很少"。
   final int previewLimit;
 
-  /// compact 模式下点"查看全部"
-  final VoidCallback? onOpenAll;
+  /// 首次打开的统计区间。整页可独立切换, 返回时不改变预览。
+  final String initialPeriod;
 
   /// 周期分段的分组标签(默认 [rankingPeriods] 的总排行/当周)。
   /// 他人主页用「所有时间 / 最近一周」——那是官方页面上的原话,
@@ -80,7 +70,7 @@ class PlayRankingView extends StatefulWidget {
 class _PlayRankingViewState extends State<PlayRankingView>
     with AutomaticKeepAliveClientMixin<PlayRankingView> {
   /// "all" = 全部时间(总量) / "week" = 最近一周
-  String _period = 'all';
+  late String _period = widget.initialPeriod;
 
   RankingLoader get _loader =>
       widget.load ?? (period) => rust.playRanking(period: period);
@@ -116,6 +106,24 @@ class _PlayRankingViewState extends State<PlayRankingView>
     };
   }
 
+  void _openAll() {
+    // 在点击时定格预览的配置, 不让两个入口各自拼装路由参数。
+    final page = PlayRankingView(
+      load: widget.load,
+      initialPeriod: _period,
+      periods: widget.periods,
+      emptyText: widget.emptyText,
+    );
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: Text(tr('听歌排行'))),
+          body: page,
+        ),
+      ),
+    );
+  }
+
   Widget _buildControls() {
     return Padding(
       // compact 内嵌在「我的」页时, 页面已有 kPagePadding, 这里不再叠一层
@@ -147,8 +155,8 @@ class _PlayRankingViewState extends State<PlayRankingView>
               ),
             ),
           ),
-          if (widget.compact && widget.onOpenAll != null)
-            TextButton(onPressed: widget.onOpenAll, child: Text(tr('查看全部'))),
+          if (widget.compact)
+            SectionSeeAllButton(label: tr('查看全部'), onTap: _openAll),
         ],
       ),
     );

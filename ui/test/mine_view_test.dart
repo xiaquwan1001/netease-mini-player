@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:minincm/src/app_settings.dart';
 import 'package:minincm/src/messages/message_types.dart';
 import 'package:minincm/src/mine_view.dart';
+import 'package:minincm/src/ranking_view.dart' show PlayRankingView;
 import 'package:minincm/src/song_actions.dart' show AppActions, SongActionHost;
 import 'package:minincm/src/user_page.dart' show UserPage;
 import 'package:minincm/src/rust/api_all.dart' as rust;
@@ -228,6 +229,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('本周常听'), findsOneWidget);
     expect(find.text('最常听'), findsNothing);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(PlayRankingView),
+        matching: find.text('查看全部'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, '听歌排行'), findsOneWidget);
+    expect(find.text('本周常听').hitTestable(), findsOneWidget);
+    expect(find.text('最常听'), findsNothing);
+    await tester.tap(find.text('总排行'));
+    await tester.pumpAndSettle();
+    expect(find.text('最常听').hitTestable(), findsOneWidget);
+    expect(find.text('本周常听'), findsNothing);
   });
 
   // 我的页抽搐回归: 旧实现用 ListView 懒构建区块, 滚动区总高按已构建子项估算 ——

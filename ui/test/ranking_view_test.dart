@@ -107,12 +107,10 @@ void main() {
   });
 
   testWidgets('compact 模式只显示前 5 条 + 查看全部', (tester) async {
-    var opened = 0;
     await tester.pumpWidget(
       host(
         PlayRankingView(
           compact: true,
-          onOpenAll: () => opened++,
           load: (_) async => [
             for (var i = 1; i <= 8; i++) entry(i, '歌曲$i', 100 - i),
           ],
@@ -125,7 +123,9 @@ void main() {
     expect(find.text('歌曲6'), findsNothing);
 
     await tester.tap(find.text('查看全部'));
-    expect(opened, 1);
+    await pumpFrames(tester);
+    expect(find.text('歌曲6').hitTestable(), findsOneWidget);
+    expect(find.text('查看全部').hitTestable(), findsNothing);
   });
 
   testWidgets('compact 模式的 previewLimit 可调(他人主页传 20)', (tester) async {

@@ -21,8 +21,7 @@ import '../platform.dart';
 import '../playback_bridge.dart';
 import '../profile_banner.dart';
 import '../profile_scaffold.dart';
-import '../ranking_view.dart'
-    show PlayRankingView, RankingLoader, showPlayRanking;
+import '../ranking_view.dart' show PlayRankingView, RankingLoader;
 import '../rust/api_all.dart' as rust;
 import '../section_header.dart';
 import '../song_tile.dart' show SongRow;
@@ -502,7 +501,7 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
   ///
   /// 复用「我的」页同一份 [PlayRankingView](compact): 只画前
   /// [PlayRankingView.previewLimit] 条(这里传 20) + 「查看全部」,
-  /// 完整排行进 [showPlayRanking] 整页 —— 主页不一次铺满对方上百条排行。
+  /// 整页排行沿用选中的周期 —— 主页不一次铺满对方上百条排行。
   /// tab 内容是懒构建的(见 [ProfileTabSpec]), 没点进这一栏就不会发请求,
   /// 与同页「我喜欢」预览一个口径。
   ///
@@ -536,7 +535,6 @@ class _UserPageState extends State<UserPage> with TickerProviderStateMixin {
           periods: [('all', tr('所有时间')), ('week', tr('最近一周'))],
           // 别人的页面不能说"登录后听几首歌就有了"
           emptyText: tr('Ta 还没有公开的听歌记录'),
-          onOpenAll: () => showPlayRanking(context, load: load),
         ),
       ],
     );

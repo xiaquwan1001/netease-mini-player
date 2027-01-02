@@ -432,8 +432,6 @@ class _MineViewState extends State<MineView> {
               _RankingSection(
                 key: ValueKey('mine-ranking-$_dataGeneration'),
                 load: widget.loadRanking,
-                onOpenAll: () =>
-                    showPlayRanking(context, load: widget.loadRanking),
               ),
               if (assetTiles.isNotEmpty) ...[
                 const SizedBox(height: kSectionGap),
@@ -1028,14 +1026,9 @@ class _AlbumPodcastSectionsState extends State<_AlbumPodcastSections> {
 
 /// "我的"页下方的听歌排行: 总排行/当周切换 + 前 5 条 + 查看全部.
 class _RankingSection extends StatelessWidget {
-  const _RankingSection({
-    super.key,
-    required this.load,
-    required this.onOpenAll,
-  });
+  const _RankingSection({super.key, required this.load});
 
   final RankingLoader? load;
-  final VoidCallback onOpenAll;
 
   @override
   Widget build(BuildContext context) {
@@ -1043,7 +1036,7 @@ class _RankingSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionHeader(title: tr('听歌排行'), icon: Icons.leaderboard_outlined),
-        PlayRankingView(load: load, compact: true, onOpenAll: onOpenAll),
+        PlayRankingView(load: load, compact: true),
       ],
     );
   }
